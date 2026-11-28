@@ -52,6 +52,11 @@ export const PERM = {
   forceClose: 'general_affairs.service_center.force_close',
   // ga-s2 F4：設備報廢確認
   scrapApprove: 'general_affairs.equipment_scrap.approve',
+  // ga-s2 劇本 2（GAS2.printer-journey）：分類管理、請款
+  equipmentCategoryManage: 'general_affairs.equipment_category.manage',
+  equipmentCategoryView: 'general_affairs.equipment_category.view',
+  payView: 'general_affairs.purchase_payment.view',
+  payManage: 'general_affairs.purchase_payment.manage',
 } as const;
 const THREE = [PERM.reviewManage, PERM.txnManage, PERM.partView];
 
@@ -93,6 +98,13 @@ export const PO_ACCOUNTS = {
   scrap_both: [PERM.equipmentManage, PERM.equipmentView, PERM.scrapApprove, PERM.serviceAccess],
   scrap_admin: [PERM.equipmentManage, PERM.equipmentView, PERM.scrapApprove, PERM.serviceAccess],
   scrap_view: [PERM.equipmentView, PERM.serviceAccess],
+  // ga-s2 劇本 2：總務豪豪（設備分類與型號管理、設備管理、需求單與採購三權限、請款、同時持有採購核准與報廢確認，用來驗證開單人不能自己核准）、
+  // 人資主管崴崴（只有採購核准與報廢確認）、會計（只處理請款付款）
+  s2j_ga: [PERM.equipmentCategoryManage, PERM.equipmentCategoryView, PERM.equipmentTemplateManage, PERM.equipmentTemplateView, PERM.equipmentManage, PERM.equipmentView, PERM.serviceAccess,
+    PERM.requestManage, PERM.requestViewAll, PERM.requestViewOwn, PERM.requestCreate, PERM.fulfillManage, PERM.fulfillView, ...THREE, PERM.reviewView, PERM.vendorView,
+    PERM.payManage, PERM.payView, PERM.approve, PERM.scrapApprove],
+  s2j_boss: [PERM.approve, PERM.reviewView, PERM.scrapApprove, PERM.serviceAccess],
+  s2j_acct: [PERM.payManage, PERM.payView, PERM.reviewView, PERM.vendorView, PERM.serviceAccess],
   // 第 4 批 G14 至 G17：總務（需求單與處理單管理＋採購三權限＋採購評估查看）、只有需求單管理（沒有採購與庫存權限）、只能看全部、門市店長（A = VW001、B = ZT01）、只能看自己門市、只有建立權限但不在任何門市名單
   rq_staff: [PERM.requestManage, PERM.requestViewAll, PERM.requestViewOwn, PERM.requestCreate, PERM.fulfillManage, PERM.fulfillView, ...THREE, PERM.reviewView],
   rq_manage_only: [PERM.requestManage],
