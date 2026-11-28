@@ -5,6 +5,7 @@
 --   2. 觸發器 trg_ga_asset_transfers_scrap_block：設備有進行中的報廢單時，不能發起轉移單。
 --   3. 觸發器 trg_ga_equipment_scrap_block_restore：報廢單「待門市處理」時，不能把設備從報廢改回其他狀態（已結案的設備仍可用既有「恢復使用」補救誤報廢）。
 --   4. 觸發器 trg_ga_equipment_scrap_block_delete：有進行中報廢單的設備不能刪除。
+--   5. 觸發器 trg_ga_equipment_scrap_block_store_change：設備有進行中報廢單時，不能更正（變更）所屬門市，避免報廢單門市與設備不一致、新門市店長看不到。
 --   本檔要在 20261128130000_ga_s2_scrap_orders.sql 之後套用（最後套用、最先撤回）。不改任何既有函式。可重複執行。
 --   還原：20261128140000_ga_s2_scrap_guard.rollback.sql
 DO $$
@@ -104,3 +105,26 @@ REVOKE ALL ON FUNCTION public.ga_scrap_block_delete() FROM PUBLIC, anon, authent
 DROP TRIGGER IF EXISTS trg_ga_equipment_scrap_block_delete ON public.ga_equipment;
 CREATE TRIGGER trg_ga_equipment_scrap_block_delete BEFORE UPDATE OF deleted_at ON public.ga_equipment
 FOR EACH ROW EXECUTE FUNCTION public.ga_scrap_block_delete();
+
+CREATE OR REPLACE FUNCTION public.ga_scrap_block_store_change()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'public', 'pg_temp'
+AS $$
+DECLARE
+  v_no text;
+BEGIN
+  IF NEW.store_id IS DISTINCT FROM OLD.store_id THEN
+    SELECT scrap_no INTO v_no FROM public.ga_equipment_scrap_orders WHERE equipment_id = NEW.id AND status IN ('DRAFT', 'PENDING_APPROVAL', 'WAITING_DISPOSAL') LIMIT 1;
+    IF v_no IS NOT NULL THEN
+      RAISE EXCEPTION 'SCRAP_IN_PROGRESS: 這台設備有進行中的報廢單 %，不能更正所屬門市，請先處理（撤回或結案）報廢單', v_no;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.ga_scrap_block_store_change() FROM PUBLIC, anon, authenticated;
+DROP TRIGGER IF EXISTS trg_ga_equipment_scrap_block_store_change ON public.ga_equipment;
+CREATE TRIGGER trg_ga_equipment_scrap_block_store_change BEFORE UPDATE OF store_id ON public.ga_equipment
+FOR EACH ROW EXECUTE FUNCTION public.ga_scrap_block_store_change();

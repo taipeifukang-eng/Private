@@ -121,10 +121,12 @@ async function one(ctx: Context, rawId: string) {
   const photos = ((await must((ctx.auth as any).from("ga_equipment_scrap_photos").select("id,step,storage_path,file_name,content_type,uploaded_at").eq("order_id", rawId).order("uploaded_at"))) as Row[]) || [];
   const urls = await signed(photos.map((x) => x.storage_path));
   const admin = adminClient() as any;
+  // 取代設備與相關需求單可能指向其他門市：只給設備檢視／管理／報廢確認權限者看；只靠門市名單身分讀到單的店長不帶出。
+  const wide = canManage(ctx) || canApprove(ctx) || dbCan(ctx.permissions, GA.equipmentView);
   const [eqRes, replRes, reqRes] = await Promise.all([
     admin.from("ga_equipment").select("id,name,asset_code,status,qr_token_revoked_at").eq("id", t.equipment_id).maybeSingle(),
-    t.replacement_equipment_id ? admin.from("ga_equipment").select("id,name,asset_code").eq("id", t.replacement_equipment_id).maybeSingle() : Promise.resolve({ data: null }),
-    t.request_id ? admin.from("ga_service_requests").select("id,title").eq("id", t.request_id).maybeSingle() : Promise.resolve({ data: null }),
+    wide && t.replacement_equipment_id ? admin.from("ga_equipment").select("id,name,asset_code").eq("id", t.replacement_equipment_id).maybeSingle() : Promise.resolve({ data: null }),
+    wide && t.request_id ? admin.from("ga_service_requests").select("id,title").eq("id", t.request_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   // 沒有任何門市名單成員的門市（例如總部）：只能由總務代報，畫面據此說明。
   const mgr = await admin.from("store_managers").select("id", { count: "exact", head: true }).eq("store_id", t.store_id);

@@ -5,9 +5,10 @@ UNION ALL
 SELECT '轉移單表有「進行中報廢單不能發起轉移」觸發器' AS check_name,
   CASE WHEN EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_ga_asset_transfers_scrap_block' AND tgrelid = 'public.ga_asset_transfers'::regclass AND NOT tgisinternal) THEN 'pass' ELSE 'fail' END AS result
 UNION ALL
-SELECT '設備表有「待門市處理時不能恢復使用」與「進行中報廢單不能刪除」觸發器' AS check_name,
+SELECT '設備表有「待門市處理時不能恢復使用」與「進行中報廢單不能刪除、不能更正門市」觸發器' AS check_name,
   CASE WHEN EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_ga_equipment_scrap_block_restore' AND tgrelid = 'public.ga_equipment'::regclass AND NOT tgisinternal)
-    AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_ga_equipment_scrap_block_delete' AND tgrelid = 'public.ga_equipment'::regclass AND NOT tgisinternal) THEN 'pass' ELSE 'fail' END AS result
+    AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_ga_equipment_scrap_block_delete' AND tgrelid = 'public.ga_equipment'::regclass AND NOT tgisinternal)
+    AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_ga_equipment_scrap_block_store_change' AND tgrelid = 'public.ga_equipment'::regclass AND NOT tgisinternal) THEN 'pass' ELSE 'fail' END AS result
 UNION ALL
 SELECT '守門函式放行沒有登入身分的呼叫（後台維護），其餘必須帶確認旗標與待確認報廢單' AS check_name,
   CASE WHEN to_regprocedure('public.ga_equipment_scrap_guard()') IS NOT NULL

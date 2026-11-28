@@ -79,9 +79,9 @@ describe('ga-s2 F4 SQL 檔', () => {
     // 不改任何既有函式：只出現新函式名稱，且沒有覆蓋既有的 ga_ws_* 資產／轉移／匯入函式
     for (const old of ['ga_ws_restore_asset', 'ga_ws_import_assets', 'ga_ws_delete_asset', 'ga_ws_transfer_create', 'ga_ws_save_template', 'ga_ws_home_badges']) expect(sql, old).not.toContain(`FUNCTION public.${old}`);
   });
-  it('05：守門觸發器四個；放行沒有登入身分的呼叫；旗標加待確認報廢單雙重鑰匙；04 先決檢查', () => {
+  it('05：守門觸發器五個；放行沒有登入身分的呼叫；旗標加待確認報廢單雙重鑰匙；04 先決檢查', () => {
     const sql = code(read(path.join(DEV_DIR, `${PAIRS[1].dev}.sql`)));
-    for (const t of ['trg_ga_equipment_scrap_guard', 'trg_ga_asset_transfers_scrap_block', 'trg_ga_equipment_scrap_block_restore', 'trg_ga_equipment_scrap_block_delete']) expect(sql).toContain(`CREATE TRIGGER ${t}`);
+    for (const t of ['trg_ga_equipment_scrap_guard', 'trg_ga_asset_transfers_scrap_block', 'trg_ga_equipment_scrap_block_restore', 'trg_ga_equipment_scrap_block_delete', 'trg_ga_equipment_scrap_block_store_change']) expect(sql).toContain(`CREATE TRIGGER ${t}`);
     expect(sql).toContain('auth.uid() IS NOT NULL');
     expect(sql).toContain("current_setting('app.ga_scrap_confirm', true)");
     expect(sql).toContain("o.status = 'PENDING_APPROVAL'");
@@ -95,7 +95,7 @@ describe('ga-s2 F4 SQL 檔', () => {
     expect(r4).toContain('請先執行 20261128140000_ga_s2_scrap_guard.rollback.sql');
     expect(r4).toMatch(/DELETE FROM public\.permissions WHERE code = 'general_affairs\.equipment_scrap\.approve'\s+AND NOT EXISTS/);
     const r5 = read(path.join(DEV_DIR, `${PAIRS[1].dev}.rollback.sql`));
-    for (const t of ['trg_ga_equipment_scrap_guard', 'trg_ga_asset_transfers_scrap_block', 'trg_ga_equipment_scrap_block_restore', 'trg_ga_equipment_scrap_block_delete']) expect(r5).toContain(`DROP TRIGGER IF EXISTS ${t}`);
+    for (const t of ['trg_ga_equipment_scrap_guard', 'trg_ga_asset_transfers_scrap_block', 'trg_ga_equipment_scrap_block_restore', 'trg_ga_equipment_scrap_block_delete', 'trg_ga_equipment_scrap_block_store_change']) expect(r5).toContain(`DROP TRIGGER IF EXISTS ${t}`);
   });
   it('verify 與 00 預覽只有 SELECT；00 含 04、05 的先決與現況列', () => {
     for (const f of ['04-ga-s2-scrap-orders.verify.sql', '05-ga-s2-scrap-guard.verify.sql', '00-preview-before-apply.sql']) {

@@ -144,6 +144,7 @@
 - `trg_ga_asset_transfers_scrap_block`：設備有進行中的報廢單時不能發起轉移單。
 - `trg_ga_equipment_scrap_block_restore`：報廢單「待門市處理」時不能把設備從報廢改回其他狀態；**結案後仍可用既有「恢復使用並重新啟用 QR」補救誤報廢**。
 - `trg_ga_equipment_scrap_block_delete`：有進行中報廢單（草稿、待確認、待門市處理）的設備不能刪除。
+- `trg_ga_equipment_scrap_block_store_change`：有進行中報廢單（草稿、待確認、待門市處理）的設備不能「更正所屬門市」，避免報廢單還留在舊門市、新門市店長看不到也不能回報；要更正請先撤回或結案報廢單。
 
 **其他會把設備設成報廢的路徑（盤點與處理）**
 - 新版 API 改設備、新增設備帶報廢：程式直接回 400「報廢請改開設備報廢單」。

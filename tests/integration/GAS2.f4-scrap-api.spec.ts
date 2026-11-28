@@ -409,3 +409,29 @@ test('列表與統計：分頁、搜尋、view 篩選、數字（待確認、待
   expect((mine.body.data as any[]).every((x) => x.created_by === users.scrap_ga.id)).toBe(true);
   expect((await act('scrap_ga', o.id, 'cancel', '清理')).status).toBe(200);
 });
+
+test('審查補強：進行中報廢單擋更正所屬門市；假照片路徑不能結案；店長不看到別店的取代設備', async () => {
+  const e = await eq();
+  const other = await eq('ZT01');
+  const o = await mk('scrap_ga', e.id, { replacement_equipment_id: other.id });
+  // 草稿與待門市處理期間都不能換門市（資料庫觸發器，服務金鑰也一樣）
+  const upd = await db().from('ga_equipment').update({ store_id: sid.ZT01 }).eq('id', e.id);
+  expect(String(upd.error?.message)).toContain('報廢單');
+  expect((await dbEq(e.id)).store_id).toBe(sid.VW001);
+  expect((await act('scrap_ga', o.id, 'submit')).status).toBe(200);
+  expect((await act('scrap_appr', o.id, 'approve')).status).toBe(200);
+  const upd2 = await db().from('ga_equipment').update({ store_id: sid.ZT01 }).eq('id', e.id);
+  expect(String(upd2.error?.message)).toContain('報廢單');
+  // 店長直接呼叫函式、帶沒有真的上傳的檔案路徑：不能結案
+  const d = await detail('scrap_ga', o.id);
+  const fake = await users.storemgr_a.client.rpc('ga_ws_scrap_action', { p_id: o.id, p_action: 'report_disposal', p_expected_updated_at: d.updated_at, p_note: null, p_photos: [{ path: `equipment-scraps/${o.id}/disposal/fake.jpg`, content_type: 'image/jpeg', size_bytes: 1, file_name: 'fake' }] });
+  expect(JSON.stringify(fake.data)).toContain('照片尚未上傳完成');
+  expect((await dbOrder(o.id)).status).toBe('WAITING_DISPOSAL');
+  // 店長（只靠門市名單身分）看不到別店設備當取代設備；總務看得到
+  expect((await detail('storemgr_a', o.id)).replacement).toBeNull();
+  expect((await detail('scrap_ga', o.id)).replacement?.id).toBe(other.id);
+  expect((await dispose('storemgr_a', o.id, [photo()])).status).toBe(200);
+  // 結案後可更正門市（不再有進行中報廢單）
+  const upd3 = await db().from('ga_equipment').update({ store_id: sid.ZT01 }).eq('id', e.id);
+  expect(upd3.error).toBeNull();
+});

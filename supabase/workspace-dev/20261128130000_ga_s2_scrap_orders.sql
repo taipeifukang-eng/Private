@@ -319,6 +319,7 @@ BEGIN
   IF v_have + v_new > 3 THEN RETURN jsonb_build_object('ok', false, 'status', 400, 'error', '提出照片最多 3 張'); END IF;
   FOR p IN SELECT * FROM jsonb_array_elements(p_photos) LOOP
     IF left(COALESCE(p->>'path', ''), length(v_prefix)) <> v_prefix THEN RETURN jsonb_build_object('ok', false, 'status', 400, 'error', '照片路徑不屬於這張報廢單'); END IF;
+    IF NOT EXISTS (SELECT 1 FROM storage.objects so WHERE so.bucket_id = 'general-affairs-attachments' AND so.name = p->>'path') THEN RETURN jsonb_build_object('ok', false, 'status', 400, 'error', '照片尚未上傳完成，請重新上傳'); END IF;
     IF COALESCE(p->>'content_type', '') NOT LIKE 'image/%' THEN RETURN jsonb_build_object('ok', false, 'status', 400, 'error', '只收圖片'); END IF;
     INSERT INTO ga_equipment_scrap_photos (order_id, step, storage_path, file_name, content_type, size_bytes, uploaded_by)
     VALUES (p_id, 'PROPOSE', p->>'path', left(COALESCE(NULLIF(btrim(p->>'file_name'), ''), 'photo'), 200), lower(p->>'content_type'), COALESCE(NULLIF(p->>'size_bytes', '')::bigint, 0), v_uid);
@@ -444,6 +445,7 @@ BEGIN
     v_prefix := 'equipment-scraps/' || o.id::text || '/disposal/';
     FOR p IN SELECT * FROM jsonb_array_elements(p_photos) LOOP
       IF left(COALESCE(p->>'path', ''), length(v_prefix)) <> v_prefix THEN RETURN jsonb_build_object('ok', false, 'status', 400, 'error', '照片路徑不屬於這張報廢單'); END IF;
+      IF NOT EXISTS (SELECT 1 FROM storage.objects so WHERE so.bucket_id = 'general-affairs-attachments' AND so.name = p->>'path') THEN RETURN jsonb_build_object('ok', false, 'status', 400, 'error', '照片尚未上傳完成，請重新上傳'); END IF;
       IF COALESCE(p->>'content_type', '') NOT LIKE 'image/%' THEN RETURN jsonb_build_object('ok', false, 'status', 400, 'error', '只收圖片'); END IF;
     END LOOP;
     FOR p IN SELECT * FROM jsonb_array_elements(p_photos) LOOP

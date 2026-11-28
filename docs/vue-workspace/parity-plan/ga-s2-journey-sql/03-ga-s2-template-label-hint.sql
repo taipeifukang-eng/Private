@@ -12,6 +12,12 @@ BEGIN
   IF to_regclass('public.ga_equipment_templates') IS NULL OR to_regprocedure('public.has_permission(uuid,character varying)') IS NULL THEN
     RAISE EXCEPTION 'Missing prerequisite: 設備型號表或 has_permission 不存在';
   END IF;
+  IF to_regprocedure('public.current_user_has_permission(character varying)') IS NULL THEN
+    RAISE EXCEPTION 'Missing prerequisite: current_user_has_permission 不存在';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM storage.buckets WHERE id = 'general-affairs-attachments') THEN
+    RAISE EXCEPTION 'Missing prerequisite: 儲存桶 general-affairs-attachments 不存在';
+  END IF;
 END $$;
 
 ALTER TABLE public.ga_equipment_templates ADD COLUMN IF NOT EXISTS label_position_note text;
