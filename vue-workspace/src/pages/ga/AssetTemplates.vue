@@ -191,7 +191,8 @@ async function refreshCodeHint(id: string) {
       cur = node.parent_id;
     }
     if (seq !== codeHintSeq) return;
-    codeHint.value = assetCodeHint(chain)?.message || "";
+    // 超過 12 層還沒走到最上層：無法判斷，不提醒（避免誤報）
+    codeHint.value = cur ? "" : assetCodeHint(chain)?.message || "";
   } catch {
     if (seq === codeHintSeq) codeHint.value = ""; // 查不到就不提醒，不影響儲存
   }
@@ -206,7 +207,9 @@ async function openForm(t: Tpl | null) {
   compatVersion.value = "";
   compatLoaded.value = !t;
   formError.value = "";
-  codeHint.value = "";
+  // 重開同一分類時 watch 不會觸發，這裡主動重算一次（seq 會擋掉重複回應）
+  hintChainCache.clear();
+  refreshCodeHint(String(form.category_id || ""));
   showForm.value = true;
   if (t) {
     formBusy.value = true;
