@@ -273,7 +273,7 @@ const overRequired = (i: Item) => !!i.request_id;
             </div>
             <div v-if="it.history" class="pe-history" :data-testid="'pe-history-' + idx">
               <strong>歷史價（最近已下訂的採購）</strong>
-              <ul v-if="it.history.length"><li v-for="h in it.history" :key="h.po_id" data-testid="pe-history-row">{{ h.ordered_date }}　{{ h.vendor_name }}　{{ money(h.unit_price) }} × {{ num(h.quantity) }} {{ h.unit }}（{{ h.po_no }}）</li></ul>
+              <ul v-if="it.history.length"><li v-for="h in it.history" :key="h.po_id" data-testid="pe-history-row">{{ h.ordered_date }}<span v-if="h.backfilled" class="muted" data-testid="pe-history-backfill">（補登）</span>　{{ h.vendor_name }}　{{ money(h.unit_price) }} × {{ num(h.quantity) }} {{ h.unit }}（{{ h.po_no }}）</li></ul>
               <p v-else class="muted" data-testid="pe-history-empty">這個料件還沒有已下訂的採購紀錄。</p>
             </div>
             <label>到貨後怎麼處理

@@ -9,7 +9,8 @@ import PrepayCreateDialog from "./PrepayCreateDialog.vue";
 import { useSession } from "../../stores";
 import { openGaPage } from "../../lib/ga";
 import { fmtTime } from "../../lib/ga-inventory-stock";
-import { FULFIL_TEXT, PO_STATUS_LABEL, dateText, eventText, money, newKey, num, visibleActions, type DispatchView, type PoDetail, type Receiving } from "../../lib/ga-purchase";
+import { FULFIL_TEXT, PO_STATUS_LABEL, dateText, eventText, money, newKey, num, orderBackfilled, orderedDay, visibleActions, type DispatchView, type PoDetail, type Receiving } from "../../lib/ga-purchase";
+import { backdateRange, isBackfilled, validateOrderedOn } from "../../../../lib/workspace/general-affairs/backdate-rules";
 import { receiptVoidBlock } from "../../../../lib/workspace/general-affairs/purchase-receipt-rules";
 import { ADJ_KIND_LABELS, PO_ACTION_LABEL, PRICE_MODE_LABELS, reasonRequired, type PoAction } from "../../../../lib/workspace/general-affairs/purchase-order-rules";
 
@@ -78,6 +79,9 @@ async function submitVoid() {
 }
 const action = ref<PoAction>("submit");
 const note = ref("");
+// F1 實際下訂日（補登，選填；只有下訂動作用）：可選範圍是今天往前 60 天（台北），可以早於採購單建立日。
+const orderedOn = ref("");
+const orderedRange = backdateRange();
 const formError = ref("");
 
 async function load() {
@@ -103,15 +107,16 @@ const available = computed(() => (po.value ? (visibleActions(po.value) as PoActi
 const needReason = computed(() => !!po.value && reasonRequired(action.value, po.value.status));
 const NOTE_LABEL: Record<string, string> = { reject: "駁回原因（必填）", revoke_approval: "撤回核准的原因（必填）", short_close: "短收結案的原因（必填）", cancel: "取消原因", approve: "核准備註（選填）" };
 
-function startAction(x: PoAction) { action.value = x; note.value = ""; formError.value = ""; panel.value = "action"; }
+function startAction(x: PoAction) { action.value = x; note.value = ""; orderedOn.value = ""; formError.value = ""; panel.value = "action"; }
 async function submitAction() {
   if (busy.value || !po.value) return;
   formError.value = "";
   if (needReason.value && !note.value.trim()) { formError.value = NOTE_LABEL[action.value] ? NOTE_LABEL[action.value].replace("（必填）", "") + "必須填寫" : "必須填寫原因"; return; }
+  if (action.value === "place_order") { try { validateOrderedOn(orderedOn.value); } catch (e) { formError.value = (e as Error).message; return; } }
   busy.value = true;
   try {
     const res = await api<{ data: PoDetail }>(`general-affairs/purchase-orders/${po.value.id}/actions`, {
-      method: "POST", body: JSON.stringify({ action: action.value, expected_updated_at: po.value.updated_at, note: note.value.trim() || undefined }),
+      method: "POST", body: JSON.stringify({ action: action.value, expected_updated_at: po.value.updated_at, note: note.value.trim() || undefined, ordered_on: action.value === "place_order" && orderedOn.value.trim() ? orderedOn.value.trim() : undefined }),
     });
     notice.value = `已${PO_ACTION_LABEL[action.value]}。`;
     panel.value = "";
@@ -160,6 +165,7 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
           <div><dt>單價計價方式</dt><dd data-testid="pd-price-mode">{{ PRICE_MODE_LABELS[po.price_mode || "EXCL"] }}</dd></div>
           <div v-if="po.buyer_company_name"><dt>買受人抬頭</dt><dd data-testid="pd-buyer">{{ po.buyer_company_name }}<small class="muted">（{{ po.buyer_company_tax_id }}）</small></dd></div>
           <div><dt>開單人</dt><dd>{{ po.created_by_name || "" }}　{{ fmtTime(po.created_at) }}</dd></div>
+          <div v-if="po.ordered_at"><dt>下訂日</dt><dd data-testid="po-ordered-on-view">{{ orderedDay(po) }}<span v-if="orderBackfilled(po)" class="flag soft" data-testid="po-backfill-tag" title="實際下訂日與下訂登錄日不同；歷程仍記真正登錄時間">補登</span></dd></div>
           <div><dt>預計到貨日</dt><dd>{{ dateText(po.expected_delivery_date) || "未填" }}</dd></div>
           <div><dt>收貨位置</dt><dd>{{ po.receiving_location_name || "未選" }}</dd></div>
           <div v-if="po.source_request_no"><dt>來源需求單</dt><dd data-testid="pd-request">{{ po.source_request_no }}</dd></div>
@@ -186,6 +192,10 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
         <section v-if="panel === 'action'" class="pd-form" data-testid="action-form">
           <h4>{{ PO_ACTION_LABEL[action] }}</h4>
           <p v-if="action === 'place_order'" class="muted">下訂後品項、數量、單價與供應商會鎖定，只能改備註與預計到貨日；並會複製供應商名稱、統編與付款條件作為下訂當時的快照。</p>
+          <label v-if="action === 'place_order'">實際下訂日（補登用，選填）
+            <input v-model="orderedOn" type="date" :min="orderedRange.min" :max="orderedRange.max" data-testid="po-ordered-on" />
+            <small class="muted">先買後登時填實際下單的日子（可以早於採購單建立日，最多往前 60 天）；不填就是今天。系統仍會記錄真正的登錄時間。</small>
+          </label>
           <p v-if="action === 'submit'" class="muted">含稅總額超過核准門檻的採購單，送出後要由持有「採購核准」權限的人核准才能下訂；送出後不能修改，要改請先撤回。</p>
           <label>{{ NOTE_LABEL[action] || "備註（選填）" }}<textarea v-model="note" rows="3" maxlength="500" data-testid="f-note" /></label>
           <p v-if="formError" class="field-error" role="alert" data-testid="action-error">{{ formError }}</p>
@@ -265,7 +275,7 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
 
         <h3>處理紀錄</h3>
         <ol class="pd-events" data-testid="pd-events">
-          <li v-for="e in po.events" :key="e.id" data-testid="pd-event"><strong>{{ eventText(e.event_type) }}</strong><span class="muted">　{{ e.actor_name || "系統" }}　{{ fmtTime(e.created_at) }}</span><p v-if="e.note">{{ e.note }}</p></li>
+          <li v-for="e in po.events" :key="e.id" data-testid="pd-event"><strong>{{ eventText(e.event_type) }}</strong><span v-if="e.event_type === 'place_order' && isBackfilled(po.ordered_on, e.created_at)" class="flag soft" data-testid="pd-event-backfill">補登，實際下訂日 {{ orderedDay(po) }}</span><span class="muted">　{{ e.actor_name || "系統" }}　{{ fmtTime(e.created_at) }}</span><p v-if="e.note">{{ e.note }}</p></li>
         </ol>
         </div>
       </template>
@@ -291,6 +301,8 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
 <style scoped>
 .pd { display: grid; gap: 10px; min-width: 0; }
 .pd h3 { margin: 6px 0 0; font-size: 15px; }
+.flag { display: inline-block; margin-left: 6px; border-radius: 10px; padding: 1px 9px; font-size: 12px; font-weight: 600; border: 1px solid #ecd391; white-space: nowrap; background: #fff3d6; color: #7a5300; }
+:root[data-theme="dark"] .flag { background: #4a3d16; color: #f4d98a; border-color: #6b5a24; }
 .pd-status { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0; }
 .st { display: inline-block; border-radius: 10px; padding: 1px 10px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); background: var(--soft); white-space: nowrap; }
 .pd-meta { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px 16px; margin: 0; }

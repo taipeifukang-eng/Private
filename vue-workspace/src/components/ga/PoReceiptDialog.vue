@@ -3,7 +3,7 @@ import { computed, reactive, ref } from "vue";
 import { api } from "../../api";
 import Modal from "../Modal.vue";
 import PoPicker from "./PoPicker.vue";
-import { FULFIL_TEXT, newKey, num, taipeiToday, type PoDetail, type Receiving } from "../../lib/ga-purchase";
+import { FULFIL_TEXT, newKey, num, orderedDay, taipeiToday, type PoDetail, type Receiving } from "../../lib/ga-purchase";
 import { receiptLineProblem } from "../../../../lib/workspace/general-affairs/purchase-receipt-rules";
 
 // 登錄到貨（D12 到貨與驗入合併一步）：登錄的同時驗入，入庫存的品項立刻增加總部倉庫存，直接建設備的品項直接建立設備送門市。
@@ -18,6 +18,8 @@ const adjText = computed(() => pendingAdj.value.map((a) => `${a.label} ${a.amoun
 const prepayBalance = computed(() => Number(props.order.prepay?.balance || 0));
 const lines = reactive<Line[]>(rowsInfo.value.map((i) => ({ po_item_id: i.po_item_id, on: true, delivered: String(i.remaining_qty), accepted: String(i.remaining_qty), reason: "", change: false, location_id: "", part_id: "", change_reason: "" })));
 const header = reactive({ received_date: taipeiToday(), delivery_note_no: "", notes: "" });
+// F1：到貨日不可早於「實際下訂日」（補登的下訂日可早於採購單建立日；舊單退回下訂事件日期）。伺服端與資料庫是最終把關。
+const orderDay = computed(() => orderedDay(props.order));
 const key = ref(newKey());
 const busy = ref(false);
 const error = ref("");
@@ -42,6 +44,7 @@ async function submit() {
   if (busy.value) return;
   error.value = "";
   if (!picked.value.length) { error.value = "請至少勾選一個品項"; return; }
+  if (orderDay.value && header.received_date && header.received_date < orderDay.value) { error.value = `到貨日期不可早於下訂日（${orderDay.value}）`; return; }
   for (const l of picked.value) {
     // 品項的問題已顯示在該品項下方，這裡不重複放到表單底部（底部只放非品項的錯誤）。
     if (problem(l)) return;
@@ -76,7 +79,7 @@ async function submit() {
       <p v-if="pendingAdj.length" class="notice" role="status" data-testid="rc-adj-note">本次進貨單會併入調整列：{{ adjText }}（若本次品項金額加調整列合計不大於 0，會延後到下一張進貨單）。</p>
       <p v-if="prepayBalance > 0" class="notice" role="status" data-testid="rc-prepay-note">這張採購單還有預付款餘額 NT$ {{ prepayBalance.toLocaleString("en-US") }}，驗入後系統會自動核銷在這張進貨單上，之後一般請款只請差額。</p>
       <div class="rc-head">
-        <label>到貨日期<input v-model="header.received_date" type="date" :max="taipeiToday()" required data-testid="rc-date" /></label>
+        <label>到貨日期<input v-model="header.received_date" type="date" :min="orderDay || undefined" :max="taipeiToday()" required data-testid="rc-date" /></label>
         <label>廠商送貨單號（選填）<input v-model="header.delivery_note_no" maxlength="60" data-testid="rc-note-no" /></label>
         <label class="grow">備註（選填）<input v-model="header.notes" maxlength="500" data-testid="rc-notes" /></label>
       </div>

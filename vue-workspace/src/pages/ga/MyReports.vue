@@ -5,7 +5,7 @@ import GaShell from "../../components/ga/GaShell.vue";
 import RequestDetail from "../../components/ga/RequestDetail.vue";
 import { openGaPage, useDebounced, useGaGuard, useLatest, useRefreshOnActivate } from "../../lib/ga";
 import { fmtTime } from "../../lib/ga-inventory-stock";
-import { storeText, targetText, type RequestPerms, type RequestRow, type RequestStats } from "../../lib/ga-requests";
+import { reportedBackfilled, reportedDay, storeText, targetText, type RequestPerms, type RequestRow, type RequestStats } from "../../lib/ga-requests";
 import { REQUEST_STATUS_LABEL, REQUEST_TYPE_LABEL } from "../../../../lib/workspace/general-affairs/request-rules";
 import { useSession, type WorkTab } from "../../stores";
 
@@ -94,7 +94,7 @@ const filters = [["", "全部"], ["WAITING_STORE_CONFIRMATION", "待我確認"],
         <p class="card-line">{{ r.title }}</p>
         <p class="card-line muted">{{ REQUEST_TYPE_LABEL[r.request_type] }}　{{ storeText(r.store) }}　{{ targetText(r) }}</p>
         <p v-if="r.public_progress" class="card-line">{{ r.public_progress }}</p>
-        <p class="card-line muted">建立 {{ fmtTime(r.created_at) }}　更新 {{ fmtTime(r.updated_at) }}</p>
+        <p class="card-line muted">提出日 <span data-testid="req-reported-on">{{ reportedDay(r) }}</span><span v-if="reportedBackfilled(r)" class="flag soft" data-testid="req-backfill-tag">補登</span>　建立 {{ fmtTime(r.created_at) }}　更新 {{ fmtTime(r.updated_at) }}</p>
         <button type="button" data-testid="open-detail" @click="detailId = r.id">查看與回覆</button>
       </li>
       <li v-if="!rows.length && !loading" class="card-empty" data-testid="mr-empty">{{ error ? "資料載入失敗" : hasFilter ? "找不到符合的需求單" : loaded ? "目前沒有需求單" : "" }}</li>
@@ -115,6 +115,8 @@ const filters = [["", "全部"], ["WAITING_STORE_CONFIRMATION", "待我確認"],
 .card-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
 .card-line { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 .card-empty { text-align: center; color: var(--muted); padding: 20px; grid-column: 1 / -1; }
+.flag { display: inline-block; margin-left: 6px; border-radius: 10px; padding: 1px 9px; font-size: 12px; font-weight: 600; border: 1px solid #ecd391; white-space: nowrap; background: #fff3d6; color: #7a5300; }
+:root[data-theme="dark"] .flag { background: #4a3d16; color: #f4d98a; border-color: #6b5a24; }
 .st { display: inline-block; border-radius: 10px; padding: 1px 10px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); background: var(--soft); white-space: nowrap; }
 @media (max-width: 700px) {
   .mr-card button { min-height: 44px; }

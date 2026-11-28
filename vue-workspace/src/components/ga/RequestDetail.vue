@@ -9,7 +9,7 @@ import WorkOrderSummary from "./WorkOrderSummary.vue";
 import { openGaPage } from "../../lib/ga";
 import { doneNotice } from "../../../../lib/workspace/general-affairs/notice-rules";
 import { fmtTime } from "../../lib/ga-inventory-stock";
-import { PO_STATUS_LABEL, money, num, storeText, targetText, type CommentView, type EventView, type LinkedOrder, type RequestAbilities, type RequestRow } from "../../lib/ga-requests";
+import { PO_STATUS_LABEL, money, num, reportedBackfilled, reportedDay, storeText, targetText, type CommentView, type EventView, type LinkedOrder, type RequestAbilities, type RequestRow } from "../../lib/ga-requests";
 import {
   REJECTION_LABEL, REQUEST_STATUS_LABEL, REQUEST_TYPE_LABEL, RESOURCE_LABEL, ROLE_LABEL, ROUTE_LABEL, SUPPLEMENT_LABEL, acceptConflict, fulfillmentLabel,
 } from "../../../../lib/workspace/general-affairs/request-rules";
@@ -212,7 +212,7 @@ const blockedHint = computed(() => {
         <section class="rd-head">
           <span class="rd-status" :data-status="row.main_status" data-testid="detail-status">{{ REQUEST_STATUS_LABEL[row.main_status] }}</span>
           <span v-if="row.is_overdue_confirm" class="flag" data-testid="detail-overdue">逾期未確認</span>
-          <span class="muted">{{ REQUEST_TYPE_LABEL[row.request_type] }}　{{ storeText(row.store) }}　提出 {{ fmtTime(row.created_at) }}{{ row.created_by_name ? "（" + row.created_by_name + "）" : "" }}</span>
+          <span class="muted">{{ REQUEST_TYPE_LABEL[row.request_type] }}　{{ storeText(row.store) }}　提出日 <span data-testid="req-reported-on">{{ reportedDay(row) }}</span><span v-if="reportedBackfilled(row)" class="flag soft" data-testid="req-backfill-tag" title="實際提出日與建單日不同；歷程仍記真正建單時間">補登</span>（建立 {{ fmtTime(row.created_at) }}）{{ row.created_by_name ? "（" + row.created_by_name + "）" : "" }}</span>
         </section>
         <p v-if="row.public_progress" class="rd-progress" data-testid="detail-progress">{{ row.public_progress }}</p>
         <WorkOrderSummary v-if="row.maintenance_request_id" :key="row.maintenance_request_id + row.updated_at" :work-order-id="row.maintenance_request_id" @goto="emit('close')" @loaded="keepFormInView" />

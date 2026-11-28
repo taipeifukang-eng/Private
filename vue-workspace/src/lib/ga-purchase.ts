@@ -1,6 +1,7 @@
 // G25 採購單：頁面用的型別與小工具（規則在 lib/workspace/general-affairs/purchase-order-rules.ts，伺服端與頁面共用）。
 import { ApiError } from "../api";
 import type { PoAbilities } from "../../../lib/workspace/general-affairs/purchase-order-rules";
+import { isBackfilled, taipeiDateOf } from "../../../lib/workspace/general-affairs/backdate-rules";
 export { PO_STATUS_LABEL, isStale, money, newKey, num, storeText } from "./ga-requests";
 
 export type PoListRow = {
@@ -9,6 +10,8 @@ export type PoListRow = {
   ordered_qty_base: number; received_qty: number; overdue: boolean;
   // ga-improve-b1 G1：已預付（有請款檢視權限者才有）；沒有預付單時不出現
   prepay_balance?: number; prepaid?: number; prepay_overdue?: boolean; prepay_overdue_days?: number | null; created_by: string | null; created_by_name: string | null; created_at: string; updated_at: string; ordered_at: string | null;
+  /** F1 實際下訂日（YYYY-MM-DD；補登可早於建單日，沒有補登＝下訂當天） */
+  ordered_on?: string | null;
 };
 export type PoItem = {
   id: string; line_no: number; part_id: string | null; part_name: string | null; item_name: string; spec: string | null; unit: string | null; quantity: number; quantity_base: number; base_unit: string | null;
@@ -26,7 +29,7 @@ export type PoDetail = {
   vendor_billing_visible: boolean; vendor_tax_id: string | null; vendor_payment_terms: string | null; source_request_id: string | null; source_request_no: string | null;
   receiving_location_id: string | null; receiving_location_name: string | null; expected_delivery_date: string | null; tax_rate: number; subtotal: number; tax_amount: number; total_amount: number;
   approval_required: boolean; approval_threshold_snapshot: number | null; created_by: string | null; created_by_name: string | null; submitted_by: string | null; submitted_by_name: string | null; submitted_at: string | null;
-  approved_by_name: string | null; approved_at: string | null; approval_note: string | null; last_reject_reason: string | null; last_reject_at: string | null; ordered_by_name: string | null; ordered_at: string | null;
+  approved_by_name: string | null; approved_at: string | null; approval_note: string | null; last_reject_reason: string | null; last_reject_at: string | null; ordered_by_name: string | null; ordered_at: string | null; ordered_on?: string | null;
   cancel_reason: string | null; short_close_reason: string | null; notes: string | null; created_at: string; updated_at: string; items: PoItem[]; events: PoEvent[];
   received_qty_total: number; abilities: PoAbilities;
   // ga-improve-b1：計價方式（G2）、調整列（G3）、買受人抬頭（G11）、預付摘要（G1，有請款檢視權限且有預付單才有）
@@ -51,6 +54,9 @@ export const EVENT_TEXT: Record<string, string> = {
 };
 export const eventText = (t: string) => EVENT_TEXT[t] || t;
 export const dateText = (s: string | null | undefined) => (s ? String(s).slice(0, 10) : "");
+/** F1：下訂日（實際下訂日；舊資料沒有就用下訂事件時間的台北日期）與是否「補登」（實際下訂日與事件發生日不同）。 */
+export const orderedDay = (po: { ordered_on?: string | null; ordered_at?: string | null }): string => po.ordered_on ? dateText(po.ordered_on) : (taipeiDateOf(po.ordered_at) || "");
+export const orderBackfilled = (po: { ordered_on?: string | null; ordered_at?: string | null }): boolean => isBackfilled(po.ordered_on, po.ordered_at);
 export const taipeiToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 export const errorCode = (e: unknown) => (e instanceof ApiError ? String(e.data?.code || "") : "");
 

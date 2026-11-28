@@ -8,6 +8,7 @@ import { adminClient } from "../server";
 import { validateServiceRequestPayload } from "../../general-affairs/service-requests/validation";
 import { validatePurchaseReviewPayload } from "../../general-affairs/purchase-reviews/validation";
 import { dbCan } from "./access";
+import { validateReportedOn } from "./backdate-rules";
 import {
   DEFAULT_OVERDUE_CONFIRM_DAYS, REQUEST_SORT, REQUEST_STATUSES, isConfirmOverdue, maskComments, maskEvents, maskRequest, overdueCutoff, requestAbilities, validateOverdueDays,
   type DocSummary,
@@ -27,7 +28,7 @@ export const RQ = {
 } as const;
 export const PR = { view: "general_affairs.purchase_review.view", manage: "general_affairs.purchase_review.manage", txn: "general_affairs.inventory_transaction.manage", approve: "general_affairs.purchase_order.approve" } as const;
 
-const BASE_COLUMNS = "id,request_no,store_id,created_by,request_type,title,description,resource_type,equipment_id,facility_id,part_id,desired_quantity,desired_unit,desired_spec,impact_description,temporary_workaround,contact_name,contact_phone,main_status,intake_route,assignee_role,assignee_name,maintenance_request_id,public_progress,rejection_reason,rejection_note,supplement_type,supplement_note,completed_at,created_at,updated_at,created_by_name";
+const BASE_COLUMNS = "id,request_no,store_id,created_by,request_type,title,description,resource_type,equipment_id,facility_id,part_id,desired_quantity,desired_unit,desired_spec,impact_description,temporary_workaround,contact_name,contact_phone,main_status,intake_route,assignee_role,assignee_name,maintenance_request_id,public_progress,rejection_reason,rejection_note,supplement_type,supplement_note,completed_at,reported_on,created_at,updated_at,created_by_name";
 const INTERNAL_COLUMNS = ",internal_note,assignee_user_id,cancel_reason,reopened_count,waiting_confirm_since";
 const REL = ",store:stores(id,store_code,store_name,short_name),equipment:ga_equipment(id,name,asset_code,area,location_detail),facility:ga_facilities(id,name,facility_code,area,location_detail),part:ga_parts(id,name,part_code,base_unit)";
 const NIL = "00000000-0000-0000-0000-000000000000";
@@ -130,6 +131,9 @@ async function create(ctx: Context, request: NextRequest) {
   if (!s.createAny && !s.stores.includes(payload.store_id)) throw new GaError(403, "只能替自己管理的門市建立需求單");
   const key = String(b.idempotency_key ?? "").trim().slice(0, 80) || null;
   const { main_status: _m, public_progress: _p, ...fields } = payload as any;
+  // F1 實際提出日（補登，選填）：先在這裡檢查一次（400 白話），資料庫函式再檢查一次；沒填＝建單當天。舊版共用的 validateServiceRequestPayload 不動。
+  const reportedOn = validated(() => validateReportedOn(b.reported_on));
+  if (reportedOn) fields.reported_on = reportedOn;
   const r = await rpc(ctx, "ga_ws_req_create", { p_payload: fields, p_key: key });
   return respond({ data: r.data, replay: !!(r as any).replay }, r.status === 201 ? 201 : 200);
 }
@@ -209,7 +213,7 @@ async function list(ctx: Context, url: URL, mine: boolean) {
   const overdueOnly = s.manage && FILTERS_BOOL(p.get("overdue")) === true;
   const settings = await readSettings();
   const cutoff = overdueCutoff(settings.overdue_days);
-  const sort = REQUEST_SORT.has(p.get("sort") || "") ? (p.get("sort") as string) : "created_at";
+  const sort = REQUEST_SORT.has(p.get("sort") || "") ? (p.get("sort") as string) : "reported_on";
   const asc = p.get("sortOrder") === "asc";
   // 我的追蹤（mine）只看自己管理的門市；需求單工作台依權限看全部。
   const scopeStores = mine ? (s.stores.length ? s.stores : [NIL]) : null;
@@ -228,7 +232,7 @@ async function list(ctx: Context, url: URL, mine: boolean) {
   if (overdueOnly) q = q.eq("main_status", "WAITING_STORE_CONFIRMATION").lt("waiting_confirm_since", cutoff);
   const countOf = (extra: (q: any) => any) => extra(base((ctx.auth as any).from("ga_service_requests").select("id", { count: "exact", head: true }))).then((r: any) => { if (r.error) throw dbError(r.error); return r.count || 0; });
   const [res, ...counts] = await Promise.all([
-    q.order(sort, { ascending: asc }).order("id").range(from, to),
+    (sort === "reported_on" ? q.order("reported_on", { ascending: asc }).order("created_at", { ascending: asc }) : q.order(sort, { ascending: asc })).order("id").range(from, to),
     countOf((x) => x),
     ...REQUEST_STATUSES.map((st) => countOf((x) => x.eq("main_status", st))),
     countOf((x) => x.eq("main_status", "WAITING_STORE_CONFIRMATION").lt("waiting_confirm_since", cutoff)),

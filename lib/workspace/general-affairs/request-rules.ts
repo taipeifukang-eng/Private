@@ -31,7 +31,8 @@ export const FULFILLMENT_STATUS_LABEL: Record<string, string> = {
 export const FULFILLMENT_STATUSES = Object.keys(FULFILLMENT_STATUS_LABEL);
 export const EXCEPTION_TYPES = ["少收", "未收", "破損", "收錯", "取消"] as const;
 export const DEFAULT_OVERDUE_CONFIRM_DAYS = 7;
-export const REQUEST_SORT = new Set(["created_at", "updated_at"]);
+// F1：列表預設用「實際提出日」排序（補登的單照實際日期排；同一天再用建單時間）。逾期確認等系統計時仍用事件時間，不受影響。
+export const REQUEST_SORT = new Set(["reported_on", "created_at", "updated_at"]);
 
 export type RequestAction =
   | "accept" | "reject" | "request_supplement" | "update_progress" | "request_store_confirmation" | "assign" | "cancel" | "reopen" | "withdraw"

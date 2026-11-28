@@ -119,10 +119,22 @@ async function list(ctx: Context, url: URL, approvals: boolean) {
   }
   const r = await rpc(ctx, "ga_ws_po_list", { p_filters: filters, p_page: page, p_page_size: pageSize });
   const total = Number(r.total) || 0;
+  const data = await withOrderedOn(r.data);
   return respond({
-    data: r.data, total, meta: pagingMeta(page, pageSize, total), stats: r.stats,
+    data, total, meta: pagingMeta(page, pageSize, total), stats: r.stats,
     capabilities: { write: who.reviewManage && who.transactionManage && who.partView, approve: who.approve, vendorBilling: who.vendorView, problem: poAbilities(who, { status: "DRAFT" }).problem },
   });
+}
+
+/** F1：列表每列補上實際下訂日 ordered_on（ga_ws_po_list 不改，這裡用 id 補欄位；只補已經由列表函式放行的那幾筆）。 */
+async function withOrderedOn(rows: any): Promise<any> {
+  if (!Array.isArray(rows) || !rows.length) return rows;
+  const ids = rows.map((x: any) => x?.id).filter((x: any) => typeof x === "string");
+  if (!ids.length) return rows;
+  const got = await (adminClient() as any).from("ga_purchase_orders").select("id,ordered_on").in("id", ids);
+  if (got.error) throw dbError(got.error);
+  const m = new Map<string, string | null>(((got.data as any[]) || []).map((x) => [x.id as string, (x.ordered_on as string | null) ?? null]));
+  return rows.map((x: any) => ({ ...x, ordered_on: m.get(x.id) ?? null }));
 }
 
 async function detail(ctx: Context, id: string) {
@@ -211,12 +223,15 @@ async function act(ctx: Context, request: NextRequest, id: string) {
   const who = poWho(ctx);
   requireView(who);
   const b = await body(request);
-  const v = validated(() => validateActionPayload(b));
+  const v = validated(() => validateActionPayload(b, undefined, { allowOrderedOn: true }));
   // 駁回、撤回核准、短收結案、取消（已下訂）要原因：這裡只先擋「一定要原因」的動作，其餘（取消在草稿可不填）由資料庫依目前狀態判斷。
   if (["reject", "revoke_approval", "short_close"].includes(v.action) && !v.note) {
     throw new GaError(400, v.action === "reject" ? "駁回必須填寫原因" : v.action === "revoke_approval" ? "撤回核准必須填寫原因" : "短收結案必須填寫原因");
   }
-  const r = await rpc(ctx, "ga_ws_po_action", { p_id: id, p_action: v.action, p_expected_updated_at: v.expected_updated_at, p_note: v.note });
+  // F1：下訂可帶「實際下訂日」（補登，選填）；上面已檢查過一次（400 白話），資料庫函式再檢查一次。其他動作維持原函式。
+  const r = v.action === "place_order"
+    ? await rpc(ctx, "ga_ws_po_place_order", { p_id: id, p_expected_updated_at: v.expected_updated_at, p_ordered_on: v.ordered_on, p_note: v.note })
+    : await rpc(ctx, "ga_ws_po_action", { p_id: id, p_action: v.action, p_expected_updated_at: v.expected_updated_at, p_note: v.note });
   return respond({ data: shape(r.data, who) });
 }
 

@@ -57,7 +57,7 @@ async function ordered(its: unknown, h: Record<string, unknown> = {}, opts: { ba
   const draft = await mk('purchaser', its, h);
   const r = await act('purchaser', draft, 'place_order');
   expect(r.ok, JSON.stringify(r)).toBe(true);
-  if (opts.backdate) await db().from('ga_purchase_orders').update({ ordered_at: `${opts.backdate}T00:00:00+08:00` }).eq('id', draft.id);
+  if (opts.backdate) await db().from('ga_purchase_orders').update({ ordered_at: `${opts.backdate}T00:00:00+08:00`, ordered_on: opts.backdate }).eq('id', draft.id);
   return r.data as any;
 }
 const itemId = (po: any, line = 1) => po.items.find((i: any) => i.line_no === line).id as string;
