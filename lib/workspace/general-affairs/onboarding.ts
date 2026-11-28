@@ -7,6 +7,7 @@ import { adminClient } from "../server";
 import { dbCan, GA } from "./access";
 import { ONBOARDING_STATUSES } from "./asset-fields";
 import { isUuid } from "./rules";
+import { attachTemplateHints } from "./label-hints";
 import { validateSerialPayload } from "./purchase-receipt-rules";
 import { checkFile, fileExtension, isImageType, SIGNED_URL_SECONDS, storagePath } from "./upload-rules";
 import { GaError, body, must, respond, rpc, validated, type Context } from "./server";
@@ -112,7 +113,8 @@ async function tasks(ctx: Context, url: URL, reviewOnly: boolean) {
     p_statuses: statuses, p_asset_type: type, p_store_id: storeId || null, p_search: (p.get("q") || p.get("search") || "").trim().slice(0, 100) || null,
     p_limit: pageSize, p_offset: (page - 1) * pageSize,
   });
-  const rows = await attachSerials(await attachPhotos(r.data.rows || []));
+  // F3：貼標待辦卡帶出型號的貼標位置說明與範例圖（範圍已由 ga_ws_onboarding_list 限縮在自己門市的設備；只回說明與圖，不回型號其他欄位）。
+  const rows = await attachTemplateHints(await attachSerials(await attachPhotos(r.data.rows || [])), (row: any) => (row.asset_type === "EQUIPMENT" ? row.id : null));
   const total = Number(r.data.total || 0);
   return respond({
     data: rows, total, meta: { page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) },

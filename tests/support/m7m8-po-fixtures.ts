@@ -23,6 +23,9 @@ export const PERM = {
   equipmentManage: 'general_affairs.equipment.manage',
   equipmentView: 'general_affairs.equipment.view',
   facilityManage: 'general_affairs.facility.manage',
+  // ga-s2 F3：設備型號（貼標位置說明與範例圖）
+  equipmentTemplateManage: 'general_affairs.equipment_template.manage',
+  equipmentTemplateView: 'general_affairs.equipment_template.view',
   // 第 4 批 G14 至 G17：需求單與料件處理單
   serviceAccess: 'general_affairs.service_center.access',
   requestCreate: 'general_affairs.request.create',
@@ -75,6 +78,9 @@ export const PO_ACCOUNTS = {
   // 第 4 批 G27：總務（設備管理＋需求單管理與看全部）、只有設備查看
   tf_ga: [PERM.equipmentManage, PERM.facilityManage, PERM.equipmentView, PERM.requestManage, PERM.requestViewAll, PERM.requestViewOwn, PERM.serviceAccess],
   tf_view: [PERM.equipmentView],
+  // ga-s2 F3：型號管理者（可編輯貼標說明與範例圖、印標籤）、只能看型號的人
+  tpl_ga: [PERM.equipmentTemplateManage, PERM.equipmentManage, PERM.equipmentView, PERM.serviceAccess],
+  tpl_view: [PERM.equipmentTemplateView, PERM.serviceAccess],
   storemgr_a: [] as string[],
   storemgr_b: [] as string[],
   // 第 4 批 G14 至 G17：總務（需求單與處理單管理＋採購三權限＋採購評估查看）、只有需求單管理（沒有採購與庫存權限）、只能看全部、門市店長（A = VW001、B = ZT01）、只能看自己門市、只有建立權限但不在任何門市名單

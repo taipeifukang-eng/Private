@@ -415,6 +415,8 @@ async function reviewGet(ctx: Context, id: string) {
       : Promise.resolve([]),
     linkedOrders(id, true),
   ]);
+  // F2：需求標的若是料件，該料件有沒有對應設備型號（有＝買的是設備類，前端要提醒改入庫方式）。
+  const partHasEquipmentTemplate = await requestPartHasTemplate(id);
   // 評估單上目前選的廠商（可能已暫停或停用，不在合作中清單裡）：改由伺服端函式帶 id 取回，原本的 ga_vendors 內嵌查詢在 RLS 收緊後會是空的。
   const rv = review as any;
   let reviewOut: any = rv;
@@ -422,7 +424,14 @@ async function reviewGet(ctx: Context, id: string) {
     const hit = (vendors || []).find((v: any) => v.id === rv.vendor_id) ?? (await fetchVendorOptions(ctx, { includeIds: [rv.vendor_id] })).map(vendorStub).find((v: any) => v.id === rv.vendor_id) ?? null;
     reviewOut = { ...rv, vendor: hit ? { id: hit.id, name: hit.name, alias: hit.alias, status: hit.status } : null };
   }
-  return respond({ data: { review: reviewOut, vendors: vendors || [], inventoryLocations: locations || [], purchase_orders: orders } });
+  return respond({ data: { review: reviewOut, vendors: vendors || [], inventoryLocations: locations || [], purchase_orders: orders, part_has_equipment_template: partHasEquipmentTemplate } });
+}
+/** F2 提醒用：需求單標的是料件且該料件設有 equipment_template_id。 */
+async function requestPartHasTemplate(requestId: string): Promise<boolean> {
+  const req = (await must((adminClient() as any).from("ga_service_requests").select("resource_type,part_id").eq("id", requestId).maybeSingle())) as any;
+  if (!req?.part_id) return false;
+  const part = (await must((adminClient() as any).from("ga_parts").select("equipment_template_id").eq("id", req.part_id).maybeSingle())) as any;
+  return !!part?.equipment_template_id;
 }
 async function reviewSave(ctx: Context, request: NextRequest, id: string) {
   const s = await requestScope(ctx);

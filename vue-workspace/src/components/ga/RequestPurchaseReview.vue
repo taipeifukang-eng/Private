@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { api } from "../../api";
 import Modal from "../Modal.vue";
+import { NO_STOCK_REQUEST_HINT, needsEquipmentModeHint } from "../../../../lib/workspace/general-affairs/purchase-order-rules";
 import { PO_STATUS_LABEL, money, num, type RequestRow } from "../../lib/ga-requests";
 
 // 採購評估（D1）：選「進入採購」儲存時，系統在同一個交易內自動產生一張草稿採購單並連回需求單；確認供應商與單價後才下訂。
@@ -18,6 +19,7 @@ const DECISIONS = [
 const vendors = ref<Array<{ id: string; name: string }>>([]);
 const locations = ref<Array<{ id: string; code: string; name: string }>>([]);
 const orders = ref<any[]>([]);
+const partHasTemplate = ref(false);
 const loading = ref(true);
 const busy = ref(false);
 const error = ref("");
@@ -33,6 +35,7 @@ onMounted(async () => {
     vendors.value = res.data.vendors || [];
     locations.value = res.data.inventoryLocations || [];
     orders.value = res.data.purchase_orders || [];
+    partHasTemplate.value = !!res.data.part_has_equipment_template;
     const r = res.data.review;
     if (r) {
       Object.assign(f, {
@@ -49,6 +52,9 @@ onMounted(async () => {
   }
 });
 const isPurchase = computed(() => f.decision === "PURCHASE");
+// F2：選「進入採購」且需求不是料件（或料件屬設備類）時，提醒產生採購單後要改入庫方式。
+const showEquipmentHint = computed(() => isPurchase.value && needsEquipmentModeHint({ resource_type: props.request.resource_type, part_has_equipment_template: partHasTemplate.value }));
+const equipmentHint = NO_STOCK_REQUEST_HINT;
 async function submit() {
   if (busy.value) return;
   error.value = "";
@@ -84,6 +90,7 @@ async function submit() {
       <ul v-if="orders.length" class="pr-orders"><li v-for="o in orders" :key="o.id">已連結採購單 {{ o.po_no }}（{{ PO_STATUS_LABEL[o.status] || o.status }}，已驗入 {{ num(o.received_qty) }} / {{ num(o.ordered_qty) }}）</li></ul>
       <label>評估結果<select v-model="f.decision" data-testid="rv-decision"><option v-for="d in DECISIONS" :key="d.id" :value="d.id">{{ d.label }}</option></select></label>
       <template v-if="isPurchase">
+        <p v-if="showEquipmentHint" class="notice warn" role="note" data-testid="rv-equipment-hint">{{ equipmentHint }}</p>
         <div class="pr-row"><label>核准數量<input v-model="f.approvedQuantity" inputmode="decimal" data-testid="rv-qty" /></label><label>單位<input v-model="f.approvedUnit" maxlength="20" /></label></div>
         <label>供應商（已建好的合作中廠商）<select v-model="f.vendorId" data-testid="rv-vendor"><option value="">稍後在採購單選擇</option><option v-for="v in vendors" :key="v.id" :value="v.id">{{ v.name }}</option></select></label>
         <div class="pr-row"><label>預估金額<input v-model="f.estimatedAmount" inputmode="decimal" /></label><label>報價金額<input v-model="f.quotedAmount" inputmode="decimal" /></label></div>

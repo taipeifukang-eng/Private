@@ -4,6 +4,7 @@ import { Printer } from "lucide-vue-next";
 import { api } from "../../api";
 import AssetSitePicker from "../../components/ga/AssetSitePicker.vue";
 import GaShell from "../../components/ga/GaShell.vue";
+import LabelHintBlock from "../../components/ga/LabelHintBlock.vue";
 import { buildPrintDocument, EXCLUDE_TEXT, type LabelItem } from "../../lib/ga-labels";
 import { useDebounced, useGaGuard, useLatest } from "../../lib/ga";
 import type { WorkTab } from "../../stores";
@@ -126,15 +127,19 @@ function print() {
 
     <div class="list-meta"><span>可列印 {{ data?.items.length || 0 }} 張<template v-if="data && data.matched > data.items.length">（符合 {{ data.matched }} 張）</template></span><span v-if="loading" role="status">載入中…</span></div>
     <ul class="sheet" aria-label="標籤預覽">
-      <li v-for="item in data?.items || []" :key="item.id" class="label" data-testid="label-card">
-        <div class="qr" v-html="item.svg" />
-        <div class="txt">
-          <div class="cap">{{ noun }}編號</div>
-          <div class="code" :class="{ missing: !item.code }">{{ item.code || "尚未設定編號" }}</div>
-          <div class="nm">{{ item.name }}</div>
-          <div class="store muted">{{ item.storeCode }} {{ item.storeName }}</div>
+      <li v-for="item in data?.items || []" :key="item.id" class="label-wrap">
+        <div class="label" data-testid="label-card">
+          <div class="qr" v-html="item.svg" />
+          <div class="txt">
+            <div class="cap">{{ noun }}編號</div>
+            <div class="code" :class="{ missing: !item.code }">{{ item.code || "尚未設定編號" }}</div>
+            <div class="nm">{{ item.name }}</div>
+            <div class="store muted">{{ item.storeCode }} {{ item.storeName }}</div>
+          </div>
+          <span v-if="data?.watermark" class="wm" aria-hidden="true">測試</span>
         </div>
-        <span v-if="data?.watermark" class="wm" aria-hidden="true">測試</span>
+        <!-- F3：型號的貼標位置說明與範例圖，只在畫面顯示（no-print），不印在標籤貼紙上 -->
+        <LabelHintBlock :hint="item.label_hint" compact />
       </li>
       <li v-if="!data?.items.length && !loading" class="empty">{{ error ? "標籤載入失敗" : `目前沒有可列印的${noun} QR 標籤` }}</li>
     </ul>
@@ -147,6 +152,7 @@ function print() {
 .base { margin: 4px 0 8px; overflow-wrap: anywhere; }
 .notice ul { margin: 6px 0 0; padding-left: 20px; }
 .sheet { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, 60mm); gap: 12px; }
+.label-wrap { width: 60mm; display: grid; gap: 6px; align-content: start; }
 .label { position: relative; width: 60mm; height: 25mm; box-sizing: border-box; padding: 2mm; border: 1px solid var(--line); border-radius: 4px; background: #fff; color: #111; display: flex; gap: 2mm; overflow: hidden; }
 .qr { width: 19mm; height: 19mm; flex: none; }
 .qr :deep(svg) { width: 100%; height: 100%; display: block; }

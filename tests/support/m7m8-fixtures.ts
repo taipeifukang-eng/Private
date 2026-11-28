@@ -371,6 +371,16 @@ export async function cleanupM7M8(): Promise<string[]> {
   await del(db, 'maintenance_categories', 'id', await ids(db, 'maintenance_categories', 'name', MARK_LIKE), log);
   await del(db, 'ga_equipment', 'id', eqIds, log);
   await del(db, 'ga_facilities', 'id', facIds, log);
+  // ga-s2 F3：型號貼標位置範例圖（先刪圖紀錄與實體檔，型號才刪得掉）
+  if (eqTplIds.length) {
+    const lb = await db.from('ga_equipment_template_label_images').select('storage_path').in('template_id', eqTplIds);
+    const lbPaths = (lb.data || []).map((x: { storage_path: string }) => x.storage_path);
+    await del(db, 'ga_equipment_template_label_images', 'template_id', eqTplIds, log);
+    if (lbPaths.length) {
+      const rm = await db.storage.from('general-affairs-attachments').remove(lbPaths);
+      if (rm.error) log.push(`label image storage: ${rm.error.message}`);
+    }
+  }
   await del(db, 'ga_equipment_templates', 'id', eqTplIds, log);
   await del(db, 'ga_facility_templates', 'id', facTplIds, log);
   await del(db, 'ga_parts', 'id', partIds, log);

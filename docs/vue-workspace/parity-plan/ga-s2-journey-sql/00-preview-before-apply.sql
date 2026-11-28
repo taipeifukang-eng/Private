@@ -1,5 +1,5 @@
 -- 00-preview-before-apply（ga-s2-journey-sql）：套用劇本 2 各組之前的只讀預覽，只有 SELECT。確認先決條件與「會被整支覆蓋」的既有函式現行定義是否和預期原版相同。
--- 套用前先跑，每一列的 value 都應該是 ok 或 yes／no；出現 MISSING 或 DIFFERENT 先不要套用，先用 pg_get_functiondef 比對。（目前含 F1 的 01、02；後續組別接在後面。）
+-- 套用前先跑，每一列的 value 都應該是 ok 或 yes／no；出現 MISSING 或 DIFFERENT 先不要套用，先用 pg_get_functiondef 比對。（目前含 F1 的 01、02 與 F3 的 03；後續組別接在後面。）
 SELECT '先決：需求單表與事件表（M7M8 B4）' AS item, CASE WHEN to_regclass('public.ga_service_requests') IS NOT NULL AND to_regclass('public.ga_service_request_events') IS NOT NULL THEN 'ok' ELSE 'MISSING' END AS value
 UNION ALL SELECT '先決：採購單與進貨表（M7M8 B4）', CASE WHEN to_regclass('public.ga_purchase_orders') IS NOT NULL AND to_regclass('public.ga_purchase_receipts') IS NOT NULL THEN 'ok' ELSE 'MISSING' END
 UNION ALL SELECT '先決：ga-improve-b1 已套用（ga_ib1_po_header_ext 存在；02 採購單必要）', CASE WHEN to_regprocedure('public.ga_ib1_po_header_ext(uuid,jsonb)') IS NOT NULL THEN 'ok' ELSE 'MISSING：請先套用 ga-improve-b1-sql 01、02' END
@@ -10,4 +10,7 @@ UNION ALL SELECT '02 採購單：ga_ws_po_receive 現行定義含 DATE_BEFORE_OR
 UNION ALL SELECT '02 採購單：ga_ws_po_price_history 現行定義含 ordered_date 與 po_price_history_limit（可被覆蓋）', CASE WHEN to_regprocedure('public.ga_ws_po_price_history(uuid,integer)') IS NULL THEN 'MISSING' WHEN pg_get_functiondef('public.ga_ws_po_price_history(uuid,integer)'::regprocedure) LIKE '%ordered_date%' AND pg_get_functiondef('public.ga_ws_po_price_history(uuid,integer)'::regprocedure) LIKE '%po_price_history_limit%' THEN 'ok' ELSE 'DIFFERENT' END
 UNION ALL SELECT '02 採購單：ordered_on 欄位是否已存在', CASE WHEN EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ga_purchase_orders' AND column_name = 'ordered_on') THEN 'yes（重複套用安全）' ELSE 'no' END
 UNION ALL SELECT '02 採購單：已下訂的採購單筆數（會用下訂事件日期回填實際下訂日）', (SELECT count(*)::text FROM public.ga_purchase_orders WHERE ordered_at IS NOT NULL)
+UNION ALL SELECT '先決：設備型號表與 has_permission（03 型號貼標位置說明）', CASE WHEN to_regclass('public.ga_equipment_templates') IS NOT NULL AND to_regprocedure('public.has_permission(uuid,character varying)') IS NOT NULL THEN 'ok' ELSE 'MISSING' END
+UNION ALL SELECT '03 型號貼標位置說明：label_position_note 欄位是否已存在', CASE WHEN EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ga_equipment_templates' AND column_name = 'label_position_note') THEN 'yes（重複套用安全）' ELSE 'no' END
+UNION ALL SELECT '03 型號貼標位置說明：設備型號總筆數（03 不動既有資料，只新增欄位與新表）', (SELECT count(*)::text FROM public.ga_equipment_templates WHERE deleted_at IS NULL)
 UNION ALL SELECT '函式定義雜湊 ' || x.sig || '（上線前和 rollback 檔內原版比對；換行字元可能不同，這裡已去掉 CR）', COALESCE(md5(replace(pg_get_functiondef(to_regprocedure(x.sig)), chr(13), '')), '（函式不存在）') FROM unnest(ARRAY['public.ga_ws_req_create(jsonb,text)', 'public.ga_ws_po_receive(uuid,jsonb,jsonb,text)', 'public.ga_ws_po_price_history(uuid,integer)']) AS x(sig);

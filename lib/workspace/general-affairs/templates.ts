@@ -6,6 +6,9 @@ import { findDuplicateEquipmentTemplate, findDuplicateFacilityTemplate } from ".
 import { validateEquipmentTemplatePayload, validateDeletionReason } from "../../general-affairs/equipment/validation";
 import { adminClient } from "../server";
 import { dbCan, GA } from "./access";
+import { LABEL_HINT_MESSAGES, validateLabelNote } from "./label-hint-rules";
+import { templateLabelImages } from "./label-hints";
+import { checkFile, fileExtension, isImageType } from "./upload-rules";
 import { FILTERS_BOOL, isUuid, orIlike, pagingMeta, parsePaging, rehomeDiff } from "./rules";
 import { GaError, body, dbError, must, respond, rpc, validated, type Context } from "./server";
 
@@ -68,7 +71,56 @@ export async function templatesApi(ctx: Context, request: NextRequest, rest: str
   if (m === "DELETE" && !action) return remove(ctx, kind, request, id);
   if (kind === "equipment" && m === "GET" && action === "link-preview") return linkPreview(ctx, id, url);
   if (kind === "equipment" && m === "POST" && action === "link") return link(ctx, request, id);
+  if (kind === "equipment" && m === "PUT" && action === "label-hint") return labelNoteSet(ctx, request, id);
+  if (kind === "equipment" && m === "POST" && action === "label-image") return labelImageSet(ctx, request, id);
+  if (kind === "equipment" && m === "DELETE" && action === "label-image") return labelImageClear(ctx, id);
   throw new GaError(404, "找不到這個功能");
+}
+
+// ---- F3 貼標位置說明與範例圖（只有設備型號）
+const LABEL_BUCKET = "general-affairs-attachments";
+async function labelNoteSet(ctx: Context, request: NextRequest, id: string) {
+  requireManage(ctx, "equipment");
+  const b = await body(request);
+  const note = validated(() => validateLabelNote(b.note));
+  const r = await rpc(ctx, "ga_ws_template_label_note_set", { p_id: id, p_note: note, p_expected_updated_at: typeof b.expected_updated_at === "string" ? b.expected_updated_at : null });
+  return respond({ data: r.data });
+}
+async function labelImageSet(ctx: Context, request: NextRequest, id: string) {
+  requireManage(ctx, "equipment");
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    throw new GaError(400, "上傳內容格式錯誤，或檔案太大（單檔上限 4MB）");
+  }
+  const file = form.get("file");
+  if (!file || typeof file !== "object" || !("arrayBuffer" in file)) throw new GaError(400, LABEL_HINT_MESSAGES.noFile);
+  const f = file as File;
+  if (!isImageType(f.type)) throw new GaError(400, LABEL_HINT_MESSAGES.notImage);
+  const check = checkFile({ name: f.name, type: f.type, size: f.size });
+  if (!check.ok) throw new GaError(400, check.message);
+  // 先確認型號存在（RLS 範圍），避免替看不到的型號把檔案傳進儲存空間。
+  const seen = (await must((ctx.auth as any).from("ga_equipment_templates").select("id").eq("id", id).is("deleted_at", null).maybeSingle())) as any;
+  if (!seen) throw new GaError(404, "找不到型號");
+  const admin: any = adminClient();
+  const path = `equipment-templates/${id}/label-position/${Date.now()}-${crypto.randomUUID()}.${fileExtension(f.name, f.type)}`;
+  const up = await admin.storage.from(LABEL_BUCKET).upload(path, await f.arrayBuffer(), { contentType: f.type, upsert: false });
+  if (up.error) throw new GaError(503, "檔案上傳失敗，請稍後重試");
+  try {
+    const r = await rpc(ctx, "ga_ws_template_label_image_set", { p_id: id, p_path: path, p_file_name: f.name.trim().slice(0, 200) || "photo", p_content_type: f.type, p_size_bytes: f.size });
+    const images = await templateLabelImages([id]);
+    return respond({ data: { ...r.data, label_image: images.get(id) ?? null } }, 201);
+  } catch (error) {
+    // 這個檔案還沒有任何紀錄指向它，移除剛傳的檔案（不是刪除既有附件）。
+    await admin.storage.from(LABEL_BUCKET).remove([path]).catch(() => undefined);
+    throw error;
+  }
+}
+async function labelImageClear(ctx: Context, id: string) {
+  requireManage(ctx, "equipment");
+  const r = await rpc(ctx, "ga_ws_template_label_image_clear", { p_id: id });
+  return respond({ data: r.data });
 }
 
 // 使用筆數只回傳數字，不受檢視者的設備權限影響（型號頁要顯示精確的「使用中」筆數，用來判斷能不能刪除）。
@@ -108,8 +160,9 @@ async function list(ctx: Context, kind: Kind, url: URL) {
   if (res.error) throw dbError(res.error);
   const rows = (res.data || []) as any[];
   const usage = await usageCounts(ctx, kind, rows.map((r) => r.id));
+  const labelImages = kind === "equipment" ? await templateLabelImages(rows.map((r) => r.id)) : new Map<string, { url: string | null; file_name: string }>();
   return respond({
-    data: rows.map((r) => ({ ...r, asset_count: usage.get(r.id)?.assets || 0, site_count: usage.get(r.id)?.stores.size || 0 })),
+    data: rows.map((r) => ({ ...r, asset_count: usage.get(r.id)?.assets || 0, site_count: usage.get(r.id)?.stores.size || 0, ...(kind === "equipment" ? { label_image: labelImages.get(r.id) ?? null } : {}) })),
     meta: pagingMeta(page, pageSize, res.count || 0),
     permissions: { manage: dbCan(ctx.permissions, manageCode(kind)), manageParts: dbCan(ctx.permissions, GA.partManage) },
   });
@@ -140,7 +193,7 @@ async function one(ctx: Context, kind: Kind, id: string) {
   const compat = canParts ? await compatOf(ctx, TARGET[kind], id) : null;
   const usage = await usageCounts(ctx, kind, [id]);
   return respond({
-    data: { ...row, asset_count: usage.get(id)?.assets || 0, site_count: usage.get(id)?.stores.size || 0 },
+    data: { ...row, asset_count: usage.get(id)?.assets || 0, site_count: usage.get(id)?.stores.size || 0, ...(kind === "equipment" ? { label_image: (await templateLabelImages([id])).get(id) ?? null } : {}) },
     compat,
     permissions: { manage: dbCan(ctx.permissions, manageCode(kind)), manageParts: dbCan(ctx.permissions, GA.partManage) },
   });

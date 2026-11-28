@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { api } from "../../api";
 import UploadPicker from "../../components/UploadPicker.vue";
+import LabelHintBlock from "../../components/ga/LabelHintBlock.vue";
 import AssetOnboardingBar from "../../components/ga/AssetOnboardingBar.vue";
 import GaShell from "../../components/ga/GaShell.vue";
 import { ONBOARDING_LABEL } from "../../lib/ga-assets";
@@ -17,6 +18,8 @@ type Task = {
   asset_type: "EQUIPMENT" | "FACILITY"; id: string; store_code: string; store_name: string; name: string; code: string | null; area: string | null; location_detail: string | null;
   onboarding_status: string; requires_primary_photo: boolean; requires_label_photo: boolean; review_note: string | null;
   photos: { primary: { url: string | null; file_name: string } | null; label: { url: string | null; file_name: string } | null };
+  /** F3 型號的貼標位置說明與範例圖（沒填就是 null） */
+  label_hint?: { note: string | null; image: { url: string | null; file_name: string } | null } | null;
   /** 設備才有（第 4 批：配發建立的設備序號可先空白，店長貼標時補）。 */
   serial_number?: string | null;
 };
@@ -169,6 +172,7 @@ async function upload(t: Task) {
         </div>
         <template v-if="purposeOf(t)">
           <p class="step"><strong>{{ stepText(t) }}</strong></p>
+          <LabelHintBlock :hint="t.label_hint" />
           <UploadPicker :model-value="picked[key(t)] || []" :max="1" @update:model-value="(v: PreparedFile[]) => (picked[key(t)] = v)" images-only :disabled="busyKey === key(t)" :label="purposeOf(t) === 'PRIMARY_IMAGE' ? `拍攝／選擇${noun(t)}照片` : '拍攝／選擇貼標位置照片'" />
           <p v-if="rowError[key(t)]" class="field-error" role="alert">{{ rowError[key(t)] }}</p>
           <button type="button" class="primary big" :disabled="!(picked[key(t)] || []).length || busyKey === key(t)" @click="upload(t)">{{ busyKey === key(t) ? "上傳中…" : "上傳照片" }}</button>

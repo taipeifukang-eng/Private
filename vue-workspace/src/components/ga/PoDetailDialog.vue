@@ -12,7 +12,7 @@ import { fmtTime } from "../../lib/ga-inventory-stock";
 import { FULFIL_TEXT, PO_STATUS_LABEL, dateText, eventText, money, newKey, num, orderBackfilled, orderedDay, visibleActions, type DispatchView, type PoDetail, type Receiving } from "../../lib/ga-purchase";
 import { backdateRange, isBackfilled, validateOrderedOn } from "../../../../lib/workspace/general-affairs/backdate-rules";
 import { receiptVoidBlock } from "../../../../lib/workspace/general-affairs/purchase-receipt-rules";
-import { ADJ_KIND_LABELS, PO_ACTION_LABEL, PRICE_MODE_LABELS, reasonRequired, type PoAction } from "../../../../lib/workspace/general-affairs/purchase-order-rules";
+import { ADJ_KIND_LABELS, PLACE_ORDER_NO_STOCK_HINT, PO_ACTION_LABEL, PRICE_MODE_LABELS, reasonRequired, type PoAction } from "../../../../lib/workspace/general-affairs/purchase-order-rules";
 
 // 採購單詳情與處理（清單頁與待簽核頁共用）：品項、金額、核准資訊、時間軸（每步操作人與時間，D11）、進貨紀錄、配發紀錄，
 // 以及送核准、撤回、核准、駁回（須原因）、撤回核准、下訂、取消、短收結案、結案、登錄到貨、配發。按鈕依伺服端算好的 abilities 顯示；缺權限會說清楚缺哪個。
@@ -38,6 +38,9 @@ const error = ref("");
 const notice = ref("");
 const busy = ref(false);
 const stale = ref(false);
+// F2：下訂前若有「不入庫」品項且採購單連結需求單，確認面板內提醒一次（不擋下訂）。
+const placeOrderHint = PLACE_ORDER_NO_STOCK_HINT;
+const showNoStockHint = computed(() => !!po.value && action.value === "place_order" && po.value.items.some((i) => i.fulfil_mode === "NO_STOCK") && (!!po.value.source_request_id || po.value.items.some((i) => !!i.request_id)));
 const panel = ref<"" | "action" | "receipt" | "dispatch" | "voidReceipt" | "prepay">("");
 // ga-improve-b1：登錄憑證連結只給「還沒連發票、還沒被已付款請款（含預付核銷）使用」的進貨單，口徑與「發票與請款」分頁一致。
 const voucherOpen = (r: Receiving["receipts"][number]) => !!canPayManage.value && showPay.value && !r.voided_at && r.voucher_status !== "LINKED" && !r.has_paid_claim;
@@ -192,6 +195,7 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
         <section v-if="panel === 'action'" class="pd-form" data-testid="action-form">
           <h4>{{ PO_ACTION_LABEL[action] }}</h4>
           <p v-if="action === 'place_order'" class="muted">下訂後品項、數量、單價與供應商會鎖定，只能改備註與預計到貨日；並會複製供應商名稱、統編與付款條件作為下訂當時的快照。</p>
+          <p v-if="showNoStockHint" class="notice warn" role="note" data-testid="po-no-stock-hint">{{ placeOrderHint }}</p>
           <label v-if="action === 'place_order'">實際下訂日（補登用，選填）
             <input v-model="orderedOn" type="date" :min="orderedRange.min" :max="orderedRange.max" data-testid="po-ordered-on" />
             <small class="muted">先買後登時填實際下單的日子（可以早於採購單建立日，最多往前 60 天）；不填就是今天。系統仍會記錄真正的登錄時間。</small>

@@ -487,3 +487,21 @@ export const likeEscape = (v: string): string => v.replace(/\\/g, "\\\\").replac
 export function isPoOverdue(po: { status: string; expected_delivery_date?: string | null }, today: string = `${taipeiDay().slice(0, 4)}-${taipeiDay().slice(4, 6)}-${taipeiDay().slice(6, 8)}`): boolean {
   return (po.status === "ORDERED" || po.status === "PARTIALLY_RECEIVED") && !!po.expected_delivery_date && po.expected_delivery_date < today;
 }
+
+// ---------------------------------------------------------------- F2 轉採購提醒（設備採購要改入庫方式）
+/** 採購評估選「進入採購」時的提醒（逐字，前端與測試共用）。 */
+export const NO_STOCK_REQUEST_HINT = "如果買的是設備（例如印表機），產生採購單後請把品項的入庫方式改成『到貨直接建立設備』並選門市與型號，否則到貨後不會建立設備、QR 標籤和貼標待辦。";
+/** 採購單品項入庫方式為「不入庫」且採購單連結需求單時，顯示在品項旁（同樣意思、簡短；不擋儲存）。 */
+export const EQUIPMENT_PURCHASE_HINT = "如果買的是設備，請把入庫方式改成「到貨直接建立設備」並選門市與型號，否則到貨後不會建立設備、QR 標籤和貼標待辦。";
+/** 下訂確認面板（有「不入庫」品項且連結需求單時）一行提醒。 */
+export const PLACE_ORDER_NO_STOCK_HINT = "有品項是「不入庫、不建設備」；如果買的是設備，請先改成「到貨直接建立設備」，否則到貨後不會建立設備與貼標待辦。";
+/**
+ * 評估轉採購時是否提醒改入庫方式：設備、設施、其他採購一律提醒；料件只在該料件有對應設備型號時提醒；一般耗材不提醒（不會建設備）。
+ * 沒有標的類型（舊單）視同非料件，提醒。
+ */
+export function needsEquipmentModeHint(req: { resource_type?: string | null; part_has_equipment_template?: boolean | null }): boolean {
+  const t = (req.resource_type || "").toUpperCase();
+  if (t === "GENERAL_SUPPLY") return false;
+  if (t === "PART") return !!req.part_has_equipment_template;
+  return true;
+}

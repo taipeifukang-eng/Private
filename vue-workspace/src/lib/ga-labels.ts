@@ -1,5 +1,7 @@
 // QR 標籤列印文件（60 x 25 mm，一張一頁，沿用舊版版型）。獨立列印視窗，不受工作台版面（捲動容器、頁籤）影響。
-export type LabelItem = { id: string; type: "EQUIPMENT" | "FACILITY"; name: string; code: string | null; storeCode: string | null; storeName: string | null; qrUrl: string; svg: string; warnings: string[] };
+export type LabelItem = { id: string; type: "EQUIPMENT" | "FACILITY"; name: string; code: string | null; storeCode: string | null; storeName: string | null; qrUrl: string; svg: string; warnings: string[];
+  /** F3 型號貼標位置說明與範例圖（只用在畫面，不進列印文件） */
+  label_hint?: { note: string | null; image: { url: string | null; file_name: string } | null } | null };
 
 export const EXCLUDE_TEXT: Record<string, string> = {
   SCRAPPED: "已報廢，QR 已作廢", RETIRED: "已退役，QR 已作廢", DELETED: "已刪除，QR 已作廢", REVOKED: "QR 已作廢", NO_TOKEN: "沒有 QR 代碼", NOT_FOUND: "找不到這筆資料",

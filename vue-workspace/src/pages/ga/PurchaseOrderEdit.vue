@@ -5,7 +5,7 @@ import GaShell from "../../components/ga/GaShell.vue";
 import PoPicker from "../../components/ga/PoPicker.vue";
 import { openGaPage, useGaGuard } from "../../lib/ga";
 import { FULFIL_TEXT, dateText, money, newKey, num, type PoDetail } from "../../lib/ga-purchase";
-import { ADJ_KIND_LABELS, ADJ_KINDS, MAX_ADJUSTMENTS, PRICE_MODE_LABELS, computeTotalsV2, needsApproval, validateHeader, validateItems, type AdjKind, type PriceMode } from "../../../../lib/workspace/general-affairs/purchase-order-rules";
+import { ADJ_KIND_LABELS, ADJ_KINDS, EQUIPMENT_PURCHASE_HINT, MAX_ADJUSTMENTS, PRICE_MODE_LABELS, computeTotalsV2, needsApproval, validateHeader, validateItems, type AdjKind, type PriceMode } from "../../../../lib/workspace/general-affairs/purchase-order-rules";
 import { selectableCompanies, type BuyerCompany } from "../../../../lib/workspace/general-affairs/buyer-company-rules";
 import { useSession, useWorkspace, type WorkTab } from "../../stores";
 
@@ -29,6 +29,9 @@ const blank = (): Item => ({
   equipment_template_id: "", template: null, over_request_reason: "", notes: "", request_id: "", request_no: "", history: null,
 });
 const poId = computed(() => props.tab.recordId || "");
+// F2：品項入庫方式為「不入庫」且採購單連結了需求單（採購單或品項任一）時提醒可能要改成到貨直接建立設備；只提醒，不擋儲存。
+const equipmentHint = EQUIPMENT_PURCHASE_HINT;
+const showEquipmentHint = (it: Item) => it.fulfil_mode === "NO_STOCK" && (!!it.request_id || !!detail.value?.source_request_id);
 const detail = ref<PoDetail | null>(null);
 const form = reactive({ vendor_id: "", vendor: null as any, receiving_location_id: "", location: null as any, expected_delivery_date: "", notes: "" });
 const items = ref<Item[]>([blank()]);
@@ -283,6 +286,7 @@ const overRequired = (i: Item) => !!i.request_id;
                 <option value="NO_STOCK">{{ FULFIL_TEXT.NO_STOCK }}（不入庫、不建設備）</option>
               </select>
             </label>
+            <p v-if="showEquipmentHint(it)" class="notice warn" role="note" :data-testid="'pe-equipment-hint-' + idx">{{ equipmentHint }}</p>
             <template v-if="it.fulfil_mode === 'DIRECT_ASSET'">
               <PoPicker v-model="it.target_store_id" kind="store" label="送往門市" required :testid="'pe-store-' + idx" :disabled="readOnlyBody" :initial="it.store" @pick="dirty" />
               <PoPicker v-model="it.equipment_template_id" kind="template" :label="it.part?.equipment_template ? '設備型號（不選就沿用料件對應）' : '設備型號'" clearable :testid="'pe-template-' + idx" :disabled="readOnlyBody" :initial="it.template" @pick="dirty" />

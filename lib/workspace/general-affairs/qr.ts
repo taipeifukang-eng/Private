@@ -8,6 +8,7 @@ import { adminClient } from "../server";
 import { dbCan, GA } from "./access";
 import { ASSET_TABLE, ASSET_TYPE, type AssetKind } from "./asset-fields";
 import { applyLabelLimit, getQrBaseUrl, labelExclusion, labelWatermark, qrUrlFor, QR_LABEL_LIMIT, QrUrlError } from "./qr-url";
+import { attachTemplateHints } from "./label-hints";
 import { isUuid, orIlike } from "./rules";
 import { GaError, must, respond, type Context } from "./server";
 
@@ -120,7 +121,7 @@ async function labels(ctx: Context, url: URL) {
   const stores = storeIds.length ? (((await must(admin.from("stores").select("id,store_code,store_name,short_name").in("id", storeIds))) as any[]) || []) : [];
   const storeById = new Map(stores.map((s) => [s.id, s]));
 
-  const items = await Promise.all(
+  const itemsBase = await Promise.all(
     limited.items.map(async (r) => {
       const qrUrl = qrUrlFor(r.qr_token);
       const svg = await QRCode.toString(qrUrl, { type: "svg", margin: 0, errorCorrectionLevel: "M" });
@@ -132,6 +133,8 @@ async function labels(ctx: Context, url: URL) {
       };
     }),
   );
+  // F3：每個設備標籤帶型號的貼標位置說明與範例圖（只用在畫面，列印版面不渲染）；設施沒有型號說明。
+  const items = kind === "equipment" ? await attachTemplateHints(itemsBase, (it) => it.id) : itemsBase.map((it) => ({ ...it, label_hint: null }));
   items.sort((a, b) => String(a.storeCode ?? "").localeCompare(String(b.storeCode ?? "")) || String(a.code ?? "￿").localeCompare(String(b.code ?? "￿")));
 
   return respond({
