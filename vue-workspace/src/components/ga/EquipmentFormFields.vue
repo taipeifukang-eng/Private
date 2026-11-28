@@ -19,7 +19,7 @@ defineProps<{ mode: "create" | "edit"; disabled?: boolean; errors?: Record<strin
         <label>序號<input v-model="model.serial_number" maxlength="80" :disabled="disabled" /></label>
       </div>
       <div class="grid3">
-        <label>狀態<select v-model="model.status" :disabled="disabled" aria-label="狀態"><option v-for="(label, value) in EQUIPMENT_STATUS_LABEL" :key="value" :value="value" :disabled="!!openTransferNo && (value === 'SCRAPPED' || value === 'RETIRED') && model.status !== value">{{ label }}</option></select><small v-if="openTransferNo" class="muted" data-testid="status-locked-hint">有進行中的轉移單 {{ openTransferNo }}，要報廢或退役請先<a href="#/open/ga-transfers">到轉移單取消</a>。</small></label>
+        <label>狀態<select v-model="model.status" :disabled="disabled" aria-label="狀態"><template v-for="(label, value) in EQUIPMENT_STATUS_LABEL" :key="value"><option v-if="value !== 'SCRAPPED' || model.status === 'SCRAPPED'" :value="value" :disabled="value === 'SCRAPPED' || (!!openTransferNo && value === 'RETIRED' && model.status !== value)">{{ label }}</option></template></select><small v-if="openTransferNo" class="muted" data-testid="status-locked-hint">有進行中的轉移單 {{ openTransferNo }}，要退役請先<a href="#/open/ga-transfers">到轉移單取消</a>。</small><small class="muted" data-testid="status-scrap-hint">設備要報廢，請到「設備報廢」開報廢單，不能在這裡直接改。</small></label>
         <label>重要程度<select v-model="model.criticality" :disabled="disabled"><option v-for="(label, value) in CRITICALITY_LABEL" :key="value" :value="value">{{ label }}</option></select></label>
         <label>條碼<input v-model="model.barcode" maxlength="60" :disabled="disabled" /></label>
       </div>

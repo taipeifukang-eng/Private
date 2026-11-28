@@ -47,7 +47,7 @@ test.describe('角色矩陣：每個帳號都能登入且 session 與 role-matri
 
         // 與實作無關的不變式。
         // 請款權限碼（purchase_payment.*）依 G45 設計不自動授權給任何角色，管理員（資料庫語意，沒有後備）也看不到這三個入口。
-        const NOT_GRANTED_BY_DESIGN = ['gaPurchaseInvoices', 'gaPaymentManage', 'gaPaymentRequests'];
+        const NOT_GRANTED_BY_DESIGN = ['gaPurchaseInvoices', 'gaPaymentManage', 'gaPaymentRequests', 'gaEquipmentScrapApprove']; // 報廢確認權限碼（ga-s2 F4）也不自動授權給任何角色
         if (account.key === 'admin') {
           expect(Object.entries(body.capabilities as Record<string, boolean>).filter(([k, v]) => !v && !NOT_GRANTED_BY_DESIGN.includes(k))).toEqual([]);
         }

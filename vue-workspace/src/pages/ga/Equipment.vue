@@ -6,6 +6,7 @@ import AssetCategoryPicker from "../../components/ga/AssetCategoryPicker.vue";
 import AssetOnboardingBar from "../../components/ga/AssetOnboardingBar.vue";
 import AssetSitePicker from "../../components/ga/AssetSitePicker.vue";
 import EquipmentFormFields from "../../components/ga/EquipmentFormFields.vue";
+import EquipmentScrapDetailDialog from "../../components/ga/EquipmentScrapDetailDialog.vue";
 import GaShell from "../../components/ga/GaShell.vue";
 import TransferCreateDialog from "../../components/ga/TransferCreateDialog.vue";
 import MoveFollowNotice from "../../components/ga/MoveFollowNotice.vue";
@@ -15,6 +16,7 @@ import {
   CRITICALITY_LABEL, EQUIPMENT_STATUS_LABEL, equipmentFormFromRow, equipmentPatch, formatDate, formatMoney, ONBOARDING_LABEL, ONBOARDING_STATUSES, storeLabel,
   validateEquipmentForm, WARRANTY_CLAIM_METHODS, WARRANTY_FILTER_OPTIONS, type EquipmentForm,
 } from "../../lib/ga-assets";
+import { SCRAP_STATUS_LABEL } from "../../lib/ga-scraps";
 import { openGaPage, useDebounced, useGaGuard, useLatest } from "../../lib/ga";
 import type { WorkTab } from "../../stores";
 
@@ -79,6 +81,8 @@ onMounted(load);
 
 // ------------------------------------------------------------------------------------------ 詳情與編輯
 const detail = ref<Asset | null>(null);
+const scrapId = ref(""); // ga-s2 F4：從設備詳情開報廢單
+const scrapLink = ref<{ id: string; scrap_no: string; status: string } | null>(null);
 const detailWarnings = ref<{ code: string; message: string }[]>([]);
 const detailBusy = ref(false);
 const detailError = ref("");
@@ -92,8 +96,19 @@ const dirty = computed(() => mode.value === "edit" && JSON.stringify(form.value)
 const events = ref<any[] | null>(null);
 const eventsError = ref("");
 
+/** ga-s2 F4：這台設備最新一張報廢單（連結用；沒有查看權限或讀不到就當沒有，不影響設備詳情）。 */
+async function loadScrapLink(equipmentId: string) {
+  scrapLink.value = null;
+  try {
+    const r = await api<{ data: { id: string; scrap_no: string; status: string }[] }>(`general-affairs/equipment-scraps?equipmentId=${equipmentId}&pageSize=1`);
+    if (detail.value?.id === equipmentId) scrapLink.value = r.data[0] || null;
+  } catch {
+    scrapLink.value = null;
+  }
+}
 async function openDetail(row: Asset) {
   notice.value = "";
+  scrapLink.value = null;
   detail.value = { ...row };
   detailWarnings.value = [];
   detailError.value = "";
@@ -106,6 +121,7 @@ async function openDetail(row: Asset) {
     const res = await api<{ data: Asset; warnings: { code: string; message: string }[] }>(`general-affairs/equipment/${row.id}`);
     detail.value = res.data;
     detailWarnings.value = res.warnings;
+    void loadScrapLink(row.id);
   } catch (e) {
     detailError.value = (e as Error).message;
   } finally {
@@ -205,24 +221,6 @@ async function confirmDelete() {
     deleteBusy.value = false;
   }
 }
-/** 有未結案單時的替代做法：改為報廢（報廢會自動作廢 QR；之後仍可由總務恢復）。 */
-async function scrapInstead() {
-  if (!deleting.value || deleteBusy.value) return;
-  deleteBusy.value = true;
-  deleteError.value = "";
-  try {
-    await api(`general-affairs/equipment/${deleting.value.id}`, { method: "PATCH", body: JSON.stringify({ status: "SCRAPPED", expected_updated_at: deleting.value.updated_at }) });
-    notice.value = `已將設備「${deleting.value.name}」改為報廢（QR 標籤已作廢，需要時可恢復使用）`;
-    deleting.value = null;
-    detail.value = null;
-    await load();
-  } catch (e) {
-    deleteError.value = (e as Error).message;
-  } finally {
-    deleteBusy.value = false;
-  }
-}
-
 // ------------------------------------------------------------------------------------------ 更正所屬門市（建檔錯誤用）
 const correcting = ref<Asset | null>(null);
 const toStoreId = ref("");
@@ -366,6 +364,7 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
       <template v-if="mode === 'view'">
         <h3 class="d-name">{{ detail.name }}</h3>
         <p v-for="w in detailWarnings" :key="w.code" class="notice" role="status">{{ w.message }}</p>
+        <p v-if="scrapLink" class="notice" role="status" data-testid="equip-scrap-note">這台設備有報廢單 <a href="#" data-testid="equip-scrap-link" @click.prevent="scrapId = scrapLink.id">{{ scrapLink.scrap_no }}（{{ (SCRAP_STATUS_LABEL as Record<string, string>)[scrapLink.status] || scrapLink.status }}）</a>。</p>
         <p v-if="detail.open_transfer" class="notice" role="status">這台設備有進行中的轉移單 {{ detail.open_transfer.transfer_no }}（{{ detail.open_transfer.status === "PENDING_HANDOVER" ? "等轉出門市確認交出" : "等轉入門市確認收到" }}）。</p>
         <p v-if="needsRestore(detail)" class="notice" role="status">這台設備已報廢，QR 標籤目前作廢（掃描會顯示說明）。{{ canManage ? "若是誤操作，可以「恢復使用並重新啟用 QR」，原標籤會繼續可用。" : "如需恢復請洽總務。" }}</p>
         <dl class="info">
@@ -432,11 +431,13 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
       @created="(info) => { transferring = false; openDetail(detail!); notice = `已發起轉移單 ${info.transfer_no}，等轉出門市店長確認交出`; }"
     />
 
+    <EquipmentScrapDetailDialog v-if="scrapId" :id="scrapId" @close="scrapId = ''" @changed="load" />
+
     <Modal v-if="deleting" title="刪除設備" :busy="deleteBusy" @cancel="deleting = null">
       <p><strong>{{ deleting.name }}</strong>（{{ deleting.asset_code || "尚無資產編號" }}）</p>
       <p v-if="deleteBusy && !deleteOrders" class="muted" role="status">檢查未結案單中…</p>
-      <p v-if="deleteOrders?.open_transfer_id" class="notice error" role="alert" data-testid="delete-open-transfer">這台設備有進行中的轉移單，請先<a href="#/open/ga-transfers">到轉移單取消</a>，才能刪除或報廢。</p>
-      <p v-else-if="deleteOrders && deleteOrders.open_count > 0" class="notice error" role="alert">還有 {{ deleteOrders.open_count }} 張未結案單，不能刪除（可改為「報廢」）。</p>
+      <p v-if="deleteOrders?.open_transfer_id" class="notice error" role="alert" data-testid="delete-open-transfer">這台設備有進行中的轉移單，請先<a href="#/open/ga-transfers">到轉移單取消</a>，才能刪除。</p>
+      <p v-else-if="deleteOrders && deleteOrders.open_count > 0" class="notice error" role="alert">還有 {{ deleteOrders.open_count }} 張未結案單，不能刪除。要淘汰這台設備，請到「<a href="#/open/ga-equipment-scraps" data-testid="delete-scrap-hint">設備報廢</a>」開報廢單。</p>
       <template v-else-if="deleteOrders">
         <p class="muted">刪除後這台設備不會再出現在清冊，QR 標籤同時作廢，也不能還原。請填寫刪除原因。</p>
         <label>刪除原因<input v-model="deleteReason" maxlength="200" aria-label="刪除原因" /></label>
@@ -444,8 +445,7 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
       <p v-if="deleteError" class="field-error" role="alert">{{ deleteError }}</p>
       <div class="dialog-actions">
         <button type="button" :disabled="deleteBusy" @click="deleting = null">{{ deleteOrders && (deleteOrders.open_count > 0 || deleteOrders.open_transfer_id) ? "關閉" : "取消" }}</button>
-        <button v-if="deleteOrders && (deleteOrders.open_count > 0 || deleteOrders.open_transfer_id)" type="button" :disabled="deleteBusy || !!deleteOrders.open_transfer_id" :title="deleteOrders.open_transfer_id ? '有進行中的轉移單，請先取消轉移單' : undefined" @click="scrapInstead">改為報廢</button>
-        <button v-else-if="deleteOrders && !deleteOrders.open_transfer_id" type="button" class="primary danger" :disabled="deleteBusy" @click="confirmDelete">{{ deleteBusy ? "處理中…" : "確認刪除" }}</button>
+        <button v-if="deleteOrders && deleteOrders.open_count === 0 && !deleteOrders.open_transfer_id" type="button" class="primary danger" :disabled="deleteBusy" @click="confirmDelete">{{ deleteBusy ? "處理中…" : "確認刪除" }}</button>
       </div>
     </Modal>
 

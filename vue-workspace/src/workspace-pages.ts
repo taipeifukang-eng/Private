@@ -84,6 +84,7 @@ import OnboardingReview from "./pages/ga/OnboardingReview.vue";
 import AssetLabels from "./pages/ga/AssetLabels.vue";
 import AssetScan from "./pages/ga/AssetScan.vue";
 import AssetTransfers from "./pages/ga/AssetTransfers.vue";
+import EquipmentScraps from "./pages/ga/EquipmentScraps.vue";
 import OnboardingProgress from "./pages/ga/OnboardingProgress.vue";
 import AssetImport from "./pages/ga/AssetImport.vue";
 import InventoryLocations from "./pages/ga/InventoryLocations.vue";
@@ -221,6 +222,7 @@ const components: Record<WorkTabKind, Component> = {
   "ga-facility-labels": AssetLabels,
   "ga-asset-scan": AssetScan,
   "ga-transfers": AssetTransfers,
+  "ga-equipment-scraps": EquipmentScraps,
   "ga-onboarding-progress": OnboardingProgress,
   "ga-asset-import": AssetImport,
   "ga-inventory-locations": InventoryLocations,

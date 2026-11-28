@@ -6,6 +6,10 @@ import AssetCategoryPicker from "../../components/ga/AssetCategoryPicker.vue";
 import AssetSitePicker from "../../components/ga/AssetSitePicker.vue";
 import GaShell from "../../components/ga/GaShell.vue";
 import PartMultiPicker, { type PickedPart } from "../../components/ga/PartMultiPicker.vue";
+import UploadPicker from "../../components/UploadPicker.vue";
+import type { PreparedFile } from "../../lib/upload";
+import { LABEL_NOTE_MAX, validateLabelNote } from "../../../../lib/workspace/general-affairs/label-hint-rules";
+import { assetCodeHint, type CategoryChainNode } from "../../../../lib/workspace/general-affairs/asset-code-hint";
 import { useDebounced, useGaGuard, useLatest } from "../../lib/ga";
 import type { WorkTab } from "../../stores";
 
@@ -77,19 +81,142 @@ const formBusy = ref(false);
 function blank() {
   return { name: "", code: "", category_id: "", brand: "", model: "", description: "", default_warranty_months: "", width_cm: "", height_cm: "", depth_cm: "", is_active: true };
 }
+// ---- F3 貼標位置說明與範例圖（只有設備型號、編輯既有型號時）
+const hintNote = ref("");
+const hintImage = ref<{ url: string | null; file_name: string } | null>(null);
+const hintPicked = ref<PreparedFile[]>([]);
+const hintBusy = ref(false);
+const hintError = ref("");
+const hintNotice = ref("");
+const hintCount = computed(() => Array.from(hintNote.value).length);
+// 使用者已動手（打字、儲存、上傳、移除）後，晚到的「重新載入型號」結果不可蓋掉畫面上的內容與提示。
+let hintTouched = false;
+// 這次開啟期間「儲存說明」換來的新版本；晚到的重新載入結果要沿用它，否則主表單與下一次儲存說明會拿舊版本而誤報衝突。
+let hintSavedVersion = "";
+const touchHint = () => { hintTouched = true; };
+function loadHint(t: Tpl | null) {
+  hintTouched = false;
+  hintSavedVersion = "";
+  hintNote.value = (t?.label_position_note as string) || "";
+  hintImage.value = (t?.label_image as { url: string | null; file_name: string } | null) || null;
+  hintPicked.value = [];
+  hintError.value = "";
+  hintNotice.value = "";
+}
+function refreshHint(t: Tpl) {
+  if (hintTouched || hintBusy.value) return;
+  hintNote.value = (t.label_position_note as string) || "";
+  hintImage.value = (t.label_image as { url: string | null; file_name: string } | null) || null;
+}
+async function saveHintNote() {
+  hintTouched = true;
+  if (!editing.value || hintBusy.value) return;
+  hintError.value = "";
+  hintNotice.value = "";
+  let note: string | null;
+  try { note = validateLabelNote(hintNote.value); } catch (e) { hintError.value = (e as Error).message; return; }
+  hintBusy.value = true;
+  try {
+    const res = await api<{ data: { label_position_note: string | null; updated_at: string } }>(`general-affairs/templates/equipment/${editing.value.id}/label-hint`, { method: "PUT", body: JSON.stringify({ note, expected_updated_at: editing.value.updated_at }) });
+    // 型號版本跟著更新，之後主表單儲存才不會誤報「已被其他人修改」。
+    editing.value = { ...editing.value, label_position_note: res.data.label_position_note, updated_at: res.data.updated_at };
+    hintSavedVersion = res.data.updated_at;
+    hintNote.value = res.data.label_position_note || "";
+    hintNotice.value = note ? "已儲存貼標位置說明" : "已清除貼標位置說明";
+    await load();
+  } catch (e) {
+    hintError.value = (e as Error).message;
+  } finally {
+    hintBusy.value = false;
+  }
+}
+async function uploadHintImage() {
+  hintTouched = true;
+  if (!editing.value || hintBusy.value || !hintPicked.value.length) return;
+  hintError.value = "";
+  hintNotice.value = "";
+  hintBusy.value = true;
+  try {
+    const fd = new FormData();
+    fd.set("file", hintPicked.value[0].file);
+    const res = await api<{ data: { label_image: { url: string | null; file_name: string } | null } }>(`general-affairs/templates/equipment/${editing.value.id}/label-image`, { method: "POST", body: fd });
+    hintImage.value = res.data.label_image;
+    hintPicked.value = [];
+    hintNotice.value = "已儲存貼標位置範例圖";
+    await load();
+  } catch (e) {
+    hintError.value = (e as Error).message;
+  } finally {
+    hintBusy.value = false;
+  }
+}
+async function removeHintImage() {
+  hintTouched = true;
+  if (!editing.value || hintBusy.value) return;
+  hintError.value = "";
+  hintNotice.value = "";
+  hintBusy.value = true;
+  try {
+    await api(`general-affairs/templates/equipment/${editing.value.id}/label-image`, { method: "DELETE" });
+    hintImage.value = null;
+    hintNotice.value = "已移除貼標位置範例圖";
+    await load();
+  } catch (e) {
+    hintError.value = (e as Error).message;
+  } finally {
+    hintBusy.value = false;
+  }
+}
+
+// ---- F5 選到無法產生資產編號的分類時，在分類欄位下方提醒（只提醒、不擋儲存）
+// 分類選擇器只回傳所選分類本身，所以這裡沿用既有分類 API 逐層往上取父分類，湊出路徑後交給純函式判斷。
+const codeHint = ref("");
+const hintChainCache = new Map<string, CategoryChainNode & { parent_id: string | null }>();
+let codeHintSeq = 0;
+async function refreshCodeHint(id: string) {
+  const seq = ++codeHintSeq;
+  codeHint.value = "";
+  if (kind.value !== "equipment" || !id) return;
+  try {
+    const chain: CategoryChainNode[] = [];
+    let cur: string | null = id;
+    for (let i = 0; cur && i < 12; i++) {
+      let node = hintChainCache.get(cur);
+      if (!node) {
+        const res: { data: { name: string; code: string; is_active: boolean; parent_id: string | null } } = await api(`general-affairs/categories/${cur}?type=equipment`);
+        node = { name: res.data.name, code: res.data.code, is_active: res.data.is_active, parent_id: res.data.parent_id };
+        hintChainCache.set(cur, node);
+      }
+      chain.push(node);
+      cur = node.parent_id;
+    }
+    if (seq !== codeHintSeq) return;
+    // 超過 12 層還沒走到最上層：無法判斷，不提醒（避免誤報）
+    codeHint.value = cur ? "" : assetCodeHint(chain)?.message || "";
+  } catch {
+    if (seq === codeHintSeq) codeHint.value = ""; // 查不到就不提醒，不影響儲存
+  }
+}
+watch(() => form.category_id, (id) => { hintChainCache.clear(); refreshCodeHint(id || ""); });
+
 async function openForm(t: Tpl | null) {
   editing.value = t;
+  loadHint(t);
   Object.assign(form, blank(), t ? Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v ?? ""])) : {});
   parts.value = [];
   compatVersion.value = "";
   compatLoaded.value = !t;
   formError.value = "";
+  // 重開同一分類時 watch 不會觸發，這裡主動重算一次（seq 會擋掉重複回應）
+  hintChainCache.clear();
+  refreshCodeHint(String(form.category_id || ""));
   showForm.value = true;
   if (t) {
     formBusy.value = true;
     try {
       const res = await api<{ data: Tpl; compat: { parts: any[]; version: string } | null }>(`general-affairs/templates/${kind.value}/${t.id}`);
-      editing.value = res.data;
+      editing.value = hintSavedVersion ? { ...res.data, updated_at: hintSavedVersion, label_position_note: editing.value?.label_position_note ?? res.data.label_position_note } : res.data;
+      refreshHint(res.data);
       if (res.compat) {
         parts.value = res.compat.parts.map((r) => r.part).filter(Boolean);
         compatVersion.value = res.compat.version;
@@ -310,6 +437,7 @@ const storeLabel = (s?: Unlinked["store"]) => (s ? `${s.store_code} ${s.short_na
         <label><span>{{ noun }}名稱<span class="required"> 必填</span></span><input v-model="form.name" maxlength="120" autocomplete="off" /></label>
         <label v-if="kind === 'facility'"><span>架型代碼<span class="required"> 必填</span></span><input v-model="form.code" maxlength="40" autocomplete="off" /></label>
         <AssetCategoryPicker v-model="form.category_id" :type="kind" :label="(kind === 'equipment' ? '設備' : '設施') + '分類'" :required="kind === 'equipment'" />
+        <p v-if="kind === 'equipment' && form.category_id && codeHint" class="notice code-hint" role="status" data-testid="tpl-code-hint">{{ codeHint }}</p>
         <div class="two"><label>品牌<input v-model="form.brand" maxlength="60" /></label><label>型號<input v-model="form.model" maxlength="60" /></label></div>
         <label v-if="kind === 'equipment'">預設保固月數<input v-model="form.default_warranty_months" type="number" min="0" step="1" /></label>
         <div v-else class="three">
@@ -319,6 +447,28 @@ const storeLabel = (s?: Unlinked["store"]) => (s ? `${s.store_code} ${s.short_na
         </div>
         <label>說明<input v-model="form.description" maxlength="300" /></label>
         <label class="check-row"><input v-model="form.is_active" type="checkbox" /> 啟用中</label>
+        <fieldset v-if="kind === 'equipment' && editing" class="hint-box" data-testid="tpl-hint">
+          <legend>貼標位置說明與範例圖（店長貼標時看得到）</legend>
+          <label>貼標位置說明（最多 {{ LABEL_NOTE_MAX }} 字，選填）<textarea v-model="hintNote" rows="3" @input="touchHint()" :disabled="!canManage || hintBusy" data-testid="tpl-hint-note" placeholder="例如：貼在機身右側面板、電源開關下方，不要貼在出紙口" /></label>
+          <p class="muted count" :class="{ over: hintCount > LABEL_NOTE_MAX }" data-testid="tpl-hint-count">{{ hintCount }} / {{ LABEL_NOTE_MAX }}</p>
+          <div v-if="canManage" class="hint-actions"><button type="button" :disabled="hintBusy" data-testid="tpl-hint-save" @click="saveHintNote">儲存說明</button></div>
+          <div class="hint-image">
+            <p v-if="hintImage?.url" class="muted">目前的範例圖：</p>
+            <img v-if="hintImage?.url" :src="hintImage.url" :alt="'貼標位置範例圖 ' + hintImage.file_name" class="hint-preview" data-testid="tpl-hint-image-preview" />
+            <p v-else-if="hintImage" class="muted" data-testid="tpl-hint-image-preview">範例圖：{{ hintImage.file_name }}（暫時無法預覽）</p>
+            <p v-else class="muted">還沒有範例圖。</p>
+            <template v-if="canManage">
+              <div data-testid="tpl-hint-image-input"><UploadPicker v-model="hintPicked" :max="1" images-only :disabled="hintBusy" :label="hintImage ? '選擇新的範例圖（替換）' : '選擇範例圖'" /></div>
+              <div class="hint-actions">
+                <button type="button" :disabled="hintBusy || !hintPicked.length" data-testid="tpl-hint-image-replace" @click="uploadHintImage">{{ hintImage ? "替換範例圖" : "上傳範例圖" }}</button>
+                <button v-if="hintImage" type="button" :disabled="hintBusy" data-testid="tpl-hint-image-remove" @click="removeHintImage">移除範例圖</button>
+              </div>
+            </template>
+          </div>
+          <p v-if="!canManage" class="muted">沒有設備型號管理權限，只能查看。</p>
+          <p v-if="hintError" class="field-error" role="alert" data-testid="tpl-hint-error">{{ hintError }}</p>
+          <p v-if="hintNotice" class="notice success" role="status" data-testid="tpl-hint-notice">{{ hintNotice }}</p>
+        </fieldset>
         <fieldset v-if="canManageParts" class="compat">
           <legend>適用料件（和{{ noun }}一起儲存）</legend>
           <p v-if="formBusy" class="muted" role="status">載入適用料件…</p>
@@ -401,6 +551,14 @@ const storeLabel = (s?: Unlinked["store"]) => (s ? `${s.store_code} ${s.short_na
 .filter-cat { min-width: 240px; flex: 1; }
 .ga-form { display: grid; gap: 14px; }
 .ga-form label { display: grid; gap: 4px; }
+.ga-form .code-hint { margin: 0; padding: 10px 12px; font-size: 14px; font-weight: 600; }
+.hint-box { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+.hint-box textarea { width: 100%; box-sizing: border-box; }
+.hint-box .count { margin: 0; text-align: right; font-size: 12px; }
+.hint-box .count.over { color: var(--danger); font-weight: 700; }
+.hint-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.hint-image { display: grid; gap: 6px; }
+.hint-preview { max-width: 100%; max-height: 220px; object-fit: contain; border: 1px solid var(--line); border-radius: 6px; background: #fff; justify-self: start; }
 .ga-form .check-row, .check-row { display: flex; align-items: center; gap: 8px; }
 .ga-form .check-row input, .check-row input { width: auto; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

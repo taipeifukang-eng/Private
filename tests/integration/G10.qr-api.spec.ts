@@ -226,7 +226,8 @@ test('G10 Q8 作廢與恢復：報廢後掃描 404 REVOKED（總務看到資產�
   const eq = await seedEquipment('ZT01', eqCat.id, 'RV-1', { asset_code: m7Code('RV') });
   const token = eq.qr_token;
   let cur = await row('ga_equipment', eq.id);
-  expect((await send('ga_works', 'patch', `equipment/${eq.id}`, { status: 'SCRAPPED', expected_updated_at: cur.updated_at })).status).toBe(200);
+  expect((await send('ga_works', 'patch', `equipment/${eq.id}`, { status: 'SCRAPPED', expected_updated_at: cur.updated_at })).status).toBe(400); // ga-s2 F4：要開報廢單
+  expect((await adminDb().from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', eq.id)).error).toBeNull(); // 後台維護身分模擬報廢結果
 
   const ga = await scan('ga_works', token);
   expect(ga.status).toBe(404);

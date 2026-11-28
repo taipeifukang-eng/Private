@@ -756,9 +756,9 @@ test('歷史價（D9）：只算已下訂以上、新到舊、筆數依設定；
   const o1 = await mkHist(101);
   const o2 = await mkHist(102, { vendor_id: vB.id });
   const o3 = await mkHist(103);
-  await db().from('ga_purchase_orders').update({ ordered_at: '2038-01-01T00:00:00Z' }).eq('id', o1.id);
-  await db().from('ga_purchase_orders').update({ ordered_at: '2038-01-02T00:00:00Z' }).eq('id', o2.id);
-  await db().from('ga_purchase_orders').update({ ordered_at: '2038-01-03T00:00:00Z', status: 'CLOSED' }).eq('id', o3.id);
+  await db().from('ga_purchase_orders').update({ ordered_at: '2038-01-01T00:00:00Z', ordered_on: '2038-01-01' }).eq('id', o1.id);
+  await db().from('ga_purchase_orders').update({ ordered_at: '2038-01-02T00:00:00Z', ordered_on: '2038-01-02' }).eq('id', o2.id);
+  await db().from('ga_purchase_orders').update({ ordered_at: '2038-01-03T00:00:00Z', ordered_on: '2038-01-03', status: 'CLOSED' }).eq('id', o3.id);
   await mk('purchaser', items(hp.id, 1, 999)); // 草稿
   await step('purchaser', await mk('purchaser', items(hp.id, 1, 998)), 'cancel'); // 已取消
   const pending = await step('purchaser', await mk('purchaser', items(hp.id, 1, 6000)), 'submit'); // 待核准

@@ -301,10 +301,12 @@ test('Q10 刪除：有未結案單 409 並回張數（可改報廢）；已結�
   expect((await row('ga_equipment', eq.id)).deleted_at).toBeNull();
   expect((await send('ga_works', 'delete', `equipment/${eq.id}`, { reason: ' ' })).status).toBe(400);
   expect((await send('ga_equipment_view', 'delete', `equipment/${eq.id}`, { reason: '測試' })).status).toBe(403);
-  // 可改為報廢（編輯狀態）：QR 自動作廢
+  // ga-s2 F4：不能再用編輯直接改為報廢（要開設備報廢單，資料庫守門也擋）；這裡用後台維護身分（service_role）模擬報廢結果：QR 自動作廢
   const cur = await row('ga_equipment', eq.id);
   const scrap = await send('ga_works', 'patch', `equipment/${eq.id}`, { status: 'SCRAPPED', expected_updated_at: cur.updated_at });
-  expect(scrap.status).toBe(200);
+  expect(scrap.status).toBe(400);
+  expect(scrap.body.code).toBe('USE_SCRAP_ORDER');
+  expect((await adminDb().from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', eq.id)).error).toBeNull();
   expect((await row('ga_equipment', eq.id)).qr_token_revoked_at).toBeTruthy();
   // 需求單結案後才可刪除
   await adminDb().from('ga_service_requests').update({ main_status: 'COMPLETED' }).eq('id', req.id);
@@ -352,7 +354,8 @@ test('Q8 恢復使用並重新啟用 QR：報廢後 QR 作廢，總務恢復後�
   const url = `equipment/${eq.id}/restore`;
   expect((await send('ga_works', 'post', url, { reason: '還好好的', expected_updated_at: eq.updated_at })).status).toBe(409); // 不需恢復
   let cur = await row('ga_equipment', eq.id);
-  expect((await send('ga_works', 'patch', `equipment/${eq.id}`, { status: 'SCRAPPED', expected_updated_at: cur.updated_at })).status).toBe(200);
+  expect((await send('ga_works', 'patch', `equipment/${eq.id}`, { status: 'SCRAPPED', expected_updated_at: cur.updated_at })).status).toBe(400); // ga-s2 F4：要開報廢單
+  expect((await adminDb().from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', eq.id)).error).toBeNull(); // 後台維護身分模擬報廢結果
   cur = await row('ga_equipment', eq.id);
   expect(cur.qr_token_revoked_at).toBeTruthy();
   // 已報廢的設備不能直接用編輯把狀態改回來（要走恢復，才能沿用原標籤並留下紀錄）

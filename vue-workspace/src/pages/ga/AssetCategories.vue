@@ -4,6 +4,7 @@ import { api } from "../../api";
 import Modal from "../../components/Modal.vue";
 import GaShell from "../../components/ga/GaShell.vue";
 import { useDebounced, useGaGuard, useLatest, GA_TYPE_LABEL } from "../../lib/ga";
+import { newLevel2CodeHint } from "../../../../lib/workspace/general-affairs/asset-code-hint";
 import type { WorkTab } from "../../stores";
 
 // G02 三種分類樹（設備、設施、料件共用一頁，依頁籤種類決定）。
@@ -87,6 +88,14 @@ function openCreate(under: Cat | null = null) {
   formError.value = "";
   showForm.value = true;
 }
+// F5 第二層設備分類的代碼不是 4 碼格式時提醒（只提醒、不擋儲存）：新增時看上層是不是最上層；編輯時只在能確定上層是最上層時提醒。
+const level2CodeHint = computed(() => {
+  if (type.value !== "equipment" || !showForm.value) return null;
+  const isLevel2 = editing.value
+    ? !!editing.value.parent_id && parent.value?.id === editing.value.parent_id && parent.value.parent_id === null
+    : !!formParent.value && formParent.value.parent_id === null;
+  return isLevel2 ? newLevel2CodeHint(form.code) : null;
+});
 function openEdit(c: Cat) {
   editing.value = c;
   Object.assign(form, { ...c, description: c.description || "", default_base_unit: c.default_base_unit || "" });
@@ -217,6 +226,7 @@ async function confirmAction() {
       <form class="ga-form" @submit.prevent="save">
         <label><span>名稱<span class="required"> 必填</span></span><input v-model="form.name" maxlength="80" autocomplete="off" /></label>
         <label><span>代碼<span class="required"> 必填（全公司唯一，含已停用的分類）</span></span><input v-model="form.code" maxlength="40" autocomplete="off" /></label>
+        <p v-if="level2CodeHint" class="notice code-hint" role="status" data-testid="cat-code-hint">{{ level2CodeHint }}</p>
         <label>說明<input v-model="form.description" maxlength="200" /></label>
         <label>排序<input v-model="form.sort_order" type="number" step="1" /></label>
         <template v-if="type === 'equipment'">
@@ -254,6 +264,7 @@ async function confirmAction() {
 </template>
 
 <style scoped>
+.code-hint { margin: 0; padding: 10px 12px; font-size: 14px; font-weight: 600; }
 .cat-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 14px 0 4px; }
 .cat-crumbs button { min-height: 30px; padding: 3px 10px; font-size: 12px; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; }

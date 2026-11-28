@@ -6,7 +6,7 @@ import Modal from "../../components/Modal.vue";
 import RequestDetail from "../../components/ga/RequestDetail.vue";
 import { useDebounced, useGaGuard, useLatest, useRefreshOnActivate } from "../../lib/ga";
 import { fmtTime } from "../../lib/ga-inventory-stock";
-import { storeText, targetText, type RequestPerms, type RequestRow, type RequestStats } from "../../lib/ga-requests";
+import { reportedBackfilled, reportedDay, storeText, targetText, type RequestPerms, type RequestRow, type RequestStats } from "../../lib/ga-requests";
 import { REQUEST_STATUSES, REQUEST_STATUS_LABEL, REQUEST_TYPE_LABEL, ROUTE_LABEL } from "../../../../lib/workspace/general-affairs/request-rules";
 import type { WorkTab } from "../../stores";
 
@@ -137,7 +137,7 @@ void REQUEST_STATUSES;
 
     <div class="table-scroll rq-table">
       <table>
-        <thead><tr><th>單號</th><th>狀態</th><th>類型與標的</th><th>門市</th><th>處理方式</th><th>建立／更新</th><th></th></tr></thead>
+        <thead><tr><th>單號</th><th>狀態</th><th>類型與標的</th><th>門市</th><th>處理方式</th><th>提出日／更新</th><th></th></tr></thead>
         <tbody>
           <tr v-for="r in rows" :key="r.id" data-testid="rq-row" :class="{ 'row-red': r.is_overdue_confirm }">
             <td><strong>{{ r.request_no }}</strong><br />{{ r.title }}</td>
@@ -149,7 +149,7 @@ void REQUEST_STATUSES;
             <td>{{ REQUEST_TYPE_LABEL[r.request_type] }}<br /><span class="muted">{{ targetText(r) }}</span></td>
             <td>{{ storeText(r.store) }}</td>
             <td>{{ r.intake_route ? ROUTE_LABEL[r.intake_route] : "—" }}</td>
-            <td>{{ fmtTime(r.created_at) }}<br /><span class="muted">更新 {{ fmtTime(r.updated_at) }}</span></td>
+            <td><span data-testid="req-reported-on">{{ reportedDay(r) }}</span><span v-if="reportedBackfilled(r)" class="flag soft" data-testid="req-backfill-tag" title="實際提出日與建單日不同">補登</span><br /><span class="muted">建立 {{ fmtTime(r.created_at) }}</span><br /><span class="muted">更新 {{ fmtTime(r.updated_at) }}</span></td>
             <td><button type="button" data-testid="open-detail" @click="detailId = r.id">查看與處理</button></td>
           </tr>
           <tr v-if="!rows.length && !loading"><td colspan="7" class="empty">{{ error ? "資料載入失敗" : hasFilter ? "找不到符合的需求單" : loaded ? "目前沒有需求單" : "" }}</td></tr>
@@ -162,7 +162,7 @@ void REQUEST_STATUSES;
         <p class="card-flags"><span v-if="r.is_overdue_confirm" class="flag" data-testid="row-overdue">逾期未確認</span><span v-if="r.store_reply_pending" class="flag soft">門市有新留言</span></p>
         <p class="card-line">{{ r.title }}</p>
         <p class="card-line muted">{{ REQUEST_TYPE_LABEL[r.request_type] }}　{{ storeText(r.store) }}　{{ targetText(r) }}</p>
-        <p class="card-line muted">建立 {{ fmtTime(r.created_at) }}</p>
+        <p class="card-line muted">提出日 <span data-testid="req-reported-on">{{ reportedDay(r) }}</span><span v-if="reportedBackfilled(r)" class="flag soft" data-testid="req-backfill-tag">補登</span>　建立 {{ fmtTime(r.created_at) }}</p>
         <button type="button" data-testid="open-detail" @click="detailId = r.id">查看與處理</button>
       </li>
       <li v-if="!rows.length && !loading" class="card-empty">{{ error ? "資料載入失敗" : hasFilter ? "找不到符合的需求單" : loaded ? "目前沒有需求單" : "" }}</li>

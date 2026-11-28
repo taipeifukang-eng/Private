@@ -6,7 +6,7 @@ import PoDetailDialog from "../../components/ga/PoDetailDialog.vue";
 import PoSettingsDialog from "../../components/ga/PoSettingsDialog.vue";
 import { openGaPage, useDebounced, useGaGuard, useLatest, useRefreshOnActivate } from "../../lib/ga";
 import { fmtTime } from "../../lib/ga-inventory-stock";
-import { PO_STATUS_LABEL, dateText, money, num, type PoListRow } from "../../lib/ga-purchase";
+import { PO_STATUS_LABEL, dateText, money, num, orderBackfilled, orderedDay, type PoListRow } from "../../lib/ga-purchase";
 import type { WorkTab } from "../../stores";
 
 // G25 採購單：清單與統計卡（伺服端精確統計）、篩選（狀態、搜尋、我開的、逾期未到貨）、詳情（品項、時間軸、進貨與配發紀錄、核准與下訂與到貨與配發）。
@@ -126,6 +126,7 @@ function closeDetail() { detailId.value = ""; }
         <p class="card-line">{{ r.vendor_name || "（尚未選供應商）" }}　{{ r.first_item_name }}<template v-if="r.item_count > 1">等 {{ r.item_count }} 項</template></p>
         <p class="card-line muted">含稅 {{ money(r.total_amount) }}　已驗入 {{ num(r.received_qty) }} / {{ num(r.ordered_qty_base) }}</p>
         <p class="card-line muted">開單 {{ r.created_by_name }} {{ fmtTime(r.created_at) }}<template v-if="r.expected_delivery_date">　預計到貨 {{ dateText(r.expected_delivery_date) }}</template></p>
+        <p v-if="r.ordered_at" class="card-line muted" data-testid="po-ordered-on">下訂日 {{ orderedDay(r) }}<span v-if="orderBackfilled(r)" class="flag soft" data-testid="po-backfill-tag">補登</span></p>
         <p v-if="r.overdue" class="late-tag" data-testid="po-late">逾期未到貨</p>
         <p v-if="Number(r.prepay_balance) > 0" class="prepay-tag" :class="{ bad: r.overdue }" data-testid="po-prepaid">已預付 {{ money(r.prepay_balance) }}<template v-if="r.overdue">（逾期未到貨）</template></p>
         <button type="button" data-testid="open-detail" @click="detailId = r.id">查看與處理</button>
@@ -151,6 +152,8 @@ function closeDetail() { detailId.value = ""; }
 .stat-cards button { display: grid; gap: 2px; width: 100%; text-align: left; border: 0; background: transparent; padding: 8px 12px; min-height: 60px; }
 .stat-cards span { font-size: 12px; color: var(--muted); }
 .stat-cards strong { font-size: 20px; }
+.flag { display: inline-block; margin-left: 6px; border-radius: 10px; padding: 1px 9px; font-size: 12px; font-weight: 600; border: 1px solid #ecd391; white-space: nowrap; background: #fff3d6; color: #7a5300; }
+:root[data-theme="dark"] .flag { background: #4a3d16; color: #f4d98a; border-color: #6b5a24; }
 .po-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
 .po-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 12px; display: grid; gap: 6px; min-width: 0; }
 .po-card.late { border-color: #d9a3a0; }

@@ -92,6 +92,11 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
     const id = validateUuid(params.id, '設備 id');
     const body = await request.json();
     const normalized = validateEquipmentPayload(body, { partial: true });
+    if (normalized.status === 'SCRAPPED') {
+      // ga-s2 F4：不能再直接改成報廢（資料庫守門觸發器也會擋）；本來就是報廢、只改其他欄位不受影響。
+      const { data: cur } = await supabase.from('ga_equipment').select('status').eq('id', id).is('deleted_at', null).maybeSingle();
+      if (cur && cur.status !== 'SCRAPPED') return jsonError('報廢請改用設備報廢單（需使用新版）', 400);
+    }
     const payload = {
       ...normalized,
       ...(normalized.has_warranty === false ? { warranty_end_date: null } : {}),

@@ -305,6 +305,27 @@ export async function cleanupM7M8(): Promise<string[]> {
   const batchIds = await ids(db, 'ga_asset_import_batches', 'file_name', MARK_LIKE);
   await del(db, 'ga_asset_import_batches', 'id', batchIds, log);
 
+  // ga-s2 F4：設備報廢單（引用設備與需求單）：先刪照片實體檔與報廢單（照片、事件跟著 CASCADE；事件只有後台維護身分能刪，這裡用 service_role）
+  {
+    const orderIds = new Set<string>();
+    for (const [col, list] of [['equipment_id', eqIds], ['replacement_equipment_id', eqIds], ['request_id', reqIds]] as const) {
+      for (let i = 0; i < list.length; i += 100) {
+        const r = await db.from('ga_equipment_scrap_orders').select('id').in(col, list.slice(i, i + 100));
+        if (r.error) { if (r.error.code !== '42P01' && r.error.code !== 'PGRST205') log.push(`scrap orders: ${r.error.message}`); break; }
+        for (const x of r.data || []) orderIds.add(x.id);
+      }
+    }
+    const scrapIds = Array.from(orderIds);
+    if (scrapIds.length) {
+      const ph = await db.from('ga_equipment_scrap_photos').select('storage_path').in('order_id', scrapIds);
+      const phPaths = (ph.data || []).map((x: { storage_path: string }) => x.storage_path);
+      if (phPaths.length) {
+        const rm = await db.storage.from('general-affairs-attachments').remove(phPaths);
+        if (rm.error) log.push(`scrap photo storage: ${rm.error.message}`);
+      }
+      await del(db, 'ga_equipment_scrap_orders', 'id', scrapIds, log);
+    }
+  }
   // 附件（紀錄與實體檔；這些檔案是測試自己上傳的）
   const resourceIds = [...partIds, ...eqIds, ...facIds, ...reqIds];
   const paths: string[] = [];
@@ -371,6 +392,16 @@ export async function cleanupM7M8(): Promise<string[]> {
   await del(db, 'maintenance_categories', 'id', await ids(db, 'maintenance_categories', 'name', MARK_LIKE), log);
   await del(db, 'ga_equipment', 'id', eqIds, log);
   await del(db, 'ga_facilities', 'id', facIds, log);
+  // ga-s2 F3：型號貼標位置範例圖（先刪圖紀錄與實體檔，型號才刪得掉）
+  if (eqTplIds.length) {
+    const lb = await db.from('ga_equipment_template_label_images').select('storage_path').in('template_id', eqTplIds);
+    const lbPaths = (lb.data || []).map((x: { storage_path: string }) => x.storage_path);
+    await del(db, 'ga_equipment_template_label_images', 'template_id', eqTplIds, log);
+    if (lbPaths.length) {
+      const rm = await db.storage.from('general-affairs-attachments').remove(lbPaths);
+      if (rm.error) log.push(`label image storage: ${rm.error.message}`);
+    }
+  }
   await del(db, 'ga_equipment_templates', 'id', eqTplIds, log);
   await del(db, 'ga_facility_templates', 'id', facTplIds, log);
   await del(db, 'ga_parts', 'id', partIds, log);

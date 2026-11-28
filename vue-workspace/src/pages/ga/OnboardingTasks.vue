@@ -2,11 +2,13 @@
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { api } from "../../api";
 import UploadPicker from "../../components/UploadPicker.vue";
+import LabelHintBlock from "../../components/ga/LabelHintBlock.vue";
 import AssetOnboardingBar from "../../components/ga/AssetOnboardingBar.vue";
 import GaShell from "../../components/ga/GaShell.vue";
 import { ONBOARDING_LABEL } from "../../lib/ga-assets";
 import { useDebounced, useGaGuard, useRefreshOnActivate, useLatest } from "../../lib/ga";
-import type { PreparedFile } from "../../lib/upload";
+import { checkTotalSize, type PreparedFile } from "../../lib/upload";
+import type { ScrapRow } from "../../lib/ga-scraps";
 import type { WorkTab } from "../../stores";
 
 // 建檔貼標待辦（店長手機優先）：一台一張卡，先上傳設備／設施照片，再上傳貼標位置照片，之後等總務複核。
@@ -17,6 +19,8 @@ type Task = {
   asset_type: "EQUIPMENT" | "FACILITY"; id: string; store_code: string; store_name: string; name: string; code: string | null; area: string | null; location_detail: string | null;
   onboarding_status: string; requires_primary_photo: boolean; requires_label_photo: boolean; review_note: string | null;
   photos: { primary: { url: string | null; file_name: string } | null; label: { url: string | null; file_name: string } | null };
+  /** F3 型號的貼標位置說明與範例圖（沒填就是 null） */
+  label_hint?: { note: string | null; image: { url: string | null; file_name: string } | null } | null;
   /** 設備才有（第 4 批：配發建立的設備序號可先空白，店長貼標時補）。 */
   serial_number?: string | null;
 };
@@ -66,6 +70,46 @@ async function saveSerial(t: Task) {
     serialBusy.value = "";
   }
 }
+// ga-s2 F4：待處理報廢——設備報廢單已由主管確認、等門市回報已處理；店長拍照（至少 1 張）回報。只列「我能回報」的單（資料庫列級權限已限縮到自己門市）。
+const scraps = ref<ScrapRow[]>([]);
+const scrapPhotos = reactive<Record<string, PreparedFile[]>>({});
+const scrapNote = reactive<Record<string, string>>({});
+const scrapError = reactive<Record<string, string>>({});
+const scrapBusy = ref("");
+async function loadScraps() {
+  if (!allowed.value) return;
+  try {
+    const res = await api<{ data: ScrapRow[] }>("general-affairs/equipment-scraps?view=todo&mine=1&pageSize=50");
+    scraps.value = res.data.filter((r) => r.canDispose);
+  } catch {
+    scraps.value = []; // 沒有報廢單查看權限（例如只有設施權限）：不顯示這一區，不影響貼標待辦
+  }
+}
+async function submitScrap(r: ScrapRow) {
+  if (scrapBusy.value) return;
+  const files = scrapPhotos[r.id] || [];
+  scrapError[r.id] = "";
+  if (!files.length) { scrapError[r.id] = "請至少上傳 1 張處理照片"; return; }
+  const total = checkTotalSize(files.map((f) => f.file.size));
+  if (!total.ok) { scrapError[r.id] = total.message; return; }
+  scrapBusy.value = r.id;
+  try {
+    const fd = new FormData();
+    if ((scrapNote[r.id] || "").trim()) fd.set("note", scrapNote[r.id].trim());
+    fd.set("expected_updated_at", r.updated_at);
+    for (const f of files) fd.append("files", f.file);
+    await api(`general-affairs/equipment-scraps/${r.id}/dispose`, { method: "POST", body: fd });
+    notice.value = `已回報「${r.equipment_name}」處理完成，報廢單 ${r.scrap_no} 已結案`;
+    scrapPhotos[r.id] = [];
+    scrapNote[r.id] = "";
+    await loadScraps();
+  } catch (e) {
+    scrapError[r.id] = (e as Error).message;
+    if ((e as { status?: number }).status === 409) await loadScraps();
+  } finally {
+    scrapBusy.value = "";
+  }
+}
 const key = (t: Task) => `${t.asset_type}:${t.id}`;
 const noun = (t: Task) => (t.asset_type === "FACILITY" ? "設施" : "設備");
 
@@ -93,8 +137,8 @@ async function load() {
 }
 watch([view, type, debounced], () => { page.value = 1; load(); });
 watch(page, load);
-onMounted(load);
-useRefreshOnActivate(props.tab, load);
+onMounted(() => { void load(); void loadScraps(); });
+useRefreshOnActivate(props.tab, () => { void load(); void loadScraps(); });
 
 const purposeOf = (t: Task) => (t.onboarding_status === "NEEDS_EQUIPMENT_PHOTO" ? "PRIMARY_IMAGE" : t.onboarding_status === "NEEDS_LABEL_PHOTO" ? "LABEL_POSITION_IMAGE" : "");
 const stepText = (t: Task) => (t.onboarding_status === "NEEDS_EQUIPMENT_PHOTO" ? `第 1 步：拍${noun(t)}照片` : t.onboarding_status === "NEEDS_LABEL_PHOTO" ? "第 2 步：拍貼標位置照片（標籤貼好後拍）" : "");
@@ -139,6 +183,21 @@ async function upload(t: Task) {
   <GaShell :tab="tab" :crumbs="['總務服務中心', '建檔貼標', '貼標待辦']">
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <p v-if="notice" class="notice success" role="status">{{ notice }}</p>
+    <section v-if="scraps.length" class="scrap-todo" data-testid="scrap-todo-list" aria-label="待處理報廢">
+      <h2>待處理報廢（{{ scraps.length }}）</h2>
+      <p class="muted">這些設備已由主管確認報廢、QR 已作廢。請依處置方式處理後，拍照回報（至少 1 張）。</p>
+      <ul class="task-list">
+        <li v-for="r in scraps" :key="r.id" class="task" data-testid="scrap-todo-card">
+          <div class="task-head"><strong>{{ r.equipment_name }}</strong><span class="badge">{{ r.disposal_method_label }}</span></div>
+          <p class="muted line">{{ r.equipment_code || "尚無編號" }} · {{ r.store_name }} · 報廢單 {{ r.scrap_no }}</p>
+          <p class="line">報廢原因：{{ r.reason }}</p>
+          <UploadPicker :model-value="scrapPhotos[r.id] || []" :max="3" images-only :disabled="scrapBusy === r.id" label="拍攝／選擇處理照片（必填，最多 3 張）" data-testid="scrap-todo-photo" @update:model-value="(v: PreparedFile[]) => (scrapPhotos[r.id] = v)" />
+          <label>備註（選填）<textarea v-model="scrapNote[r.id]" rows="2" maxlength="500" data-testid="scrap-todo-note" aria-label="處理備註" /></label>
+          <p v-if="scrapError[r.id]" class="field-error" role="alert" data-testid="scrap-todo-error">{{ scrapError[r.id] }}</p>
+          <button type="button" class="primary big" :disabled="scrapBusy === r.id" data-testid="scrap-todo-submit" @click="submitScrap(r)">{{ scrapBusy === r.id ? "送出中…" : "回報已處理" }}</button>
+        </li>
+      </ul>
+    </section>
     <div class="tabs" role="tablist" aria-label="待辦分類">
       <button v-for="t in TABS" :key="t.key" type="button" role="tab" :aria-selected="view === t.key" :class="{ on: view === t.key }" @click="view = t.key">{{ t.label }}</button>
     </div>
@@ -169,6 +228,7 @@ async function upload(t: Task) {
         </div>
         <template v-if="purposeOf(t)">
           <p class="step"><strong>{{ stepText(t) }}</strong></p>
+          <LabelHintBlock :hint="t.label_hint" />
           <UploadPicker :model-value="picked[key(t)] || []" :max="1" @update:model-value="(v: PreparedFile[]) => (picked[key(t)] = v)" images-only :disabled="busyKey === key(t)" :label="purposeOf(t) === 'PRIMARY_IMAGE' ? `拍攝／選擇${noun(t)}照片` : '拍攝／選擇貼標位置照片'" />
           <p v-if="rowError[key(t)]" class="field-error" role="alert">{{ rowError[key(t)] }}</p>
           <button type="button" class="primary big" :disabled="!(picked[key(t)] || []).length || busyKey === key(t)" @click="upload(t)">{{ busyKey === key(t) ? "上傳中…" : "上傳照片" }}</button>
@@ -201,6 +261,9 @@ async function upload(t: Task) {
 .shots img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
 .shots figcaption { font-size: 12px; color: var(--muted); }
 .step { margin: 0; }
+.scrap-todo { margin-bottom: 18px; display: grid; gap: 8px; }
+.scrap-todo h2 { margin: 0; font-size: 18px; }
+.scrap-todo textarea { width: 100%; }
 .serial { display: grid; gap: 6px; border-top: 1px dashed var(--line); padding-top: 8px; }
 .serial label { display: grid; gap: 4px; }
 .big { min-height: 46px; width: 100%; font-weight: 700; }

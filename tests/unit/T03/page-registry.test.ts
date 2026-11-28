@@ -29,6 +29,7 @@ const GA_CAPABILITY: Record<string, string> = {
   'ga-equipment-history': 'gaEquipmentHistory', 'ga-facility-history': 'gaFacilityHistory',
   'ga-equipment-labels': 'gaEquipmentLabels', 'ga-facility-labels': 'gaFacilityLabels', 'ga-asset-scan': 'monthlyRelease', // G10：掃描頁登入者皆可進
   'ga-transfers': 'gaTransfers', // Q28 轉移單
+  'ga-equipment-scraps': 'gaEquipmentScraps', // ga-s2 F4 設備報廢單
   'ga-onboarding-progress': 'gaOnboardingProgress', 'ga-asset-import': 'gaAssetImport', // Q29
   'ga-inventory-locations': 'gaInventoryLocations', // 第 3 批 G11
   'ga-inventory': 'gaInventory', // 第 3 批 G12
@@ -109,7 +110,7 @@ const LEGACY_TITLES: Record<string, string> = {
   'ga-equipment': '設備清冊', 'ga-equipment-create': '新增設備', 'ga-onboarding-tasks': '貼標待辦', 'ga-onboarding-review': '貼標複核', // M7/M8 G01 新增 kind
   'ga-facilities': '設施清冊', 'ga-facility-create': '新增設施', 'ga-equipment-warranties': '設備保固管理', 'ga-facility-warranties': '設施保固管理',
   'ga-equipment-history': '設備維修紀錄', 'ga-facility-history': '設施維修紀錄', // G08／G09
-  'ga-equipment-labels': '設備 QR 標籤列印', 'ga-facility-labels': '設施 QR 標籤列印', 'ga-asset-scan': '資產掃描', 'ga-transfers': '設備轉移單', 'ga-onboarding-progress': '上線貼標進度', 'ga-asset-import': '設備設施 Excel 匯入', // G10、Q28、Q29
+  'ga-equipment-labels': '設備 QR 標籤列印', 'ga-facility-labels': '設施 QR 標籤列印', 'ga-asset-scan': '資產掃描', 'ga-transfers': '設備轉移單', 'ga-equipment-scraps': '設備報廢', 'ga-onboarding-progress': '上線貼標進度', 'ga-asset-import': '設備設施 Excel 匯入', // G10、Q28、Q29
   'ga-inventory-locations': '庫存位置與料件設定', // 第 3 批 G11
   'ga-inventory': '庫存餘額與流水', // 第 3 批 G12
   'ga-inventory-transfers': '庫存調撥單', // 第 3 批 G13

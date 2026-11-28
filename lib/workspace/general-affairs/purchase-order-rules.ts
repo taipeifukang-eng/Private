@@ -3,6 +3,8 @@
 // 涵蓋：狀態與合法流轉表、金額與稅額（四捨五入到整數元）、核准門檻（大於才需核准）、單號（台北日期流水）、需求量加總與超量、剩餘可收量、
 //      歷史價篩選、abilities（按鈕與 API 預檢共用：三個權限缺哪個講清楚、核准人不可為開單人與最後送核准人）、帳務欄位遮蔽、輸入驗證。
 
+import { validateOrderedOn } from "./backdate-rules";
+
 export const PO_STATUSES = ["DRAFT", "PENDING_APPROVAL", "APPROVED", "ORDERED", "PARTIALLY_RECEIVED", "RECEIVED", "CLOSED", "CANCELED"] as const;
 export type PoStatus = (typeof PO_STATUSES)[number];
 export const PO_STATUS_LABEL: Record<PoStatus, string> = {
@@ -216,13 +218,14 @@ export function itemsMissingOverReason(items: { request_id?: string | null; over
 export const receivableRemaining = (orderedBase: number, receivedBase: number): number => Math.max(0, Math.round((orderedBase - receivedBase) * 1e4) / 1e4);
 
 // ---------------------------------------------------------------- 歷史價（D9）
-export type HistoryRow = { status: string; ordered_at?: string | null; part_id?: string | null; unit_price: number; vendor_name?: string | null; po_no: string; quantity: number };
-/** 同料件最近 N 筆「已下訂以上」；草稿、待核准、已核准未下訂、已取消不算；依下訂時間新到舊。 */
+export type HistoryRow = { status: string; ordered_at?: string | null; ordered_on?: string | null; part_id?: string | null; unit_price: number; vendor_name?: string | null; po_no: string; quantity: number };
+/** 同料件最近 N 筆「已下訂以上」；草稿、待核准、已核准未下訂、已取消不算；依實際下訂日（F1；沒有就用下訂時間）新到舊，同日再比下訂時間與單號。 */
 export function priceHistory(rows: HistoryRow[], partId: string, limit: number = DEFAULT_PRICE_HISTORY_LIMIT): HistoryRow[] {
   const n = Math.min(Math.max(Math.trunc(limit) || DEFAULT_PRICE_HISTORY_LIMIT, 1), 20);
+  const day = (r: HistoryRow) => (r.ordered_on || new Date(r.ordered_at as string).toLocaleDateString("en-CA", { timeZone: "Asia/Taipei" })).slice(0, 10);
   return rows
     .filter((r) => r.part_id === partId && (ORDERED_OR_BEYOND as readonly string[]).includes(r.status) && r.ordered_at)
-    .sort((a, b) => Date.parse(b.ordered_at as string) - Date.parse(a.ordered_at as string) || (b.po_no > a.po_no ? 1 : -1))
+    .sort((a, b) => (day(b) > day(a) ? 1 : day(b) < day(a) ? -1 : 0) || Date.parse(b.ordered_at as string) - Date.parse(a.ordered_at as string) || (b.po_no > a.po_no ? 1 : -1))
     .slice(0, n);
 }
 
@@ -420,10 +423,10 @@ export function validateCreatePayload(input: unknown): { header: PoHeaderInput; 
   return { header: validateHeader(raw.header), items: validateItems(raw.items), idempotency_key: key };
 }
 
-export function validateActionPayload(input: unknown, status?: string): { action: PoAction; expected_updated_at: string; note: string | null } {
+export function validateActionPayload(input: unknown, status?: string, opts?: { allowOrderedOn?: boolean; now?: Date }): { action: PoAction; expected_updated_at: string; note: string | null; ordered_on: string | null } {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("送出的內容格式錯誤");
   const raw = input as Record<string, unknown>;
-  for (const k of Object.keys(raw)) if (!["action", "expected_updated_at", "note"].includes(k)) throw new Error(`不支援的欄位：${k}`);
+  for (const k of Object.keys(raw)) if (!["action", "expected_updated_at", "note", ...(opts?.allowOrderedOn ? ["ordered_on"] : [])].includes(k)) throw new Error(`不支援的欄位：${k}`);
   const action = text(raw.action);
   if (!(PO_ACTIONS as readonly string[]).includes(action)) throw new Error("不支援的動作");
   const expected = text(raw.expected_updated_at);
@@ -434,7 +437,10 @@ export function validateActionPayload(input: unknown, status?: string): { action
   if (status !== undefined && reasonRequired(action, status) && !note) {
     throw new Error(action === "reject" ? "駁回必須填寫原因" : action === "revoke_approval" ? "撤回核准必須填寫原因" : action === "short_close" ? "短收結案必須填寫原因" : "已下訂的採購單取消必須填寫原因");
   }
-  return { action: action as PoAction, expected_updated_at: expected, note };
+  // F1：實際下訂日（補登，選填，只有下訂動作可以帶；規則與 ga_ws_po_place_order 相同）。
+  const orderedOn = validateOrderedOn(raw.ordered_on, opts?.now);
+  if (orderedOn && action !== "place_order") throw new Error("只有下訂可以填實際下訂日");
+  return { action: action as PoAction, expected_updated_at: expected, note, ordered_on: orderedOn };
 }
 
 /** 設定（門檻、稅率、歷史價筆數、啟用核准）：只收白名單鍵，數值範圍與資料庫一致。 */
@@ -480,4 +486,22 @@ export const likeEscape = (v: string): string => v.replace(/\\/g, "\\\\").replac
 /** 逾期未到貨：已下訂或部分到貨，預計到貨日（台北日期）早於今天。 */
 export function isPoOverdue(po: { status: string; expected_delivery_date?: string | null }, today: string = `${taipeiDay().slice(0, 4)}-${taipeiDay().slice(4, 6)}-${taipeiDay().slice(6, 8)}`): boolean {
   return (po.status === "ORDERED" || po.status === "PARTIALLY_RECEIVED") && !!po.expected_delivery_date && po.expected_delivery_date < today;
+}
+
+// ---------------------------------------------------------------- F2 轉採購提醒（設備採購要改入庫方式）
+/** 採購評估選「進入採購」時的提醒（逐字，前端與測試共用）。 */
+export const NO_STOCK_REQUEST_HINT = "如果買的是設備（例如印表機），產生採購單後請把品項的入庫方式改成『到貨直接建立設備』並選門市與型號，否則到貨後不會建立設備、QR 標籤和貼標待辦。";
+/** 採購單品項入庫方式為「不入庫」且採購單連結需求單時，顯示在品項旁（同樣意思、簡短；不擋儲存）。 */
+export const EQUIPMENT_PURCHASE_HINT = "如果買的是設備，請把入庫方式改成「到貨直接建立設備」並選門市與型號，否則到貨後不會建立設備、QR 標籤和貼標待辦。";
+/** 下訂確認面板（有「不入庫」品項且連結需求單時）一行提醒。 */
+export const PLACE_ORDER_NO_STOCK_HINT = "有品項是「不入庫、不建設備」；如果買的是設備，請先改成「到貨直接建立設備」，否則到貨後不會建立設備與貼標待辦。";
+/**
+ * 評估轉採購時是否提醒改入庫方式：設備、設施、其他採購一律提醒；料件只在該料件有對應設備型號時提醒；一般耗材不提醒（不會建設備）。
+ * 沒有標的類型（舊單）視同非料件，提醒。
+ */
+export function needsEquipmentModeHint(req: { resource_type?: string | null; part_has_equipment_template?: boolean | null }): boolean {
+  const t = (req.resource_type || "").toUpperCase();
+  if (t === "GENERAL_SUPPLY") return false;
+  if (t === "PART") return !!req.part_has_equipment_template;
+  return true;
 }

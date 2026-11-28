@@ -6,6 +6,7 @@ import ResourceAttachmentPanel from "../../components/ga/ResourceAttachmentPanel
 import { openGaPage, useDebounced, useGaGuard } from "../../lib/ga";
 import { newKey } from "../../lib/ga-requests";
 import { RESOURCE_LABEL } from "../../../../lib/workspace/general-affairs/request-rules";
+import { backdateRange, validateReportedOn } from "../../../../lib/workspace/general-affairs/backdate-rules";
 import { useSession, type WorkTab } from "../../stores";
 
 // G14 新增需求（維修回報、添購補充）。支援 QR 掃描帶入（tab.payload.assetToken，沿用舊版 assetToken 參數）：帶入設備或設施與門市，類型固定為維修。
@@ -21,8 +22,10 @@ const loadingStores = ref(true);
 const type = ref<"REPAIR" | "PURCHASE_SUPPLEMENT">("REPAIR");
 const f = reactive({
   storeId: "", repairKind: "EQUIPMENT" as "EQUIPMENT" | "FACILITY" | "UNKNOWN", targetId: "", resourceType: "PART", partId: "", title: "", description: "", impact: "", workaround: "",
-  contactName: "", contactPhone: "", quantity: "", unit: "", spec: "",
+  contactName: "", contactPhone: "", quantity: "", unit: "", spec: "", reportedOn: "",
 });
+// F1 實際提出日（補登用，選填）：可選範圍是今天往前 60 天（台北）；沒填＝今天。伺服端與資料庫再檢查一次。
+const reportedRange = backdateRange();
 const targets = ref<Target[]>([]);
 const targetSearch = ref("");
 const debouncedTarget = useDebounced(targetSearch, 300);
@@ -114,6 +117,7 @@ function validate() {
   Object.keys(fieldErrors).forEach((k) => delete fieldErrors[k]);
   if (!f.storeId) fieldErrors.store = "請選擇門市";
   if (!f.title.trim()) fieldErrors.title = "請填寫需求標題";
+  try { validateReportedOn(f.reportedOn); } catch (e) { fieldErrors.reportedOn = (e as Error).message; }
   if (f.description.trim().length < 5) fieldErrors.description = "請填寫較完整的需求說明（至少 5 個字）";
   if (type.value === "PURCHASE_SUPPLEMENT") {
     if (!(Number(f.quantity) > 0)) fieldErrors.quantity = "請填寫希望數量（大於 0）";
@@ -134,6 +138,7 @@ async function submit() {
       store_id: f.storeId, request_type: type.value, title: f.title.trim(), description: f.description.trim(), impact_description: f.impact.trim() || undefined,
       temporary_workaround: f.workaround.trim() || undefined, contact_name: f.contactName.trim() || undefined, contact_phone: f.contactPhone.trim() || undefined, idempotency_key: key,
     };
+    if (f.reportedOn.trim()) payload.reported_on = f.reportedOn.trim();
     if (repair) {
       if (f.repairKind !== "UNKNOWN") { payload.resource_type = f.repairKind; payload[f.repairKind === "EQUIPMENT" ? "equipment_id" : "facility_id"] = f.targetId; }
     } else {
@@ -154,7 +159,7 @@ async function submit() {
 function another() {
   created.value = null;
   key = newKey();
-  Object.assign(f, { targetId: "", partId: "", title: "", description: "", impact: "", workaround: "", quantity: "", unit: "", spec: "" });
+  Object.assign(f, { targetId: "", partId: "", title: "", description: "", impact: "", workaround: "", quantity: "", unit: "", spec: "", reportedOn: "" });
   prefillNote.value = "";
   prefillLabel.value = "";
 }
@@ -224,6 +229,11 @@ const PURCHASE_RESOURCES = ["PART", "GENERAL_SUPPLY", "OTHER_PURCHASE"] as const
       <label>詳細說明<textarea v-model="f.description" rows="4" maxlength="2000" placeholder="發生什麼事、從什麼時候開始" data-testid="f-description" /><small v-if="fieldErrors.description" class="field-error" role="alert">{{ fieldErrors.description }}</small></label>
       <label>對營運的影響（選填）<textarea v-model="f.impact" rows="2" maxlength="1000" /></label>
       <label v-if="type === 'REPAIR'">暫時的處理方式（選填）<textarea v-model="f.workaround" rows="2" maxlength="1000" /></label>
+      <label>實際提出日（補登用，選填）
+        <input v-model="f.reportedOn" type="date" :min="reportedRange.min" :max="reportedRange.max" data-testid="rc-reported-on" />
+        <small class="muted">不填就是今天。事情其實發生在前幾天、現在才補登時可填實際日期（最多往前 60 天）；系統仍會記錄真正的建立時間。</small>
+        <small v-if="fieldErrors.reportedOn" class="field-error" role="alert" data-testid="rc-reported-on-error">{{ fieldErrors.reportedOn }}</small>
+      </label>
       <div class="row">
         <label>聯絡人（選填）<input v-model="f.contactName" maxlength="80" /></label>
         <label>聯絡電話（選填）<input v-model="f.contactPhone" maxlength="40" inputmode="tel" /></label>

@@ -212,7 +212,8 @@ test('G10 Q8 作廢說明與恢復：報廢後掃描顯示作廢說明（總務�
   const token = eq.qr_token;
   const api = await apiAs('ga_works');
   let cur = await row('ga_equipment', eq.id);
-  expect((await api.patch(`/api/workspace/general-affairs/equipment/${eq.id}`, { data: { status: 'SCRAPPED', expected_updated_at: cur.updated_at } })).status()).toBe(200);
+  expect((await api.patch(`/api/workspace/general-affairs/equipment/${eq.id}`, { data: { status: 'SCRAPPED', expected_updated_at: cur.updated_at } })).status()).toBe(400); // ga-s2 F4：要開報廢單
+  expect((await adminDb().from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', eq.id)).error).toBeNull(); // 後台維護身分模擬報廢結果
   const ga = await pageFor(browser, 'ga_works', testInfo);
   const sm = await pageFor(browser, 'store_manager', testInfo);
   try {

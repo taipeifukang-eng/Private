@@ -190,6 +190,8 @@ export function gaNavigation(input: GaNavInput): GaNavGroup[] {
   // G13 調撥與收貨：舊側欄要調撥／記帳權限才列；只憑門市名單身分（店長、督導、區經理）的人舊側欄不列，補在這裡（唯讀）。
   if (flags.gaInventoryTransfers && !present.has("ga-inventory-transfers")) extra.push({ id: "inventory-transfers-new", label: "調撥與收貨", kind: "ga-inventory-transfers" });
   if (flags.gaTransfers) extra.push({ id: "asset-transfers", label: "轉移單", kind: "ga-transfers" });
+  // ga-s2 F4：設備報廢單（舊版沒有）；總務建立、主管確認、門市看待處理。
+  if (flags.gaEquipmentScraps) extra.push({ id: "equipment-scraps", label: "設備報廢", kind: "ga-equipment-scraps" });
   // 第 4 批 G14 至 G17：舊側欄要求維修模組權限旗標才列「新增需求／我的追蹤」；只持需求單權限的人舊側欄不列，補在原本的群組（沒有該群組就建立）。
   const ensure = (id: string, label: string, item: GaNavItem) => {
     let g = out.find((x) => x.id === id);

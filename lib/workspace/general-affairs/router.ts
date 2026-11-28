@@ -23,6 +23,7 @@ import { reportsApi, requestTargets, requestsApi } from "./requests";
 import { scanApi } from "./scan";
 import { compatApi, templatesApi, unlinkedEquipment } from "./templates";
 import { transfersApi } from "./transfers";
+import { equipmentScrapsApi } from "./equipment-scraps";
 import { vendorOptionsApi, vendorsApi } from "./vendors";
 import { serviceCategoriesApi } from "./service-categories";
 import { serviceRegionsApi } from "./service-regions";
@@ -73,6 +74,8 @@ export async function dispatch(ctx: Context, request: NextRequest, segments: str
       return assetImportApi(ctx, request, rest);
     case "transfers":
       return transfersApi(ctx, request, rest);
+    case "equipment-scraps":
+      return equipmentScrapsApi(ctx, request, rest);
     case "qr":
       return qrApi(ctx, request, rest);
     case "assets":

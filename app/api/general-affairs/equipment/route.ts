@@ -196,6 +196,7 @@ export async function POST(request: NextRequest) {
       return jsonError('新增數量必須是 1 至 100 的整數', 400);
     }
     const normalized = validateEquipmentPayload(body);
+    if (normalized.status === 'SCRAPPED') return jsonError('報廢請改用設備報廢單（需使用新版）', 400); // ga-s2 F4
     const payload = {
       ...normalized,
       ...(normalized.has_warranty === false ? { warranty_end_date: null } : {}),

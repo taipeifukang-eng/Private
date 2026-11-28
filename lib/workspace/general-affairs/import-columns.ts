@@ -21,7 +21,7 @@ export const IMPORT_COLUMNS: ImportColumn[] = [
   { key: "serial_number", header: "序號", hint: "只有設備用", text: true },
   { key: "asset_code", header: "資產編號", hint: "只有設備用；留空且有填購置日期時，系統自動產生", text: true },
   { key: "facility_code", header: "設施代碼", hint: "只有設施用；可留空", text: true },
-  { key: "status", header: "狀態", hint: "設備：使用中／暫停使用／備品／退役／報廢；設施：使用中／部分損壞／停用中／整修中／退役；留空視為使用中" },
+  { key: "status", header: "狀態", hint: "設備：使用中／暫停使用／備品／退役（報廢請改開設備報廢單）；設施：使用中／部分損壞／停用中／整修中／退役；留空視為使用中" },
   { key: "criticality", header: "重要程度", hint: "低／一般／高／關鍵；留空視為一般" },
   { key: "area", header: "區域", hint: "例如 前場營業區" },
   { key: "location_detail", header: "位置說明", hint: "例如 收銀台左側" },
@@ -35,7 +35,7 @@ export const IMPORT_COLUMNS: ImportColumn[] = [
   { key: "notes", header: "備註", hint: "最長 1000 字" },
 ];
 
-export const EQUIPMENT_STATUS_BY_LABEL: Record<string, string> = { 使用中: "ACTIVE", 暫停使用: "TEMPORARILY_STOPPED", 備品: "SPARE", 退役: "RETIRED", 報廢: "SCRAPPED" };
+export const EQUIPMENT_STATUS_BY_LABEL: Record<string, string> = { 使用中: "ACTIVE", 暫停使用: "TEMPORARILY_STOPPED", 備品: "SPARE", 退役: "RETIRED" };
 export const FACILITY_STATUS_BY_LABEL: Record<string, string> = { 使用中: "ACTIVE", 部分損壞: "PARTIALLY_DAMAGED", 停用中: "OUT_OF_SERVICE", 整修中: "UNDER_RENOVATION", 退役: "RETIRED" };
 export const CRITICALITY_BY_LABEL: Record<string, string> = { 低: "LOW", 一般: "NORMAL", 高: "HIGH", 關鍵: "CRITICAL" };
 
@@ -167,7 +167,10 @@ export function mapImportRow(raw: RawRow): MappedRow {
   if (kind === "FACILITY") for (const k of EQUIPMENT_ONLY) if (c[k]) err(k, "只有設備使用，設施請留空");
 
   let status = "ACTIVE";
-  if (c.status) {
+  if (c.status && kind === "EQUIPMENT" && (c.status === "報廢" || c.status.toUpperCase() === "SCRAPPED")) {
+    // ga-s2 F4：設備不能用匯入直接報廢（資料庫守門觸發器也會擋），要開設備報廢單。
+    err("status", "報廢請改用設備報廢單，匯入不能直接建立報廢設備");
+  } else if (c.status) {
     const map = kind === "FACILITY" ? FACILITY_STATUS_BY_LABEL : EQUIPMENT_STATUS_BY_LABEL;
     const hit = map[c.status] || (Object.values(map).includes(c.status.toUpperCase()) ? c.status.toUpperCase() : "");
     if (!hit) err("status", `「${c.status}」不是${kind === "FACILITY" ? "設施" : "設備"}的狀態（可填：${Object.keys(map).join("、")}）`);
