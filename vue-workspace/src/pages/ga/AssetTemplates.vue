@@ -9,6 +9,7 @@ import PartMultiPicker, { type PickedPart } from "../../components/ga/PartMultiP
 import UploadPicker from "../../components/UploadPicker.vue";
 import type { PreparedFile } from "../../lib/upload";
 import { LABEL_NOTE_MAX, validateLabelNote } from "../../../../lib/workspace/general-affairs/label-hint-rules";
+import { assetCodeHint, type CategoryChainNode } from "../../../../lib/workspace/general-affairs/asset-code-hint";
 import { useDebounced, useGaGuard, useLatest } from "../../lib/ga";
 import type { WorkTab } from "../../stores";
 
@@ -167,6 +168,36 @@ async function removeHintImage() {
   }
 }
 
+// ---- F5 選到無法產生資產編號的分類時，在分類欄位下方提醒（只提醒、不擋儲存）
+// 分類選擇器只回傳所選分類本身，所以這裡沿用既有分類 API 逐層往上取父分類，湊出路徑後交給純函式判斷。
+const codeHint = ref("");
+const hintChainCache = new Map<string, CategoryChainNode & { parent_id: string | null }>();
+let codeHintSeq = 0;
+async function refreshCodeHint(id: string) {
+  const seq = ++codeHintSeq;
+  codeHint.value = "";
+  if (kind.value !== "equipment" || !id) return;
+  try {
+    const chain: CategoryChainNode[] = [];
+    let cur: string | null = id;
+    for (let i = 0; cur && i < 12; i++) {
+      let node = hintChainCache.get(cur);
+      if (!node) {
+        const res: { data: { name: string; code: string; is_active: boolean; parent_id: string | null } } = await api(`general-affairs/categories/${cur}?type=equipment`);
+        node = { name: res.data.name, code: res.data.code, is_active: res.data.is_active, parent_id: res.data.parent_id };
+        hintChainCache.set(cur, node);
+      }
+      chain.push(node);
+      cur = node.parent_id;
+    }
+    if (seq !== codeHintSeq) return;
+    codeHint.value = assetCodeHint(chain)?.message || "";
+  } catch {
+    if (seq === codeHintSeq) codeHint.value = ""; // 查不到就不提醒，不影響儲存
+  }
+}
+watch(() => form.category_id, (id) => { hintChainCache.clear(); refreshCodeHint(id || ""); });
+
 async function openForm(t: Tpl | null) {
   editing.value = t;
   loadHint(t);
@@ -175,6 +206,7 @@ async function openForm(t: Tpl | null) {
   compatVersion.value = "";
   compatLoaded.value = !t;
   formError.value = "";
+  codeHint.value = "";
   showForm.value = true;
   if (t) {
     formBusy.value = true;
@@ -402,6 +434,7 @@ const storeLabel = (s?: Unlinked["store"]) => (s ? `${s.store_code} ${s.short_na
         <label><span>{{ noun }}名稱<span class="required"> 必填</span></span><input v-model="form.name" maxlength="120" autocomplete="off" /></label>
         <label v-if="kind === 'facility'"><span>架型代碼<span class="required"> 必填</span></span><input v-model="form.code" maxlength="40" autocomplete="off" /></label>
         <AssetCategoryPicker v-model="form.category_id" :type="kind" :label="(kind === 'equipment' ? '設備' : '設施') + '分類'" :required="kind === 'equipment'" />
+        <p v-if="kind === 'equipment' && form.category_id && codeHint" class="notice code-hint" role="status" data-testid="tpl-code-hint">{{ codeHint }}</p>
         <div class="two"><label>品牌<input v-model="form.brand" maxlength="60" /></label><label>型號<input v-model="form.model" maxlength="60" /></label></div>
         <label v-if="kind === 'equipment'">預設保固月數<input v-model="form.default_warranty_months" type="number" min="0" step="1" /></label>
         <div v-else class="three">
@@ -515,6 +548,7 @@ const storeLabel = (s?: Unlinked["store"]) => (s ? `${s.store_code} ${s.short_na
 .filter-cat { min-width: 240px; flex: 1; }
 .ga-form { display: grid; gap: 14px; }
 .ga-form label { display: grid; gap: 4px; }
+.ga-form .code-hint { margin: 0; padding: 10px 12px; font-size: 14px; font-weight: 600; }
 .hint-box { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 0; }
 .hint-box textarea { width: 100%; box-sizing: border-box; }
 .hint-box .count { margin: 0; text-align: right; font-size: 12px; }
