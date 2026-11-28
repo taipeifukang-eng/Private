@@ -444,7 +444,10 @@
           "gaUtilityBillManage": true,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": true,
+          "gaEquipmentScrapManage": true,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/activity-management",
@@ -668,7 +671,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": true,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/activity-management",
@@ -840,7 +846,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/activity-management",
@@ -994,7 +1003,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/activity-management",
@@ -1156,7 +1168,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": true,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/activity-management",
@@ -1306,7 +1321,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": true,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/dashboard",
@@ -1453,7 +1471,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": true,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/dashboard",
@@ -1580,7 +1601,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/pharmacist-management",
@@ -1719,7 +1743,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/dashboard",
@@ -1892,7 +1919,10 @@
           "gaUtilityBillManage": true,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": true,
+          "gaEquipmentScrapManage": true,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/cross-dept/maintenance",
@@ -2021,7 +2051,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/dashboard",
@@ -2140,7 +2173,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/dashboard",
@@ -2252,7 +2288,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -2367,7 +2406,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -2485,7 +2527,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -2602,7 +2647,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -2716,7 +2764,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/stores",
@@ -2834,7 +2885,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/stores",
@@ -2950,7 +3004,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/stores",
@@ -3065,7 +3122,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/inspection",
@@ -3184,7 +3244,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/inspection",
@@ -3300,7 +3363,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/inspection",
@@ -3415,7 +3481,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/activity-management",
@@ -3533,7 +3602,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/activity-management",
@@ -3650,7 +3722,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/activity-management",
@@ -3767,7 +3842,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/my-tasks",
@@ -3885,7 +3963,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/my-tasks",
@@ -4002,7 +4083,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/my-tasks",
@@ -4117,7 +4201,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar",
@@ -4233,7 +4320,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar",
@@ -4349,7 +4439,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar",
@@ -4466,7 +4559,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/roles",
@@ -4587,7 +4683,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/roles",
@@ -4707,7 +4806,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/roles",
@@ -4823,7 +4925,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/users",
@@ -4941,7 +5046,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/users",
@@ -5057,7 +5165,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/users",
@@ -5175,7 +5286,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/departments",
@@ -5298,7 +5412,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/departments",
@@ -5415,7 +5532,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/pharmacist-management",
@@ -5533,7 +5653,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/pharmacist-management",
@@ -5649,7 +5772,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/monthly-status",
@@ -5768,7 +5894,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/monthly-status",
@@ -5884,7 +6013,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/performance",
@@ -6002,7 +6134,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/performance",
@@ -6117,7 +6252,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/employee-purchases",
@@ -6233,7 +6371,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/employee-purchases",
@@ -6349,7 +6490,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/inventory",
@@ -6467,7 +6611,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/inventory",
@@ -6584,7 +6731,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/inventory",
@@ -6699,7 +6849,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -6814,7 +6967,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -6929,7 +7085,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -7043,7 +7202,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -7158,7 +7320,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/store-managers",
@@ -7275,7 +7440,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -7389,7 +7557,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -7505,7 +7676,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -7618,7 +7792,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/promotion-management",
@@ -7731,7 +7908,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/employee-management",
@@ -7845,7 +8025,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/admin/promotion-management",
@@ -7958,7 +8141,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -8128,7 +8314,10 @@
           "gaUtilityBillManage": true,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": true,
+          "gaEquipmentScrapManage": true,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/cross-dept/maintenance",
@@ -8272,7 +8461,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": true,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/dashboard",
@@ -8394,7 +8586,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -8510,7 +8705,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -8627,7 +8825,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -8746,7 +8947,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -8860,7 +9064,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -8975,7 +9182,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -9089,7 +9299,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -9205,7 +9418,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -9320,7 +9536,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": true,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -9436,7 +9655,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": true,
+          "gaEquipmentScrapManage": true,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -9550,7 +9772,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -9665,7 +9890,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -9778,7 +10006,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -9892,7 +10123,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -10018,7 +10252,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -10134,7 +10371,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -10247,7 +10487,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -10359,7 +10602,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -10474,7 +10720,10 @@
           "gaUtilityBillManage": false,
           "gaPurchaseInvoices": false,
           "gaPaymentManage": false,
-          "gaPaymentRequests": false
+          "gaPaymentRequests": false,
+          "gaEquipmentScraps": false,
+          "gaEquipmentScrapManage": false,
+          "gaEquipmentScrapApprove": false
         },
         "navigationHrefs": [
           "/general-affairs",

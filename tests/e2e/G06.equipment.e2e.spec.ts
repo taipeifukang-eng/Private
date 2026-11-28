@@ -170,12 +170,16 @@ test('Q10／Q8 畫面：有未結案單時刪除被擋並顯示張數、可改�
     await openAsset(page, eq.name);
     // 刪除被擋
     await dialog(page).getByRole('button', { name: '刪除', exact: true }).click();
-    await expect(dialog(page)).toContainText('還有 1 張未結案單，不能刪除（可改為「報廢」）');
+    await expect(dialog(page)).toContainText('還有 1 張未結案單，不能刪除。要淘汰這台設備，請到「設備報廢」開報廢單');
+    // ga-s2 F4：沒有「改為報廢」捷徑
+    await expect(dialog(page).getByRole('button', { name: '改為報廢' })).toHaveCount(0);
     await expect(dialog(page).getByRole('button', { name: '確認刪除' })).toHaveCount(0);
     expect((await row('ga_equipment', eq.id)).deleted_at).toBeNull();
-    // 改為報廢
-    await dialog(page).getByRole('button', { name: '改為報廢' }).click();
-    await expect(notice(page, '已將設備')).toBeVisible();
+    // 報廢改走設備報廢單（有專屬測試）；這裡用後台維護身分模擬報廢結果，接著驗證總務恢復使用
+    await dialog(page).getByRole('button', { name: '關閉' }).click();
+    await page.keyboard.press('Escape'); // 關掉設備詳情，回到清冊
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+    expect((await adminDb().from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', eq.id)).error).toBeNull();
     expect((await row('ga_equipment', eq.id)).qr_token_revoked_at).toBeTruthy();
     // 掃描入口作廢；總務在詳情看到說明並可恢復
     await openAsset(page, eq.name);
@@ -422,7 +426,8 @@ test('B9 畫面：有進行中轉移單時，編輯畫面的報廢／退役選�
     // 編輯畫面：報廢與退役停用，其他狀態可選；提示附轉移單連結
     await dialog(page).getByRole('button', { name: '編輯' }).click();
     const status = dialog(page).locator('select[aria-label="狀態"]');
-    await expect(status.locator('option[value="SCRAPPED"]')).toHaveJSProperty('disabled', true);
+    await expect(status.locator('option[value="SCRAPPED"]'), 'ga-s2 F4：狀態下拉沒有報廢選項').toHaveCount(0);
+    await expect(dialog(page).getByTestId('status-scrap-hint')).toContainText('設備報廢');
     await expect(status.locator('option[value="RETIRED"]')).toHaveJSProperty('disabled', true);
     await expect(status.locator('option[value="TEMPORARILY_STOPPED"]')).toHaveJSProperty('disabled', false);
     const hint = dialog(page).getByTestId('status-locked-hint');
@@ -438,7 +443,7 @@ test('B9 畫面：有進行中轉移單時，編輯畫面的報廢／退役選�
     await dialog(page).getByRole('button', { name: '刪除', exact: true }).click();
     const del = dialog(page);
     await expect(del.getByTestId('delete-open-transfer')).toContainText('有進行中的轉移單');
-    await expect(del.getByRole('button', { name: '改為報廢' })).toBeDisabled();
+    await expect(del.getByRole('button', { name: '改為報廢' })).toHaveCount(0);
     await expect(del.getByRole('button', { name: '確認刪除' })).toHaveCount(0);
     await del.getByRole('button', { name: '關閉' }).click();
     expect((await row('ga_equipment', eq.id)).status).toBe('ACTIVE');
@@ -449,7 +454,8 @@ test('B9 畫面：有進行中轉移單時，編輯畫面的報廢／退役選�
     await gaNavTo(page, '設備清冊', '設備管理');
     await openAsset(page, eq.name);
     await dialog(page).getByRole('button', { name: '編輯' }).click();
-    await expect(dialog(page).locator('select[aria-label="狀態"] option[value="SCRAPPED"]')).toHaveJSProperty('disabled', false);
+    await expect(dialog(page).locator('select[aria-label="狀態"] option[value="SCRAPPED"]')).toHaveCount(0);
+    await expect(dialog(page).locator('select[aria-label="狀態"] option[value="RETIRED"]')).toHaveJSProperty('disabled', false);
     await expect(dialog(page).getByTestId('status-locked-hint')).toHaveCount(0);
     expect(await noPageOverflow(page)).toBe(true);
     expect(errors.filter((e) => !/status of 40[49]/.test(e))).toEqual([]);

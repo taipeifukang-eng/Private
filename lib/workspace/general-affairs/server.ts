@@ -29,6 +29,9 @@ export function dbError(error: any): GaError {
   if (/PERMISSION_DENIED/.test(raw)) return new GaError(403, raw.replace(/^[A-Z0-9_]+:\s*/, "") || "沒有權限執行這個操作");
   const message = raw.replace(/^[A-Z0-9_]+:\s*/, "");
   if (/^OPEN_TRANSFER:/.test(raw)) return new GaError(409, message, { code: "OPEN_TRANSFER" });
+  // ga-s2 F4：設備報廢守門觸發器（不能直接改成報廢；進行中的報廢單擋轉移、恢復與刪除）。
+  if (/^SCRAP_ORDER_REQUIRED:/.test(raw)) return new GaError(409, message, { code: "SCRAP_ORDER_REQUIRED" });
+  if (/^SCRAP_IN_PROGRESS:/.test(raw)) return new GaError(409, message, { code: "SCRAP_IN_PROGRESS" });
   // 庫存規則觸發器（位置／料件／位置料件設定守衛）：舊版畫面直接更新被擋時也回 409 與代碼。
   if (/^OPEN_TRANSFERS:/.test(raw)) return new GaError(409, message, { code: "OPEN_TRANSFERS" });
   if (/^HAS_STOCK:/.test(raw)) return new GaError(409, message, { code: "HAS_STOCK" });

@@ -184,7 +184,8 @@ test('設備寫入：新增（1 台與 3 台）、編輯、刪除回讀相同；
   for (const [id, base] of [[ra.id, L], [rb.id, N]] as const) {
     const cur = await row('ga_equipment', id);
     const r = await apis.ga_works.patch(`${base}/equipment/${id}`, { data: base === N ? { status: 'SCRAPPED', expected_updated_at: cur.updated_at } : { status: 'SCRAPPED' } });
-    expect(r.status()).toBe(200);
+    expect(r.status(), '舊版與新版都不能再直接改報廢（ga-s2 F4）').toBe(400);
+    expect((await adminDb().from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', id)).error).toBeNull(); // 後台維護身分模擬報廢結果
   }
   diffRows(diffs, 'scrap', await row('ga_equipment', ra.id), await row('ga_equipment', rb.id), ['status']);
   expect((await row('ga_equipment', ra.id)).qr_token_revoked_at).toBeTruthy();

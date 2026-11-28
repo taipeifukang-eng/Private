@@ -129,6 +129,7 @@ export const FEATURE_NAMES: Record<string, string> = {
   work_order: '工單處理',
   equipment: '設備管理',
   equipment_template: '公司設備型號',
+  equipment_scrap: '設備報廢', // ga-s2 F4：general_affairs.equipment_scrap.approve
   equipment_category: '設備分類',
   equipment_trip: '設備出勤紀錄', export: '報表匯出', export_download: '匯出檔案下載',
   export_meal: '膳食費匯出', export_stores: '門市資料匯出', export_support: '支援資料匯出',

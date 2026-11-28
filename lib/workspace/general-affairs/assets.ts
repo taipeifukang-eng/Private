@@ -13,6 +13,7 @@ import {
   warrantyInput, warrantyRanges, warrantyState, WARRANTY_FILTERS, type AssetKind, type AssetLevel, type WarrantyFilter,
 } from "./asset-fields";
 import { normalizeMovePreview } from "./asset-move";
+import { SCRAP_MESSAGES } from "./scrap-rules";
 import { isUuid, orIlike, pagingMeta, parsePaging } from "./rules";
 import { SIGNED_URL_SECONDS } from "./upload-rules";
 import { GaError, body, dbError, must, respond, rpc, validated, type Context } from "./server";
@@ -334,6 +335,7 @@ async function create(ctx: Context, kind: AssetKind, request: NextRequest) {
     const quantity = b.quantity === undefined ? 1 : Number(b.quantity);
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) throw new GaError(400, "新增數量必須是 1 至 100 的整數");
     const normalized = validated(() => validateEquipmentPayload(b)) as Record<string, any>;
+    if (normalized.status === "SCRAPPED") throw new GaError(400, SCRAP_MESSAGES.useScrapOrder, { code: "USE_SCRAP_ORDER" });
     if (quantity > 1 && normalized.asset_code) throw new GaError(400, "一次新增多台時不能指定同一個資產編號（留空由系統自動產生）");
     const payload = { ...normalized, ...(normalized.has_warranty === false ? { warranty_end_date: null } : {}), created_by: ctx.user.id, updated_by: ctx.user.id };
     const rows = Array.from({ length: quantity }, () => ({ ...payload, ...(quantity > 1 ? { serial_number: null, barcode: null, onboarding_status: "NEEDS_EQUIPMENT_PHOTO" } : {}) }));
@@ -377,6 +379,8 @@ async function update(ctx: Context, kind: AssetKind, request: NextRequest, rawId
       .in("status", ["PENDING_HANDOVER", "PENDING_RECEIVE"]).limit(1))) as any[];
     if (open?.length) throw new GaError(409, openTransferBlockMessage(kind, String(changed.status), open[0].transfer_no), { code: "OPEN_TRANSFER", transfer_no: open[0].transfer_no });
   }
+  // ga-s2 F4：設備不能直接改成報廢，要開設備報廢單（資料庫守門觸發器同規則）；本來就是報廢、只改其他欄位不受影響。
+  if (kind === "equipment" && changed.status === "SCRAPPED" && current.status !== "SCRAPPED") throw new GaError(400, SCRAP_MESSAGES.useScrapOrder, { code: "USE_SCRAP_ORDER" });
   if (changed.status === terminal) changed.qr_token_revoked_at = new Date().toISOString();
   const codeKey = CODE_COLUMN[kind];
   const codeChanged = codeKey in changed && !!current[codeKey];
@@ -408,7 +412,16 @@ async function remove(ctx: Context, kind: AssetKind, request: NextRequest, rawId
   requireUuid(rawId, `${NOUN[kind]} id`);
   const b = await body(request);
   const reason = reasonOf(kind, b.reason ?? b.deletion_reason);
-  const r = await rpc(ctx, "ga_ws_delete_asset", { p_type: ASSET_TYPE[kind], p_id: rawId, p_reason: reason, p_expected_updated_at: typeof b.expected_updated_at === "string" ? b.expected_updated_at : null });
+  let r;
+  try {
+    r = await rpc(ctx, "ga_ws_delete_asset", { p_type: ASSET_TYPE[kind], p_id: rawId, p_reason: reason, p_expected_updated_at: typeof b.expected_updated_at === "string" ? b.expected_updated_at : null });
+  } catch (error) {
+    // ga-s2 F4：不能再「改為報廢」，訊息改成指向設備報廢單（資料庫函式文字不改）。
+    if (kind === "equipment" && error instanceof GaError && error.extra?.code === "OPEN_ORDERS") {
+      throw new GaError(error.status, String(error.message).replace("（可改為「報廢」）", "（要淘汰請改開設備報廢單）"), error.extra);
+    }
+    throw error;
+  }
   return respond({ data: r.data });
 }
 

@@ -335,7 +335,11 @@ test('B9 有進行中轉移單不能報廢／退役：API 409 白話訊息、資
   expect((await patch(`equipment/${eq.id}`, { notes: '轉移中也能改備註' })).status).toBe(200);
   // 取消轉移單後可報廢
   expect((await post('ga_works', `transfers/${t1.id}/cancel`, { reason: '改報廢' })).status).toBe(200);
-  expect((await patch(`equipment/${eq.id}`, { status: 'SCRAPPED' })).status).toBe(200);
+  // ga-s2 F4：取消轉移單後也不能直接改報廢（要開報廢單，API 回 400）；後台維護身分才能直接寫，這裡用它模擬報廢結果
+  const noDirect = await patch(`equipment/${eq.id}`, { status: 'SCRAPPED' });
+  expect(noDirect.status).toBe(400);
+  expect(noDirect.body.code).toBe('USE_SCRAP_ORDER');
+  expect((await adminDb().from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', eq.id)).error).toBeNull();
   expect((await eqRow(eq.id)).qr_token_revoked_at).not.toBeNull();
   expect((await post('ga_works', `transfers/${t2.id}/cancel`, { reason: '改退役' })).status).toBe(200);
   expect((await patch(`facilities/${fac.id}`, { status: 'RETIRED' })).status).toBe(200);

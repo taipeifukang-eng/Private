@@ -124,6 +124,7 @@ export const WORKSPACE_PAGE_META: Record<WorkTabKind, PageMeta> = {
   // 掃描頁：登入者皆可進（資料範圍與無權限說明由 API 判斷）。
   "ga-asset-scan": meta("資產掃描", ["monthlyRelease"]),
   "ga-transfers": meta("設備轉移單", ["gaTransfers"]),
+  "ga-equipment-scraps": meta("設備報廢", ["gaEquipmentScraps"]),
   "ga-onboarding-progress": meta("上線貼標進度", ["gaOnboardingProgress"]),
   "ga-asset-import": meta("設備設施 Excel 匯入", ["gaAssetImport"]),
   "ga-inventory-locations": meta("庫存位置與料件設定", ["gaInventoryLocations"]),

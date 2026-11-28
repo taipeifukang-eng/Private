@@ -50,6 +50,8 @@ export const PERM = {
   crossUpdate: 'cross_dept.maintenance.update',
   crossCategoryEdit: 'cross_dept.maintenance.category.edit',
   forceClose: 'general_affairs.service_center.force_close',
+  // ga-s2 F4：設備報廢確認
+  scrapApprove: 'general_affairs.equipment_scrap.approve',
 } as const;
 const THREE = [PERM.reviewManage, PERM.txnManage, PERM.partView];
 
@@ -83,6 +85,14 @@ export const PO_ACCOUNTS = {
   tpl_view: [PERM.equipmentTemplateView, PERM.serviceAccess],
   storemgr_a: [] as string[],
   storemgr_b: [] as string[],
+  // ga-s2 F4 設備報廢單：總務（設備管理＋查看）、只有報廢確認的主管（兩位，驗證換人確認）、同時有設備管理與報廢確認的人（驗證自己提出不能自己確認）、
+  // 管理員身分（profiles.role = admin）但掛了報廢確認（驗證管理員也不繞過）、只有設備查看的人
+  scrap_ga: [PERM.equipmentManage, PERM.equipmentView, PERM.serviceAccess, PERM.requestViewAll],
+  scrap_appr: [PERM.scrapApprove, PERM.serviceAccess],
+  scrap_appr2: [PERM.scrapApprove, PERM.serviceAccess],
+  scrap_both: [PERM.equipmentManage, PERM.equipmentView, PERM.scrapApprove, PERM.serviceAccess],
+  scrap_admin: [PERM.equipmentManage, PERM.equipmentView, PERM.scrapApprove, PERM.serviceAccess],
+  scrap_view: [PERM.equipmentView, PERM.serviceAccess],
   // 第 4 批 G14 至 G17：總務（需求單與處理單管理＋採購三權限＋採購評估查看）、只有需求單管理（沒有採購與庫存權限）、只能看全部、門市店長（A = VW001、B = ZT01）、只能看自己門市、只有建立權限但不在任何門市名單
   rq_staff: [PERM.requestManage, PERM.requestViewAll, PERM.requestViewOwn, PERM.requestCreate, PERM.fulfillManage, PERM.fulfillView, ...THREE, PERM.reviewView],
   rq_manage_only: [PERM.requestManage],
@@ -160,7 +170,7 @@ export async function setupPoUsers(keys: PoKey[]): Promise<{ users: Record<strin
     const created = await db.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: `M7M8 PO ${key}` } });
     if (created.error) throw new Error(`建立帳號 ${key} 失敗：${created.error.message}`);
     const uid = created.data.user.id as string;
-    must(await db.from('profiles').update({ role: key === 'admin' ? 'admin' : 'member', job_title: '測試', department: null }).eq('id', uid), `profile ${key}`);
+    must(await db.from('profiles').update({ role: key === 'admin' || key === 'scrap_admin' ? 'admin' : 'member', job_title: '測試', department: null }).eq('id', uid), `profile ${key}`);
     const perms = PO_ACCOUNTS[key];
     if (perms.length) {
       const role = must(await db.from('roles').insert({ code: `${M7_ROLE_PREFIX}po_${key}`, name: `M7M8 測試 ${key}`, description: 'M7M8 第 4 批測試臨時角色', is_active: true, is_system: false }).select('id').single(), `建立角色 ${key}`) as { id: string };

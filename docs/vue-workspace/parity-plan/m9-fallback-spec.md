@@ -121,6 +121,7 @@
 | `ga-facility-labels` | 明細頁 | 無（新功能／新版專屬） |
 | `ga-asset-scan` | 明細頁 | 無（新功能／新版專屬） |
 | `ga-transfers` | 明細頁 | 無（新功能／新版專屬） |
+| `ga-equipment-scraps` | 明細頁 | 無（新功能／新版專屬，ga-s2 F4 設備報廢單） |
 | `ga-onboarding-tasks` | 明細頁 | 無（新功能／新版專屬） |
 | `ga-onboarding-review` | 明細頁 | 無（新功能／新版專屬） |
 | `ga-onboarding-progress` | 明細頁 | 無（新功能／新版專屬） |
@@ -135,7 +136,7 @@
 | `ga-payment-request-print` | 明細頁 | 無（新功能／新版專屬） |
 | `page-fallbacks` | 明細頁 | 無（新功能／新版專屬） |
 
-沒有舊版對應的頁面共 16 個（不顯示「回舊版」、不能切回舊版）：`ga-facility-labels`（舊版只有設備標籤）、`ga-asset-scan`（舊版掃描網址含一次性代碼）、`ga-transfers`、`ga-onboarding-tasks`、`ga-onboarding-review`、`ga-onboarding-progress`、`ga-asset-import`、`ga-purchase-orders`、`ga-purchase-order-edit`、`ga-purchase-approvals`、`ga-purchase-invoices`、`ga-purchase-invoice-edit`、`ga-payment-requests`、`ga-payment-request-edit`、`ga-payment-request-print`（以上為新功能，舊版沒有），以及 `page-fallbacks`（新版專屬的管理工具）。
+沒有舊版對應的頁面共 17 個（不顯示「回舊版」、不能切回舊版）：`ga-equipment-scraps`（設備報廢單，ga-s2 F4）、`ga-facility-labels`（舊版只有設備標籤）、`ga-asset-scan`（舊版掃描網址含一次性代碼）、`ga-transfers`、`ga-onboarding-tasks`、`ga-onboarding-review`、`ga-onboarding-progress`、`ga-asset-import`、`ga-purchase-orders`、`ga-purchase-order-edit`、`ga-purchase-approvals`、`ga-purchase-invoices`、`ga-purchase-invoice-edit`、`ga-payment-requests`、`ga-payment-request-edit`、`ga-payment-request-print`（以上為新功能，舊版沒有），以及 `page-fallbacks`（新版專屬的管理工具）。
 
 ## 2. C2「回舊版」連結
 

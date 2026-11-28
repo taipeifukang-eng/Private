@@ -26,6 +26,8 @@ export const GA = {
   facilityManage: "general_affairs.facility.manage",
   utilityBillView: "general_affairs.utility_bill.view",
   utilityBillManage: "general_affairs.utility_bill.manage",
+  /** ga-s2 F4：設備報廢確認（確認／駁回報廢單；不可確認自己提出或最後送出的單，管理員也不例外）。 */
+  scrapApprove: "general_affairs.equipment_scrap.approve",
 } as const;
 
 export type CategoryType = "equipment" | "facility" | "part";
@@ -122,6 +124,10 @@ export type GaFlags = {
   gaPaymentManage: boolean;
   /** 第 4.5 批：請款單（請款檢視或管理；資料庫語意）。 */
   gaPaymentRequests: boolean;
+  /** ga-s2 F4：設備報廢單頁（總務、主管、門市名單成員各看各的分頁）、建立／修改／撤回／代回報（設備管理）、待我確認分頁（報廢確認，資料庫語意）。 */
+  gaEquipmentScraps: boolean;
+  gaEquipmentScrapManage: boolean;
+  gaEquipmentScrapApprove: boolean;
 };
 
 export function isStoreManagerRole(roleCodes: { has(code: string): boolean }) {
@@ -194,6 +200,9 @@ export function gaFlags(has: HasFn, storeManager: boolean, storeMember = false, 
     gaPurchaseInvoices: dbHas("general_affairs.purchase_payment.view", "general_affairs.purchase_payment.manage"),
     gaPaymentManage: dbHas("general_affairs.purchase_payment.manage"),
     gaPaymentRequests: dbHas("general_affairs.purchase_payment.view", "general_affairs.purchase_payment.manage"),
+    gaEquipmentScraps: storeManager || storeMember || has(GA.equipmentView, GA.equipmentManage) || dbHas(GA.scrapApprove),
+    gaEquipmentScrapManage: has(GA.equipmentManage),
+    gaEquipmentScrapApprove: dbHas(GA.scrapApprove),
     gaInventoryTransfers: rosterMember || has("general_affairs.inventory_transfer.view", "general_affairs.inventory_transfer.manage", "general_affairs.inventory_transaction.view", "general_affairs.inventory_transaction.manage", "general_affairs.inventory_balance.view"),
   };
 }

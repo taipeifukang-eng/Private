@@ -112,6 +112,8 @@ export const WORKSPACE_DETAIL_KINDS = [
   "ga-asset-scan",
   // 第 2 批 Q28：設備／設施轉移單。
   "ga-transfers",
+  // ga-s2 F4：設備報廢單。
+  "ga-equipment-scraps",
   // 第 2 批 Q29：上線貼標進度、Excel 匯入既有設備與設施。
   "ga-onboarding-progress",
   "ga-asset-import",
