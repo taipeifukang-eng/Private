@@ -49,7 +49,7 @@ DROP POLICY IF EXISTS ga_template_label_images_read ON public.ga_equipment_templ
 CREATE POLICY ga_template_label_images_read ON public.ga_equipment_template_label_images FOR SELECT USING (
   public.current_user_has_permission('general_affairs.equipment_template.view') OR public.current_user_has_permission('general_affairs.equipment_template.manage')
 );
-REVOKE ALL ON public.ga_equipment_template_label_images FROM PUBLIC, anon;
+REVOKE ALL ON public.ga_equipment_template_label_images FROM PUBLIC, anon, authenticated;  -- 正式區新表預設會給 authenticated 全部權限，要一併收回
 GRANT SELECT ON public.ga_equipment_template_label_images TO authenticated;
 
 -- 寫說明：空字串視為清除；超過 200 字回 400；p_expected_updated_at 給了就檢查版本（不一致回 409 STALE）。回傳新的 updated_at（型號觸發器會更新它）。
