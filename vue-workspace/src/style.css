@@ -726,6 +726,7 @@ tbody tr:hover {
   max-width: calc(100vw - 32px);
   max-height: 85dvh;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 .dialog::backdrop {
   background: rgb(15 22 15 / 48%);
@@ -1208,7 +1209,8 @@ tbody tr:hover {
 .module-editor details { margin:18px 0; }
 .module-editor details summary { cursor:pointer;margin-bottom:14px; }
 .inspection-summary{display:flex;gap:24px;flex-wrap:wrap;padding:18px 0;border-bottom:1px solid var(--line)}.inspection-summary strong{margin-left:8px}.inspection-coverage{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin:22px 0}.inspection-coverage details{border-block:1px solid var(--line);padding:14px 0}.inspection-coverage summary{font-weight:600;cursor:pointer}.inspection-coverage ul{display:flex;flex-wrap:wrap;gap:8px 20px;padding:0;list-style:none}.inspection-calendar{margin:24px 0}.inspection-calendar header{display:flex;align-items:center;justify-content:space-between;gap:12px}.inspection-calendar header div{display:flex;gap:8px}.inspection-calendar h2{font-size:18px}.calendar-scroll{overflow:auto}.calendar-week,.calendar-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));min-width:560px}.calendar-week span{text-align:center;padding:12px}.calendar-days{border-top:1px solid var(--line);border-left:1px solid var(--line)}.calendar-days>button{display:flex;flex-direction:column;gap:6px;align-items:stretch;text-align:left;min-height:115px;border:0;border-right:1px solid var(--line);border-bottom:1px solid var(--line);border-radius:0;background:var(--surface);padding:8px;overflow:hidden}.calendar-days>button.outside{background:var(--canvas);color:var(--muted)}.calendar-days>button.today{box-shadow:inset 0 0 0 2px var(--primary)}.calendar-record{display:block;background:var(--soft);padding:5px;font-size:12px;overflow-wrap:anywhere}.calendar-record small{display:block;color:var(--muted)}.calendar-record-list{list-style:none;padding:0}.calendar-record-list li{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 0;border-bottom:1px solid var(--line)}@media(max-width:700px){.inspection-coverage{grid-template-columns:1fr;gap:10px}.inspection-summary{gap:12px}.inspection-calendar h2{font-size:15px}}
-.inspection-editor fieldset{border:0;padding:0;margin:24px 0;min-width:0}.inspection-editor legend{font-weight:600;margin-bottom:18px}.inspection-editor label{display:grid;gap:8px}.inspection-editor textarea{width:100%;font:inherit;color:var(--ink);background:var(--surface);padding:10px;border:1px solid var(--line);resize:vertical}.inspection-section{border-top:1px solid var(--line);padding:18px 0}.inspection-section>summary{cursor:pointer;font-size:16px;font-weight:600}.inspection-score-item{padding:16px 0;border-bottom:1px solid var(--line)}.inspection-score-item h3{font-size:15px}.inspection-score-item h3 small{font-weight:400;color:var(--muted);margin-left:10px}.inspection-check{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:12px 0}.inspection-check label:first-child{display:flex;align-items:center;gap:8px}.inspection-check input[type=number]{width:100px}.inspection-editor input[type=checkbox]{width:18px;height:18px;min-height:18px;min-width:18px;padding:0}.inspection-photos{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}.inspection-photos figure{margin:0;width:180px}.inspection-photos img{width:100%;height:130px;object-fit:contain;background:var(--surface)}.signature-input{margin:18px 0}.signature-input>img{display:block;max-width:100%;height:120px;background:white}.signature-input canvas{width:100%;height:220px;background:#fff;touch-action:none;border:1px solid var(--line)}.inspection-editor .module-table input{max-width:220px}.inspection-editor .module-table input[type=checkbox]{min-width:18px}
+.inspection-editor fieldset{border:0;padding:0;margin:24px 0;min-width:0}.inspection-editor legend{font-weight:600;margin-bottom:18px}.inspection-editor label{display:grid;gap:8px}.inspection-editor textarea{width:100%;font:inherit;color:var(--ink);background:var(--surface);padding:10px;border:1px solid var(--line);resize:vertical}.inspection-section{border-top:1px solid var(--line);padding:18px 0}.inspection-section>summary{cursor:pointer;font-size:16px;font-weight:600}.inspection-score-item{padding:16px 0;border-bottom:1px solid var(--line)}.inspection-score-item h3{font-size:15px}.inspection-score-item h3 small{font-weight:400;color:var(--muted);margin-left:10px}.inspection-check{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:12px 0}.inspection-check label:first-child{display:flex;align-items:center;gap:8px}.inspection-check input[type=number]{width:100px}.inspection-editor input[type=checkbox]{width:18px;height:18px;min-height:18px;min-width:18px;padding:0}.inspection-photos{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}.inspection-photos figure{margin:0;width:180px}.inspection-photos img{width:100%;height:130px;object-fit:contain;background:var(--surface)}.signature-input{margin:18px 0}.signature-input>img{display:block;max-width:100%;height:120px;background:white}.signature-pad{display:block;width:100%;height:auto;aspect-ratio:800/260;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;background:#fff;border:1px solid var(--line)}
+.inspection-editor .module-table input{max-width:220px}.inspection-editor .module-table input[type=checkbox]{min-width:18px}
 
 .inspection-print-output{display:none}.inspection-report{font-family:"Microsoft JhengHei","Arial",sans-serif;color:#171717;background:#fff;padding:28px;max-width:100%;font-size:13px;line-height:1.6;overflow-wrap:anywhere}.inspection-report h1{text-align:center;font-size:24px}.inspection-report h2{font-size:18px;border-bottom:1px solid #aaa;padding-bottom:6px;margin-top:24px}.inspection-report h3{font-size:14px}.inspection-report table{width:100%;border-collapse:collapse;table-layout:fixed}.inspection-report th,.inspection-report td{border:1px solid #aaa;padding:7px;vertical-align:top;text-align:left;white-space:normal}.inspection-report th{background:#f3f3f3}.inspection-report p{margin:6px 0}.report-meta{display:grid;grid-template-columns:1fr 1fr;gap:24px}.report-note{white-space:pre-wrap}.report-photos{display:grid;grid-template-columns:1fr 1fr;gap:12px}.report-photos figure{margin:0;break-inside:avoid}.report-photos img{width:100%;height:160px;object-fit:contain}.report-photos figcaption{font-size:11px;text-align:center}.report-issue{padding:12px 0;border-bottom:1px solid #aaa}.report-handwriting{height:60px;border:1px dashed #aaa}.report-signature{height:80px;border-bottom:1px solid #555;display:flex;align-items:end}.report-signature img{height:100%;max-width:100%;object-fit:contain}.inspection-report footer{margin-top:24px;border-top:1px solid #aaa;padding-top:8px;text-align:center;font-size:11px}.report-signatures{break-inside:avoid}
 @media(max-width:700px){.inspection-report{padding:12px}.report-meta{grid-template-columns:1fr;gap:8px}.report-photos{grid-template-columns:1fr}}
@@ -1550,3 +1552,494 @@ tbody tr:hover {
 .gps-exempt-filter.active{background:#fffbeb;color:#92400e;border-color:#f59e0b}
 .gps-exempt-note{color:#b45309}
 .gps-exempt-btn{background:#fef3c7;color:#78350f;border:1px solid #fbbf24}
+
+/* ===== 巡店 RWD（全站共通） ===== */
+/* 對話框開啟時鎖住真正捲動的 .work-page（由 Modal.vue 加減 modal-open） */
+.modal-open .work-page {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+/* 窄螢幕對話框：與簽名板一致 */
+@media (max-width: 600px) {
+  .dialog {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    padding: 16px;
+  }
+  .dialog .gps-guide-actions {
+    --dp: 16px;
+  }
+  .dialog .dialog-actions {
+    bottom: -16px;
+    padding-bottom: 16px;
+    margin-bottom: -16px;
+  }
+}
+/* 對話框內大圖不超出對話框高度 */
+.dialog-image {
+  display: block;
+  max-width: 100%;
+  max-height: min(65vh, calc(85dvh - 140px));
+  object-fit: contain;
+}
+/* iOS 輸入框字級 16px，避免自動放大 */
+@media (max-width: 700px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+/* 觸控目標 44px */
+@media (max-width: 700px), (pointer: coarse) and (max-width: 1024px) {
+  button:not(.tab-close),
+  .dialog .dialog-actions button {
+    min-height: 44px;
+  }
+}
+button {
+  touch-action: manipulation;
+}
+
+/* ===== 巡店 RWD：編輯頁 ===== */
+.inspection-actionbar {
+  position: sticky;
+  bottom: -40px;
+  z-index: 5;
+  margin: 26px 0 0;
+  padding: 12px 0;
+  background: var(--canvas);
+  border-top: 1px solid var(--line);
+  align-items: center;
+}
+.inspection-actionbar #submit-signature-hint {
+  flex: 1;
+  font-size: 12px;
+}
+.signature-input > img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 800 / 260;
+  object-fit: contain;
+  background: #fff;
+}
+@media (max-width: 1000px) {
+  .inspection-actionbar {
+    bottom: -24px;
+  }
+}
+@media (max-width: 700px) {
+  .inspection-actionbar {
+    bottom: -22px;
+    margin: 20px -16px 0;
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .inspection-actionbar button {
+    width: 100%;
+    min-height: 44px;
+  }
+  .inspection-actionbar #submit-signature-hint {
+    grid-column: 1 / -1;
+    order: -1;
+    margin: 0;
+  }
+  .inspection-editor .module-table table.staff-edit {
+    min-width: 0;
+  }
+  .inspection-editor .staff-edit thead {
+    display: none;
+  }
+  .inspection-editor .staff-edit tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .inspection-editor .staff-edit td {
+    display: grid;
+    gap: 4px;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
+  .inspection-editor .staff-edit td::before {
+    content: attr(data-label);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .inspection-editor .staff-edit td input:not([type="checkbox"]) {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+  }
+  .inspection-editor .staff-edit td[data-label="操作"] button {
+    width: 100%;
+  }
+}
+@media (max-width: 700px), (pointer: coarse) and (max-width: 1024px) {
+  .inspection-check label:first-child {
+    min-height: 44px;
+    gap: 10px;
+    padding: 4px 0;
+  }
+  .inspection-check {
+    gap: 4px 14px;
+  }
+  .inspection-editor input[type="checkbox"] {
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    min-height: 22px;
+    accent-color: var(--primary);
+  }
+  .inspection-section > summary {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    padding: 8px 0;
+  }
+  .photo-capture-grid {
+    gap: 20px;
+  }
+  .photo-remove {
+    top: -12px;
+    right: -12px;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .gps-panel .gps-link {
+    min-height: 44px;
+    padding: 0 4px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .gps-guide-tabs button {
+    min-height: 44px;
+    padding: 6px 16px;
+  }
+}
+
+/* ===== 巡店 RWD：列表與月曆 ===== */
+.calendar-count {
+  display: none;
+}
+.inspection-calendar header {
+  flex-wrap: wrap;
+}
+.inspection-calendar h2 {
+  min-width: 0;
+}
+.calendar-record-list li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.calendar-record-list li button {
+  flex-shrink: 0;
+}
+@media (max-width: 700px) {
+  .inspection-coverage summary {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+  }
+  .inspection-calendar header div {
+    flex: 1 1 100%;
+  }
+  .inspection-calendar header div button {
+    flex: 1;
+    min-width: 44px;
+  }
+  .calendar-week,
+  .calendar-days {
+    min-width: 0;
+  }
+  .calendar-week span {
+    padding: 8px 0;
+  }
+  .calendar-days > button {
+    min-height: 56px;
+    padding: 4px;
+    align-items: center;
+    gap: 4px;
+  }
+  .calendar-days > button .calendar-record,
+  .calendar-days > button small {
+    display: none;
+  }
+  .calendar-days > button .calendar-count {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 11px;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+  .calendar-record-list li {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .filter-bar > button.primary {
+    flex: 1 1 100%;
+    min-height: 44px;
+  }
+  .gps-exempt-filter {
+    margin-left: 0;
+    flex: 1 1 100%;
+  }
+  .inspection-list-table table {
+    min-width: 0;
+  }
+  .inspection-list-table thead {
+    display: none;
+  }
+  .inspection-list-table tbody tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 12px;
+    padding: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .inspection-list-table td {
+    display: grid;
+    gap: 2px;
+    align-content: start;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  .inspection-list-table td::before {
+    content: attr(data-label);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .inspection-list-table td[data-label="門市"],
+  .inspection-list-table td[data-label="操作"] {
+    grid-column: 1 / -1;
+  }
+  .inspection-list-table td.row-actions {
+    display: flex;
+    gap: 8px;
+  }
+  .inspection-list-table td.row-actions::before {
+    display: none;
+  }
+  .inspection-list-table td.row-actions button {
+    flex: 1;
+  }
+  .inspection-list-table .gps-exempt-badge {
+    display: block;
+    width: fit-content;
+    margin: 4px 0 0;
+  }
+}
+
+/* ===== 巡店 RWD：報告 ===== */
+/* 螢幕才覆寫全域 table{min-width:700px}；列印維持原樣不動 */
+@media screen {
+  .inspection-report {
+    overflow-x: auto;
+  }
+  .inspection-report table {
+    min-width: 0;
+  }
+  .inspection-report td,
+  .inspection-report th {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .inspection-finding .finding-heading > div:first-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .inspection-finding .finding-followup header {
+    flex-wrap: wrap;
+  }
+}
+@media screen and (max-width: 700px) {
+  .inspection-finding .finding-heading {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .inspection-finding .finding-score {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    text-align: left;
+  }
+  .inspection-content .record-meta > div:nth-child(6) {
+    grid-column: 1 / -1;
+  }
+  .inspection-content .record-meta a {
+    display: inline-block;
+    padding: 10px 0;
+    overflow-wrap: anywhere;
+  }
+  .inspection-finding .finding-followup header button {
+    min-height: 44px;
+  }
+}
+@media screen and (max-width: 700px) {
+  .dialog .dialog-actions button {
+    flex: 1 1 120px;
+  }
+}
+
+/* ===== 巡店 RWD：比較頁 ===== */
+.compare-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 12px 0;
+}
+.compare-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 6px 0;
+}
+.compare-table td,
+.compare-table th {
+  overflow-wrap: anywhere;
+}
+.compare-table .compare-item-name {
+  white-space: normal;
+  min-width: 160px;
+  text-align: left;
+}
+.compare-table .compare-col-item {
+  width: 24%;
+}
+.compare-table .compare-col-side {
+  width: 30%;
+}
+.compare-table .compare-item-name .muted {
+  font-weight: 400;
+}
+.compare-items table button {
+  white-space: normal;
+}
+@media screen and (max-width: 700px) {
+  .compare-filter label,
+  .compare-filter label:first-child {
+    flex: 1 1 100%;
+  }
+  .compare-filter select {
+    width: 100%;
+  }
+  .compare-filter button {
+    flex: 1 1 100%;
+  }
+  .compare-diff-toggle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+  }
+  details > summary {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+  }
+  .compare-overview {
+    overflow: visible;
+  }
+  .compare-overview table {
+    min-width: 0;
+    width: 100%;
+  }
+  .compare-overview thead {
+    display: none;
+  }
+  .compare-overview tbody tr {
+    display: block;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .compare-overview th,
+  .compare-overview td {
+    display: block;
+    border: 0;
+    padding: 4px 0;
+    white-space: normal;
+  }
+  .compare-overview td[data-label]::before {
+    content: attr(data-label) "：";
+    color: var(--muted, #667085);
+    font-size: 12px;
+  }
+  .compare-overview .compare-op button {
+    width: 100%;
+  }
+  .compare-items {
+    overflow-x: auto;
+  }
+  .compare-items table {
+    min-width: 640px;
+  }
+  .compare-items tbody th.compare-item-name,
+  .compare-items thead th.compare-col-item {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--surface, #fff);
+    min-width: 140px;
+    max-width: 160px;
+    font-size: 13px;
+  }
+}
+
+/* ===== 巡店 RWD：手機頂欄（兩行，總高 100px）===== */
+/* 全站 44px 按鈕與 16px select 規則不套到頂欄，否則第二行門市選擇會被擠出 100px。
+   select 維持 16px（避免 iOS 點擊放大），改縮小上下 padding 與最小高度。 */
+@media (max-width: 700px) {
+  .topbar button {
+    min-height: 0;
+  }
+  .topbar .icon-button {
+    width: 34px;
+    height: 34px;
+  }
+  .topbar {
+    gap: 4px;
+  }
+  /* 選單只留圖示（文字仍保留給讀屏），第一行才放得下品牌、測試區標籤與三個圖示 */
+  .topbar .menu-toggle {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+  .topbar .menu-toggle span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .topbar .environment {
+    padding: 2px 6px;
+  }
+  .topbar .context-picker select {
+    min-height: 34px;
+    height: 34px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+  .topbar .user-name {
+    max-width: 72px;
+  }
+}

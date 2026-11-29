@@ -46,7 +46,7 @@ test('選門市與兩份已完成紀錄比較：差異統計正確，只看差�
     await expect(work(page).getByLabel('督導巡店')).not.toHaveValue('');
     await expect(work(page).getByLabel('經理巡店')).not.toHaveValue('');
     await work(page).getByRole('button', { name: '開始比較' }).click();
-    const summary = work(page).locator('p.module-actions').first();
+    const summary = work(page).locator('p.compare-counts').first();
     await expect(summary).toContainText('扣分不同 1 項');
     await expect(summary).toContainText('僅經理扣分 1 項');
     await expect(summary).toContainText('僅督導扣分 1 項');

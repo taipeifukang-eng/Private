@@ -111,7 +111,7 @@ onMounted(() => {
     <img
       :src="preview"
       alt="巡店附件預覽"
-      style="max-width: 100%; max-height: 65vh; object-fit: contain"
+      class="dialog-image"
     />
     <div class="dialog-actions">
       <button @click="preview = ''">關閉預覽</button>

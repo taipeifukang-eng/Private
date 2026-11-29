@@ -9,6 +9,10 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ month: [value: string]; detail: [record: any] }>();
 const selected = ref("");
+// 手機（≤700px）門市清單預設收合，桌機展開
+const coverageOpen = ref(
+  !(typeof window !== "undefined" && window.matchMedia?.("(max-width: 700px)").matches),
+);
 const today = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Taipei",
   year: "numeric",
@@ -70,7 +74,7 @@ const stats = computed(() => inspectionStats(props.records));
     ><small class="muted">只統計 {{ month }} 已完成的巡店單，草稿與進行中不列入。</small>
   </div>
   <div v-if="coverage" class="inspection-coverage">
-    <details open data-testid="coverage-visited">
+    <details :open="coverageOpen" data-testid="coverage-visited">
       <summary>{{ month }} 已巡店（{{ coverage.visited.length }}）</summary>
       <ul>
         <li v-for="s in coverage.visited" :key="s.id">
@@ -79,7 +83,7 @@ const stats = computed(() => inspectionStats(props.records));
       </ul>
       <p v-if="!coverage.visited.length">本月尚無已巡店門市。</p>
     </details>
-    <details open data-testid="coverage-unvisited">
+    <details :open="coverageOpen" data-testid="coverage-unvisited">
       <summary>{{ month }} 尚未巡店（{{ coverage.unvisited.length }}）</summary>
       <ul>
         <li v-for="s in coverage.unvisited" :key="s.id" :data-draft="s.has_draft ? 'true' : 'false'">
@@ -121,6 +125,8 @@ const stats = computed(() => inspectionStats(props.records));
           "
         >
           <span>{{ d.day }}</span
+          ><span v-if="d.records.length" class="calendar-count"
+            >{{ d.records.length }} 筆</span
           ><span
             v-for="r in d.records.slice(0, 3)"
             :key="r.id"

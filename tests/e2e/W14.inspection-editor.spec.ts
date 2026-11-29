@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { loginAs, TEST_ORIGIN } from '../support/auth';
+import { loginAs, storageStateFor, TEST_ORIGIN } from '../support/auth';
 import { GPS_BASE, applyProjectViewport, grantGeolocation, noPageOverflow, openNativeNew, runIdOrThrow } from '../support/i01-fixtures';
 import { ed, item, photoInput, png, selectStore, shot, sign, thumbs, waitUnlocked } from '../support/w14-ui';
 
@@ -94,6 +94,65 @@ test('簽名：沒畫前確認鈕是灰的；兩個簽名未完成時提交巡�
     await sign(page, 1);
     await expect(submit).toBeEnabled();
     await expect(hint).toHaveCount(0);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('簽名板（手機觸控）：canvas touch-action none、不超出對話框、畫一筆不捲動背景或對話框、確認鈕可按', async ({ browser }, testInfo) => {
+  test.setTimeout(180_000);
+  runIdOrThrow();
+  const state = await storageStateFor('admin');
+  const ctx = await browser.newContext({
+    baseURL: TEST_ORIGIN,
+    storageState: state,
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    deviceScaleFactor: 2,
+  });
+  await grantGeolocation(ctx, TEST_ORIGIN, GPS_BASE);
+  const page: Page = await ctx.newPage();
+  try {
+    await openNativeNew(page);
+    await waitUnlocked(page);
+    // 先把真正捲動的 .work-page 捲到中段，之後才能驗證背景沒被動到
+    const startTop = await page.evaluate(() => {
+      const w = Array.from(document.querySelectorAll('.work-page')).find((e) => (e as HTMLElement).offsetParent !== null) as HTMLElement;
+      w.scrollTop = Math.floor((w.scrollHeight - w.clientHeight) / 2);
+      return w.scrollTop;
+    });
+    expect(startTop, '開簽名板前 .work-page 已捲到中段').toBeGreaterThan(0);
+    await ed(page).getByRole('button', { name: /開啟簽名板|重新簽名/ }).first().click();
+    const dialog = page.locator('dialog[open]');
+    await expect(page.locator('html')).toHaveClass(/modal-open/);
+    const canvas = dialog.locator('canvas');
+    await expect(canvas).toBeVisible();
+    const confirm = page.getByTestId('signature-confirm');
+    await expect(confirm).toBeDisabled();
+    expect(await canvas.evaluate((el) => getComputedStyle(el).touchAction)).toBe('none');
+    const dims = await page.evaluate(() => {
+      const d = document.querySelector('dialog[open]') as HTMLElement;
+      const c = d.querySelector('canvas') as HTMLCanvasElement;
+      return { canvasW: c.getBoundingClientRect().width, clientW: d.clientWidth, canvasPx: [c.width, c.height] };
+    });
+    expect(dims.canvasW, 'canvas 寬度不超過對話框可視寬度').toBeLessThanOrEqual(dims.clientW);
+    expect(dims.canvasPx, '輸出尺寸維持 800x260').toEqual([800, 260]);
+    const workTop = () => page.evaluate(() => (Array.from(document.querySelectorAll('.work-page')).find((e) => (e as HTMLElement).offsetParent !== null) as HTMLElement).scrollTop);
+    const before = await workTop();
+    // 以真實觸控事件（CDP）拖曳一筆
+    const box = (await canvas.boundingBox())!;
+    const cdp = await ctx.newCDPSession(page);
+    const pt = (f: number, g: number) => [{ x: box.x + box.width * f, y: box.y + box.height * g, id: 1 }];
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(0.2, 0.5) });
+    for (let i = 1; i <= 12; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt(0.2 + i * 0.05, 0.5 + (i % 2 ? 0.2 : -0.2)) });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(confirm).toBeEnabled();
+    expect(await workTop(), '畫一筆後 .work-page 沒有被捲動').toBe(before);
+    await dialog.getByRole('button', { name: '取消' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('html')).not.toHaveClass(/modal-open/);
+    expect(await workTop(), '關閉後捲動位置保持（與開啟簽名板後相同）').toBe(before);
   } finally {
     await ctx.close();
   }
