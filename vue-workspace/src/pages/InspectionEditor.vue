@@ -989,7 +989,7 @@ onMounted(() => {
         </button>
       </div>
       <div class="module-table">
-        <table>
+        <table class="staff-edit">
           <thead>
             <tr>
               <th>員編</th>
@@ -1001,14 +1001,14 @@ onMounted(() => {
           </thead>
           <tbody>
             <tr v-for="(s, i) in form.staff" :key="i">
-              <td>
+              <td data-label="員編">
                 <input
                   v-model="s.employee_code"
                   :aria-label="`人員 ${Number(i) + 1} 員編`"
                   maxlength="20"
                 />
               </td>
-              <td>
+              <td data-label="姓名">
                 <input
                   v-model="s.employee_name"
                   :aria-label="`人員 ${Number(i) + 1} 姓名`"
@@ -1016,21 +1016,21 @@ onMounted(() => {
                   maxlength="100"
                 />
               </td>
-              <td>
+              <td data-label="職位">
                 <input
                   v-model="s.position"
                   :aria-label="`人員 ${Number(i) + 1} 職位`"
                   maxlength="50"
                 />
               </td>
-              <td>
+              <td data-label="當班督導">
                 <input
                   type="checkbox"
                   v-model="s.is_duty_supervisor"
                   :aria-label="`人員 ${Number(i) + 1} 當班督導`"
                 />
               </td>
-              <td>
+              <td data-label="操作">
                 <button type="button" @click="form.staff.splice(i, 1)">
                   移除
                 </button>
@@ -1136,7 +1136,7 @@ onMounted(() => {
         />
       </div>
     </fieldset>
-    <div class="module-actions">
+    <div v-if="!locked" class="module-actions inspection-actionbar">
       <button type="button" @click="save('draft')" :disabled="disabled">
         儲存草稿</button
       ><button

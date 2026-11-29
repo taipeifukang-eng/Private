@@ -78,6 +78,8 @@ test('只有草稿的門市留在「尚未巡店」並標「有草稿未送出�
     const unvisited = work(page).getByTestId('coverage-unvisited');
     await expect(unvisited).toContainText('尚未巡店（1）');
     await expect(unvisited.locator('li[data-draft="true"]')).toHaveCount(1);
+    // 手機（≤700px）門市清單預設收合：先展開再檢查標記
+    if (!(await unvisited.evaluate((el) => (el as HTMLDetailsElement).open))) await unvisited.locator('summary').click();
     await expect(unvisited.getByText('有草稿未送出')).toBeVisible();
     await expect(work(page).getByTestId('coverage-visited')).toContainText('已巡店（0）');
   } finally {

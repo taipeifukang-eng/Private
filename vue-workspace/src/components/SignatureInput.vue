@@ -25,9 +25,14 @@ async function open() {
   ctx.lineCap = "round";
   if (props.modelValue) {
     const img = new Image();
-    img.onload = () => ctx.drawImage(img, 0, 0, 800, 260);
+    img.onload = () => {
+      ctx.drawImage(img, 0, 0, 800, 260);
+      hasInk.value = true;
+    };
+    img.onerror = () => {
+      hasInk.value = false;
+    };
     img.src = props.modelValue;
-    hasInk.value = true;
   }
 }
 function point(e: PointerEvent) {
@@ -38,22 +43,39 @@ function point(e: PointerEvent) {
     y: ((e.clientY - r.top) * c.height) / r.height,
   };
 }
+let activePointer: number | null = null;
 function start(e: PointerEvent) {
-  if (!canvas.value) return;
-  canvas.value.setPointerCapture(e.pointerId);
+  if (!canvas.value || !e.isPrimary) return;
+  e.preventDefault();
+  try {
+    canvas.value.setPointerCapture(e.pointerId);
+  } catch {
+    /* 指標已失效時略過 */
+  }
+  activePointer = e.pointerId;
   drawing.value = true;
   const p = point(e),
     ctx = canvas.value.getContext("2d")!;
   ctx.beginPath();
   ctx.moveTo(p.x, p.y);
+  // 單點也要畫出一個點（零長度線段 + round cap）
+  ctx.lineTo(p.x, p.y);
+  ctx.stroke();
+  hasInk.value = true;
 }
 function move(e: PointerEvent) {
-  if (!drawing.value) return;
+  if (!drawing.value || !e.isPrimary || e.pointerId !== activePointer) return;
+  e.preventDefault();
   const p = point(e),
     ctx = canvas.value!.getContext("2d")!;
   ctx.lineTo(p.x, p.y);
   ctx.stroke();
   hasInk.value = true;
+}
+function end(e: PointerEvent) {
+  if (e.pointerId !== activePointer) return;
+  drawing.value = false;
+  activePointer = null;
 }
 function clear() {
   const ctx = canvas.value?.getContext("2d");
@@ -85,17 +107,24 @@ function confirm() {
         移除簽名
       </button>
     </div>
-    <Modal v-if="opened" :title="label" @cancel="opened = false"
+    <Modal
+      v-if="opened"
+      :title="label"
+      dialog-class="signature-dialog"
+      @cancel="opened = false"
       ><p>以滑鼠或手指簽名，確認後才會套用到巡店表單。</p>
       <canvas
         ref="canvas"
+        class="signature-pad"
         width="800"
         height="260"
         :aria-label="label + '繪製區'"
-        @pointerdown.prevent="start"
-        @pointermove.prevent="move"
-        @pointerup="drawing = false"
-        @pointercancel="drawing = false"
+        @pointerdown="start"
+        @pointermove="move"
+        @pointerup="end"
+        @pointercancel="end"
+        @pointerleave="end"
+        @lostpointercapture="end"
       />
       <div class="dialog-actions">
         <button type="button" @click="opened = false">取消</button

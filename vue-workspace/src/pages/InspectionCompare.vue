@@ -116,7 +116,7 @@ onMounted(load);
     <button @click="load" :disabled="loading">重新整理</button>
   </header>
   <p v-if="error" role="alert" class="notice error">{{ error }}</p>
-  <form class="filter-bar" @submit.prevent="compare">
+  <form class="filter-bar compare-filter" @submit.prevent="compare">
     <label
       >門市<select
         aria-label="比較門市"
@@ -173,7 +173,7 @@ onMounted(load);
   </p>
   <p class="muted">各提供最近 20 筆已完成紀錄，可選擇不同日期。</p>
   <template v-if="result">
-    <div class="module-table">
+    <div class="module-table compare-table compare-overview">
       <table>
         <thead>
           <tr>
@@ -188,16 +188,16 @@ onMounted(load);
         <tbody>
           <tr v-for="side in ['supervisor', 'manager']" :key="side">
             <th>{{ side === "supervisor" ? "督導" : "經理" }}</th>
-            <td>{{ result[side].inspection_date }}</td>
-            <td>
+            <td data-label="日期">{{ result[side].inspection_date }}</td>
+            <td data-label="總分 / 滿分">
               {{ result[side].total_score }} /
               {{ result[side].max_possible_score }}
             </td>
-            <td>{{ result[side].grade }}</td>
-            <td style="white-space: pre-wrap">
+            <td data-label="評級">{{ result[side].grade }}</td>
+            <td data-label="整體建議" class="compare-note">
               {{ result[side].supervisor_notes || "—" }}
             </td>
-            <td>
+            <td class="compare-op">
               <button
                 @click="
                   work.open('inspection-detail', tab.store, result[side].id)
@@ -210,12 +210,12 @@ onMounted(load);
         </tbody>
       </table>
     </div>
-    <p class="module-actions">
+    <p class="compare-counts">
       <span v-for="c in counts" :key="c.key"
         >{{ c.label }} {{ c.count }} 項</span
       >
     </p>
-    <label
+    <label class="compare-diff-toggle"
       ><input
         type="checkbox"
         v-model="differencesOnly"
@@ -234,19 +234,19 @@ onMounted(load);
       :open="rows.some((r: any) => r.status !== 'same' && r.status !== 'missing')"
     >
       <summary>{{ section }}（{{ rows.length }} 項）</summary>
-      <div class="module-table">
+      <div class="module-table compare-table compare-items">
         <table>
           <thead>
             <tr>
-              <th style="width: 24%">檢查項目</th>
-              <th style="width: 30%">督導</th>
-              <th style="width: 30%">經理</th>
+              <th class="compare-col-item">檢查項目</th>
+              <th class="compare-col-side">督導</th>
+              <th class="compare-col-side">經理</th>
               <th>比較</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="r in rows" :key="r.template.id" :data-status="r.status">
-              <th>
+              <th scope="row" class="compare-item-name">
                 {{ r.template.item_name }}
                 <p class="muted">{{ r.template.item_description }}</p>
               </th>
@@ -256,7 +256,7 @@ onMounted(load);
                     >扣 {{ r[side].deduction_amount }} 分 · 得
                     {{ r[side].given_score }} / {{ r[side].max_score }}</strong
                   >
-                  <p style="white-space: pre-wrap">
+                  <p class="compare-note">
                     {{ r[side].notes || "—" }}
                   </p>
                   <p v-for="item in r[side].selected_items || []" :key="item">
@@ -286,7 +286,7 @@ onMounted(load);
     ><img
       :src="photos[photoIndex]"
       alt="巡店比較照片"
-      style="max-width: 100%; max-height: 65vh; object-fit: contain"
+      class="dialog-image"
     />
     <div class="dialog-actions">
       <button :disabled="photoIndex === 0" @click="photoIndex--">上一張</button

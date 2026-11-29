@@ -179,7 +179,7 @@ const status: Record<string, string> = {
     </div>
   </header>
   <form
-    class="filter-bar"
+    class="filter-bar inspection-filter"
     @submit.prevent="
       props.tab.payload = { ...props.tab.payload, monthChosen: true };
       load(true);
@@ -245,7 +245,7 @@ const status: Record<string, string> = {
         只看定位例外（{{ gpsExemptCount }}）
       </button>
     </div>
-    <div class="table-scroll">
+    <div class="table-scroll inspection-list-table">
       <table>
         <thead>
           <tr>
@@ -261,14 +261,14 @@ const status: Record<string, string> = {
         </thead>
         <tbody>
           <tr v-for="row in records" :key="row.id">
-            <td>{{ formatTaipeiDate(row.inspection_date) || row.inspection_date }}</td>
-            <td>
+            <td data-label="巡店日期">{{ formatTaipeiDate(row.inspection_date) || row.inspection_date }}</td>
+            <td data-label="門市">
               <strong>{{ row.store?.short_name || row.store?.store_name || "未提供門市名稱" }}</strong
               ><small>{{ row.store?.store_code }}</small>
             </td>
-            <td>{{ row.inspector }}</td>
-            <td>{{ row.inspection_no || "尚無流水號" }}</td>
-            <td data-col="score">
+            <td data-label="巡店人員">{{ row.inspector }}</td>
+            <td data-label="流水號">{{ row.inspection_no || "尚無流水號" }}</td>
+            <td data-col="score" data-label="分數">
               <strong>{{ row.total_score ?? "—" }}</strong> /
               {{ row.max_possible_score ?? 220 }}
               <small
@@ -278,12 +278,12 @@ const status: Record<string, string> = {
                 >（含改善 +{{ row.improvement_bonus }}）</small
               >
             </td>
-            <td data-col="grade">
+            <td data-col="grade" data-label="得分（滿分 10 分）">
               <span :class="['grade-badge', gradeTone(row.grade)]">{{
                 row.grade ?? "-"
               }}</span>
             </td>
-            <td>
+            <td data-label="狀態">
               <span
                 :class="[
                   'state-text',
@@ -300,7 +300,7 @@ const status: Record<string, string> = {
                 >定位例外</span
               >
             </td>
-            <td>
+            <td data-label="操作" class="row-actions">
               <button
                 @click="work.open('inspection-detail', row.store_id, row.id)"
               >
