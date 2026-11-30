@@ -233,3 +233,21 @@ export function diffKindOf(lookup: RegistryLookup, mine: { name?: string | null;
   const s = registryStatusFor(lookup, mine);
   return s === "MATCH" ? null : s;
 }
+
+/**
+ * 從官方地址拆出縣市與行政區（例：新北市板橋區… → 新北市／板橋區）。
+ * 先去掉所有空白（含全形空白，財政部資料常見「新竹市東　區」）；臺／台原樣保留；
+ * 行政區只取緊接縣市後的最短「…區／鄉／鎮／市」，不會把里或路名當行政區。
+ * 認不出縣市回 null；縣市認得、行政區認不出時 district 為空字串。
+ */
+export function parseTwAddress(address: string | null | undefined): { city: string; district: string } | null {
+  const s = String(address ?? "").replace(/[\s\u3000]+/g, "");
+  const c = /^([^\d區鄉鎮市縣]{2}[市縣])/.exec(s);
+  if (!c) return null;
+  const rest = s.slice(c[1].length);
+  const d = /^([^\d區鄉鎮市縣路街里]{1,3}[區鄉鎮市])/.exec(rest);
+  let district = d ? d[1] : "";
+  // 「新市區」這類名稱：第一個字尾是「市」但後面緊接「區」，整個才是行政區
+  if (d && district.endsWith("市") && rest[district.length] === "區") district += "區";
+  return { city: c[1], district };
+}

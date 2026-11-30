@@ -95,6 +95,9 @@ test('1 新增廠商：滿 8 碼才查且只查一次；檢查碼錯誤即時提
     await expect(d.getByTestId('vf-name')).toHaveValue('台灣電力股份有限公司');
     await expect(d.getByTestId('vf-reg-filled')).toContainText('名稱');
     await expect(d.getByTestId('vf-address')).toHaveValue('臺北市中正區羅斯福路3段242號');
+    await expect(d.getByTestId('vf-city')).toHaveValue('臺北市');
+    await expect(d.getByTestId('vf-district')).toHaveValue('中正區');
+    await expect(d.getByTestId('vf-reg-filled')).toContainText('縣市、行政區');
     expect(seen).toEqual(['03795904']);
     // 分支機構：顯示總機構；名稱是總機構名稱，所以算相符（沒有不符提示）
     await d.getByTestId('vf-tax').fill('04860092');
@@ -270,6 +273,8 @@ test('4 編輯既有廠商：開啟時只顯示提示、不自動帶入空白欄
     // 使用者改了統編才帶入空白欄位，並出現「已帶入」說明；再換成檢查碼錯誤的號碼，說明跟著清掉
     await d.getByTestId('vf-tax').fill('04860092');
     await expect(d.getByTestId('vf-address')).toHaveValue('新北市板橋區新民里縣民大道二段1號');
+    await expect(d.getByTestId('vf-city')).toHaveValue('新北市');
+    await expect(d.getByTestId('vf-district')).toHaveValue('板橋區');
     await expect(d.getByTestId('vf-reg-filled')).toContainText('地址');
     await d.getByTestId('vf-tax').fill('12345679');
     await expect(d.getByTestId('vf-reg-summary')).toHaveAttribute('data-status', 'CHECKSUM_INVALID');

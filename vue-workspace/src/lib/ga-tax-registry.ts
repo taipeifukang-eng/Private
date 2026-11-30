@@ -4,7 +4,7 @@ import { onBeforeUnmount, reactive, watch, type Ref } from "vue";
 import { ApiError, api } from "../api";
 import { useLatest } from "./ga";
 import {
-  REGISTRY_LABELS, REGISTRY_SOURCE_LABELS, banChecksumOk, cleanBan, emptyLookup, isCompleteBan, lookupSummary, namesMatchOfficial, registryBadge,
+  REGISTRY_LABELS, REGISTRY_SOURCE_LABELS, banChecksumOk, cleanBan, emptyLookup, isCompleteBan, lookupSummary, namesMatchOfficial, parseTwAddress, registryBadge,
   type RegistryLookup, type RegistryTone,
 } from "../../../lib/workspace/general-affairs/tax-registry-rules";
 
@@ -73,7 +73,7 @@ export function useTaxRegistryCheck(
  * 帶入規則：只填空白欄位，不覆蓋已填的；回傳實際被填的欄位名稱（給畫面提示）。
  * 只有「官方有登記」（FOUND 或 DISSOLVED）才帶入；查無、連不上、檢查碼錯誤都不動欄位。
  */
-export function fillBlanks<T extends Record<string, any>>(form: T, lookup: RegistryLookup | null, map: { name?: keyof T; billing_title?: keyof T; address?: keyof T; billing_address?: keyof T }): string[] {
+export function fillBlanks<T extends Record<string, any>>(form: T, lookup: RegistryLookup | null, map: { name?: keyof T; billing_title?: keyof T; address?: keyof T; billing_address?: keyof T; city?: keyof T; district?: keyof T }): string[] {
   if (!lookup || (lookup.status !== "FOUND" && lookup.status !== "DISSOLVED")) return [];
   const filled: string[] = [];
   const blank = (k: keyof T | undefined) => !!k && !String(form[k] ?? "").trim();
@@ -86,6 +86,9 @@ export function fillBlanks<T extends Record<string, any>>(form: T, lookup: Regis
   put(map.billing_title, lookup.name, "發票抬頭");
   put(map.address, lookup.address, "地址");
   put(map.billing_address, lookup.address, "發票地址");
+  const parsed = parseTwAddress(lookup.address);
+  put(map.city, parsed?.city || null, "縣市");
+  put(map.district, parsed?.district || null, "行政區");
   return filled;
 }
 

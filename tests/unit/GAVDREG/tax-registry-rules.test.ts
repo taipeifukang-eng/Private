@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   REGISTRY_LABELS, REGISTRY_STATUSES, banChecksumOk, cleanBan, diffKindOf, emptyLookup, isCompleteBan, isDissolvedDesc, keptStatusFor, lookupSummary, namesMatchOfficial, normalizeOfficialName,
-  parseFiaBusiness, parseFiaNonBusiness, parseFiaSchool, parseGcis, registryBadge, registryPayload, registryStatusFor, type RegistryLookup,
+  parseTwAddress, parseFiaBusiness, parseFiaNonBusiness, parseFiaSchool, parseGcis, registryBadge, registryPayload, registryStatusFor, type RegistryLookup,
 } from '@/lib/workspace/general-affairs/tax-registry-rules';
 import { maskVendor, VENDOR_PUBLIC_FIELDS, VENDOR_SECRET_FIELDS } from '@/lib/workspace/general-affairs/vendor-rules';
 import { buyerTaxBlocked, buyerTaxChecksumMessage, validateBuyerCompanyPayload } from '@/lib/workspace/general-affairs/buyer-company-rules';
@@ -220,5 +220,38 @@ describe('存檔後的提醒文字（政府網站連不上而保留上一次結�
     expect(registryWarnings(unavailable, { registry_status: 'NAME_MISMATCH' })[0].message).not.toContain('「」');
     expect(registryWarnings(null, { registry_status: 'DISSOLVED' })).toEqual([]);
     expect(registryWarnings(unavailable, { registry_status: 'MATCH' })).toEqual([]);
+  });
+});
+
+describe('官方地址拆縣市與行政區', () => {
+  it.each([
+    ['新北市板橋區新民里縣民大道二段1號', '新北市', '板橋區'],
+    ['彰化縣彰化市中山路一段1號', '彰化縣', '彰化市'],
+    ['屏東縣琉球鄉中山路1號', '屏東縣', '琉球鄉'],
+    ['南投縣草屯鎮中正路1號', '南投縣', '草屯鎮'],
+    ['新竹市東　區光復路一段1號', '新竹市', '東區'],
+    ['嘉義市東區中山路1號', '嘉義市', '東區'],
+    ['臺北市中正區羅斯福路3段242號', '臺北市', '中正區'],
+    ['台南市新市區中山路1號', '台南市', '新市區'],
+    ['  新北市 板橋區  縣民大道 ', '新北市', '板橋區'],
+  ])('%s', (addr, city, district) => {
+    expect(parseTwAddress(addr)).toEqual({ city, district });
+  });
+  it('認不出縣市回 null；行政區認不出只回縣市；不把里或路名當行政區', () => {
+    expect(parseTwAddress('')).toBeNull();
+    expect(parseTwAddress('   ')).toBeNull();
+    expect(parseTwAddress(null)).toBeNull();
+    expect(parseTwAddress('某某路1號')).toBeNull();
+    expect(parseTwAddress('新北市新民里縣民大道1號')).toEqual({ city: '新北市', district: '' });
+  });
+  it('fillBlanks 帶入縣市與行政區：只填空白、不覆蓋；說明列出縣市、行政區', () => {
+    const lk: RegistryLookup = { status: 'FOUND', ban: '04860092', source: 'FIA_BIZ', name: 'X', address: '新北市板橋區新民里縣民大道二段1號', hq_tax_id: null, hq_name: null, status_desc: null };
+    const map = { city: 'city', district: 'district' } as const;
+    const f = { city: '', district: '' };
+    expect(fillBlanks(f, lk, map)).toEqual(['縣市', '行政區']);
+    expect(f).toEqual({ city: '新北市', district: '板橋區' });
+    const g = { city: '桃園市', district: ' ' };
+    expect(fillBlanks(g, lk, map)).toEqual(['行政區']);
+    expect(g).toEqual({ city: '桃園市', district: '板橋區' });
   });
 });

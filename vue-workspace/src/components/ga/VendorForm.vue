@@ -30,7 +30,7 @@ const registry = useTaxRegistryCheck(taxText, {
   onReset: () => { filledNote.value = ""; },
   onResult: (lookup, changed) => {
     if (!changed) return; // 編輯既有廠商、統編沒改：只顯示提示，不自動帶入空白欄位
-    const filled = fillBlanks(form, lookup, { name: "name", billing_title: "billing_title", address: "address", billing_address: "billing_address" });
+    const filled = fillBlanks(form, lookup, { name: "name", billing_title: "billing_title", address: "address", billing_address: "billing_address", city: "city", district: "district" });
     filledNote.value = filled.length ? "已從官方登記帶入空白欄位：" + filled.join("、") : "";
   },
 });
@@ -124,8 +124,8 @@ void describeWarning;
         <label>公司電話<input v-model="form.phone" maxlength="40" data-testid="vf-phone" /></label>
         <label>傳真<input v-model="form.fax" maxlength="40" /></label>
         <label>網站<input v-model="form.website" maxlength="200" /></label>
-        <label>縣市<input v-model="form.city" maxlength="40" /></label>
-        <label>行政區<input v-model="form.district" maxlength="40" /></label>
+        <label>縣市<input v-model="form.city" maxlength="40" data-testid="vf-city" /></label>
+        <label>行政區<input v-model="form.district" maxlength="40" data-testid="vf-district" /></label>
         <label class="wide">公司地址<input v-model="form.address" maxlength="200" data-testid="vf-address" /></label>
         <label class="wide check"><input v-model="form.same_service_address" type="checkbox" /> 服務地址同公司地址</label>
         <template v-if="!form.same_service_address">
