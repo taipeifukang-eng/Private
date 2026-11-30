@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 import { api, taiwanMonth, type Store } from "./api";
+import { rememberEnvironment } from "./env-icons";
 import type { WorkTabKind, WorkspaceNavKind } from "../../lib/workspace/page-kinds";
 import { pageTitle } from "./workspace-page-meta";
 import { fallbackFor } from "./legacy-link";
@@ -149,6 +150,7 @@ export const useSession = defineStore("session", () => {
   async function refresh() {
     const result = await api<Session>("session");
     data.value = result;
+    rememberEnvironment(result.environment);
     expired.value = false;
     if (
       defaultStore.value &&

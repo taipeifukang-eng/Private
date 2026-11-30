@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fk-elite-v2';
+const CACHE_NAME = 'fk-elite-v3';
 
 // 預快取的核心資源
 const PRECACHE_URLS = [
@@ -44,6 +44,9 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin || !['http:', 'https:'].includes(url.protocol)) {
     return;
   }
+
+  // 新版工作台（/workspace/）自成一套，不經舊版 Service Worker 快取（否則圖示等靜態檔更新後仍會拿到舊的）。
+  if (url.pathname.startsWith('/workspace/')) return;
 
   // 跳過 Supabase API、認證、API、Next 動態/RSC 請求
   if (

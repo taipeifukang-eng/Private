@@ -4,6 +4,7 @@ import { createRouter, createWebHashHistory } from "vue-router";
 import App from "./App.vue";
 import "./style.css";
 import { useSession } from "./stores";
+import { applyRememberedEnvironment } from "./env-icons";
 import { WORKSPACE_PUBLIC_PAGES } from "./workspace-pages";
 const pinia = createPinia();
 const empty = { template: "<span />" };
@@ -31,4 +32,5 @@ const router = createRouter({
 router.beforeEach((to) =>
   to.meta.requiresAuth && !useSession(pinia).data ? "/" : true,
 );
+applyRememberedEnvironment();
 createApp(App).use(pinia).use(router).mount("#app");
