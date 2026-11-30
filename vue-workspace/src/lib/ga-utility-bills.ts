@@ -5,6 +5,8 @@ import {
   type ExpenseType,
 } from "../../../lib/workspace/general-affairs/utility-bill-rules";
 import { UTILITY_BILL_CODE_MESSAGES } from "../../../lib/workspace/general-affairs/utility-bill-messages";
+import type { KwhFields } from "../../../lib/workspace/general-affairs/utility-report-matrix";
+import { checkKwh } from "../../../lib/workspace/general-affairs/utility-kwh-rules";
 import { checkPeriod, isPeriodRequired, periodDays, periodText } from "../../../lib/workspace/general-affairs/utility-period-rules";
 
 export { BILL_STATUS_LABELS, EXPENSE_TYPES, EXPENSE_TYPE_LABELS, PAID_FIELD_LABELS, identifierLabel, paidDateRange, taipeiToday, isPeriodRequired, periodDays, periodText };
@@ -25,8 +27,8 @@ export type Abilities = { canView: boolean; canManage: boolean };
 export type GlobalStats = { today: string; pending_count: number; pending_amount: number; overdue_count: number; overdue_amount: number; no_due_count: number; no_due_amount: number };
 export type FilterSummary = { count: number; total_amount: number; paid_count: number; paid_amount: number; unpaid_count: number; unpaid_amount: number };
 export type Anomaly = { warn: boolean; code?: string; reason: "ZERO" | "HIGH" | "LOW" | null; message: string | null; baseline: number | null; sample_count: number; partial: boolean; samples: Array<{ id?: string; billing_month: string; amount: number }> };
-export type ReportRow = { store_id: string | null; store_code: string | null; location_name: string; WATER: number; ELECTRICITY: number; PHONE: number; INTERNET: number; total: number; bill_count: number };
-export type ReportTotals = { WATER: number; ELECTRICITY: number; PHONE: number; INTERNET: number; total: number; bill_count: number };
+export type ReportRow = { store_id: string | null; store_code: string | null; location_name: string; WATER: number; ELECTRICITY: number; PHONE: number; INTERNET: number; total: number; bill_count: number } & KwhFields;
+export type ReportTotals = { WATER: number; ELECTRICITY: number; PHONE: number; INTERNET: number; total: number; bill_count: number } & KwhFields;
 
 export const money = (n: number | string | null | undefined) => "NT$ " + Number(n || 0).toLocaleString("zh-TW", { maximumFractionDigits: 2 });
 export const dateText = (s: string | null | undefined) => (s ? String(s).slice(0, 10) : "");
@@ -79,12 +81,15 @@ export function payloadFromForm(f: BillForm): Record<string, unknown> {
   };
 }
 /** 送出前的欄位檢查（回白話說明；空字串＝可送出）。資料庫仍是最後一道防線。 */
-export function formProblem(f: BillForm, legacyEdit = false): string {
+/** kwh：isLegacyEdit＝編輯一筆原本沒填度數的舊電費帳單（要求補填並事先提示） 。 */
+export function formProblem(f: BillForm, legacyEdit = false, kwh: { isLegacyEdit?: boolean } = {}): string {
   if (!f.store_id && !f.location_name.trim()) return "請選擇門市，或輸入其他據點名稱";
   if (!/^\d{4}-\d{2}$/.test(f.billing_month)) return "請選擇帳單月份";
   const amount = String(f.amount ?? "").trim();
   if (amount === "") return "請輸入金額";
   if (!/^\d+(\.\d+)?$/.test(amount)) return "金額不可為負數或含文字";
+  const k = checkKwh(f.expense_type, f.electricity_kwh, kwh);
+  if (!k.ok) return k.message;
   if (f.expense_type === "INTERNET" && !f.service_identifier.trim() && !f.equipment_serial.trim()) return "網路費請至少填寫電路編號或設備序號";
   if (f.expense_type !== "INTERNET" && !f.service_identifier.trim()) return `請填寫${identifierLabel(f.expense_type)}`;
   const period = checkPeriod(f.expense_type, f.service_period_start, f.service_period_end, legacyEdit);

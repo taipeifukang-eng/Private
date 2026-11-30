@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { api } from "../../api";
 import { downloadSheetsXlsx } from "../../lib/xlsx";
 import { MATRIX_KINDS, MATRIX_KIND_LABELS, matrixTable, matrixWorkbookSheets, periodSheet, reportFileName, type MatrixData, type MatrixKind } from "../../../../lib/workspace/general-affairs/utility-report-matrix";
+import { kwhSummary, matrixKwhTable } from "../../../../lib/workspace/general-affairs/utility-kwh-rules";
 import { detailSheet, type DetailRow } from "../../../../lib/workspace/general-affairs/utility-period-rules";
 import GaShell from "../../components/ga/GaShell.vue";
 import { useGaGuard, useLatest, useRefreshOnActivate } from "../../lib/ga";
@@ -29,6 +30,9 @@ const error = ref("");
 const latest = useLatest();
 const maxTotal = computed(() => Math.max(1, ...rows.value.map((r) => r.total)));
 const mtable = computed(() => (matrix.value ? matrixTable(matrix.value, kind.value) : null));
+// 電費的度數說明（兩行顯示的第二行）：只在月／季／年的「電費」欄與卡片、年度逐月切到「電費」時顯示；其他類型（含合計）不顯示。
+const kwhOf = (stat: Parameters<typeof kwhSummary>[0]) => kwhSummary(stat);
+const mkwh = computed(() => (matrix.value && kind.value === "ELECTRICITY" ? matrixKwhTable(matrix.value) : null));
 const mmax = computed(() => Math.max(1, ...(mtable.value ? mtable.value.rows.map((r) => r.sum) : [0])));
 const fmt = (n: number) => n.toLocaleString("zh-TW", { maximumFractionDigits: 2 });
 const period = computed(() => (mode.value === "month" ? `${year.value}-${month.value}` : mode.value === "quarter" ? quarter.value : ""));
@@ -99,7 +103,7 @@ const lastDay = (end: string) => { const d = new Date(`${end}T00:00:00Z`); d.set
       <p class="eyebrow">總務服務中心 / 費用管理</p>
       <h1>費用報表</h1>
       <p class="muted">依帳單月份加總（不含已刪除）。啟用中的門市沒有帳單也會列出，金額為 0。</p>
-      <p class="muted" data-testid="rp-help">用法：「月報表」每家門市一列、橫向看水、電、電話、網路各費用類型；「年度逐月」每家門市一列、橫向看 1～12 月與全年合計，可上方切換費用類型。兩種都能用「匯出」下載 Excel（年度逐月會多個分頁：合計、水、電、電話、網路；每份 Excel 最後多一頁「帳單明細」，每張帳單一列，含計費起迄、天數、度數與每日平均金額）。帳單計費期間跨月時，整張帳單歸在帳單月份，不拆分。</p>
+      <p class="muted" data-testid="rp-help">用法：「月報表」每家門市一列、橫向看水、電、電話、網路各費用類型；「年度逐月」每家門市一列、橫向看 1～12 月與全年合計，可上方切換費用類型。兩種都能用「匯出」下載 Excel（年度逐月會多個分頁：合計、水、電、電話、網路；每份 Excel 最後多一頁「帳單明細」，每張帳單一列，含計費起迄、天數、度數與每日平均金額）。電費會在金額下面多一行用電度數；有電費帳單沒填度數時會標示「幾筆未填」，Excel 也會多「用電度數」欄。帳單計費期間跨月時，整張帳單歸在帳單月份，不拆分。</p>
     </div>
   </header>
   <GaShell :tab="tab" :crumbs="['總務服務中心', '費用管理', '費用報表']">
@@ -114,23 +118,23 @@ const lastDay = (end: string) => { const d = new Date(`${end}T00:00:00Z`); d.set
     <p v-if="error" class="notice error" role="alert" data-testid="rp-error">{{ error }}<button type="button" @click="load">重新載入</button></p>
     <p v-if="range" class="muted" data-testid="rp-range">統計期間：{{ range.start }} ～ {{ lastDay(range.end) }}<span v-if="loading" role="status">　載入中…</span></p>
     <ul v-if="mode !== 'matrix' && totals" class="stat-cards" aria-label="合計">
-      <li v-for="t in EXPENSE_TYPES" :key="t"><div class="card-static"><span>{{ EXPENSE_TYPE_LABELS[t] }}</span><strong :data-testid="'rp-total-' + t">{{ money(totals[t]) }}</strong></div></li>
+      <li v-for="t in EXPENSE_TYPES" :key="t"><div class="card-static"><span>{{ EXPENSE_TYPE_LABELS[t] }}</span><strong :data-testid="'rp-total-' + t">{{ money(totals[t]) }}</strong><small v-if="t === 'ELECTRICITY' && kwhOf(totals).text" class="kwh" :class="'kwh-' + kwhOf(totals).kind" data-testid="rp-total-kwh">{{ kwhOf(totals).text }}</small></div></li>
       <li class="on"><div class="card-static"><span>合計（{{ totals.bill_count }} 筆帳單）</span><strong data-testid="rp-total">{{ money(totals.total) }}</strong></div></li>
     </ul>
     <div v-if="mode === 'matrix'" class="rp-wrap rp-scroll">
       <table class="rp-table rp-matrix" data-testid="rp-matrix">
         <thead><tr><th>據點</th><th v-for="m in 12" :key="m" class="num">{{ m }}月</th><th class="num">全年合計</th></tr></thead>
         <tbody v-if="mtable">
-          <tr v-for="r in mtable.rows" :key="r.key" data-testid="rp-mrow">
+          <tr v-for="(r, ri) in mtable.rows" :key="r.key" data-testid="rp-mrow">
             <td data-label="據點"><span data-testid="rp-site">{{ r.label }}</span><span class="bar" aria-hidden="true"><i :style="{ width: (r.sum / mmax) * 100 + '%' }" /></span></td>
-            <td v-for="(v, i) in r.months" :key="i" class="num" :data-label="(i + 1) + '月'" :data-testid="'rp-m' + (i + 1)">{{ v ? fmt(v) : "-" }}</td>
-            <td class="num" data-label="全年合計"><strong data-testid="rp-msum">{{ fmt(r.sum) }}</strong></td>
+            <td v-for="(v, i) in r.months" :key="i" class="num" :data-label="(i + 1) + '月'" :data-testid="'rp-m' + (i + 1)"><span class="cv">{{ v ? fmt(v) : "-" }}<small v-if="mkwh && mkwh.rows[ri]?.months[i].text" class="kwh" :class="'kwh-' + mkwh.rows[ri].months[i].kind" data-testid="rp-kwh">{{ mkwh.rows[ri].months[i].text }}</small></span></td>
+            <td class="num" data-label="全年合計"><span class="cv"><strong data-testid="rp-msum">{{ fmt(r.sum) }}</strong><small v-if="mkwh && mkwh.rows[ri]?.sum.text" class="kwh" :class="'kwh-' + mkwh.rows[ri].sum.kind" data-testid="rp-kwh-sum">{{ mkwh.rows[ri].sum.text }}</small></span></td>
           </tr>
           <tr v-if="!mtable.rows.length && !loading"><td colspan="14" class="muted">這一年沒有資料</td></tr>
           <tr v-else class="rp-foot" data-testid="rp-mfoot">
             <td data-label="據點"><strong>合計</strong></td>
-            <td v-for="(v, i) in mtable.monthTotals" :key="i" class="num" :data-label="(i + 1) + '月'" :data-testid="'rp-mt' + (i + 1)"><strong>{{ fmt(v) }}</strong></td>
-            <td class="num" data-label="全年合計"><strong data-testid="rp-mgrand">{{ fmt(mtable.grandTotal) }}</strong></td>
+            <td v-for="(v, i) in mtable.monthTotals" :key="i" class="num" :data-label="(i + 1) + '月'" :data-testid="'rp-mt' + (i + 1)"><span class="cv"><strong>{{ fmt(v) }}</strong><small v-if="mkwh && mkwh.monthTotals[i].text" class="kwh" :class="'kwh-' + mkwh.monthTotals[i].kind" data-testid="rp-kwh-total">{{ mkwh.monthTotals[i].text }}</small></span></td>
+            <td class="num" data-label="全年合計"><span class="cv"><strong data-testid="rp-mgrand">{{ fmt(mtable.grandTotal) }}</strong><small v-if="mkwh && mkwh.grandTotal.text" class="kwh" :class="'kwh-' + mkwh.grandTotal.kind" data-testid="rp-kwh-grand">{{ mkwh.grandTotal.text }}</small></span></td>
           </tr>
         </tbody>
       </table>
@@ -141,7 +145,7 @@ const lastDay = (end: string) => { const d = new Date(`${end}T00:00:00Z`); d.set
         <tbody>
           <tr v-for="r in rows" :key="(r.store_id || '') + r.location_name" data-testid="rp-row">
             <td data-label="據點"><span data-testid="rp-site">{{ r.location_name }}</span><span class="bar" aria-hidden="true"><i :style="{ width: (r.total / maxTotal) * 100 + '%' }" /></span></td>
-            <td class="num" data-label="水費">{{ money(r.WATER) }}</td><td class="num" data-label="電費">{{ money(r.ELECTRICITY) }}</td>
+            <td class="num" data-label="水費">{{ money(r.WATER) }}</td><td class="num" data-label="電費"><span class="cv"><span class="amt">{{ money(r.ELECTRICITY) }}</span><small v-if="kwhOf(r).text" class="kwh" :class="'kwh-' + kwhOf(r).kind" data-testid="rp-kwh">{{ kwhOf(r).text }}</small></span></td>
             <td class="num" data-label="電話費">{{ money(r.PHONE) }}</td><td class="num" data-label="網路費">{{ money(r.INTERNET) }}</td>
             <td class="num" data-label="合計"><strong>{{ money(r.total) }}</strong></td><td class="num" data-label="筆數">{{ r.bill_count }}</td>
           </tr>
@@ -163,6 +167,11 @@ const lastDay = (end: string) => { const d = new Date(`${end}T00:00:00Z`); d.set
 .rp-table { width: 100%; border-collapse: collapse; }
 .rp-table th, .rp-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .rp-table .num { text-align: right; white-space: nowrap; }
+.cv { display: grid; justify-items: end; }
+.kwh { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+.kwh-partial, .kwh-all_missing { color: #b3261e; }
+.card-static .kwh { font-size: 12px; }
+@media (max-width: 700px) { .rp-table td { align-items: flex-start; } }
 .rp-scroll { overflow-x: auto; }
 .rp-matrix .num { min-width: 64px; }
 .rp-foot td { background: var(--soft); }
@@ -170,6 +179,7 @@ const lastDay = (end: string) => { const d = new Date(`${end}T00:00:00Z`); d.set
 .bar i { display: block; height: 100%; background: var(--primary); border-radius: 2px; }
 @media (max-width: 700px) {
   .rp-table thead { display: none; }
+  .rp-table { min-width: 0; } /* 蓋掉全域 table{min-width:700px}，否則卡片比畫面寬、右邊金額被切掉 */
   .rp-table, .rp-table tbody, .rp-table tr, .rp-table td { display: block; width: 100%; }
   .rp-table tr { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-bottom: 8px; background: var(--surface); }
   .rp-table td { border: 0; display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; text-align: right; }

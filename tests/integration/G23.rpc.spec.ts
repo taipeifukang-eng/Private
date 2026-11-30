@@ -443,7 +443,7 @@ test('報表：全部啟用門市都列（沒帳單算 0）、其他據點名稱
   const rep = async (mode: string, period: string | null) => (await fn('util_view', 'ga_ws_ub_report', { p_mode: mode, p_year: y, p_period: period })) as any;
   const mkR = (over: Record<string, unknown>) => mk({ billing_month: '2039-02', ...over });
   await mkR({ expense_type: 'WATER', amount: 100 });
-  await mkR({ expense_type: 'ELECTRICITY', amount: 200 });
+  await mkR({ expense_type: 'ELECTRICITY', amount: 200, electricity_kwh: 150 });
   await mkR({ expense_type: 'PHONE', amount: 300, store_id: st.VW002.id });
   await mkR({ expense_type: 'INTERNET', amount: 400, store_id: st.VW002.id, service_identifier: null, equipment_serial: ident('N') });
   await mk({ billing_month: '2039-03', amount: 50 });

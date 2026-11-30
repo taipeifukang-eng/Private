@@ -576,7 +576,7 @@ test('M9-GK1 ga-improve-b1 多角色劇本（多家抬頭、含稅採購單與�
   await step('5-3', '水電總務、同仁乙', '門市同仁乙先繳 ZT01 的 2038-11 電費：水電請款單付款對象選同仁乙（帳戶由同仁乙登錄）', async () => {
     const bill = await mkUtilityBill(users.ubclerk.client, users.ubclerk.id, {
       store_id: sid.ZT01, expense_type: 'ELECTRICITY', billing_month: NIGHT, provider_name: `${GK1_PREFIX}台電`, service_identifier: `ZTK-07-12-3456-78-0`,
-      amount: 3860, payee_vendor_id: seed.utilityPayee.id,
+      amount: 3860, electricity_kwh: 1086, payee_vendor_id: seed.utilityPayee.id,
     });
     S.bill.id = bill.id;
     await staffRegisterAccount(browser, 'staffB', '555-444-333222', '同仁乙登錄匯款帳戶');

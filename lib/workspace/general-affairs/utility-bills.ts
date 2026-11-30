@@ -9,6 +9,8 @@ import { parseExpectedUpdatedAt } from "./vendor-rules";
 import { UTILITY_BILL_MANAGE_LABEL, parseReportParams, parseUtilityFilters, pickBillPayload, utilityBillAbilities } from "./utility-bill-rules";
 import { parseMatrixYear } from "./utility-report-matrix";
 import { parsePrevPeriodParams } from "./utility-period-rules";
+import { parseAutofillParams } from "./utility-autofill-rules";
+import { checkKwh } from "./utility-kwh-rules";
 import { isUuid, pagingMeta, parsePaging } from "./rules";
 import { parseUtilityBillExtraFilters, pickPayeeField, validateSetPayee } from "./utility-payment-rules";
 import { scanTokenCreate, scanTokenRevoke } from "./utility-scan";
@@ -64,6 +66,10 @@ export async function utilityBillsApi(ctx: Context, request: NextRequest, rest: 
     if (m !== "GET") throw new GaError(405, "不支援的操作");
     return prevPeriod(ctx, new URL(request.url));
   }
+  if (a === "autofill") {
+    if (m !== "GET") throw new GaError(405, "不支援的操作");
+    return autofill(ctx, new URL(request.url));
+  }
   if (a === "report-details") {
     if (m !== "GET") throw new GaError(405, "不支援的操作");
     return reportDetails(ctx, new URL(request.url));
@@ -96,7 +102,7 @@ async function list(ctx: Context, url: URL) {
   return respond({ data: d.rows ?? [], total: d.total ?? 0, meta: pagingMeta(page, pageSize, d.total ?? 0), summary: d.summary ?? {}, global: d.global ?? {}, deleted_view: !!d.deleted_view, permissions: ab });
 }
 
-/** G46 繳費單位下拉：公用事業分類且合作中的廠商，只回 id 與名稱（不含統編與銀行）。需水電網費檢視或管理。 */
+/** G46 繳費單位下拉：公用事業分類且合作中的廠商，回 id、名稱與統一編號 tax_id（沒有統編回 null；不含銀行等其他帳務欄位）。需水電網費檢視或管理。 */
 async function payees(ctx: Context) {
   const ab = needView(ctx);
   const r = await rpc(ctx, "ga_ws_ub_payees", {});
@@ -156,6 +162,16 @@ async function reportDetails(ctx: Context, url: URL) {
   return respond({ data: r.data });
 }
 
+/** 新增帳單自動帶入：同據點、同費用類型最近一筆的繳費單位（last_payee），與曾填過的識別號碼清單（identifiers，最近使用在前，各附最近一筆的繳費單位、客戶帳號、線路名稱、設備序號）。需水電網費檢視或管理；編輯時帶 exclude_id 排除自己。 */
+async function autofill(ctx: Context, url: URL) {
+  needView(ctx);
+  const q = validated(() => parseAutofillParams(url.searchParams));
+  const exclude = q.exclude_id ? idOf(String(q.exclude_id)) : null;
+  delete q.exclude_id;
+  const r = await rpc(ctx, "ga_ws_ub_autofill", { p_payload: q, p_exclude_id: exclude });
+  return respond({ data: r.data });
+}
+
 async function anomalyCheck(ctx: Context, request: NextRequest) {
   needManage(ctx, "新增或編輯帳單");
   const b = await body(request);
@@ -169,6 +185,11 @@ async function save(ctx: Context, request: NextRequest, id: string | null) {
   const b = await body(request);
   const expected = id ? validated(() => parseExpectedUpdatedAt(b.expected_updated_at)) : null;
   const payload = { ...pickBillPayload(b), ...validated(() => pickPayeeField(b)) };
+  // 新增電費帳單度數必填：先在這裡擋掉（編輯時舊帳單的補填由資料庫函式判斷）。
+  if (!id) {
+    const k = checkKwh(String(payload.expense_type ?? ""), payload.electricity_kwh);
+    if (!k.ok) throw new GaError(400, k.message, { code: k.code });
+  }
   const r = await rpc(ctx, "ga_ws_ub_save", { p_id: id, p_payload: payload, p_expected_updated_at: expected, p_confirm_paid_change: b.confirm_paid_change === true });
   return respond({ data: r.data, anomaly: r.anomaly ?? null, warnings: r.warnings ?? [] }, id ? 200 : 201);
 }

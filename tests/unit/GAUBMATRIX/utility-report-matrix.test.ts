@@ -115,15 +115,16 @@ describe('Excel 工作表內容', () => {
   });
   it('月／季／年檢視目前這張表：標題、每據點一列、合計列', () => {
     const rows = [
-      { store_id: 'a', store_code: 'VW001', location_name: 'VW001 測試一店', WATER: 200, ELECTRICITY: 1000, PHONE: 0, INTERNET: 0, total: 1200, bill_count: 2 },
-      { store_id: 'b', store_code: 'ZT01', location_name: 'ZT01 測試二店', WATER: 0, ELECTRICITY: 500, PHONE: 0, INTERNET: 100, total: 600, bill_count: 2 },
+      { store_id: 'a', store_code: 'VW001', location_name: 'VW001 測試一店', WATER: 200, ELECTRICITY: 1000, PHONE: 0, INTERNET: 0, total: 1200, bill_count: 2, electricity_kwh: 100, electricity_bill_count: 1, electricity_kwh_missing: 0 },
+      { store_id: 'b', store_code: 'ZT01', location_name: 'ZT01 測試二店', WATER: 0, ELECTRICITY: 500, PHONE: 0, INTERNET: 100, total: 600, bill_count: 2, electricity_kwh: 0, electricity_bill_count: 1, electricity_kwh_missing: 1 },
     ];
-    const totals = { WATER: 200, ELECTRICITY: 1500, PHONE: 0, INTERNET: 100, total: 1800, bill_count: 4 };
+    const totals = { WATER: 200, ELECTRICITY: 1500, PHONE: 0, INTERNET: 100, total: 1800, bill_count: 4, electricity_kwh: 100, electricity_bill_count: 2, electricity_kwh_missing: 1 };
     const s = periodSheet(rows, totals, '03月');
     expect(s.name).toBe('03月');
-    expect(s.aoa[0]).toEqual(['據點', '水費', '電費', '電話費', '網路費', '合計', '筆數']);
-    expect(s.aoa[1]).toEqual(['VW001 測試一店', 200, 1000, 0, 0, 1200, 2]);
-    expect(s.aoa[3]).toEqual(['合計', 200, 1500, 0, 100, 1800, 4]);
+    expect(s.aoa[0]).toEqual(['據點', '水費', '電費', '電話費', '網路費', '合計', '筆數', '用電度數', '度數未填筆數']);
+    expect(s.aoa[1]).toEqual(['VW001 測試一店', 200, 1000, 0, 0, 1200, 2, 100, 0]);
+    expect(s.aoa[2].slice(7)).toEqual([0, 1]); // 只有未填度數：0 度、1 筆未填
+    expect(s.aoa[3]).toEqual(['合計', 200, 1500, 0, 100, 1800, 4, 100, 1]);
     expect(periodSheet([], null, 'x').aoa).toHaveLength(1);
   });
   it('檔名含期間', () => {

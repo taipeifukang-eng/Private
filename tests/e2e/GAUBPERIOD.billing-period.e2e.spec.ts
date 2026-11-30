@@ -35,7 +35,7 @@ const HALF_PAGE_MM = 148.5 - 10;
 
 async function post(over: Record<string, unknown> = {}) {
   return apis.clerk.post(`${P}/utility-bills`, {
-    data: { store_id: st.VW001.id, expense_type: 'WATER', billing_month: '2038-03', provider_name: gaupName('PBP'), service_identifier: ident(), amount: 100, ...over },
+    data: { store_id: st.VW001.id, expense_type: 'WATER', billing_month: '2038-03', provider_name: gaupName('PBP'), service_identifier: ident(), amount: 100, ...(over.expense_type === 'ELECTRICITY' ? { electricity_kwh: 100 } : {}), ...over },
   });
 }
 async function mk(over: Record<string, unknown> = {}) {
@@ -159,6 +159,8 @@ test('劇本 1 API 與資料庫：必填、檢查、>70 天只提醒、上一期
 });
 
 test('劇本 2 畫面：必填提示、起迄順序、超過 70 天提醒、自動帶入上一期與空檔提醒、列表與詳情顯示', async ({ browser }, testInfo) => {
+  // 表單已沒有供應商欄：供應商＝所選繳費單位，測試資料的清除標記靠繳費單位名稱帶
+  const payeeUi = await seedPayee('PBPUI');
   const { ctx, page, errors } = await pageForUser(browser, states.clerk, testInfo);
   const countBills = async (id: string) => ((await adminDb().from('ga_utility_bills').select('id').eq('service_identifier', id)).data || []).length;
   try {
@@ -168,7 +170,7 @@ test('劇本 2 畫面：必填提示、起迄順序、超過 70 天提醒、自�
       await d.getByTestId('uf-store').selectOption(st.VW001.id);
       await d.getByTestId('uf-type').selectOption(type);
       await d.getByTestId('uf-month').fill('2038-05');
-      await d.getByTestId('uf-provider').fill(gaupName('PBP'));
+      await d.getByTestId('uf-payee').selectOption(payeeUi.id);
       await d.getByTestId('uf-ident').fill(id);
       await d.getByTestId('uf-amount').fill('888');
     };
@@ -229,7 +231,7 @@ test('劇本 2 畫面：必填提示、起迄順序、超過 70 天提醒、自�
     await d.getByTestId('uf-period-start').fill('2038-07-01');
     await expect(d.getByTestId('uf-period-gap')).toHaveCount(0);
     await d.getByTestId('uf-period-end').fill('2038-07-31');
-    await d.getByTestId('uf-provider').fill(gaupName('PBP'));
+    await d.getByTestId('uf-payee').selectOption(payeeUi.id);
     await d.getByTestId('uf-amount').fill('777');
     if (!isDesktop(testInfo)) expect(await noPageOverflow(page)).toBe(true);
     await d.getByTestId('uf-save').click();
@@ -268,7 +270,7 @@ test('劇本 2 畫面：必填提示、起迄順序、超過 70 天提醒、自�
     await d.getByTestId('uf-ident').fill(idP);
     await expect(d.getByTestId('uf-period-prev')).toContainText('上一期迄 2038/08/31', { timeout: 10_000 });
     await expect(d.getByTestId('uf-period-start')).toHaveValue('');
-    await d.getByTestId('uf-provider').fill(gaupName('PBP'));
+    await d.getByTestId('uf-payee').selectOption(payeeUi.id);
     await d.getByTestId('uf-amount').fill('99');
     await d.getByTestId('uf-save').click();
     const anyway2 = vis(page, 'uf-save-anyway');

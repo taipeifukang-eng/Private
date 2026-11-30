@@ -218,7 +218,7 @@ test('帳單端鎖定：已送出的請款單內，金額、單位、月份、�
   expect(saved.payee_vendor_name).toBe(target.name);
   // 繳費單位下拉：水電檢視或管理者可讀，只有 id 與名稱
   const opts = okData(await fn('clerk', 'ga_ws_ub_payees', {}));
-  expect(opts.find((x: any) => x.id === target.id)).toEqual({ id: target.id, name: target.name });
+  expect(opts.find((x: any) => x.id === target.id)).toEqual({ id: target.id, name: target.name, tax_id: target.tax_id });
   expect(opts.find((x: any) => x.id === plain.id)).toBeUndefined();
   for (const who of ['payview', 'store_mgr', 'admin'] as GaupKey[]) expectErr(await fn(who, 'ga_ws_ub_payees', {}), 403, 'PERMISSION_DENIED');
   expect(okData(await fn('billonly', 'ga_ws_ub_payees', {})).length).toBeGreaterThan(0);

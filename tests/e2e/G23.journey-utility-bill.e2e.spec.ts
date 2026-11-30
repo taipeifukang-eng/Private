@@ -3,6 +3,7 @@ import { apiForUser } from '../support/cv01-fixtures';
 import { expandGroup, gaNavToIn, noPageOverflow, openGaCenter, openGaSide, pageForUser, shell, visibleHeading } from '../support/g01-ui';
 import { adminDb, assertGaBaseline, callFn, cleanupM7M8, stores } from '../support/m7m8-fixtures';
 import { ga6Name, setupGa6Users, type Ga6User } from '../support/m7m8-ga6-fixtures';
+import { seedGa6Payee } from '../support/g46-fixtures';
 import { M7_FILE_PREFIX } from '../support/m7m8-fixtures';
 import { makePng } from '../support/png';
 import { shiftMonth, taipeiToday } from '../../lib/workspace/general-affairs/utility-bill-rules';
@@ -29,6 +30,7 @@ const noConsole = (errors: string[]) => errors.filter((e) => !/Failed to load re
 const vis = (page: Page, testid: string) => page.getByTestId(testid).locator('visible=true');
 const key = (s: string) => `QA-GA6-JNY-${s}`;
 const provider = ga6Name('JNY');
+let payeeId = ''; // 表單沒有供應商欄：UI 建立的帳單供應商＝所選繳費單位（名稱帶 GA6 標記，結束時一併清除）
 const rowBy = async (ident: string) => (await db().from('ga_utility_bills').select('*').eq('service_identifier', ident).maybeSingle()).data as any;
 const countOverdueDb = async () => ((await db().from('ga_utility_bills').select('id').is('deleted_at', null).is('paid_at', null).lt('due_date', today)).data || []).length;
 
@@ -46,7 +48,7 @@ async function fillForm(page: Page, f: { ident: string; month: string; amount: s
   await page.getByTestId('uf-store').selectOption(f.store || st.VW001.id);
   await page.getByTestId('uf-type').selectOption('WATER');
   await page.getByTestId('uf-month').fill(f.month);
-  await page.getByTestId('uf-provider').fill(provider);
+  await page.getByTestId('uf-payee').selectOption(payeeId);
   await page.getByTestId('uf-ident').fill(f.ident);
   await page.getByTestId('uf-amount').fill(f.amount);
   await page.getByTestId('uf-period-start').fill('2038-01-01');
@@ -60,6 +62,7 @@ test.beforeAll(async () => {
   const left = await cleanupM7M8();
   if (left.length) throw new Error(`清除上次殘留失敗：${left.join('; ')}`);
   st = await stores();
+  payeeId = (await seedGa6Payee('JNY')).id;
   const made = await setupGa6Users(['util_mgr', 'util_view']);
   users = made.users;
   teardown = made.teardown;

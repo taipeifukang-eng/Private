@@ -90,16 +90,15 @@ test('權限矩陣：候選與請款單讀取需請款檢視；繳費單位下�
   expect((await createUb('admin', payee, month(1))).status).toBe(403);
 });
 
-test('payees 下拉只回 id 與名稱（不含統編與銀行）；公用事業以外或停用的廠商不出現', async () => {
+test('payees 下拉只回 id、名稱與統一編號（不含銀行）；公用事業以外或停用的廠商不出現', async () => {
   const payee = await seedPayee('API2');
   const plain = await seedPayee('API3', { service_category_ids: [] });
   const inactive = await seedPayee('API4', { status: 'inactive' });
   const r = await get('clerk', `${UB}/payees`);
   expect(r.status).toBe(200);
   const mine = (r.body.data as any[]).find((x) => x.id === payee.id);
-  expect(mine).toEqual({ id: payee.id, name: payee.name });
+  expect(mine).toEqual({ id: payee.id, name: payee.name, tax_id: payee.tax_id });
   expect((r.body.data as any[]).some((x) => x.id === plain.id || x.id === inactive.id)).toBe(false);
-  expect(JSON.stringify(r.body)).not.toContain(payee.tax_id);
   expect(JSON.stringify(r.body)).not.toContain('123-456-789012');
 });
 

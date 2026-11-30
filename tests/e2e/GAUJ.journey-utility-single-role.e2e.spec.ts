@@ -158,7 +158,6 @@ test('總務一人完整劇本', async ({ browser }, testInfo) => {
         await d.getByTestId('uf-store').selectOption(b.storeId);
         await d.getByTestId('uf-type').selectOption('ELECTRICITY');
         await d.getByTestId('uf-month').fill('2038-03');
-        await d.getByTestId('uf-provider').fill(gaupName('JNY-PRV'));
         await d.getByTestId('uf-payee').selectOption(vendorId);
         await d.getByTestId('uf-ident').fill(b.ident);
         await d.getByTestId('uf-amount').fill(String(b.amount));
