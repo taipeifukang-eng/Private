@@ -330,3 +330,12 @@
 - 前置：`docs/inspection-gps-exemption-prod.sql`（舊版定位例外：欄位、`can_use_inspection_gps_exempt()`、兩個 trigger）與 50。順序：定位例外 SQL → 50 → 96。正式區的步驟 50 已在 2026-11-25 執行，所以 96 是它之後的補丁；不要在 96 之後重跑 50。
 - 權限在 API 層檢查：新版用 service_role 寫入，`auth.uid()` 為 NULL，trigger 不會擋，所以 `inspection.gps_exempt` 或系統管理員的判斷在 `app/api/workspace/inspection-form`（`ctx.has`，與正式區 `has_permission` 相同、不檢查 `roles.is_active`）。
 - 已知差異：新版的「管理員」是 `ctx.isAdmin`（含 owner、full_admin 等管理員類角色）；舊版 DB 的 `can_use_inspection_gps_exempt()` 只看 `profiles.role = 'admin'` 或權限碼。所以 admin-like 角色在新版可用、在舊版不可用。
+
+## 97 總部入職不再要求同員編使用者帳號（2026-11-30，DEV 已實跑，正式區 2026-11-30 已套用）
+
+- 檔案：`97_movement_hq_onboarding_no_profile.sql`（只替換 `workspace_movement_save` 一個函式、可重複執行）、`.verify.sql`（5 列 ok 全 true）、`.rollback.sql`（換回 80 版）。DEV 對應 `supabase/workspace-dev/20261130100000_movement_hq_onboarding_no_profile.sql`。
+- 行為：總部入職時 `profiles` 同員編剛好 1 筆，與舊行為完全相同；0 筆或多筆不再報 `WORKSPACE_ORG_PROFILE`，`user_id` 維持 NULL，略過 `organization_memberships` 的更新與新增，「任職組織」備註與異動紀錄照寫，`store_employees.user_id` 為 NULL。其餘與 80 逐字相同；`workspace_movement_preview` 呼叫 save，預覽自動跟著變。
+- 守衛：函式本文（忽略 CR）md5 必須是 80 版（`1a9c4986f37442284479920f9283a8d4`）或已是 97 版（`48a7564463ccebbd5dcd5c46ac015ec3`），否則中止、不改任何東西。2026-11-30 以唯讀連線核對：正式區現行函式 md5 即為 80 版。
+- 順序：80 之後才可套用；請不要在 97 之後重跑 80（會蓋回舊版）。
+- **2026-11-30 正式區實際執行紀錄（agent 執行）**：套用前唯讀核對 md5 為 80 版 → 套用 97 成功 → `.verify.sql` 5 列 ok 全 true。
+- 已知：`WORKSPACE_ORG_PROFILE` 的錯誤訊息仍保留在 `lib/workspace/movement-errors.ts`（相容舊版函式與還原情境，新版函式不再丟出）。
