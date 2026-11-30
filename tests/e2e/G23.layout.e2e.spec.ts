@@ -3,6 +3,7 @@ import { apiForUser } from '../support/cv01-fixtures';
 import { gaNavToIn, noPageOverflow, openGaCenter, pageForUser, visibleHeading } from '../support/g01-ui';
 import { dialog } from '../support/g12-ui';
 import { assertGaBaseline, callFn, cleanupM7M8, stores } from '../support/m7m8-fixtures';
+import { seedGa6Payee } from '../support/g46-fixtures';
 import { ga6Name, setupGa6Users, type Ga6User } from '../support/m7m8-ga6-fixtures';
 
 // M7/M8 第 6 批 G23.layout.e2e（水電網費的版面，桌機 1440 與手機 390 各跑一次）：
@@ -43,12 +44,14 @@ async function inViewport(page: Page, testid: string) {
   expect(box!.y + box!.height).toBeLessThanOrEqual(vp.height);
 }
 
+let payeeId = '';
 test.beforeAll(async () => {
   test.setTimeout(300_000);
   await assertGaBaseline();
   const left = await cleanupM7M8();
   if (left.length) throw new Error(`清除上次殘留失敗：${left.join('; ')}`);
   st = await stores();
+  payeeId = (await seedGa6Payee('LAY')).id;
   const made = await setupGa6Users(['util_mgr']);
   users = made.users;
   teardown = made.teardown;
@@ -88,11 +91,14 @@ test('帳單列表與各個彈出視窗：沒有水平溢出、視窗在畫面�
     await expect(page.getByTestId('uf-serial')).toBeVisible();
     await page.getByTestId('uf-type').selectOption('ELECTRICITY');
     await expect(page.getByTestId('uf-kwh')).toBeVisible();
+    // 供應商欄已拿掉；選了門市就不顯示據點名稱
+    await expect(page.getByTestId('uf-provider')).toHaveCount(0);
+    await expect(page.getByTestId('uf-location')).toHaveCount(0);
     await page.getByTestId('uf-type').selectOption('WATER');
     await inViewport(page, 'uf-save');
     // 異常提醒面板：同鍵、2038-06、金額 12000
     await page.getByTestId('uf-month').fill('2038-06');
-    await page.getByTestId('uf-provider').fill(ga6Name('LAY'));
+    await page.getByTestId('uf-payee').selectOption(payeeId);
     await page.getByTestId('uf-ident').fill(IDENT);
     await page.getByTestId('uf-amount').fill('12000');
     await page.getByTestId('uf-period-start').fill('2038-01-01');

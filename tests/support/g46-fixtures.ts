@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { adminDb, cleanupM7Users, M7_EMAIL_PREFIX, M7_ROLE_PREFIX, stores } from './m7m8-fixtures';
+import { adminDb, cleanupM7Users, ga6Name, M7_EMAIL_PREFIX, M7_ROLE_PREFIX, stores } from './m7m8-fixtures';
 import { runIdOrThrow } from './m5-fixtures';
 import { clientForCredentials, PERM, uniqueTaxId } from './m7m8-po-fixtures';
 
@@ -137,6 +137,18 @@ export async function seedPayee(suffix: string, over: Record<string, unknown> = 
   ) as any;
 }
 
+/**
+ * 公用事業繳費單位，名稱帶 GA6 標記（沿用 cleanupM7M8 的 spec 用）：表單已沒有供應商欄，UI 建立的帳單 provider_name＝所選繳費單位名稱，
+ * 所以測試資料的清除標記要靠繳費單位名稱帶。
+ */
+export async function seedGa6Payee(suffix: string, over: Record<string, unknown> = {}) {
+  const cat = await utilityCategoryId();
+  return must(
+    await adminDb().from('ga_vendors').insert({ name: ga6Name(`PAYEE-${suffix}${(seq += 1)}`), vendor_type: 'company', status: 'active', tax_id: uniqueTaxId(), service_category_ids: [cat], ...over }).select('*').single(),
+    `建立繳費單位 ${suffix}`,
+  ) as any;
+}
+
 /** 台北今天（YYYY-MM-DD）。 */
 export function todayIso(now: Date = new Date()): string {
   const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
@@ -155,7 +167,7 @@ export type BillOver = Record<string, unknown>;
 export function billPayload(over: BillOver = {}) {
   return {
     store_id: undefined as string | undefined, expense_type: 'ELECTRICITY', billing_month: '2038-03', provider_name: gaupName('PRV'),
-    service_period_start: '2038-03-01', service_period_end: '2038-03-31',
+    service_period_start: '2038-03-01', service_period_end: '2038-03-31', electricity_kwh: 100,
     service_identifier: `QA-GAUP-${String(Date.now()).slice(-6)}-${String((seq += 1)).padStart(4, '0')}`, amount: 1000, ...over,
   };
 }

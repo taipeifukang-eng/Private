@@ -32,9 +32,9 @@ describe('ga-s2 F4 SQL 檔', () => {
     expect(sec).toContain('管理員同樣被擋');
     expect(fs.readdirSync(path.join(ROOT, 'supabase', 'migrations')).some((f) => /scrap/i.test(f))).toBe(false);
   });
-  it('套用順序：04 在 05 前面（DEV 時間戳也一樣晚於前面的檔）', () => {
+  it('套用順序：04 在 05 前面（DEV 時間戳也一樣晚於更早的檔；之後新增的檔不納入比較）', () => {
     expect(PAIRS[0].dev < PAIRS[1].dev).toBe(true);
-    const latestBefore = fs.readdirSync(DEV_DIR).filter((f) => /^\d{14}_/.test(f) && !f.includes('ga_s2_scrap')).sort().pop()!;
+    const latestBefore = fs.readdirSync(DEV_DIR).filter((f) => /^\d{14}_/.test(f) && !f.includes('ga_s2_scrap') && f.slice(0, 14) < PAIRS[1].dev.slice(0, 14)).sort().pop()!;
     expect(PAIRS[0].dev.slice(0, 14) > latestBefore.slice(0, 14) || latestBefore.includes('ga_s2')).toBe(true);
   });
   it('04：三張表 RLS 開、登入者只有 SELECT、同一台只有一張進行中、事件不可改刪、單號序號', () => {

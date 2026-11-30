@@ -6,10 +6,16 @@ import {
   EXPENSE_TYPES, EXPENSE_TYPE_LABELS, PAID_FIELD_LABELS, errorCodeOf, errorDataOf, errorText, emptyBillForm, formFromBill, formProblem, identifierLabel, money, monthText, payloadFromForm, storeLabel,
   isPeriodRequired, type Anomaly, type Bill, type BillForm, type StoreOption,
 } from "../../lib/ga-utility-bills";
+import {
+  applyIdentifierPayee, applyLastPayee, filterIdentifiers, identifierHint, mergeAutoField, payeeLabel, providerNameFor,
+  type AutofillData, type AutofillIdentifier, type PayeeSource,
+} from "../../../../lib/workspace/general-affairs/utility-autofill-rules";
 import { addDays, gapNote, isLongPeriod, longPeriodMessage, periodDays, slashDate } from "../../../../lib/workspace/general-affairs/utility-period-rules";
 
 // G23 水電帳單新增與編輯。
 // 送出前先做金額異常檢查（V7：與近三筆同據點、同類型、同識別號碼的平均比，顯示基準與明細，仍可儲存）；已繳帳單改金額或識別欄位要二次確認並顯示原值（V6）；重複帳單用白話指出既有那一筆。
+// 供應商欄已拿掉：送出時供應商名稱＝所選繳費單位的名稱（B）。
+// 新增時選好據點與費用類型，依「同據點、同類型最近一筆帳單」自動帶繳費單位（C1）；識別號碼是可輸入也可選的清單（C3），選了號碼帶出繳費單位與帳號等欄位；衝突規則見 utility-autofill-rules（C4）。
 // 新增後由頁面接著開詳情，附件（掃描檔、照片）在詳情上傳；上傳失敗也留在詳情可補傳。
 const props = defineProps<{ bill: Bill | null; stores: StoreOption[] }>();
 const emit = defineEmits<{ close: []; saved: [Bill, Anomaly | null]; "open-existing": [string] }>();
@@ -22,6 +28,9 @@ const existing = ref<{ id: string; amount: number; billing_month: string; due_da
 const anomaly = ref<Anomaly | null>(null);
 const paidConfirm = ref<{ original: Record<string, any>; fields: string[] } | null>(null);
 const wasPaid = !!props.bill?.paid_at;
+// 電費度數必填：編輯一筆原本沒填度數的舊電費帳單要求補填並事先提示。
+const kwhLegacyEdit = computed(() => !isNew && props.bill?.expense_type === "ELECTRICITY" && form.expense_type === "ELECTRICITY" && (props.bill?.electricity_kwh ?? null) === null);
+const kwhOpts = computed(() => ({ isLegacyEdit: kwhLegacyEdit.value }));
 // 計費期間：水費、電費必填；舊帳單（水電、沒有期間）編輯時要求補填；超過 70 天先確認；新增時依上一期自動帶入起日。
 const periodRequired = computed(() => isPeriodRequired(form.expense_type));
 // 編輯時：原本沒有期間、而目前選的類型（含由電話費改成水費這種）必填，就要求補填並事先提示。
@@ -70,13 +79,15 @@ onBeforeUnmount(() => { if (prevTimer) clearTimeout(prevTimer); });
 watch(() => [form.service_period_start, form.service_period_end], () => { periodAcked.value = false; periodLong.value = false; });
 function onStartInput() { startAuto.value = false; }
 // G46 繳費單位（公用事業分類且合作中的廠商）；帳單已在已送出或已付款的請款單內時，金額、繳費單位、月份、類型、據點、識別號碼鎖定（勾自動標記者繳費日期也鎖定）。
-const payees = ref<Array<{ id: string; name: string }>>([]);
+type Payee = { id: string; name: string; tax_id?: string | null };
+const payees = ref<Payee[]>([]);
 const payeeError = ref("");
 const locked = computed(() => props.bill?.locked ?? []);
 const isLocked = (k: string) => locked.value.includes(k);
 const anyLocked = computed(() => locked.value.length > 0);
 onMounted(async () => {
-  try { payees.value = (await api<{ data: Array<{ id: string; name: string }> }>("general-affairs/utility-bills/payees")).data; } catch (e) { payeeError.value = errorText(e); }
+  try { payees.value = (await api<{ data: Payee[] }>("general-affairs/utility-bills/payees")).data; } catch (e) { payeeError.value = errorText(e); }
+  if (autofill.value) applyAutofill();
 });
 const payeeOptions = computed(() => {
   const list = [...payees.value];
@@ -84,10 +95,87 @@ const payeeOptions = computed(() => {
   if (own?.payee_vendor_id && !list.some((p) => p.id === own.payee_vendor_id)) list.unshift({ id: own.payee_vendor_id, name: own.payee_vendor_name || "（原繳費單位）" });
   return list;
 });
-function pickPayee() {
-  const p = payees.value.find((x) => x.id === form.payee_vendor_id);
-  if (p && !form.provider_name.trim()) form.provider_name = p.name;
+const payeeIds = computed(() => payees.value.map((p) => p.id));
+// 繳費單位來源：編輯時的原值視為手動（不自動覆蓋）；新增時一開始是 none。
+const payeeSource = ref<PayeeSource>(isNew ? "none" : "manual");
+const payeeHint = computed(() => ((payeeSource.value === "last" || payeeSource.value === "ident") && form.payee_vendor_id ? (payeeSource.value === "last" ? "依上一筆帳單帶入，可更換" : "依所選號碼的最近一筆帳單帶入，可更換") : ""));
+function pickPayee() { payeeSource.value = "manual"; }
+
+// C1/C3：同據點、同費用類型的自動帶入資料（上一筆繳費單位、曾填過的號碼清單）。
+const autofill = ref<AutofillData | null>(null);
+const identifiers = computed<AutofillIdentifier[]>(() => autofill.value?.identifiers ?? []);
+// 清單只在「正在輸入」時依文字篩選；剛點進欄位或剛選完號碼時列全部（才能換選別的號碼）。
+const identFilter = ref("");
+const shownIdentifiers = computed(() => filterIdentifiers(identifiers.value, identFilter.value));
+const identOpen = ref(false);
+let identCloseTimer: ReturnType<typeof setTimeout> | null = null;
+function cancelIdentClose() { if (identCloseTimer) { clearTimeout(identCloseTimer); identCloseTimer = null; } }
+function openIdent() { cancelIdentClose(); identFilter.value = ""; identOpen.value = true; }
+function typeIdent() { cancelIdentClose(); identFilter.value = form.service_identifier; identOpen.value = true; }
+const autoApplied = reactive<{ account_number: string; service_label: string; equipment_serial: string }>({ account_number: "", service_label: "", equipment_serial: "" });
+let afTimer: ReturnType<typeof setTimeout> | null = null;
+let afSeq = 0;
+function currentIdent(): AutofillIdentifier | null {
+  const v = form.service_identifier.trim().toLowerCase();
+  if (!v) return null;
+  return identifiers.value.find((i) => i.service_identifier.trim().toLowerCase() === v) ?? null;
 }
+function applyAutofill() {
+  if (!isNew || !autofill.value) return;
+  // 先帶上一筆的繳費單位（手動選過或已由號碼帶出的不覆蓋）；已選的號碼若不在新清單裡，視為不再有效，回到上一筆的預設。
+  if (payeeSource.value === "ident" && !currentIdent()) payeeSource.value = "last";
+  const next = applyLastPayee({ value: form.payee_vendor_id, source: payeeSource.value }, autofill.value.last_payee, payeeIds.value);
+  form.payee_vendor_id = next.value;
+  payeeSource.value = next.source;
+}
+async function loadAutofill() {
+  // 序號在 watch 觸發當下就已遞增（含清掉舊資料），這裡只取目前序號，回應回來時若條件又變了就丟棄。
+  const n = afSeq;
+  if (!(form.store_id || form.location_name.trim())) { autofill.value = null; return; }
+  const q = new URLSearchParams({ expense_type: form.expense_type });
+  if (form.store_id) q.set("store_id", form.store_id); else q.set("location_name", form.location_name.trim());
+  if (props.bill) q.set("exclude_id", props.bill.id);
+  try {
+    const r = await api<{ data: AutofillData }>("general-affairs/utility-bills/autofill?" + q);
+    if (n !== afSeq) return;
+    autofill.value = r.data;
+    applyAutofill();
+  } catch {
+    // 帶入只是輔助：失敗時不擋表單，清單維持空白。
+    if (n === afSeq) autofill.value = null;
+  }
+}
+watch(() => [form.store_id, form.location_name, form.expense_type], () => {
+  // 條件一變就讓還在路上的舊回應作廢，並先清掉舊據點的號碼清單，避免等計時結束前被點到。
+  afSeq += 1;
+  autofill.value = null;
+  if (afTimer) clearTimeout(afTimer);
+  afTimer = setTimeout(() => { void loadAutofill(); }, 300);
+}, { immediate: true });
+onBeforeUnmount(() => { if (afTimer) clearTimeout(afTimer); if (identCloseTimer) clearTimeout(identCloseTimer); });
+// C3/C4：選了某個號碼，帶出繳費單位（編輯時不動繳費單位）與帳號、線路名稱、設備序號（只在空白或仍是自動帶入值時才填）。
+function pickIdentifier(i: AutofillIdentifier) {
+  form.service_identifier = i.service_identifier;
+  identFilter.value = "";
+  identOpen.value = false;
+  if (isNew) {
+    const next = applyIdentifierPayee({ value: form.payee_vendor_id, source: payeeSource.value }, i, payeeIds.value);
+    form.payee_vendor_id = next.value;
+    payeeSource.value = next.source;
+  }
+  if (!isLocked("identifier")) {
+    const acc = mergeAutoField(form.account_number, autoApplied.account_number, i.account_number);
+    form.account_number = acc.value; autoApplied.account_number = acc.applied;
+    if (form.expense_type === "INTERNET") {
+      const lab = mergeAutoField(form.service_label, autoApplied.service_label, i.service_label);
+      form.service_label = lab.value; autoApplied.service_label = lab.applied;
+      const ser = mergeAutoField(form.equipment_serial, autoApplied.equipment_serial, i.equipment_serial);
+      form.equipment_serial = ser.value; autoApplied.equipment_serial = ser.applied;
+    }
+  }
+}
+// 離開欄位稍等一下才收起清單（讓點選清單項目有時間完成）；重新點進欄位時要取消這個計時，否則剛開的清單會被舊計時收掉。
+function closeIdentSoon() { cancelIdentClose(); identCloseTimer = setTimeout(() => { identOpen.value = false; identCloseTimer = null; }, 120); }
 
 function keyOf(f: BillForm) {
   return [f.amount, f.store_id, f.location_name, f.expense_type, f.billing_month, f.service_identifier, f.equipment_serial, f.account_number];
@@ -103,7 +191,7 @@ const ownInactive = computed(() => !!props.bill?.store && props.bill.store.is_ac
 function pickStore() {
   const s = storeOptions.value.find((x) => x.id === form.store_id);
   if (s) form.location_name = storeLabel(s);
-  else if (!form.store_id && props.bill?.store_id) form.location_name = "";
+  else if (!form.store_id && (props.bill?.store_id || storeOptions.value.some((x) => storeLabel(x) === form.location_name))) form.location_name = "";
 }
 const origText = (k: string, o: Record<string, any>) => {
   if (k === "amount") return money(o.amount);
@@ -119,12 +207,13 @@ async function save(ack = false, confirm = false) {
   if (busy.value) return;
   error.value = "";
   existing.value = null;
-  const p = formProblem(form, legacyEdit.value);
+  const p = formProblem(form, legacyEdit.value, kwhOpts.value);
   if (p) { error.value = p; return; }
   if (!periodAcked.value && isLongPeriod(days.value)) { periodLong.value = true; return; }
   periodLong.value = false;
   busy.value = true;
   try {
+    form.provider_name = providerNameFor({ payeeId: form.payee_vendor_id, payeeName: payeeOptions.value.find((x) => x.id === form.payee_vendor_id)?.name ?? null, isNew, originalPayeeId: props.bill?.payee_vendor_id ?? null, originalProvider: props.bill?.provider_name ?? null });
     const payload = payloadFromForm(form);
     if (!ack && (isNew || JSON.stringify(keyOf(form)) !== initialKey)) {
       const chk = await api<{ data: Anomaly }>("general-affairs/utility-bills/anomaly-check", { method: "POST", body: JSON.stringify({ ...payload, exclude_id: props.bill?.id }) });
@@ -154,7 +243,8 @@ async function save(ack = false, confirm = false) {
       <p v-if="existing" class="notice" data-testid="uf-existing">已有的那一筆：{{ monthText(existing.billing_month) }}、{{ money(existing.amount) }}。<button type="button" data-testid="uf-open-existing" @click="emit('open-existing', existing.id)">查看並編輯那一筆</button></p>
       <p v-if="anyLocked" class="notice" role="status" data-testid="uf-locked-note">這筆帳單已在請款單 {{ bill?.payment_request?.pr_no || "" }} 內（{{ bill?.payment_request?.status === "PAID" ? "已付款" : "已送出" }}），金額、繳費單位、帳單月份、費用類型、據點與識別號碼已鎖定<template v-if="isLocked('paid_at')">，繳費狀態由請款單管理</template>；備註與繳費期限仍可修改。要改鎖定的欄位請先把請款單退回或作廢。</p>
       <p v-if="legacyEdit" class="notice" role="status" data-testid="uf-period-legacy">這筆舊帳單沒有計費期間。水費、電費現在必須填計費起日與迄日，儲存前請一併補上。</p>
-      <p v-if="wasPaid" class="notice" data-testid="uf-paid-note">這筆帳單已在 {{ bill?.paid_at?.slice(0, 10) }} 繳費；改金額、據點、類型、月份、供應商或識別號碼時會再請你確認一次。</p>
+      <p v-if="kwhLegacyEdit" class="notice" role="status" data-testid="uf-kwh-legacy">這筆舊電費帳單沒有填用電度數。電費現在必須填用電度數，儲存前請一併補上。</p>
+      <p v-if="wasPaid" class="notice" data-testid="uf-paid-note">這筆帳單已在 {{ bill?.paid_at?.slice(0, 10) }} 繳費；改金額、據點、類型、月份、繳費單位或識別號碼時會再請你確認一次。</p>
 
       <div class="uf-grid">
         <label>據點
@@ -164,24 +254,30 @@ async function save(ack = false, confirm = false) {
           </select>
           <small v-if="ownInactive" class="muted">這間門市已停用，編輯時保留原門市。</small>
         </label>
-        <label>據點名稱<input v-model="form.location_name" maxlength="120" :readonly="!!form.store_id || isLocked('location')" data-testid="uf-location" /></label>
+        <label v-if="!form.store_id">據點名稱（必填）<input v-model="form.location_name" maxlength="120" :readonly="isLocked('location')" placeholder="其他據點的名稱" data-testid="uf-location" /></label>
         <label>費用類型<select v-model="form.expense_type" :disabled="isLocked('expense_type')" data-testid="uf-type"><option v-for="t in EXPENSE_TYPES" :key="t" :value="t">{{ EXPENSE_TYPE_LABELS[t] }}</option></select></label>
         <label>帳單月份<input v-model="form.billing_month" type="month" :disabled="isLocked('billing_month')" data-testid="uf-month" /></label>
-        <label>供應商<input v-model="form.provider_name" maxlength="120" data-testid="uf-provider" /></label>
         <label>繳費單位（請款對象，選填）
           <select v-model="form.payee_vendor_id" :disabled="isLocked('payee_vendor_id')" data-testid="uf-payee" @change="pickPayee">
             <option value="">未指定（請款前要補填）</option>
-            <option v-for="p in payeeOptions" :key="p.id" :value="p.id">{{ p.name }}</option>
+            <option v-for="p in payeeOptions" :key="p.id" :value="p.id">{{ payeeLabel(p) }}</option>
           </select>
+          <small v-if="payeeHint" class="muted" data-testid="uf-payee-hint">{{ payeeHint }}</small>
           <small class="muted">只列「公用事業」分類且合作中的廠商。請款時帳單必須指定繳費單位。</small>
           <small v-if="payeeError" class="field-error" role="alert">{{ payeeError }}</small>
         </label>
         <label v-if="form.expense_type === 'INTERNET'">線路／數據機名稱<input v-model="form.service_label" maxlength="120" placeholder="例如：POS 主線、監視器網路" data-testid="uf-label" /></label>
-        <label>{{ identifierLabel(form.expense_type) }}<input v-model="form.service_identifier" maxlength="200" :readonly="isLocked('identifier')" data-testid="uf-ident" /></label>
+        <label class="uf-combo">{{ identifierLabel(form.expense_type) }}
+          <input v-model="form.service_identifier" maxlength="200" autocomplete="off" role="combobox" aria-autocomplete="list" :aria-expanded="identOpen && shownIdentifiers.length > 0" :readonly="isLocked('identifier')" data-testid="uf-ident" @focus="openIdent" @click="openIdent" @input="typeIdent" @blur="closeIdentSoon" />
+          <ul v-if="identOpen && !isLocked('identifier') && shownIdentifiers.length" class="uf-ident-list" role="listbox" data-testid="uf-ident-list">
+            <li v-for="i in shownIdentifiers" :key="i.service_identifier" role="option" tabindex="-1" data-testid="uf-ident-opt" :data-value="i.service_identifier" @mousedown.prevent @click.stop.prevent="pickIdentifier(i)"><strong>{{ i.service_identifier }}</strong><small>{{ identifierHint(i) }}</small></li>
+          </ul>
+          <small v-if="identifiers.length" class="muted" data-testid="uf-ident-hint">可直接輸入新號碼，或點選曾填過的號碼（同據點、同費用類型）。</small>
+        </label>
         <label>客戶／帳單帳號（選填）<input v-model="form.account_number" maxlength="200" :readonly="isLocked('identifier')" data-testid="uf-account" /></label>
         <label v-if="form.expense_type === 'INTERNET'">網路設備序號<input v-model="form.equipment_serial" maxlength="200" :readonly="isLocked('identifier')" data-testid="uf-serial" /><small class="muted">電路編號與設備序號至少填一項。</small></label>
         <label>金額<input v-model="form.amount" type="number" min="0" step="0.01" inputmode="decimal" :readonly="isLocked('amount')" data-testid="uf-amount" /></label>
-        <label v-if="form.expense_type === 'ELECTRICITY'">用電度數（kWh）<input v-model="form.electricity_kwh" type="number" min="0" step="0.01" data-testid="uf-kwh" /></label>
+        <label v-if="form.expense_type === 'ELECTRICITY'">用電度數（kWh，必填）<input v-model="form.electricity_kwh" type="number" min="0" step="0.01" data-testid="uf-kwh" /></label>
         <label>計費起日{{ periodRequired ? "（必填）" : "（選填）" }}<input v-model="form.service_period_start" type="date" :required="periodRequired" data-testid="uf-period-start" @input="onStartInput" />
           <small v-if="prev && startAuto" class="muted" data-testid="uf-period-prev">依上一期（迄 {{ slashDate(prev.end) }}）帶入，可修改。</small>
           <small v-else-if="prev" class="muted" data-testid="uf-period-prev">上一期迄 {{ slashDate(prev.end) }}（帳單月份 {{ prev.month }}）。</small>
@@ -232,6 +328,11 @@ async function save(ack = false, confirm = false) {
 .uf-panel { border: 1px solid #d9a3a0; border-radius: 8px; background: var(--soft); padding: 10px 14px; display: grid; gap: 6px; }
 .uf-panel p { margin: 0; }
 .uf-samples { margin: 0; padding-left: 18px; }
+.uf-combo { position: relative; }
+.uf-ident-list { position: absolute; left: 0; right: 0; top: 100%; z-index: 20; margin: 2px 0 0; padding: 4px; list-style: none; max-height: 240px; overflow-y: auto; background: var(--surface, #fff); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14); }
+.uf-ident-list li { display: grid; gap: 1px; padding: 8px 10px; min-height: 44px; border-radius: 6px; cursor: pointer; align-content: center; }
+.uf-ident-list li:hover { background: var(--soft); }
+.uf-ident-list small { color: var(--muted); }
 .warn { color: #b3261e; font-weight: 600; }
 .uf-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 @media (max-width: 700px) {

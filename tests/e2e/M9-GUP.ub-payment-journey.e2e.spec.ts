@@ -182,7 +182,6 @@ async function createBillUi(page: Page, s: BillSpec) {
   await form.getByTestId('uf-store').selectOption(sid[s.store]);
   await form.getByTestId('uf-type').selectOption(s.type);
   await form.getByTestId('uf-month').fill(s.month);
-  await form.getByTestId('uf-provider').fill(V[s.vendor].name);
   await form.getByTestId('uf-payee').selectOption(V[s.vendor].id);
   await form.getByTestId('uf-ident').fill(s.ident);
   await form.getByTestId('uf-amount').fill(String(s.amount));

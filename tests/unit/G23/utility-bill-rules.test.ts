@@ -194,6 +194,17 @@ describe('表單規則（畫面層）', () => {
     expect(formProblem({ ...ok(), expense_type: 'INTERNET', service_identifier: '', equipment_serial: 'SN1' })).toBe('');
     expect(formProblem(ok())).toBe('');
   });
+  it('電費度數必填：新增缺度數被擋、度數 0 可、舊帳單補填提示、鎖定的舊帳單一樣要補填（沒有豁免）；其他類型不受影響', () => {
+    const e = { ...ok(), expense_type: 'ELECTRICITY' as const };
+    expect(formProblem(e)).toBe('電費帳單請填寫用電度數');
+    expect(formProblem({ ...e, electricity_kwh: '  ' })).toMatch(/用電度數/);
+    expect(formProblem({ ...e, electricity_kwh: '0' })).toBe('');
+    expect(formProblem({ ...e, electricity_kwh: '321.5' })).toBe('');
+    expect(formProblem({ ...e, electricity_kwh: '-1' })).toMatch(/正確的用電度數/);
+    expect(formProblem(e, false, { isLegacyEdit: true })).toMatch(/舊帳單原本沒有填/);
+    expect(formProblem(e, false, { isLegacyEdit: true, locked: true } as any)).toMatch(/舊帳單原本沒有填/);
+    expect(formProblem({ ...e, expense_type: 'PHONE' as const })).toBe('');
+  });
   it('繳費日期在表單先擋未來與過早（與資料庫同規則）', () => {
     expect(formProblem({ ...ok(), billing_month: '2000-03', paid_at: '2000-01-31' })).toMatch(/不能早於/);
     expect(formProblem({ ...ok(), billing_month: '2000-03', paid_at: '2000-02-01' })).toBe('');
