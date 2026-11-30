@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { api, ApiError } from "../../api";
 import Modal from "../Modal.vue";
 import TaxRegistryHint from "./TaxRegistryHint.vue";
+import BuyerStoreMapDialog from "./BuyerStoreMapDialog.vue";
 import { errorText, money, newKey, timeText } from "../../lib/ga-payments";
 import { useTaxRegistryCheck } from "../../lib/ga-tax-registry";
 import { buyerTaxBlocked, buyerTaxChecksumMessage, validateBuyerCompanyPayload, type BuyerCompany } from "../../../../lib/workspace/general-affairs/buyer-company-rules";
@@ -42,6 +43,21 @@ const hasOfficial = (l: RegistryLookup) => (l.status === "FOUND" || l.status ===
 const newReg = useTaxRegistryCheck(computed(() => newTax.value), { enabled: () => canEditCompanies.value, onResult: (l, changed) => { if (changed && hasOfficial(l) && !newName.value.trim()) newName.value = l.name as string; } });
 const editReg = useTaxRegistryCheck(computed(() => editTax.value), { enabled: () => canEditCompanies.value && !!editId.value, baseline: () => companies.value.find((c) => c.id === editId.value)?.tax_id, onResult: (l, changed) => { if (changed && hasOfficial(l) && !editName.value.trim()) editName.value = l.name as string; } });
 const defReg = useTaxRegistryCheck(computed(() => f.buyer_tax_id), { enabled: () => !!data.value?.can_edit, baseline: () => data.value?.buyer_tax_id, onResult: (l, changed) => { if (changed && hasOfficial(l) && !f.buyer_title.trim()) f.buyer_title = l.name as string; } });
+// 適用門市（門市預設買受人）：每家公司對應幾間門市、加盟店尚未設定的提醒；按鈕開啟 BuyerStoreMapDialog。
+const storeCounts = ref<Record<string, number>>({});
+const storeCountsOk = ref(false);
+const unmappedFranchise = ref(0);
+const storeCompany = ref<BuyerCompany | null>(null);
+async function loadStoreCounts() {
+  try {
+    const r = await api<{ data: Array<{ buyer_company_id: string | null }>; unmapped_franchise_count: number }>("general-affairs/buyer-companies/stores");
+    const m: Record<string, number> = {};
+    for (const s of r.data) if (s.buyer_company_id) m[s.buyer_company_id] = (m[s.buyer_company_id] || 0) + 1;
+    storeCounts.value = m;
+    unmappedFranchise.value = r.unmapped_franchise_count || 0;
+    storeCountsOk.value = true;
+  } catch { storeCountsOk.value = false; /* 只是提示用；取不到（沒權限、網路錯誤）就只顯示「適用門市」，不顯示 0 間以免誤以為沒設定 */ }
+}
 async function loadCompanies() {
   try {
     const res = await api<{ data: BuyerCompany[]; updated_at: string | null; permissions: { canEdit: boolean } }>("general-affairs/buyer-companies");
@@ -96,7 +112,7 @@ async function load() {
     loading.value = false;
   }
 }
-onMounted(() => { void load(); void loadCompanies(); });
+onMounted(() => { void load(); void loadCompanies(); void loadStoreCounts(); });
 async function save() {
   if (busy.value || !data.value) return;
   error.value = "";
@@ -135,6 +151,7 @@ const KEY: Record<string, string> = { pay_tolerance_amount: "尾差金額", pay_
         <section class="ps-companies" data-testid="ps-companies">
           <h4>買受人公司清單</h4>
           <p class="muted">可以有多家公司（名稱＋統編）。採購單與請款單各自選抬頭，不選就用預設公司；請款單列印印出所選抬頭。上面兩欄是預設公司的抬頭與統編。</p>
+          <p v-if="unmappedFranchise" class="notice" role="status" data-testid="ps-unmapped-note">加盟店 {{ unmappedFranchise }} 間尚未設定買受人（登錄帳單會用公司預設）；請在加盟店的買受人公司按「適用門市」勾選。</p>
           <label v-if="inactiveCount" class="ps-inactive-toggle"><input v-model="showInactive" type="checkbox" data-testid="ps-show-inactive" /> 顯示已停用的公司（{{ inactiveCount }} 家）</label>
           <ul class="ps-clist">
             <li v-for="c in shownCompanies" :key="c.id" :class="{ off: !c.is_active }" data-testid="ps-company">
@@ -146,6 +163,7 @@ const KEY: Record<string, string> = { pay_tolerance_amount: "尾差金額", pay_
               </template>
               <template v-else>
                 <span class="ps-cname"><strong data-testid="ps-company-name">{{ c.name }}</strong>　{{ c.tax_id }}<span v-if="c.is_default" class="tag" data-testid="ps-company-default">預設</span><span v-if="!c.is_active" class="tag off" data-testid="ps-company-off">已停用</span><small v-if="c.usage_count" class="muted">　已有 {{ c.usage_count }} 張單據使用</small></span>
+                <span v-if="c.is_active" class="ps-row"><button type="button" :disabled="cBusy" data-testid="ps-company-stores" :data-tax="c.tax_id" @click="storeCompany = c">適用門市<template v-if="storeCountsOk">（{{ storeCounts[c.id] || 0 }} 間）</template></button></span>
                 <span v-if="canEditCompanies && c.is_active" class="ps-row">
                   <button type="button" :disabled="cBusy" :data-testid="'ps-company-edit-' + c.tax_id" @click="startEdit(c)">編輯</button>
                   <button v-if="!c.is_default" type="button" :disabled="cBusy" :data-testid="'ps-company-default-' + c.tax_id" @click="setDefault(c)">設為預設</button>
@@ -176,6 +194,7 @@ const KEY: Record<string, string> = { pay_tolerance_amount: "尾差金額", pay_
         <button v-if="data?.can_edit" type="submit" class="primary" :disabled="busy" data-testid="ps-save">{{ busy ? "儲存中…" : "儲存設定" }}</button>
       </div>
     </form>
+    <BuyerStoreMapDialog v-if="storeCompany" :company="storeCompany" @close="storeCompany = null; void loadStoreCounts()" @changed="loadStoreCounts" />
   </Modal>
 </template>
 

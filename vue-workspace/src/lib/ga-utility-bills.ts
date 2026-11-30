@@ -22,7 +22,10 @@ export type Bill = {
   // G46 水電話費請款：繳費單位、是否在請款單內、由哪張請款單自動標記、鎖定的欄位（沒有請款檢視權限者 payment_request 只有 in_request）
   payee_vendor_id?: string | null; payee_vendor_name?: string | null; paid_by_pr_id?: string | null; paid_by_pr_no?: string | null; attachment_count?: number;
   payment_request?: { in_request: boolean; id?: string; pr_no?: string; status?: string; auto_mark_paid?: boolean } | null; locked?: string[];
+  // 拆單：買受人（buyer_company_id 是帳單存的原值；buyer_name／buyer_tax_id 取有效買受人＝沒指定時是公司預設）
+  buyer_company_id?: string | null; buyer_name?: string | null; buyer_tax_id?: string | null;
 };
+export type BuyerOption = { id: string; name: string; tax_id: string; is_default: boolean; is_active?: boolean };
 export type Abilities = { canView: boolean; canManage: boolean };
 export type GlobalStats = { today: string; pending_count: number; pending_amount: number; overdue_count: number; overdue_amount: number; no_due_count: number; no_due_amount: number };
 export type FilterSummary = { count: number; total_amount: number; paid_count: number; paid_amount: number; unpaid_count: number; unpaid_amount: number };
@@ -52,12 +55,12 @@ export const errorDataOf = (e: unknown) => (e instanceof ApiError ? e.data || {}
 export type BillForm = {
   store_id: string; location_name: string; expense_type: ExpenseType; billing_month: string; provider_name: string; service_label: string; service_identifier: string; account_number: string;
   equipment_serial: string; amount: string; electricity_kwh: string; due_date: string; paid_at: string; reference_no: string; notes: string; payee_vendor_id: string;
-  service_period_start: string; service_period_end: string;
+  service_period_start: string; service_period_end: string; buyer_company_id: string;
 };
 export const emptyBillForm = (): BillForm => ({
   store_id: "", location_name: "", expense_type: "WATER", billing_month: taipeiToday().slice(0, 7), provider_name: "", service_label: "", service_identifier: "", account_number: "",
   equipment_serial: "", amount: "", electricity_kwh: "", due_date: "", paid_at: "", reference_no: "", notes: "", payee_vendor_id: "",
-  service_period_start: "", service_period_end: "",
+  service_period_start: "", service_period_end: "", buyer_company_id: "",
 });
 export function formFromBill(b: Bill): BillForm {
   const t = (v: unknown) => (v == null ? "" : String(v));
@@ -65,7 +68,7 @@ export function formFromBill(b: Bill): BillForm {
     store_id: t(b.store_id), location_name: t(b.location_name), expense_type: b.expense_type, billing_month: monthText(b.billing_month), provider_name: t(b.provider_name), service_label: t(b.service_label),
     service_identifier: t(b.service_identifier), account_number: t(b.account_number), equipment_serial: t(b.equipment_serial), amount: t(b.amount), electricity_kwh: t(b.electricity_kwh),
     due_date: dateText(b.due_date), paid_at: dateText(b.paid_at), reference_no: t(b.reference_no), notes: t(b.notes), payee_vendor_id: t(b.payee_vendor_id),
-    service_period_start: dateText(b.service_period_start), service_period_end: dateText(b.service_period_end),
+    service_period_start: dateText(b.service_period_start), service_period_end: dateText(b.service_period_end), buyer_company_id: t(b.buyer_company_id),
   };
 }
 /** 送出欄位：全部欄位都帶（編輯時是完整表單的值）；空字串送成 null 讓資料庫清除。 */
@@ -78,6 +81,8 @@ export function payloadFromForm(f: BillForm): Record<string, unknown> {
     amount: n(f.amount), electricity_kwh: f.expense_type === "ELECTRICITY" ? n(f.electricity_kwh) : null, due_date: n(f.due_date), paid_at: n(f.paid_at),
     reference_no: n(f.reference_no), notes: n(f.notes), payee_vendor_id: f.payee_vendor_id || null,
     service_period_start: n(f.service_period_start), service_period_end: n(f.service_period_end),
+    // 買受人：新增帶預填值（伺服端再驗證與保底）；空字串不帶（編輯時不動）。
+    buyer_company_id: f.buyer_company_id || null,
   };
 }
 /** 送出前的欄位檢查（回白話說明；空字串＝可送出）。資料庫仍是最後一道防線。 */

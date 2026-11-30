@@ -343,7 +343,8 @@ test('對帳 CSV：預設採購不含水電；source=UTILITY 欄位、BOM、中�
   // 沒有廠商權限：整欄省略
   const nv = await text('novendor', `${PR}/export?month=${ym}&vendorId=${payee.id}&source=UTILITY`);
   expect(nv.status).toBe(200);
-  expect(nv.text).not.toContain('統編');
+  // 繳費單位的統編整欄省略（買受人統編是另一欄、不是帳務機密，仍在）
+  expect(nv.text.trim().split('\r\n')[0].split(',')).not.toContain('統編');
   expect(nv.text).not.toContain('03000001');
   // 沒有水電檢視：每張請款單一列，帳單欄位空白
   const pv = await text('payview', `${PR}/export?month=${ym}&vendorId=${payee.id}&source=UTILITY`);

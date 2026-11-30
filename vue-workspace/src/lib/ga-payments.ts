@@ -40,10 +40,17 @@ export type UtilityPayeeRow = { vendor_id: string; vendor_name: string; vendor_s
 export type UtilityCandidateBill = {
   id: string; store_id: string | null; location_name: string; expense_type: string; billing_month: string; identifier: string | null; service_label: string | null; amount: number; due_date: string | null; service_period_start?: string | null; service_period_end?: string | null; period_days?: number | null;
   paid_at: string | null; attachment_count: number; eligible: boolean; code: string | null; reason: string | null; pr_no: string | null;
+  // 拆單：有效買受人（帳單沒指定時是公司預設）
+  buyer_company_id?: string | null; buyer_name?: string | null; buyer_tax_id?: string | null;
 };
+/** 可請款帳單依買受人的分組（伺服端順序：預設公司、排序、建立時間；沒有買受人的最後）。 */
+export type UtilityBuyerGroup = { buyer_company_id: string | null; buyer_name: string | null; buyer_tax_id: string | null; is_default: boolean; bill_count: number; amount: number };
+export type UtilitySplitSibling = { id: string; pr_no: string; status: PrStatus; amount_total: number; buyer_name: string | null };
+/** 一次建立多張後的結果每一組。 */
+export type UtilityBatchGroup = { pr_id: string; pr_no: string; buyer_company_id: string | null; buyer_name: string | null; buyer_tax_id: string | null; bill_count: number; amount: number };
 export type UtilityCandidates = {
   month: string; no_payee_count: number; bills_masked: boolean; payees?: UtilityPayeeRow[]; vendor?: { id: string; name: string; status: string };
-  bill_count?: number; eligible_count?: number; eligible_amount?: number; bills?: UtilityCandidateBill[];
+  bill_count?: number; eligible_count?: number; eligible_amount?: number; bills?: UtilityCandidateBill[]; groups?: UtilityBuyerGroup[];
 };
 export type UtilityAbilities = {
   canView: boolean; canManage: boolean; vendorVisible: boolean; canPickReceipts: boolean; billsVisible: boolean; billManage: boolean; canCreateUtility: boolean; missingForCreate: string[];
@@ -59,6 +66,8 @@ export type PaymentRequest = {
   // G46 水電話費請款（採購單沒有這些欄位或是預設值）
   source?: "PURCHASE" | "UTILITY"; bill_month?: string | null; auto_mark_paid?: boolean; bill_count?: number; bills_masked?: boolean; bill_lines?: UtilityBillLine[];
   auto_marked_count?: number; auto_reverted_count?: number;
+  // 拆單：同一批一次建立的其他請款單
+  split_batch_key?: string | null; split_siblings?: UtilitySplitSibling[];
   // ga-improve-b1：預付款（G1）、付款方式（G4）、同仁代墊（G4）、買受人抬頭（G11）；舊資料都是預設值（一般請款、廠商、沒有抬頭）。
   pay_kind?: "NORMAL" | "PREPAY"; prepay_po_id?: string | null; prepay_po_no?: string | null; prepay_balance?: number; prepay_overdue?: boolean; prepay_overdue_days?: number | null; prepay_unsettled?: boolean;
   prepay_offset_total?: number; prepay_refund_total?: number; prepay_ledger?: PrepayLedgerRow[];

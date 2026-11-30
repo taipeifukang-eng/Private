@@ -125,11 +125,11 @@ describe('送出前缺附件（U5）', () => {
 });
 
 describe('帳單鎖定（D7）', () => {
-  it('草稿與沒有請款單不鎖；已送出、已付款鎖七項；勾自動標記另鎖繳費日期', () => {
+  it('草稿與沒有請款單不鎖；已送出、已付款鎖八項（含買受人）；勾自動標記另鎖繳費日期', () => {
     expect(lockedFields(null)).toEqual([]);
     expect(lockedFields({ status: 'DRAFT', auto_mark_paid: true })).toEqual([]);
     expect(lockedFields({ status: 'VOID', auto_mark_paid: true })).toEqual([]);
-    expect(lockedFields({ status: 'SUBMITTED', auto_mark_paid: false })).toEqual(['amount', 'payee_vendor_id', 'billing_month', 'expense_type', 'location', 'identifier', 'delete']);
+    expect(lockedFields({ status: 'SUBMITTED', auto_mark_paid: false })).toEqual(['amount', 'payee_vendor_id', 'billing_month', 'expense_type', 'location', 'identifier', 'delete', 'buyer_company_id']);
     expect(lockedFields({ status: 'PAID', auto_mark_paid: true })).toContain('paid_at');
     expect(lockedFields({ status: 'SUBMITTED', auto_mark_paid: false })).not.toContain('paid_at');
     expect(isFieldLocked('amount', lockedFields({ status: 'PAID' }))).toBe(true);
@@ -300,24 +300,24 @@ describe('遮蔽', () => {
 describe('對帳 CSV（水電話費）', () => {
   const row = {
     pr_no: 'PY-20381201-001', status: 'PAID', vendor_name: '台灣電力公司', vendor_tax_id: '03000000', bill_month: '2038-03-01', location_name: 'VW 測試門市', expense_type: 'ELECTRICITY',
-    identifier: '00123', amount_total: 1250, paid_date: '2038-03-20', pay_method: 'TRANSFER', paid_ref: 'REF', submitted_by_name: '王總務', submitted_at: '2038-03-10T02:00:00Z', paid_by_name: '陳會計', paid_at: '2038-03-20T05:00:00Z', auto_mark_paid: true,
+    identifier: '00123', buyer_name: '富康活力醫藥股份有限公司', buyer_tax_id: '12345675', amount_total: 1250, paid_date: '2038-03-20', pay_method: 'TRANSFER', paid_ref: 'REF', submitted_by_name: '王總務', submitted_at: '2038-03-10T02:00:00Z', paid_by_name: '陳會計', paid_at: '2038-03-20T05:00:00Z', auto_mark_paid: true,
   };
   it('欄位順序與有權限時多統編欄', () => {
-    expect(utilityExportColumns(false).map((c) => c.header)).toEqual(['請款單號', '狀態', '繳費單位', '帳單月份', '門市', '費用類型', '電號／水號／用戶號碼', '帳單金額', '付款日期', '付款方式', '付款參考號', '總務請款人', '請款時間', '付款人', '付款時間', '送出後自動標記已繳']);
-    expect(utilityExportColumns(true).map((c) => c.header).slice(0, 5)).toEqual(['請款單號', '狀態', '繳費單位', '統編', '帳單月份']);
+    expect(utilityExportColumns(false).map((c) => c.header)).toEqual(['請款單號', '狀態', '繳費單位', '買受人', '買受人統編', '帳單月份', '門市', '費用類型', '電號／水號／用戶號碼', '帳單金額', '付款日期', '付款方式', '付款參考號', '總務請款人', '請款時間', '付款人', '付款時間', '送出後自動標記已繳']);
+    expect(utilityExportColumns(true).map((c) => c.header).slice(0, 6)).toEqual(['請款單號', '狀態', '繳費單位', '統編', '買受人', '買受人統編']);
   });
   it('內容：UTF-8 BOM、狀態與費用類型中文、金額數字、識別號碼與統編輸出文字格式（保留前導 0）、自動標記是否', () => {
     const csv = buildUtilityExportCsv([row], true);
     expect(csv.charCodeAt(0)).toBe(0xfeff);
     const lines = csv.trim().split('\r\n');
     expect(lines).toHaveLength(2);
-    expect(lines[1]).toContain('PY-20381201-001,已付款,台灣電力公司,"=""03000000""",2038-03,VW 測試門市,電費,"=""00123""",1250,2038-03-20,轉帳,REF,王總務,2038-03-10 10:00,陳會計,2038-03-20 13:00,是');
+    expect(lines[1]).toContain('PY-20381201-001,已付款,台灣電力公司,"=""03000000""",富康活力醫藥股份有限公司,"=""12345675""",2038-03,VW 測試門市,電費,"=""00123""",1250,2038-03-20,轉帳,REF,王總務,2038-03-10 10:00,陳會計,2038-03-20 13:00,是');
   });
   it('沒有廠商權限：整欄省略（不是留空欄）；統編不出現在任何位置', () => {
     const csv = buildUtilityExportCsv([row], false);
-    expect(csv).not.toContain('統編');
     expect(csv).not.toContain('03000000');
-    expect(csv.split('\r\n')[0].split(',')).toHaveLength(16);
+    expect(csv.split('\r\n')[0]).not.toContain(',統編,');
+    expect(csv.split('\r\n')[0].split(',')).toHaveLength(18);
   });
   it('公式注入：以 = + - @ 開頭的文字前補單引號；沒有帳單明細的列（遮蔽）欄位留空', () => {
     const csv = buildUtilityExportCsv([{ ...row, vendor_name: '=HYPERLINK("x")', location_name: '+cmd', paid_ref: '@x', submitted_by_name: '-1+1' }, { pr_no: 'PY-2', status: 'DRAFT', vendor_name: 'A', amount_total: 5, bills_masked: true }], false);
@@ -325,7 +325,7 @@ describe('對帳 CSV（水電話費）', () => {
     expect(csv).toContain("'+cmd");
     expect(csv).toContain("'@x");
     expect(csv).toContain("'-1+1");
-    expect(csv.trim().split('\r\n')[2]).toMatch(/^PY-2,草稿,A,,,,,5,/);
+    expect(csv.trim().split('\r\n')[2]).toMatch(/^PY-2,草稿,A,,,,,,,5,/);
     expect(utilityExportFileName('2038-03')).toBe('水電話費請款對帳-2038-03.csv');
   });
 });

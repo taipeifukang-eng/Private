@@ -17,6 +17,13 @@ export const MATRIX_SHEET_NAMES: Record<MatrixKind, string> = { ALL: "合計", W
 export type SheetCell = string | number;
 export type SheetSpec = { name: string; aoa: SheetCell[][] };
 
+/** 在工作表最後追加一列「篩選：買受人＝XXX；已排除加盟店」（不動既有列位置）；沒有說明就原樣回傳。 */
+export function appendFilterNote<T extends { aoa: Array<Array<string | number>> }>(sheet: T, note?: string | null): T {
+  const n = String(note ?? "").trim();
+  if (!n) return sheet;
+  return { ...sheet, aoa: sheet.aoa.concat([[n]]) } as T;
+}
+
 export function parseMatrixYear(params: URLSearchParams): number {
   const year = Number(params.get("year"));
   if (!Number.isInteger(year) || year < 2000 || year > 2100) throw new Error("請選擇正確年度");
@@ -105,9 +112,9 @@ export function matrixSheet(data: MatrixData, kind: MatrixKind): SheetSpec {
 }
 
 /** 年度逐月 Excel：合計頁＋水、電、電話、網路各一頁。 */
-export function matrixWorkbookSheets(data: MatrixData): SheetSpec[] {
+export function matrixWorkbookSheets(data: MatrixData, filterNote?: string | null): SheetSpec[] {
   const out: SheetSpec[] = [];
-  for (let k = 0; k < MATRIX_KINDS.length; k += 1) out.push(matrixSheet(data, MATRIX_KINDS[k]));
+  for (let k = 0; k < MATRIX_KINDS.length; k += 1) out.push(appendFilterNote(matrixSheet(data, MATRIX_KINDS[k]), filterNote));
   return out;
 }
 
@@ -115,20 +122,21 @@ export type PeriodRow = { store_id: string | null; store_code: string | null; lo
 export type PeriodTotals = { WATER: number; ELECTRICITY: number; PHONE: number; INTERNET: number; total: number; bill_count: number } & KwhFields;
 
 /** 月／季／年檢視目前這張表（每據點一列、橫向各費用類型）的工作表內容。 */
-export function periodSheet(rows: PeriodRow[], totals: PeriodTotals | null, name: string): SheetSpec {
+export function periodSheet(rows: PeriodRow[], totals: PeriodTotals | null, name: string, filterNote?: string | null): SheetSpec {
   const aoa: SheetCell[][] = [["據點", EXPENSE_TYPE_LABELS.WATER, EXPENSE_TYPE_LABELS.ELECTRICITY, EXPENSE_TYPE_LABELS.PHONE, EXPENSE_TYPE_LABELS.INTERNET, "合計", "筆數", "用電度數", "度數未填筆數"]];
   for (let i = 0; i < rows.length; i += 1) {
     const r = rows[i];
     aoa.push([r.location_name, round2(r.WATER), round2(r.ELECTRICITY), round2(r.PHONE), round2(r.INTERNET), round2(r.total), Number(r.bill_count) || 0, round2(r.electricity_kwh ?? 0), Number(r.electricity_kwh_missing) || 0]);
   }
   if (totals) aoa.push(["合計", round2(totals.WATER), round2(totals.ELECTRICITY), round2(totals.PHONE), round2(totals.INTERNET), round2(totals.total), Number(totals.bill_count) || 0, round2(totals.electricity_kwh ?? 0), Number(totals.electricity_kwh_missing) || 0]);
-  return { name, aoa };
+  return appendFilterNote({ name, aoa }, filterNote);
 }
 
 /** 檔名（含期間）。period：月 "2038-03"、季 "1"、年度逐月與年報表不帶。 */
-export function reportFileName(kind: "matrix" | "month" | "quarter" | "year", year: number, period?: string | null): string {
-  if (kind === "matrix") return `水電話費總表_${year}年度逐月.xlsx`;
-  if (kind === "month") return `水電話費報表_${period || year}月報表.xlsx`;
-  if (kind === "quarter") return `水電話費報表_${year}年第${period || ""}季.xlsx`;
-  return `水電話費報表_${year}年報表.xlsx`;
+export function reportFileName(kind: "matrix" | "month" | "quarter" | "year", year: number, period?: string | null, suffix?: string | null): string {
+  const sfx = String(suffix ?? "");
+  if (kind === "matrix") return `水電話費總表_${year}年度逐月${sfx}.xlsx`;
+  if (kind === "month") return `水電話費報表_${period || year}月報表${sfx}.xlsx`;
+  if (kind === "quarter") return `水電話費報表_${year}年第${period || ""}季${sfx}.xlsx`;
+  return `水電話費報表_${year}年報表${sfx}.xlsx`;
 }

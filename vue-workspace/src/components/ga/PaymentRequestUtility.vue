@@ -6,6 +6,7 @@ import { api, ApiError } from "../../api";
 import GaShell from "./GaShell.vue";
 import BillScanButton from "./BillScanButton.vue";
 import PayeeBuyerFields from "./PayeeBuyerFields.vue";
+import UtilitySplitPreview from "./UtilitySplitPreview.vue";
 import PaidFields from "./PaidFields.vue";
 import PayoutAccountDialog from "./PayoutAccountDialog.vue";
 import Modal from "../Modal.vue";
@@ -13,16 +14,18 @@ import { openGaPage, useGaGuard } from "../../lib/ga";
 import {
   EVENT_LABELS, EXCLUDED_LABELS, PAID_BACKDATE_DAYS, PAY_METHODS, PAY_METHOD_LABELS, PR_ACTION_LABELS, PR_STATUS_CLASS, PR_STATUS_LABELS, availableActions, bankText, billLabel, dateText, errorCodeOf, errorText,
   isEditable, money, newKey, noPayeeNotice, paidDateProblem, paidDateRange, timeText, utilityErrorMessage, voidPaidWarning, voidReasonRequired, payeeBankText, payeeName,
-  type PaymentRequest, type PrAction, type UtilityAbilities, type UtilityCandidateBill, type UtilityCandidates, type UtilityBillLine,
+  type PaymentRequest, type PrAction, type UtilityAbilities, type UtilityBatchGroup, type UtilityCandidateBill, type UtilityCandidates, type UtilityBillLine,
 } from "../../lib/ga-payments";
 import { EXPENSE_TYPE_LABELS, periodText } from "../../lib/ga-utility-bills";
 import { taipeiToday } from "../../lib/ga-invoices";
 import type { BuyerCompany } from "../../../../lib/workspace/general-affairs/buyer-company-rules";
+import { groupBillsByBuyer } from "../../../../lib/workspace/general-affairs/utility-buyer-rules";
 import { useWorkspace, type WorkTab } from "../../stores";
 
 // G46 水電話費請款單：建立、編輯與檢視（來源＝水電話費）。付款對象只有「公用事業」繳費單位；一張請款單＝同一繳費單位＋同一帳單月份。
 // 建立時選繳費單位與月份，系統自動帶入該單位該月可請款的帳單（預設全選），可以手動增減（不可請款的帳單灰字並寫原因）。
 // 「送出後帳單自動標記已繳」預設勾選。送出前每張帳單要有附件，缺的會列出並擋下。狀態流程與採購請款單相同（草稿→送出→已付款，可退回、作廢）。
+// 買受人（拆單）：買受人由帳單決定，請款單頁不再讓人選抬頭。建立時系統依已勾選帳單的買受人分組（預覽「將產生 N 張請款單」），按建立後一次建立多張草稿（一個交易，全成功或全失敗）；只有一組時等同單張。
 const props = defineProps<{ tab: WorkTab }>();
 const allowed = useGaGuard(props.tab);
 const work = useWorkspace();
@@ -55,7 +58,7 @@ const payeeAccount = computed(() => (pr.value?.payee_account_snapshot || {}) as 
 const hasPayeeAccount = computed(() => !!payeeAccount.value.bank_account);
 const buyerText = computed(() => {
   if (pr.value?.buyer_title_snapshot) return `${pr.value.buyer_title_snapshot}${pr.value.buyer_tax_id_snapshot ? "（" + pr.value.buyer_tax_id_snapshot + "）" : ""}`;
-  const c = companies.value.find((x) => x.id === buyerCompanyId.value);
+  const c = companies.value.find((x) => x.id === buyerCompanyId.value) || (buyerCompanyId.value ? null : companies.value.find((x) => x.is_default && x.is_active));
   return c ? `${c.name}（${c.tax_id}）` : "";
 });
 const payees = ref<UtilityCandidates["payees"]>([]);
@@ -68,11 +71,16 @@ const candLoading = ref(false);
 const canManage = computed(() => !!abilities.value?.canManage);
 const canCreate = computed(() => !!abilities.value?.canCreateUtility);
 const status = computed(() => pr.value?.status ?? "DRAFT");
-const editing = computed(() => canCreate.value && (creating.value || isEditable(status.value)));
+const editing = computed(() => canCreate.value && !createdBatch.value && (creating.value || isEditable(status.value)));
 const actions = computed(() => (pr.value ? availableActions(status.value, canManage.value).filter((a) => a !== "submit" || canCreate.value) : []));
 const bills = computed<UtilityCandidateBill[]>(() => cand.value?.bills ?? []);
 const selectedBills = computed(() => bills.value.filter((b) => selected.value.has(b.id)));
 const selectedTotal = computed(() => selectedBills.value.reduce((s, b) => s + Number(b.amount || 0), 0));
+// 拆單：已勾選帳單的買受人分組（順序用伺服端回的 groups，與建立時一致）。
+const splitGroups = computed(() => groupBillsByBuyer(selectedBills.value, (cand.value?.groups ?? []).map((g) => g.buyer_company_id)));
+// 一次建立多張後的結果（count > 1 時停在本頁列出每一張）。
+const createdBatch = ref<{ count: number; groups: UtilityBatchGroup[] } | null>(null);
+const batchOpen = ref(false);
 const missingBills = computed(() => selectedBills.value.filter((b) => !(Number(b.attachment_count) > 0)));
 const billsMasked = computed(() => !!cand.value?.bills_masked || !!pr.value?.bills_masked);
 const viewLines = computed<UtilityBillLine[]>(() => pr.value?.bill_lines ?? []);
@@ -174,7 +182,7 @@ const eligibleIds = computed(() => bills.value.filter((b) => b.eligible).map((b)
 function selectAll(on: boolean) { selected.value = new Set(on ? eligibleIds.value : []); dirty(); }
 
 const opt = (v: string) => (v.trim() ? v.trim() : null);
-/** 付款對象與買受人抬頭：建立時只在有選的時候帶；修改時只帶有變動的欄位（沒帶＝不動）。 */
+/** 付款對象：建立時只在有選的時候帶；修改時只帶有變動的欄位（沒帶＝不動）。買受人由帳單決定，不送。 */
 function payeeBuyerBody(forCreate: boolean) {
   const out: Record<string, unknown> = {};
   const cur = pr.value;
@@ -182,8 +190,6 @@ function payeeBuyerBody(forCreate: boolean) {
   if (payeeType.value === "EMPLOYEE") {
     if (forCreate || !curEmp || cur?.payee_profile_id !== payeeProfileId.value) { out.payee_type = "EMPLOYEE"; out.payee_profile_id = payeeProfileId.value; }
   } else if (!forCreate && curEmp) out.payee_type = "VENDOR";
-  const curBuyer = cur?.buyer_company_id || "";
-  if (forCreate ? !!buyerCompanyId.value : buyerCompanyId.value !== curBuyer) out.buyer_company_id = buyerCompanyId.value || null;
   return out;
 }
 async function save() {
@@ -196,13 +202,18 @@ async function save() {
   try {
     const ids = [...selected.value];
     if (creating.value) {
-      const res = await api<{ data: PaymentRequest }>("general-affairs/payment-requests", {
+      const res = await api<{ data: { count: number; requests: PaymentRequest[]; groups: UtilityBatchGroup[] } }>("general-affairs/payment-requests/utility-batch", {
         method: "POST",
-        body: JSON.stringify({ source: "UTILITY", vendor_id: vendorId.value, bill_month: month.value, bill_ids: ids, auto_mark_paid: autoMark.value, expected_pay_date: opt(expectedPayDate.value), notes: opt(notes.value), ...payeeBuyerBody(true), idempotency_key: createKey.value }),
+        body: JSON.stringify({ vendor_id: vendorId.value, bill_month: month.value, bill_ids: ids, auto_mark_paid: autoMark.value, expected_pay_date: opt(expectedPayDate.value), notes: opt(notes.value), ...payeeBuyerBody(true), idempotency_key: createKey.value }),
       });
       props.tab.dirty = false;
-      openGaPage("ga-payment-request-edit", res.data.id);
-      work.remove([props.tab.id]);
+      if (res.data.count === 1 && res.data.requests[0]) {
+        openGaPage("ga-payment-request-edit", res.data.requests[0].id);
+        work.remove([props.tab.id]);
+      } else {
+        createdBatch.value = { count: res.data.count, groups: res.data.groups };
+        batchOpen.value = true;
+      }
     } else if (pr.value) {
       const res = await api<{ data: PaymentRequest }>(`general-affairs/payment-requests/${pr.value.id}`, {
         method: "PATCH",
@@ -361,12 +372,12 @@ const lineState = (l: UtilityBillLine) => {
       <template v-if="creating">
         <div class="pe-grid">
           <label>繳費單位
-            <select v-model="vendorId" :disabled="!canCreate" data-testid="pu-vendor" @change="pickVendor">
+            <select v-model="vendorId" :disabled="!canCreate || !!createdBatch" data-testid="pu-vendor" @change="pickVendor">
               <option value="">請選擇繳費單位</option>
               <option v-for="p in payees" :key="p.vendor_id" :value="p.vendor_id">{{ p.vendor_name }}（可請款 {{ p.eligible_count }} 張 {{ money(p.eligible_amount) }}）</option>
             </select>
           </label>
-          <label>帳單月份<input v-model="month" type="month" :disabled="!canCreate" data-testid="pu-month" /></label>
+          <label>帳單月份<input v-model="month" type="month" :disabled="!canCreate || !!createdBatch" data-testid="pu-month" /></label>
         </div>
         <p v-if="!payees?.length && !candError" class="muted" data-testid="pu-no-payee-list">這個月還沒有指定繳費單位的帳單。請先到「水電電話網路費」為帳單指定繳費單位，並在廠商資料建立「公用事業」分類的廠商。</p>
       </template>
@@ -379,7 +390,8 @@ const lineState = (l: UtilityBillLine) => {
           <p v-else class="notice" role="status" data-testid="pu-payee-no-account">這位同仁還沒有登錄匯款帳戶，送出前要先登錄：請同仁到右上角「我的代墊款」登錄，或由會計代為登錄{{ pr.status === "DRAFT" ? "，再按「重抓同仁匯款帳戶」" : "" }}。</p>
           <button v-if="canManage && abilities?.vendorVisible && pr.status !== 'VOID'" type="button" data-testid="pu-payee-register" @click="showRegister = true">代同仁登錄匯款帳戶</button>
         </div>
-        <p v-if="pr && !editing && buyerText" data-testid="pu-buyer-text">買受人抬頭：{{ buyerText }}</p>
+        <p v-if="pr && buyerText" data-testid="pu-buyer-text">買受人抬頭：{{ buyerText }}<span class="muted">（由帳單的買受人決定；要換買受人請改帳單或把帳單移出，系統建立請款單時會依買受人自動分單）</span></p>
+        <p v-if="pr?.split_siblings?.length" data-testid="pu-siblings">同批拆單建立的其他請款單：<template v-for="(s, i) in pr.split_siblings" :key="s.id"><template v-if="i">、</template><button type="button" class="link" data-testid="pu-sibling" @click="openGaPage('ga-payment-request-edit', s.id)">{{ s.pr_no }}（{{ s.buyer_name || "—" }}，{{ money(s.amount_total) }}）</button></template></p>
         <p v-if="pr?.vendor_masked" class="muted" data-testid="pu-masked">廠商統編與銀行帳號屬帳務機密，你沒有廠商查看權限，不顯示。</p>
         <template v-else-if="pr">
           <p data-testid="pu-tax">統一編號：{{ pr.vendor_tax_id_snapshot || "—" }}</p>
@@ -390,7 +402,7 @@ const lineState = (l: UtilityBillLine) => {
         <p v-if="pr?.status === 'PAID'" data-testid="pu-paid-info">付款方式 {{ PAY_METHOD_LABELS[pr.pay_method as keyof typeof PAY_METHOD_LABELS] || pr.pay_method }}，付款日 {{ dateText(pr.paid_date) }}<template v-if="pr.paid_ref">，參考號 {{ pr.paid_ref }}</template></p>
         <p v-if="pr && !editing" data-testid="pu-auto-info">送出後帳單自動標記已繳：<strong>{{ pr.auto_mark_paid ? "是" : "否" }}</strong><template v-if="pr.auto_mark_paid && pr.status !== 'DRAFT'">　已標記 {{ pr.auto_marked_count ?? 0 }} 張</template><template v-if="(pr.auto_reverted_count ?? 0) > 0 && pr.status !== 'SUBMITTED' && pr.status !== 'PAID'">　已回復 {{ pr.auto_reverted_count }} 張</template></p>
       </template>
-      <PayeeBuyerFields v-if="editing && !loading && abilities" v-model:payee-type="payeeType" v-model:payee-profile-id="payeeProfileId" v-model:payee-name="payeeNameText" v-model:buyer-company-id="buyerCompanyId" :companies="companies" :editing="editing" prefix="pu" @change="dirty" />
+      <PayeeBuyerFields v-if="editing && !loading && abilities" v-model:payee-type="payeeType" v-model:payee-profile-id="payeeProfileId" v-model:payee-name="payeeNameText" v-model:buyer-company-id="buyerCompanyId" :companies="companies" :editing="editing" :show-buyer="false" prefix="pu" @change="dirty" />
       <div class="pe-grid">
         <label>預計付款日<input v-model="expectedPayDate" type="date" :disabled="!editing" data-testid="pu-pay-date" @input="dirty" /><small class="muted">沒填就用這張單帳單最早的繳費期限；到期後系統會自動標記已付款。</small></label>
         <label>備註<input v-model="notes" maxlength="500" :disabled="!editing" data-testid="pu-notes" @input="dirty" /></label>
@@ -410,11 +422,12 @@ const lineState = (l: UtilityBillLine) => {
       <p v-if="cand?.bills_masked" class="notice" role="status" data-testid="pu-cand-masked">帳單明細需要「水電帳單檢視」權限（目前只看得到張數 {{ cand.bill_count }} 張、可請款 {{ cand.eligible_count }} 張、合計 {{ money(cand.eligible_amount) }}）。</p>
       <div v-if="bills.length" class="pu-tools"><button type="button" data-testid="pu-select-all" @click="selectAll(true)">全選可請款的帳單</button><button type="button" data-testid="pu-select-none" @click="selectAll(false)">全部取消</button></div>
       <table v-if="bills.length" class="pu-table" data-testid="pu-bills">
-        <thead><tr><th>選</th><th>門市</th><th>費用類型</th><th>帳單月份</th><th>計費期間</th><th>電號／水號／用戶號碼</th><th class="r">金額</th><th>附件</th><th>狀態</th></tr></thead>
+        <thead><tr><th>選</th><th>門市</th><th>買受人</th><th>費用類型</th><th>帳單月份</th><th>計費期間</th><th>電號／水號／用戶號碼</th><th class="r">金額</th><th>附件</th><th>狀態</th></tr></thead>
         <tbody>
           <tr v-for="b in bills" :key="b.id" :class="{ off: !b.eligible }" data-testid="pu-bill">
             <td data-label="選"><input type="checkbox" :checked="selected.has(b.id)" :disabled="(!b.eligible && !selected.has(b.id)) || !editing" :aria-label="'選擇 ' + billLabel(b)" data-testid="pu-bill-check" @change="toggle(b)" /></td>
             <td data-label="門市">{{ b.location_name }}</td>
+            <td data-label="買受人" data-testid="pu-bill-buyer">{{ b.buyer_name || "—" }}</td>
             <td data-label="費用類型">{{ typeText(b.expense_type) }}</td>
             <td data-label="帳單月份">{{ String(b.billing_month).slice(0, 7) }}</td>
             <td data-label="計費期間" data-testid="pu-bill-period">{{ periodText(b.service_period_start, b.service_period_end) || "—" }}</td>
@@ -427,6 +440,7 @@ const lineState = (l: UtilityBillLine) => {
       </table>
       <p v-if="!bills.length && !candLoading && !candError && vendorId && !cand?.bills_masked" class="muted" data-testid="pu-empty">這個繳費單位這個月沒有帳單。</p>
       <p class="pe-total">已選 <strong data-testid="pu-count">{{ selected.size }}</strong> 張，合計 <strong data-testid="pu-grand">{{ money(selectedTotal) }}</strong></p>
+      <UtilitySplitPreview v-if="creating && !createdBatch" :groups="splitGroups" />
       <p v-if="missingBills.length" class="field-error" role="alert" data-testid="pu-warn-missing">有 {{ missingBills.length }} 張帳單還沒有附件（帳單照片或 PDF）：{{ missingBills.map(billLabel).join("、") }}。送出前要先上傳。<button type="button" class="link" data-testid="pu-goto-upload" @click="goBills()">前往上傳</button></p>
     </section>
 
@@ -459,7 +473,7 @@ const lineState = (l: UtilityBillLine) => {
       <template v-if="editing">
         <button v-if="pr" type="button" :disabled="saving || actBusy" data-testid="pu-refresh" @click="refresh">重新帶入帳單金額</button>
         <button v-if="pr && actions.includes('refresh_bank')" type="button" :disabled="actBusy || saving" data-testid="pu-refresh-bank" @click="quick('refresh_bank')">{{ isEmployee ? "重抓同仁匯款帳戶" : "重抓廠商帳號" }}</button>
-        <button type="button" class="primary" :disabled="saving || (creating && !vendorId)" data-testid="pu-save" @click="save">{{ saving ? "儲存中…" : creating ? "建立草稿" : "儲存草稿" }}</button>
+        <button type="button" class="primary" :disabled="saving || (creating && !vendorId)" data-testid="pu-save" @click="save">{{ saving ? "儲存中…" : creating ? (splitGroups.length > 1 ? `建立 ${splitGroups.length} 張草稿` : "建立草稿") : "儲存草稿" }}</button>
       </template>
       <button v-if="actions.includes('submit')" type="button" class="primary" :disabled="actBusy || saving" data-testid="pu-submit" @click="ask('submit')">送出請款</button>
       <button v-if="actions.includes('return')" type="button" :disabled="actBusy" data-testid="pu-return" @click="ask('return')">退回草稿</button>
@@ -493,6 +507,27 @@ const lineState = (l: UtilityBillLine) => {
       </div>
     </Modal>
 
+    <section v-if="createdBatch" class="pe-box" data-testid="pu-batch-done">
+      <h2>已建立 {{ createdBatch.count }} 張請款單</h2>
+      <p class="muted">這批帳單的買受人不同，系統已分開建立。每張可以各自補附件、送出付款。</p>
+      <ul class="pu-batch-list">
+        <li v-for="g in createdBatch.groups" :key="g.pr_id" data-testid="pu-done-item">
+          <span class="pu-batch-info"><strong>{{ g.pr_no }}</strong>　{{ g.buyer_name || "（未指定買受人）" }}{{ g.buyer_tax_id ? "（" + g.buyer_tax_id + "）" : "" }}　{{ g.bill_count }} 張　{{ money(g.amount) }}</span>
+          <button type="button" data-testid="pu-done-open" @click="openGaPage('ga-payment-request-edit', g.pr_id)">開啟</button>
+        </li>
+      </ul>
+      <div class="head-actions"><button type="button" data-testid="pu-batch-show" @click="batchOpen = true">再看一次結果視窗</button><button type="button" data-testid="pu-done-list-back" @click="backToList">回請款單清單</button></div>
+    </section>
+    <Modal v-if="createdBatch && batchOpen" :title="`已建立 ${createdBatch.count} 張請款單`" @cancel="batchOpen = false">
+      <p data-testid="pu-batch-intro">這批帳單的買受人不同，系統已依買受人分開建立 {{ createdBatch.count }} 張草稿。每張請款單可以各自補附件、送出付款。</p>
+      <ul class="pu-batch-list" data-testid="pu-batch-list">
+        <li v-for="g in createdBatch.groups" :key="g.pr_id" data-testid="pu-batch-item">
+          <span class="pu-batch-info"><strong>{{ g.pr_no }}</strong>　{{ g.buyer_name || "（未指定買受人）" }}{{ g.buyer_tax_id ? "（" + g.buyer_tax_id + "）" : "" }}　{{ g.bill_count }} 張　{{ money(g.amount) }}</span>
+          <button type="button" class="primary" data-testid="pu-batch-open" @click="batchOpen = false; openGaPage('ga-payment-request-edit', g.pr_id)">開啟</button>
+        </li>
+      </ul>
+      <div class="dialog-actions"><button type="button" data-testid="pu-batch-list-back" @click="backToList">回請款單清單</button><button type="button" data-testid="pu-batch-close" @click="batchOpen = false">關閉</button></div>
+    </Modal>
     <PayoutAccountDialog v-if="showRegister && pr?.payee_profile_id" :who="pr.payee_profile_id" :label="payeeName(pr)" @close="showRegister = false" @saved="accountSaved" />
     <Modal v-if="missingList" title="有帳單還沒有附件" @cancel="missingList = null">
       <p data-testid="missing-intro">每張帳單送出前至少要有一個附件（帳單照片或 PDF）。下面 {{ missingList.length }} 張缺附件，請先上傳；請款單維持草稿。</p>
@@ -533,6 +568,9 @@ const lineState = (l: UtilityBillLine) => {
 .pu-table .ok { color: #1b6e3a; }
 .bad { color: #b3261e; }
 .pu-missing-list { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.pu-batch-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.pu-batch-list li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+.pu-batch-info { min-width: 0; overflow-wrap: anywhere; }
 button.link { border: 0; background: transparent; color: var(--primary); text-decoration: underline; min-height: 30px; padding: 0 6px; }
 @media (max-width: 700px) {
   .dialog-actions button, .head-actions button, .pu-tools button { min-height: 44px; }

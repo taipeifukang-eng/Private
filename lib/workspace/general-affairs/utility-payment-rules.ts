@@ -5,6 +5,7 @@ import { isUuid } from "./rules";
 import { isRealDate, taipeiToday } from "./payment-rules";
 import { PAY, paymentAbilities } from "./payment-rules";
 import { UB, UTILITY_BILL_MANAGE_LABEL, utilityBillAbilities, EXPENSE_TYPE_LABELS, identifierLabel, monthStart, type ExpenseType } from "./utility-bill-rules";
+import { BILL_BUYER_MISMATCH_HINT, buyerMismatchMessage } from "./utility-buyer-messages";
 import { PAYEE_BUYER_KEYS, pickPayeeBuyer, buildCsv, csvCell, type CsvColumn, type PayMethod, PAY_METHOD_LABELS, PR_SOURCES, PR_SOURCE_LABELS, PR_STATUS_LABELS, type PrStatus, MONTH_RE } from "./payment-request-rules";
 
 // ---------------------------------------------------------------- 來源
@@ -69,9 +70,16 @@ export const sumClaims = (rows: Array<{ claim_total?: unknown; amount?: unknown 
 
 // ---------------------------------------------------------------- 帳單能不能請款（建立、重新帶入、送出三處共用；與資料庫 ga_pay_ub_eligible 逐條對齊，順序一致）
 export type EligibilityCode =
-  | "BILL_DELETED" | "BILL_NO_PAYEE" | "BILL_PAYEE_MISMATCH" | "BILL_MONTH_MISMATCH" | "BILL_ALREADY_PAID" | "BILL_AMOUNT_INVALID" | "BILL_IN_OTHER_REQUEST";
-export type BillLite = { id?: string; deleted_at?: string | null; payee_vendor_id?: string | null; billing_month?: string; paid_at?: string | null; amount?: number | string | null };
-export type EligibilityContext = { vendorId: string; month: string; payeeName?: string | null; otherRequestNo?: string | null };
+  | "BILL_DELETED" | "BILL_NO_PAYEE" | "BILL_PAYEE_MISMATCH" | "BILL_MONTH_MISMATCH" | "BILL_ALREADY_PAID" | "BILL_AMOUNT_INVALID" | "BILL_IN_OTHER_REQUEST" | "BILL_BUYER_MISMATCH";
+export type BillLite = { id?: string; deleted_at?: string | null; payee_vendor_id?: string | null; billing_month?: string; paid_at?: string | null; amount?: number | string | null; buyer_company_id?: string | null };
+/**
+ * requestBuyerId：請款單的買受人（undefined＝不檢查，預覽用；null＝請款單沒指定買受人）。買受人 NULL＝公司預設（defaultBuyerId），兩邊用同一套有效買受人比對。
+ * billBuyerName／requestBuyerName 只用在訊息。
+ */
+export type EligibilityContext = {
+  vendorId: string; month: string; payeeName?: string | null; otherRequestNo?: string | null;
+  requestBuyerId?: string | null; defaultBuyerId?: string | null; billBuyerName?: string | null; requestBuyerName?: string | null;
+};
 export type Eligibility = { eligible: true } | { eligible: false; code: EligibilityCode; message: string; pr_no?: string };
 export function billEligibility(b: BillLite, c: EligibilityContext): Eligibility {
   if (b.deleted_at) return { eligible: false, code: "BILL_DELETED", message: "這筆帳單已被刪除，不能請款" };
@@ -84,6 +92,13 @@ export function billEligibility(b: BillLite, c: EligibilityContext): Eligibility
   const am = amountProblemMessage(b.amount);
   if (am) return { eligible: false, code: "BILL_AMOUNT_INVALID", message: am };
   if (c.otherRequestNo) return { eligible: false, code: "BILL_IN_OTHER_REQUEST", message: `這筆帳單已在請款單 ${c.otherRequestNo} 內`, pr_no: c.otherRequestNo };
+  // 買受人檢查放最後：既有錯誤碼的優先順序不變（與資料庫 ga_pay_ub_eligible 一致）。
+  if (c.requestBuyerId !== undefined) {
+    const def = c.defaultBuyerId ?? null;
+    const billB = b.buyer_company_id ?? def;
+    const reqB = c.requestBuyerId ?? def;
+    if (billB !== reqB) return { eligible: false, code: "BILL_BUYER_MISMATCH", message: buyerMismatchMessage(c.billBuyerName, c.requestBuyerName) };
+  }
   return { eligible: true };
 }
 /** 自動帶入：同單位同月份全部可請款的帳單 id（依 id 排序，與資料庫去重排序相同）。otherRequestOf 回傳帳單所在的其他有效請款單號。 */
@@ -106,7 +121,7 @@ export function excludedStats(bills: BillLite[], c: EligibilityContext, otherReq
 export const NO_BILLS_MESSAGE = (payeeName: string, month: string) => `${payeeName} ${month.slice(0, 7)} 月沒有可以請款的帳單`;
 export const EXCLUDED_LABELS: Record<string, string> = {
   BILL_DELETED: "已刪除", BILL_NO_PAYEE: "沒有繳費單位", BILL_PAYEE_MISMATCH: "別的繳費單位", BILL_MONTH_MISMATCH: "別的月份", BILL_ALREADY_PAID: "已繳",
-  BILL_AMOUNT_INVALID: "金額有小數或為 0", BILL_IN_OTHER_REQUEST: "已在別張請款單",
+  BILL_AMOUNT_INVALID: "金額有小數或為 0", BILL_IN_OTHER_REQUEST: "已在別張請款單", BILL_BUYER_MISMATCH: "買受人不同",
 };
 /** 「這個月還有 N 張帳單沒有指定繳費單位」的提示。 */
 export const noPayeeNotice = (n: number) => (n > 0 ? `這個月還有 ${n} 張帳單沒有指定繳費單位，補填後才能請款` : "");
@@ -128,7 +143,7 @@ export function missingAttachmentMessage(missing: AttachmentRow[]): string | nul
 }
 
 // ---------------------------------------------------------------- 帳單鎖定（D7）
-export const BILL_LOCK_FIELDS = ["amount", "payee_vendor_id", "billing_month", "expense_type", "location", "identifier", "delete"] as const;
+export const BILL_LOCK_FIELDS = ["amount", "payee_vendor_id", "billing_month", "expense_type", "location", "identifier", "delete", "buyer_company_id"] as const;
 export type InRequest = { status: string; auto_mark_paid?: boolean } | null | undefined;
 /** 帳單位於已送出或已付款請款單內才鎖；勾自動標記者另鎖繳費日期（paid_at）。草稿內不鎖。 */
 export function lockedFields(req: InRequest): string[] {
@@ -324,6 +339,8 @@ export function utilityExportColumns(includeVendorSecret: boolean): CsvColumn<Ut
   ];
   if (includeVendorSecret) cols.push({ header: "統編", value: (r) => r.vendor_tax_id, asText: true });
   cols.push(
+    { header: "買受人", value: (r) => r.buyer_name },
+    { header: "買受人統編", value: (r) => r.buyer_tax_id, asText: true },
     { header: "帳單月份", value: (r) => String(r.bill_month ?? "").slice(0, 7) },
     { header: "門市", value: (r) => r.location_name },
     { header: "費用類型", value: (r) => (r.expense_type ? EXPENSE_TYPE_LABELS[r.expense_type as ExpenseType] ?? r.expense_type : "") },
@@ -369,6 +386,7 @@ export const UTILITY_ERROR_HINTS: Record<string, string> = {
   NO_BILLS: "確認該單位、該月份的帳單已建立並指定繳費單位",
   PAYEE_NOT_UTILITY: "請到廠商資料為這家廠商加上「公用事業」分類",
   SOURCE_MISMATCH: "這張請款單的來源不同，請從正確的畫面操作",
+  BILL_BUYER_MISMATCH: BILL_BUYER_MISMATCH_HINT,
 };
 export function utilityErrorMessage(code: string, message: string): string {
   const hint = UTILITY_ERROR_HINTS[code];
