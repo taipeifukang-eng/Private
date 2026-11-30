@@ -1,5 +1,5 @@
 """DEV end-to-end campaign fixture; deletes its campaign and receipts in finally."""
-import os,json,uuid,subprocess
+import os,json,uuid,subprocess,re
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 expect.set_options(timeout=60000)
@@ -51,7 +51,9 @@ with sync_playwright() as p:
   assert tools('details',store_id=a['id'])['data'][0]['outdoor_vendor']=='交易驗證廠商'
   d.get_by_role('button',name='本店與支援人力',exact=True).click();d.get_by_role('button',name='從月度人員重新載入').click();page.get_by_role('dialog',name='重新載入月度人員？').get_by_role('button',name='載入月度人員').click()
   expect(d.get_by_role('button',name='儲存本店人員',exact=True)).to_be_enabled();d.get_by_role('button',name='儲存本店人員',exact=True).click();expect(d.get_by_text('本店人員已儲存',exact=True)).to_be_visible();assert len(tools('ownStaff',store_id=a['id'])['data'])>0
+  d.get_by_role('tab',name=re.compile('人數預估')).click();
   d.get_by_label('額外支援人數',exact=True).fill('2');d.get_by_label('督導人數',exact=True).fill('1');d.get_by_role('button',name='儲存預估人數').click();expect(d.get_by_text('預估人數已儲存',exact=True)).to_be_visible()
+  d.get_by_role('tab',name=re.compile('支援需求')).click();
   d.get_by_role('button',name='新增支援需求',exact=True).click();r=page.get_by_role('dialog',name='支援門市需求');r.get_by_label('支援門市',exact=True).select_option(b['id']);r.get_by_role('button',name='儲存需求',exact=True).click();expect(r).to_have_count(0)
   assert len(tools('requests',requesting_store_id=a['id'])['data'])==1
   d.get_by_role('button',name='工作完成回報',exact=True).click();d.get_by_label('已完成',exact=True).check();d.get_by_label('店長回報',exact=True).fill('驗證已備妥');d.get_by_role('button',name='儲存此項回報').click();expect(d.get_by_text('工作回報已儲存',exact=True)).to_be_visible();d.get_by_role('button',name='關閉門市規劃').click();expect(d).to_have_count(0)

@@ -158,6 +158,7 @@ test('Q6 填報人力：活動人力查看只列管轄門市；填報人力預�
     await dialog.getByTestId('fill-people').first().click();
     const fill = page.getByTestId('activity-store-fill');
     await expect(fill).toBeVisible();
+    await fill.getByRole('tab', { name: /人數預估/ }).click();
     await fill.getByLabel('額外支援人數').fill('3');
     await fill.getByLabel('督導人數').fill('1');
     await fill.getByRole('button', { name: '儲存預估人數' }).click();
