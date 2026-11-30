@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { api } from "../../api";
 import Modal from "../Modal.vue";
 import VendorBankLog from "./VendorBankLog.vue";
+import { REGISTRY_SOURCE_LABELS, registryBadge, type RegistryLookup } from "../../lib/ga-tax-registry";
 import { VENDOR_TYPE_LABELS, dateText, describeWarning, errorText, statusLabel, timeText, type VendorDetailData, type VendorWarning } from "../../lib/ga-vendors";
 
 // G21 廠商詳情：基本、服務、聯絡、合作與帳務（帳務欄位伺服端只對廠商檢視／管理權限者回傳）；停用、暫停、啟用要確認，並提醒還有未結的採購單與工單（只提醒不擋）。
@@ -16,6 +17,9 @@ const warnings = ref<VendorWarning[]>([]);
 const busy = ref(false);
 const confirming = ref<"active" | "paused" | "inactive" | "">("");
 const billing = computed(() => !!data.value && "tax_id" in data.value);
+const badge = computed(() => registryBadge(data.value?.registry_status, data.value?.registry_checked_at));
+const rechecking = ref(false);
+const sourceLabel = (s: string | null | undefined) => (s ? (REGISTRY_SOURCE_LABELS as Record<string, string>)[s] || s : "");
 
 async function load() {
   loading.value = true;
@@ -47,6 +51,25 @@ async function setStatus() {
     confirming.value = "";
   } finally {
     busy.value = false;
+  }
+}
+/** 重新查核：只更新官方查核欄位，不改廠商名稱等資料。 */
+async function recheck() {
+  if (!data.value || rechecking.value) return;
+  rechecking.value = true;
+  error.value = "";
+  notice.value = "";
+  warnings.value = [];
+  try {
+    const res = await api<{ data: VendorDetailData; lookup: RegistryLookup | null; kept: boolean; warnings: VendorWarning[] }>(`general-affairs/vendors/${props.id}/registry-recheck`, { method: "POST", body: "{}" });
+    data.value = { ...data.value, ...res.data };
+    warnings.value = res.warnings || [];
+    notice.value = res.kept ? "政府網站暫時連不上，保留上一次的查核結果。" : res.lookup?.status === "UNAVAILABLE" ? "政府網站暫時連不上，稍後再試。" : "已重新查核官方登記。";
+    emit("changed");
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    rechecking.value = false;
   }
 }
 const money = (n: number | undefined) => (n == null ? "—" : "NT$ " + Number(n).toLocaleString("zh-TW"));
@@ -86,6 +109,21 @@ const addr = (...p: Array<string | null | undefined>) => p.filter(Boolean).join(
             <div><dt>類型</dt><dd>{{ (VENDOR_TYPE_LABELS as any)[data.vendor_type] || data.vendor_type }}</dd></div>
             <div><dt>別名</dt><dd>{{ data.alias || "—" }}</dd></div>
             <div v-if="billing"><dt>統一編號</dt><dd data-testid="vd-tax">{{ data.tax_id || "—" }}</dd></div>
+            <div v-if="data.registry_status || (billing && data.tax_id)" class="wide" data-testid="vd-registry">
+              <dt>官方登記查核</dt>
+              <dd>
+                <span class="rg" :class="'rg-' + badge.tone" :data-status="badge.status" data-testid="vd-registry-badge">{{ badge.label }}</span>
+                <button v-if="canManage" type="button" class="rg-btn" :disabled="rechecking || busy" data-testid="vd-registry-recheck" @click="recheck">{{ rechecking ? "查核中…" : "重新查核" }}</button>
+                <template v-if="data.registry_status && data.registry_status !== 'UNAVAILABLE'">
+                  <span v-if="data.registry_name" class="rg-line" data-testid="vd-registry-name">官方名稱：{{ data.registry_name }}<template v-if="data.registry_status === 'NAME_MISMATCH'">（與廠商名稱不符）</template></span>
+                  <span v-if="data.registry_address" class="rg-line">官方地址：{{ data.registry_address }}</span>
+                  <span v-if="data.registry_hq_tax_id" class="rg-line" data-testid="vd-registry-hq">總機構：{{ data.registry_hq_tax_id }}{{ data.registry_hq_name ? " " + data.registry_hq_name : "" }}</span>
+                  <span v-if="data.registry_status_desc" class="rg-line">官方狀態：{{ data.registry_status_desc }}</span>
+                  <span v-if="data.registry_source" class="rg-line muted">來源：{{ sourceLabel(data.registry_source) }}　查核時間：{{ timeText(data.registry_checked_at) }}</span>
+                </template>
+                <span v-else-if="data.registry_checked_at" class="rg-line muted">上次嘗試：{{ timeText(data.registry_checked_at) }}</span>
+              </dd>
+            </div>
             <div><dt>成立日期</dt><dd>{{ dateText(data.founded_date) || "—" }}</dd></div>
             <div><dt>電話／傳真</dt><dd>{{ data.phone || "—" }}　{{ data.fax || "" }}</dd></div>
             <div><dt>網站</dt><dd>{{ data.website || "—" }}</dd></div>
@@ -154,5 +192,11 @@ const addr = (...p: Array<string | null | undefined>) => p.filter(Boolean).join(
 .vd-box dd { margin: 0; overflow-wrap: anywhere; }
 .st { display: inline-block; border-radius: 10px; padding: 1px 10px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); background: var(--soft); }
 .st.due { border-color: #d9a3a0; color: #b3261e; }
-@media (max-width: 700px) { .vd-box dl { grid-template-columns: minmax(0, 1fr); } .vd-actions button, .dialog-actions button { min-height: 44px; } }
+.rg { display: inline-block; border-radius: 10px; padding: 1px 10px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); background: var(--soft); }
+.rg-ok { border-color: var(--primary); color: var(--primary); }
+.rg-warn { border-color: #b18b42; color: #8a5a00; }
+.rg-bad { border-color: var(--danger); color: var(--danger); }
+.rg-btn { margin-left: 8px; min-height: 28px; padding: 2px 10px; font-size: 12px; }
+.rg-line { display: block; margin-top: 4px; font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .vd-box dl { grid-template-columns: minmax(0, 1fr); } .vd-actions button, .dialog-actions button, .rg-btn { min-height: 44px; } }
 </style>

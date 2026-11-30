@@ -2,6 +2,7 @@
 // 與資料庫函式 ga_ws_buyer_company_*、ga_ib1_pay_buyer、ga_ws_pay_invoice_save 的統編核對逐條對齊：
 // 名稱＋統編（8 碼數字）、預設至多一家、統編在啟用中不重複、停用的公司在既有單據仍顯示、請款單送出時凍結抬頭快照、三聯式發票統編可為任一啟用公司的統編。
 import { isUuid } from "./rules";
+import { taxIdChecksumOk } from "./vendor-rules";
 
 export const BUYER_TAX_ID_RE = /^[0-9]{8}$/;
 export type BuyerCompany = { id: string; name: string; tax_id: string; is_default: boolean; is_active: boolean; sort_order?: number; updated_at?: string; usage_count?: number };
@@ -11,6 +12,17 @@ const text = (v: unknown) => String(v ?? "").trim();
 /** 統編：去掉空白與連字號後必須是 8 碼數字（和資料庫 ga_pay_norm_tax 一致的寬鬆輸入）。 */
 export function normalizeTaxId(v: unknown): string {
   return text(v).replace(/[\s-]/g, "");
+}
+
+/** 統編檢查碼（財政部規則）；輸入先去空白與連字號。 */
+export const buyerTaxChecksumOk = (v: unknown) => taxIdChecksumOk(normalizeTaxId(v));
+export const buyerTaxChecksumMessage = (v: unknown) => `統一編號 ${normalizeTaxId(v)} 的檢查碼錯誤，請確認是否輸入正確`;
+/** 統編檢查碼錯誤時要擋下嗎：只在新增、或統編有變動時擋（既有資料統編沒改，其他欄位照常編輯）。 */
+export function buyerTaxBlocked(next: unknown, current?: string | null): boolean {
+  const t = normalizeTaxId(next);
+  if (!/^[0-9]{8}$/.test(t)) return false; // 格式錯誤另有訊息
+  if (current != null && normalizeTaxId(current) === t) return false;
+  return !taxIdChecksumOk(t);
 }
 
 /** 新增或修改一家公司：有 id 是修改（沒帶的欄位不動），沒有 id 是新增（名稱與統編必填）。 */

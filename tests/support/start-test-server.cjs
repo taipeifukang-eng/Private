@@ -41,6 +41,9 @@ process.env.GOOGLE_CALENDAR_TOKEN_ENCRYPTION_KEY = require('node:crypto').random
 process.env.WORKSPACE_OPENAI_MOCK = 'true';
 delete process.env.OPENAI_API_KEY;
 
+// 廠商統編官方查核：測試站不連真正的財政部與經濟部網站，用固定假資料（lib/workspace/general-affairs/tax-registry-lookup.ts 的 mockLookup）。
+process.env.GA_TAX_REGISTRY_MODE = 'mock';
+
 // M7/M8 G10：QR 標籤網址的網域由 NEXT_PUBLIC_SITE_URL 決定（Q9，缺值就報錯，不退回瀏覽器網址）。測試站固定用自己的網址；
 // 永久網址轉到新版掃描頁的旗標只在測試站開啟（正式與一般開發預設關閉，舊版 Next 掃描頁行為不變）。
 process.env.NEXT_PUBLIC_SITE_URL = 'http://localhost:3002';

@@ -6,6 +6,7 @@ import GaShell from "../../components/ga/GaShell.vue";
 import VendorDetail from "../../components/ga/VendorDetail.vue";
 import VendorForm from "../../components/ga/VendorForm.vue";
 import VendorPrintDialog from "../../components/ga/VendorPrintDialog.vue";
+import { registryBadge } from "../../lib/ga-tax-registry";
 import { useDebounced, useGaGuard, useLatest, useRefreshOnActivate } from "../../lib/ga";
 import { VENDOR_TYPE_LABELS, VENDOR_STATUS_LABELS, dateText, describeWarning, errorText, statusLabel, type TreeRow, type VendorAbilities, type VendorDetailData, type VendorRow, type VendorStats, type VendorWarning } from "../../lib/ga-vendors";
 import type { WorkTab } from "../../stores";
@@ -150,6 +151,8 @@ const similarText = (w: VendorWarning) => describeWarning(w) + (w.vendors?.lengt
       <li v-for="r in rows" :key="r.id" class="vendor-card" :class="{ due: r.contract_due }" data-testid="vendor-card">
         <div class="card-head"><strong data-testid="vendor-name">{{ r.name }}</strong><span class="st" :data-status="r.status" data-testid="vendor-status">{{ statusLabel(r.status) }}</span></div>
         <p v-if="r.alias" class="card-line muted">{{ r.alias }}</p>
+        <!-- 核對狀態與時間所有看得到廠商的人都可見（沒有統編權限的人也看得到「已核對」等標示）；「未查核」只對看得到統編的人顯示 -->
+        <p v-if="r.registry_status || (billing && r.tax_id)" class="card-line" data-testid="vendor-registry"><span class="rg" :class="'rg-' + registryBadge(r.registry_status, r.registry_checked_at).tone" :data-status="registryBadge(r.registry_status, r.registry_checked_at).status" data-testid="vendor-registry-badge">{{ registryBadge(r.registry_status, r.registry_checked_at).label }}</span></p>
         <p class="card-line">{{ (VENDOR_TYPE_LABELS as any)[r.vendor_type] || r.vendor_type }}<template v-if="billing && r.tax_id">　統編 {{ r.tax_id }}</template></p>
         <p class="card-line muted">{{ r.contact_name || "（未填聯絡人）" }}　{{ r.contact_phone || r.phone || "" }}</p>
         <p v-if="r.service_category_ids.length" class="card-line muted">{{ r.service_category_ids.slice(0, 3).map(catName).filter(Boolean).join("、") }}<template v-if="r.service_category_ids.length > 3">等 {{ r.service_category_ids.length }} 類</template></p>
@@ -185,6 +188,10 @@ const similarText = (w: VendorWarning) => describeWarning(w) + (w.vendors?.lengt
 .card-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
 .card-line { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 .card-empty { text-align: center; color: var(--muted); padding: 20px; grid-column: 1 / -1; }
+.rg { display: inline-block; border-radius: 10px; padding: 0 9px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); background: var(--soft); color: var(--muted); }
+.rg-ok { border-color: var(--primary); color: var(--primary); }
+.rg-warn { border-color: #b18b42; color: #8a5a00; }
+.rg-bad { border-color: var(--danger); color: var(--danger); }
 .due-tag { margin: 0; color: #b3261e; font-weight: 600; font-size: 13px; }
 .st { display: inline-block; border-radius: 10px; padding: 1px 10px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); background: var(--soft); white-space: nowrap; }
 @media (max-width: 700px) {

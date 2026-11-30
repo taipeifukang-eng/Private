@@ -2,8 +2,11 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { api, ApiError } from "../../api";
 import Modal from "../Modal.vue";
+import TaxRegistryHint from "./TaxRegistryHint.vue";
 import { errorText, money, newKey, timeText } from "../../lib/ga-payments";
-import { validateBuyerCompanyPayload, type BuyerCompany } from "../../../../lib/workspace/general-affairs/buyer-company-rules";
+import { useTaxRegistryCheck } from "../../lib/ga-tax-registry";
+import { buyerTaxBlocked, buyerTaxChecksumMessage, validateBuyerCompanyPayload, type BuyerCompany } from "../../../../lib/workspace/general-affairs/buyer-company-rules";
+import type { RegistryLookup } from "../../../../lib/workspace/general-affairs/tax-registry-rules";
 
 // 請款設定：尾差金額（0 至 100 的整數，預設 5 元）、買受人抬頭與統編（三聯式發票統編核對與請款單列印抬頭用）。檢視者唯讀，管理者可儲存；每次調整留紀錄。
 // ga-improve-b1 G11：買受人可以有多家公司（名稱＋統編）。上面兩欄是「預設公司」的抬頭與統編（沒有預設公司就建立一家並設為預設）；下面的清單可新增其他公司、改名、設預設、停用。
@@ -33,6 +36,12 @@ const newTax = ref("");
 const editId = ref("");
 const editName = ref("");
 const editTax = ref("");
+// 統編官方查核：輸入滿 8 碼自動查；官方有登記且名稱欄空白時帶入官方名稱（不覆蓋已填的）；名稱不同只提示，由使用者按「改用官方名稱」。
+const hasOfficial = (l: RegistryLookup) => (l.status === "FOUND" || l.status === "DISSOLVED") && !!l.name;
+// changed＝統編和原本存的不同：開啟既有資料（統編沒改）只顯示提示，不自動帶入。
+const newReg = useTaxRegistryCheck(computed(() => newTax.value), { enabled: () => canEditCompanies.value, onResult: (l, changed) => { if (changed && hasOfficial(l) && !newName.value.trim()) newName.value = l.name as string; } });
+const editReg = useTaxRegistryCheck(computed(() => editTax.value), { enabled: () => canEditCompanies.value && !!editId.value, baseline: () => companies.value.find((c) => c.id === editId.value)?.tax_id, onResult: (l, changed) => { if (changed && hasOfficial(l) && !editName.value.trim()) editName.value = l.name as string; } });
+const defReg = useTaxRegistryCheck(computed(() => f.buyer_tax_id), { enabled: () => !!data.value?.can_edit, baseline: () => data.value?.buyer_tax_id, onResult: (l, changed) => { if (changed && hasOfficial(l) && !f.buyer_title.trim()) f.buyer_title = l.name as string; } });
 async function loadCompanies() {
   try {
     const res = await api<{ data: BuyerCompany[]; updated_at: string | null; permissions: { canEdit: boolean } }>("general-affairs/buyer-companies");
@@ -60,11 +69,13 @@ async function companyCall(path: string, body?: Record<string, unknown>) {
 }
 async function addCompany() {
   try { validateBuyerCompanyPayload({ name: newName.value, tax_id: newTax.value }); } catch (e) { cError.value = (e as Error).message; return; }
+  if (buyerTaxBlocked(newTax.value)) { cError.value = buyerTaxChecksumMessage(newTax.value); return; }
   if (await companyCall("", { name: newName.value.trim(), tax_id: newTax.value.trim(), idempotency_key: newKey() })) { newName.value = ""; newTax.value = ""; notice.value = "已新增買受人公司。"; }
 }
 function startEdit(c: BuyerCompany) { editId.value = c.id; editName.value = c.name; editTax.value = c.tax_id; cError.value = ""; }
 async function saveEdit(c: BuyerCompany) {
   try { validateBuyerCompanyPayload({ id: c.id, name: editName.value, tax_id: editTax.value }); } catch (e) { cError.value = (e as Error).message; return; }
+  if (buyerTaxBlocked(editTax.value, c.tax_id)) { cError.value = buyerTaxChecksumMessage(editTax.value); return; }
   if (await companyCall("", { id: c.id, name: editName.value.trim(), tax_id: editTax.value.trim(), expected_updated_at: c.updated_at, idempotency_key: newKey() })) { editId.value = ""; notice.value = "已更新買受人公司。"; }
 }
 async function setDefault(c: BuyerCompany) { if (await companyCall(`/${c.id}/default`)) notice.value = `已將「${c.name}」設為預設公司。`; }
@@ -90,6 +101,7 @@ async function save() {
   if (busy.value || !data.value) return;
   error.value = "";
   notice.value = "";
+  if (f.buyer_tax_id.trim() && buyerTaxBlocked(f.buyer_tax_id, data.value.buyer_tax_id)) { error.value = buyerTaxChecksumMessage(f.buyer_tax_id); return; }
   busy.value = true;
   try {
     await api("general-affairs/payment-settings", {
@@ -119,6 +131,7 @@ const KEY: Record<string, string> = { pay_tolerance_amount: "尾差金額", pay_
         <p class="muted" data-testid="ps-tol-hint">調低尾差後，尚未送出的草稿在送出時會用新的尾差重新檢查；已送出、已付款的請款單不受影響。</p>
         <label>預設買受人抬頭<input v-model="f.buyer_title" maxlength="100" :disabled="!data.can_edit" data-testid="ps-title" /></label>
         <label>預設買受人統一編號（8 碼數字）<input v-model="f.buyer_tax_id" inputmode="numeric" maxlength="8" :disabled="!data.can_edit" data-testid="ps-tax" /></label>
+        <TaxRegistryHint v-if="data.can_edit" :state="defReg.state" :name="f.buyer_title" name-label="預設買受人抬頭" testid="ps-tax-reg" @use-name="f.buyer_title = $event" />
         <section class="ps-companies" data-testid="ps-companies">
           <h4>買受人公司清單</h4>
           <p class="muted">可以有多家公司（名稱＋統編）。採購單與請款單各自選抬頭，不選就用預設公司；請款單列印印出所選抬頭。上面兩欄是預設公司的抬頭與統編。</p>
@@ -128,6 +141,7 @@ const KEY: Record<string, string> = { pay_tolerance_amount: "尾差金額", pay_
               <template v-if="editId === c.id">
                 <label>公司名稱<input v-model="editName" maxlength="100" data-testid="ps-company-edit-name" /></label>
                 <label>統一編號<input v-model="editTax" inputmode="numeric" maxlength="8" data-testid="ps-company-edit-tax" /></label>
+                <TaxRegistryHint :state="editReg.state" :name="editName" name-label="公司名稱" testid="ps-company-edit-reg" @use-name="editName = $event" />
                 <div class="ps-row"><button type="button" :disabled="cBusy" data-testid="ps-company-edit-save" @click="saveEdit(c)">儲存</button><button type="button" :disabled="cBusy" @click="editId = ''">取消</button></div>
               </template>
               <template v-else>
@@ -144,6 +158,7 @@ const KEY: Record<string, string> = { pay_tolerance_amount: "尾差金額", pay_
           <div v-if="canEditCompanies" class="ps-add">
             <label>新增公司名稱<input v-model="newName" maxlength="100" data-testid="ps-company-new-name" /></label>
             <label>統一編號（8 碼數字）<input v-model="newTax" inputmode="numeric" maxlength="8" data-testid="ps-company-new-tax" /></label>
+            <TaxRegistryHint class="ps-add-hint" :state="newReg.state" :name="newName" name-label="公司名稱" testid="ps-company-new-reg" @use-name="newName = $event" />
             <button type="button" :disabled="cBusy" data-testid="ps-company-add" @click="addCompany">新增公司</button>
           </div>
           <p v-if="cError" class="field-error" role="alert" data-testid="ps-company-error">{{ cError }}</p>
@@ -176,6 +191,7 @@ const KEY: Record<string, string> = { pay_tolerance_amount: "尾差金額", pay_
 .ps-clist li.off { opacity: 0.7; }
 .ps-cname { overflow-wrap: anywhere; }
 .ps-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.ps-add-hint { grid-column: 1 / -1; }
 .ps-add { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; align-items: end; }
 .tag { margin-left: 8px; border-radius: 6px; padding: 0 8px; font-size: 12px; border: 1px solid var(--line); background: var(--soft); }
 .tag.off { color: var(--muted); }

@@ -291,14 +291,27 @@ test('歷史格式的統編（前後有空白、全形）的舊廠商：編輯�
   expect(dup.error?.code).toBe('23505');
 });
 
-test('檢查碼不符只提醒（仍可儲存）；檢查碼正確不提醒', async () => {
+test('檢查碼錯誤擋下（新增或修改統編，TAX_CHECKSUM_INVALID、資料不變）；檢查碼正確可儲存；既有資料不改統編可編輯', async () => {
   const bad = await freshInvalidTaxId();
-  const r = await save('vendor_mgr', { name: vname('W'), tax_id: bad });
-  expect(r.ok, JSON.stringify(r)).toBe(true);
-  expect(r.warnings.map((w: any) => w.code)).toContain('TAX_CHECKSUM');
-  expect((await row(r.data.id)).tax_id).toBe(bad);
+  const nm = vname('W');
+  const r = await save('vendor_mgr', { name: nm, tax_id: bad });
+  expect(r.ok).toBe(false);
+  expect(r.status).toBe(400);
+  expect(r.code).toBe('TAX_CHECKSUM_INVALID');
+  expect((await db().from('ga_vendors').select('id', { count: 'exact', head: true }).eq('name', nm)).count).toBe(0);
   const good = await save('vendor_mgr', { name: vname('W'), tax_id: await freshValidTaxId() });
+  expect(good.ok, JSON.stringify(good)).toBe(true);
   expect(good.warnings.map((w: any) => w.code)).not.toContain('TAX_CHECKSUM');
+  // 修改統編成檢查碼錯誤也擋下，原統編不變
+  const chg = await save('vendor_mgr', { tax_id: bad }, good.data.id, good.data.updated_at);
+  expect(chg.ok).toBe(false);
+  expect(chg.code).toBe('TAX_CHECKSUM_INVALID');
+  expect((await row(good.data.id)).tax_id).toBe(good.data.tax_id);
+  // 既有資料（歷史上統編檢查碼就是錯的）：統編沒改，其他欄位照常編輯
+  const legacy = await seedGa6Vendor('CHK-LEG', { tax_id: bad });
+  const ed = await save('vendor_mgr', { description: '只改簡介', tax_id: bad }, legacy.id, legacy.updated_at);
+  expect(ed.ok, JSON.stringify(ed)).toBe(true);
+  expect((await row(legacy.id)).description).toBe('只改簡介');
 });
 
 // ----------------------------------------------------------------------------- 名稱相近

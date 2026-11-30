@@ -19,7 +19,7 @@ import { makePng } from '../support/png';
 // 步驟結果寫在 tests/reports/_shots_ga_journey/steps.json，截圖也存在同一個資料夾。
 const BASE = '/api/workspace/general-affairs';
 const SCRIPT = {
-  unitPrice: 11490, listPrice: 13490, qty: 10, scriptTotal: 114900, buyerTitle: '富康活力醫藥股份有限公司', buyerTaxId: '12345678',
+  unitPrice: 11490, listPrice: 13490, qty: 10, scriptTotal: 114900, buyerTitle: '富康活力醫藥股份有限公司', buyerTaxId: '12345675',
   poDate: '2038-11-02', payDate: '2038-11-10', receiptDate: '2038-11-11', requestDate: '2038-11-15',
 };
 // 系統規則：單價是未稅，採購單加 5% 稅（ga_workflow_settings po_tax_rate）。
@@ -205,7 +205,7 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
       const rows = ((await db().from('ga_workflow_settings').select('key,value_text').in('key', ['pay_buyer_title', 'pay_buyer_tax_id'])).data || []) as any[];
       expect(rows.find((r) => r.key === 'pay_buyer_title')?.value_text).toBe(SCRIPT.buyerTitle);
       expect(rows.find((r) => r.key === 'pay_buyer_tax_id')?.value_text).toBe(SCRIPT.buyerTaxId);
-      note('抬頭是全公司共用的請款設定（買受人抬頭＋統編），不是每張發票或每張採購單各自的欄位；單張三聯式發票只有「買受人統編」欄。買受人統編 12345678 是測試用假值（劇本沒給真實統編）');
+      note('抬頭是全公司共用的請款設定（買受人抬頭＋統編），不是每張發票或每張採購單各自的欄位；單張三聯式發票只有「買受人統編」欄。買受人統編 12345675 是測試用假值（劇本沒給真實統編）');
     } finally { await w.ctx.close(); }
   });
 
@@ -415,7 +415,7 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
       expect(((await db().from('ga_purchase_receipts').select('voucher_status').eq('id', S.receipt.id).single()).data as any).voucher_status).toBe('LINKED');
       const imgs = ((await db().from('ga_resource_attachments').select('id,deleted_at,storage_path').eq('resource_type', 'PURCHASE_INVOICE').eq('resource_id', inv.id)).data || []) as any[];
       expect(imgs.filter((i) => !i.deleted_at)).toHaveLength(1);
-      unsupported('發票沒有「抬頭」欄位：單張發票只有買受人統編（已帶入 12345678）；抬頭只存在全公司的請款設定，會印在請款單上（見 1-10）。若集團有多家買受人公司，新版不能每張單指定');
+      unsupported('發票沒有「抬頭」欄位：單張發票只有買受人統編（已帶入 12345675）；抬頭只存在全公司的請款設定，會印在請款單上（見 1-10）。若集團有多家買受人公司，新版不能每張單指定');
       unsupported('發票日期不能是未來日期，一律是真實日期（今天），無法填 2038');
     } finally { await w.ctx.close(); }
   });

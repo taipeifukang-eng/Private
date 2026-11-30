@@ -405,11 +405,11 @@ test('請款設定：讀取需 view、修改需 manage；尾差 0 至 100 整數
   expect((await put('clerk', { approval_threshold: 1, expected_updated_at: ver })).status).toBe(400);
   expect((await put('clerk', { expected_updated_at: ver })).status).toBe(400);
   // 尾差改 0：短收進貨單最多只能請 630
-  const ok = await put('clerk', { tolerance_amount: 0, buyer_title: 'QA-GA45 抬頭', buyer_tax_id: '12345678', expected_updated_at: ver });
+  const ok = await put('clerk', { tolerance_amount: 0, buyer_title: 'QA-GA45 抬頭', buyer_tax_id: '12345675', expected_updated_at: ver });
   expect(ok.status, JSON.stringify(ok.body)).toBe(200);
   try {
     const now = await get('clerk', SET);
-    expect(now.body.data).toMatchObject({ tolerance_amount: 0, buyer_title: 'QA-GA45 抬頭', buyer_tax_id: '12345678' });
+    expect(now.body.data).toMatchObject({ tolerance_amount: 0, buyer_title: 'QA-GA45 抬頭', buyer_tax_id: '12345675' });
     expect(now.body.data.history.length).toBeGreaterThan(0);
     const stale = await put('accountant', { tolerance_amount: 9, expected_updated_at: ver });
     expect(stale.status).toBe(409);
@@ -421,7 +421,7 @@ test('請款設定：讀取需 view、修改需 manage；尾差 0 至 100 整數
     await act('clerk', edge.body.data, 'void', {});
     // 列印頁用：詳情帶買受人
     const any = (await db().from('ga_payment_requests').select('id').eq('vendor_id', vendor.id).limit(1).single()).data as any;
-    expect((await get('viewer', `${PR}/${any.id}`)).body.buyer).toMatchObject({ title: 'QA-GA45 抬頭', tax_id: '12345678' });
+    expect((await get('viewer', `${PR}/${any.id}`)).body.buyer).toMatchObject({ title: 'QA-GA45 抬頭', tax_id: '12345675' });
   } finally {
     const cur = await get('clerk', SET);
     await put('clerk', { tolerance_amount: 5, buyer_title: null, buyer_tax_id: null, expected_updated_at: cur.body.data.updated_at });

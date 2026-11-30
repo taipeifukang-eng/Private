@@ -99,8 +99,14 @@ describe('廠商表單規則', () => {
     f.vendor_type = 'company';
     f.tax_id = '1234';
     expect(stepProblem(f, 0, true)).toBe('統一編號要是 8 碼數字');
-    f.tax_id = '１２３４ ５６７８';
+    f.tax_id = '１２３４ ５６７５';
     expect(stepProblem(f, 0, true)).toBe('');
+    // 統編官方查核：檢查碼錯誤，新增或修改統編時擋下；既有統編沒改就不擋
+    f.tax_id = '12345678';
+    expect(stepProblem(f, 0, true)).toMatch(/檢查碼/);
+    expect(stepProblem(f, 0, false, '12345675')).toMatch(/檢查碼/);
+    expect(stepProblem(f, 0, false, '12345678')).toBe('');
+    expect(stepProblem(f, 0, false, ' 12345678 ')).toBe('');
   });
   it('聯絡人 Email 格式、合約到期日不能早於合作開始日', () => {
     const f = emptyVendorForm();

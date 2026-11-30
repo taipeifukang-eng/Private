@@ -17,6 +17,7 @@ import { CANCEL_AUTO_PAY_ACTION, validateCancelAutoPayPayload } from "./auto-pay
 import { isUuid, pagingMeta, parsePaging } from "./rules";
 import { UTILITY_BILL_MANAGE_LABEL } from "./utility-bill-rules";
 import { parseExpectedUpdatedAt } from "./vendor-rules";
+import { buyerTaxBlocked, buyerTaxChecksumMessage, buyerTaxChecksumOk } from "./buyer-company-rules";
 import { GaError, body, respond, rpc, validated, type Context } from "./server";
 
 // G46：請款能力加上水電話費請款的判斷（建立與送出需請款管理＋水電話網費管理；明細需水電檢視），欄位是原本能力的超集合。
@@ -283,6 +284,13 @@ export async function paymentSettingsApi(ctx: Context, request: NextRequest, res
     const { expected_updated_at, ...raw } = b;
     const expected = validated(() => parseExpectedUpdatedAt(expected_updated_at));
     const values = validated(() => validateSettings(raw));
+    // 統編官方查核：預設買受人統編檢查碼錯誤時擋下，但只在統編有變動時（既有資料不改統編照常儲存）。
+    const nextTax = typeof values.buyer_tax_id === "string" ? values.buyer_tax_id : "";
+    if (nextTax && !buyerTaxChecksumOk(nextTax)) {
+      const cur = await rpc(ctx, "ga_ws_pay_settings_get", {});
+      // 與現值比對要用同一套正規化（全形、空白），不然格式不同會被誤判成「有變動」。
+      if (buyerTaxBlocked(nextTax, cur.data?.buyer_tax_id)) throw new GaError(400, buyerTaxChecksumMessage(nextTax), { code: "TAX_CHECKSUM_INVALID" });
+    }
     const r = await rpc(ctx, "ga_ws_pay_settings_set", { p_values: values, p_expected_updated_at: expected });
     return respond({ data: r.data });
   }
