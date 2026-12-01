@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { adminDb, assertGaBaseline, callFn, cleanupM7M8, ga45Name, m7Name, seedCategory, seedPart } from '../support/m7m8-fixtures';
 import { anonClient, taipeiToday } from '../support/m7m8-po-fixtures';
 import { seedGa45Vendor, setupGa45Users, type Ga45Key, type Ga45User } from '../support/m7m8-ga45-fixtures';
-import { ga6Name } from '../support/m7m8-ga6-fixtures';
+import { freshValidTaxId, ga6Name } from '../support/m7m8-ga6-fixtures';
 
 // M7/M8 第 4.5 批 G45-db（資料庫層）：進貨憑證、進貨發票、請款單（建立、修改、送出、退回、標已付款、作廢、備註、重抓廠商帳號）、請款設定、對帳匯出、採購單發票與請款摘要、
 // 附件資源類型（PURCHASE_INVOICE／PURCHASE_RECEIPT）的資料庫分支、廠商銀行欄位。
@@ -1190,7 +1190,7 @@ test('G45-db 廠商銀行欄位：寫入需廠商管理、長度限制、查看�
   const tooLong = await db().from('ga_vendors').update({ bank_name: 'x'.repeat(61) }).eq('id', vendor.id);
   expect(tooLong.error).not.toBeNull();
   // 新增廠商也能帶銀行欄位
-  const created = okData(await fn('vendor_mgr', 'ga_ws_vendor_save', { p_id: null, p_payload: { name: ga45Name(`NEWV${(seq += 1)}`), vendor_type: 'company', tax_id: String(80000000 + Math.floor(Math.random() * 9999999)), bank_name: '新廠商銀行', bank_account: '555' }, p_expected_updated_at: null }));
+  const created = okData(await fn('vendor_mgr', 'ga_ws_vendor_save', { p_id: null, p_payload: { name: ga45Name(`NEWV${(seq += 1)}`), vendor_type: 'company', tax_id: await freshValidTaxId(), bank_name: '新廠商銀行', bank_account: '555' }, p_expected_updated_at: null }));
   expect(created).toMatchObject({ bank_name: '新廠商銀行', bank_account: '555' });
 });
 

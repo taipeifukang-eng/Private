@@ -3,7 +3,7 @@ import { TEST_ORIGIN } from '../support/auth';
 import { apiForUser } from '../support/cv01-fixtures';
 import { adminDb, assertGaBaseline, cleanupM7M8, seedCategory, seedPart, stores } from '../support/m7m8-fixtures';
 import { seedRequest, seedReview } from '../support/m7m8-po-fixtures';
-import { freshValidTaxId, ga6Code, ga6Name, SECRET_FIELDS, seedGa6Vendor, setupGa6Users, type Ga6Key, type Ga6User } from '../support/m7m8-ga6-fixtures';
+import { freshInvalidTaxId, freshValidTaxId, ga6Code, ga6Name, SECRET_FIELDS, seedGa6Vendor, setupGa6Users, type Ga6Key, type Ga6User } from '../support/m7m8-ga6-fixtures';
 
 // M7/M8 第 6 批 G20／G21（API 層）：/api/workspace/general-affairs/vendors、vendor-options、service-categories、service-regions。
 // 每支寫入都驗：未登入 401、Origin 不符 403、權限矩陣、400 輸入驗證、409（STALE、統編重複並指出既有廠商、代碼重複）、無 DELETE（405）、分頁上限 100 與 {data,total}，並用 service role 回讀資料庫；
@@ -155,9 +155,10 @@ test('統編重複 409 TAX_ID_DUPLICATE 指出既有廠商、STALE 409、名稱�
   const sim = await send('vendor_mgr', 'post', V, { name: `${a.name}有限公司`, tax_id: await freshValidTaxId() });
   expect(sim.status).toBe(201);
   expect(sim.body.warnings.find((w: any) => w.code === 'NAME_SIMILAR').vendors.map((v: any) => v.id)).toContain(a.id);
-  const chk = await send('vendor_mgr', 'post', V, { name: vname('K'), tax_id: '12345678' }).catch(() => null);
-  // 12345678 可能已被他人使用（409）；只在新增成功時才斷言提醒
-  if (chk && chk.status === 201) expect(chk.body.warnings.some((w: any) => w.code === 'TAX_CHECKSUM')).toBe(true);
+  // 統編官方查核：檢查碼錯誤的統編新增時擋下（400 TAX_CHECKSUM_INVALID），不再只是提醒
+  const chk = await send('vendor_mgr', 'post', V, { name: vname('K'), tax_id: await freshInvalidTaxId() });
+  expect(chk.status).toBe(400);
+  expect(chk.body.code).toBe('TAX_CHECKSUM_INVALID');
 });
 
 test('停用：POST status 帶版本；回 warnings 與未結單據筆數；列表篩選與分頁 {data,total}、pageSize 上限 100、合約到期篩選', async () => {

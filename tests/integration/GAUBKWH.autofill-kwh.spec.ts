@@ -181,7 +181,8 @@ test('自動帶入（RPC）：最近一筆繳費單位、識別號碼清單與�
   expect(idsOf(w).length).toBe(1);
   // 沒有任何帳單的據點：找不到就空
   const none = await af('ubview', { location_name: `QA-GAUP 沒帳單的據點 ${Date.now()}`, expense_type: 'PHONE' });
-  expect(none.data).toEqual({ last_payee: null, identifiers: [] });
+  // 拆單之後多回 store_buyer、default_buyer（沒有門市預設與公司預設時是 null）
+  expect(none.data).toMatchObject({ last_payee: null, identifiers: [] });
   // exclude_id：排除最新那筆後，最近一筆改為 A2 的繳費單位 p1，B 號碼消失
   const ex = await fn('ubview', 'ga_ws_ub_autofill', { p_payload: { store_id: st.VW001.id, expense_type: 'ELECTRICITY' }, p_exclude_id: b1.id });
   expect(ex.data.last_payee.vendor_id).toBe(p1.id);
@@ -215,10 +216,10 @@ test('自動帶入（其他據點）：名稱全半形、大小寫、空白正�
     expect(r.data.last_payee).toMatchObject({ vendor_id: p.id, source_bill_id: o.id });
     expect((r.data.identifiers as any[]).map((x) => x.service_identifier)).toEqual([idO]);
   }
-  expect((await af('clerk', { location_name: 'QA-GAUP 別的倉庫', expense_type: 'ELECTRICITY' })).data).toEqual({ last_payee: null, identifiers: [] });
+  expect((await af('clerk', { location_name: 'QA-GAUP 別的倉庫', expense_type: 'ELECTRICITY' })).data).toMatchObject({ last_payee: null, identifiers: [] });
   // 缺據點與缺類型不報錯，回空
-  expect((await af('clerk', { expense_type: 'ELECTRICITY' })).data).toEqual({ last_payee: null, identifiers: [] });
-  expect((await af('clerk', { store_id: st.VW001.id, expense_type: 'GAS' })).data).toEqual({ last_payee: null, identifiers: [] });
+  expect((await af('clerk', { expense_type: 'ELECTRICITY' })).data).toMatchObject({ last_payee: null, identifiers: [] });
+  expect((await af('clerk', { store_id: st.VW001.id, expense_type: 'GAS' })).data).toMatchObject({ last_payee: null, identifiers: [] });
 });
 
 test('自動帶入（權限與 API）：水電檢視與管理可讀；沒有水電權限 403；未登入 401；匿名不能呼叫函式；API 驗證 400、方法 405', async () => {

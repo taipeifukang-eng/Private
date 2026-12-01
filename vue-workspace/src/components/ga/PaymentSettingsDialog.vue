@@ -2,8 +2,12 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { api, ApiError } from "../../api";
 import Modal from "../Modal.vue";
+import TaxRegistryHint from "./TaxRegistryHint.vue";
+import BuyerStoreMapDialog from "./BuyerStoreMapDialog.vue";
 import { errorText, money, newKey, timeText } from "../../lib/ga-payments";
-import { validateBuyerCompanyPayload, type BuyerCompany } from "../../../../lib/workspace/general-affairs/buyer-company-rules";
+import { useTaxRegistryCheck } from "../../lib/ga-tax-registry";
+import { buyerTaxBlocked, buyerTaxChecksumMessage, validateBuyerCompanyPayload, type BuyerCompany } from "../../../../lib/workspace/general-affairs/buyer-company-rules";
+import type { RegistryLookup } from "../../../../lib/workspace/general-affairs/tax-registry-rules";
 
 // 請款設定：尾差金額（0 至 100 的整數，預設 5 元）、買受人抬頭與統編（三聯式發票統編核對與請款單列印抬頭用）。檢視者唯讀，管理者可儲存；每次調整留紀錄。
 // ga-improve-b1 G11：買受人可以有多家公司（名稱＋統編）。上面兩欄是「預設公司」的抬頭與統編（沒有預設公司就建立一家並設為預設）；下面的清單可新增其他公司、改名、設預設、停用。
@@ -33,6 +37,27 @@ const newTax = ref("");
 const editId = ref("");
 const editName = ref("");
 const editTax = ref("");
+// 統編官方查核：輸入滿 8 碼自動查；官方有登記且名稱欄空白時帶入官方名稱（不覆蓋已填的）；名稱不同只提示，由使用者按「改用官方名稱」。
+const hasOfficial = (l: RegistryLookup) => (l.status === "FOUND" || l.status === "DISSOLVED") && !!l.name;
+// changed＝統編和原本存的不同：開啟既有資料（統編沒改）只顯示提示，不自動帶入。
+const newReg = useTaxRegistryCheck(computed(() => newTax.value), { enabled: () => canEditCompanies.value, onResult: (l, changed) => { if (changed && hasOfficial(l) && !newName.value.trim()) newName.value = l.name as string; } });
+const editReg = useTaxRegistryCheck(computed(() => editTax.value), { enabled: () => canEditCompanies.value && !!editId.value, baseline: () => companies.value.find((c) => c.id === editId.value)?.tax_id, onResult: (l, changed) => { if (changed && hasOfficial(l) && !editName.value.trim()) editName.value = l.name as string; } });
+const defReg = useTaxRegistryCheck(computed(() => f.buyer_tax_id), { enabled: () => !!data.value?.can_edit, baseline: () => data.value?.buyer_tax_id, onResult: (l, changed) => { if (changed && hasOfficial(l) && !f.buyer_title.trim()) f.buyer_title = l.name as string; } });
+// 適用門市（門市預設買受人）：每家公司對應幾間門市、加盟店尚未設定的提醒；按鈕開啟 BuyerStoreMapDialog。
+const storeCounts = ref<Record<string, number>>({});
+const storeCountsOk = ref(false);
+const unmappedFranchise = ref(0);
+const storeCompany = ref<BuyerCompany | null>(null);
+async function loadStoreCounts() {
+  try {
+    const r = await api<{ data: Array<{ buyer_company_id: string | null }>; unmapped_franchise_count: number }>("general-affairs/buyer-companies/stores");
+    const m: Record<string, number> = {};
+    for (const s of r.data) if (s.buyer_company_id) m[s.buyer_company_id] = (m[s.buyer_company_id] || 0) + 1;
+    storeCounts.value = m;
+    unmappedFranchise.value = r.unmapped_franchise_count || 0;
+    storeCountsOk.value = true;
+  } catch { storeCountsOk.value = false; /* 只是提示用；取不到（沒權限、網路錯誤）就只顯示「適用門市」，不顯示 0 間以免誤以為沒設定 */ }
+}
 async function loadCompanies() {
   try {
     const res = await api<{ data: BuyerCompany[]; updated_at: string | null; permissions: { canEdit: boolean } }>("general-affairs/buyer-companies");
@@ -60,11 +85,13 @@ async function companyCall(path: string, body?: Record<string, unknown>) {
 }
 async function addCompany() {
   try { validateBuyerCompanyPayload({ name: newName.value, tax_id: newTax.value }); } catch (e) { cError.value = (e as Error).message; return; }
+  if (buyerTaxBlocked(newTax.value)) { cError.value = buyerTaxChecksumMessage(newTax.value); return; }
   if (await companyCall("", { name: newName.value.trim(), tax_id: newTax.value.trim(), idempotency_key: newKey() })) { newName.value = ""; newTax.value = ""; notice.value = "已新增買受人公司。"; }
 }
 function startEdit(c: BuyerCompany) { editId.value = c.id; editName.value = c.name; editTax.value = c.tax_id; cError.value = ""; }
 async function saveEdit(c: BuyerCompany) {
   try { validateBuyerCompanyPayload({ id: c.id, name: editName.value, tax_id: editTax.value }); } catch (e) { cError.value = (e as Error).message; return; }
+  if (buyerTaxBlocked(editTax.value, c.tax_id)) { cError.value = buyerTaxChecksumMessage(editTax.value); return; }
   if (await companyCall("", { id: c.id, name: editName.value.trim(), tax_id: editTax.value.trim(), expected_updated_at: c.updated_at, idempotency_key: newKey() })) { editId.value = ""; notice.value = "已更新買受人公司。"; }
 }
 async function setDefault(c: BuyerCompany) { if (await companyCall(`/${c.id}/default`)) notice.value = `已將「${c.name}」設為預設公司。`; }
@@ -85,11 +112,12 @@ async function load() {
     loading.value = false;
   }
 }
-onMounted(() => { void load(); void loadCompanies(); });
+onMounted(() => { void load(); void loadCompanies(); void loadStoreCounts(); });
 async function save() {
   if (busy.value || !data.value) return;
   error.value = "";
   notice.value = "";
+  if (f.buyer_tax_id.trim() && buyerTaxBlocked(f.buyer_tax_id, data.value.buyer_tax_id)) { error.value = buyerTaxChecksumMessage(f.buyer_tax_id); return; }
   busy.value = true;
   try {
     await api("general-affairs/payment-settings", {
@@ -119,19 +147,23 @@ const KEY: Record<string, string> = { pay_tolerance_amount: "尾差金額", pay_
         <p class="muted" data-testid="ps-tol-hint">調低尾差後，尚未送出的草稿在送出時會用新的尾差重新檢查；已送出、已付款的請款單不受影響。</p>
         <label>預設買受人抬頭<input v-model="f.buyer_title" maxlength="100" :disabled="!data.can_edit" data-testid="ps-title" /></label>
         <label>預設買受人統一編號（8 碼數字）<input v-model="f.buyer_tax_id" inputmode="numeric" maxlength="8" :disabled="!data.can_edit" data-testid="ps-tax" /></label>
+        <TaxRegistryHint v-if="data.can_edit" :state="defReg.state" :name="f.buyer_title" name-label="預設買受人抬頭" testid="ps-tax-reg" @use-name="f.buyer_title = $event" />
         <section class="ps-companies" data-testid="ps-companies">
           <h4>買受人公司清單</h4>
           <p class="muted">可以有多家公司（名稱＋統編）。採購單與請款單各自選抬頭，不選就用預設公司；請款單列印印出所選抬頭。上面兩欄是預設公司的抬頭與統編。</p>
+          <p v-if="unmappedFranchise" class="notice" role="status" data-testid="ps-unmapped-note">加盟店 {{ unmappedFranchise }} 間尚未設定買受人（登錄帳單會用公司預設）；請在加盟店的買受人公司按「適用門市」勾選。</p>
           <label v-if="inactiveCount" class="ps-inactive-toggle"><input v-model="showInactive" type="checkbox" data-testid="ps-show-inactive" /> 顯示已停用的公司（{{ inactiveCount }} 家）</label>
           <ul class="ps-clist">
             <li v-for="c in shownCompanies" :key="c.id" :class="{ off: !c.is_active }" data-testid="ps-company">
               <template v-if="editId === c.id">
                 <label>公司名稱<input v-model="editName" maxlength="100" data-testid="ps-company-edit-name" /></label>
                 <label>統一編號<input v-model="editTax" inputmode="numeric" maxlength="8" data-testid="ps-company-edit-tax" /></label>
+                <TaxRegistryHint :state="editReg.state" :name="editName" name-label="公司名稱" testid="ps-company-edit-reg" @use-name="editName = $event" />
                 <div class="ps-row"><button type="button" :disabled="cBusy" data-testid="ps-company-edit-save" @click="saveEdit(c)">儲存</button><button type="button" :disabled="cBusy" @click="editId = ''">取消</button></div>
               </template>
               <template v-else>
                 <span class="ps-cname"><strong data-testid="ps-company-name">{{ c.name }}</strong>　{{ c.tax_id }}<span v-if="c.is_default" class="tag" data-testid="ps-company-default">預設</span><span v-if="!c.is_active" class="tag off" data-testid="ps-company-off">已停用</span><small v-if="c.usage_count" class="muted">　已有 {{ c.usage_count }} 張單據使用</small></span>
+                <span v-if="c.is_active" class="ps-row"><button type="button" :disabled="cBusy" data-testid="ps-company-stores" :data-tax="c.tax_id" @click="storeCompany = c">適用門市<template v-if="storeCountsOk">（{{ storeCounts[c.id] || 0 }} 間）</template></button></span>
                 <span v-if="canEditCompanies && c.is_active" class="ps-row">
                   <button type="button" :disabled="cBusy" :data-testid="'ps-company-edit-' + c.tax_id" @click="startEdit(c)">編輯</button>
                   <button v-if="!c.is_default" type="button" :disabled="cBusy" :data-testid="'ps-company-default-' + c.tax_id" @click="setDefault(c)">設為預設</button>
@@ -144,6 +176,7 @@ const KEY: Record<string, string> = { pay_tolerance_amount: "尾差金額", pay_
           <div v-if="canEditCompanies" class="ps-add">
             <label>新增公司名稱<input v-model="newName" maxlength="100" data-testid="ps-company-new-name" /></label>
             <label>統一編號（8 碼數字）<input v-model="newTax" inputmode="numeric" maxlength="8" data-testid="ps-company-new-tax" /></label>
+            <TaxRegistryHint class="ps-add-hint" :state="newReg.state" :name="newName" name-label="公司名稱" testid="ps-company-new-reg" @use-name="newName = $event" />
             <button type="button" :disabled="cBusy" data-testid="ps-company-add" @click="addCompany">新增公司</button>
           </div>
           <p v-if="cError" class="field-error" role="alert" data-testid="ps-company-error">{{ cError }}</p>
@@ -161,6 +194,7 @@ const KEY: Record<string, string> = { pay_tolerance_amount: "尾差金額", pay_
         <button v-if="data?.can_edit" type="submit" class="primary" :disabled="busy" data-testid="ps-save">{{ busy ? "儲存中…" : "儲存設定" }}</button>
       </div>
     </form>
+    <BuyerStoreMapDialog v-if="storeCompany" :company="storeCompany" @close="storeCompany = null; void loadStoreCounts()" @changed="loadStoreCounts" />
   </Modal>
 </template>
 
@@ -176,6 +210,7 @@ const KEY: Record<string, string> = { pay_tolerance_amount: "尾差金額", pay_
 .ps-clist li.off { opacity: 0.7; }
 .ps-cname { overflow-wrap: anywhere; }
 .ps-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.ps-add-hint { grid-column: 1 / -1; }
 .ps-add { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; align-items: end; }
 .tag { margin-left: 8px; border-radius: 6px; padding: 0 8px; font-size: 12px; border: 1px solid var(--line); background: var(--soft); }
 .tag.off { color: var(--muted); }

@@ -8,9 +8,9 @@ import { selectableCompanies, type BuyerCompany } from "../../../../lib/workspac
 // 付款對象選同仁時，從在職同仁清單挑選（只顯示姓名、員編、部門與是否已登錄匯款帳戶，不含帳戶內容）；廠商仍記在請款單上。
 // 買受人抬頭下拉只列啟用中的公司，單據目前已選的（即使已停用）仍保留顯示；不選就沿用預設公司。
 const props = withDefaults(defineProps<{
-  editing: boolean; prefix: string; showPayee?: boolean;
+  editing: boolean; prefix: string; showPayee?: boolean; showBuyer?: boolean;
   payeeType: "VENDOR" | "EMPLOYEE"; payeeProfileId: string; payeeName: string; buyerCompanyId: string; companies: BuyerCompany[];
-}>(), { showPayee: true });
+}>(), { showPayee: true, showBuyer: true });
 const emit = defineEmits<{
   "update:payeeType": [v: "VENDOR" | "EMPLOYEE"]; "update:payeeProfileId": [v: string]; "update:payeeName": [v: string]; "update:buyerCompanyId": [v: string]; change: [];
 }>();
@@ -80,7 +80,7 @@ function togglePicker() {
         <p class="muted pbf-hint">付款對象是同仁，錢還給同仁；廠商仍記在單據上。送出前同仁要先登錄匯款帳戶；標已付款不能是同仁本人，付款方式限轉帳、現金、支票。</p>
       </template>
     </fieldset>
-    <label class="pbf-buyer">買受人抬頭
+    <label v-if="showBuyer !== false" class="pbf-buyer">買受人抬頭
       <select :value="buyerCompanyId" :disabled="!editing" :data-testid="prefix + '-buyer'" @change="emit('update:buyerCompanyId', ($event.target as HTMLSelectElement).value); emit('change')">
         <option value="">{{ defaultCompany ? `（沿用預設公司：${defaultCompany.name}）` : "（沿用請款設定的抬頭）" }}</option>
         <option v-for="c in companyOptions" :key="c.id" :value="c.id">{{ c.name }}（{{ c.tax_id }}）{{ c.is_active ? "" : "【已停用】" }}</option>

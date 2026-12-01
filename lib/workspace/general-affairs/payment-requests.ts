@@ -14,9 +14,11 @@ import {
 } from "./payment-request-rules";
 import { validatePrintFieldsPayload } from "./payment-print-rules";
 import { CANCEL_AUTO_PAY_ACTION, validateCancelAutoPayPayload } from "./auto-pay-rules";
+import { validateUtilityBatchPayload } from "./utility-buyer-rules";
 import { isUuid, pagingMeta, parsePaging } from "./rules";
 import { UTILITY_BILL_MANAGE_LABEL } from "./utility-bill-rules";
 import { parseExpectedUpdatedAt } from "./vendor-rules";
+import { buyerTaxBlocked, buyerTaxChecksumMessage, buyerTaxChecksumOk } from "./buyer-company-rules";
 import { GaError, body, respond, rpc, validated, type Context } from "./server";
 
 // G46：請款能力加上水電話費請款的判斷（建立與送出需請款管理＋水電話網費管理；明細需水電檢視），欄位是原本能力的超集合。
@@ -61,6 +63,11 @@ export async function paymentRequestsApi(ctx: Context, request: NextRequest, res
     if (!b && m === "POST") return createPrepay(ctx, request);
     if (b && m === "GET") return prepayOverview(ctx, b);
     throw new GaError(405, "不支援的操作");
+  }
+  if (a === "utility-batch" && !b) {
+    // 拆單：依帳單買受人一次建立多張水電請款單（一個交易，全成功或全失敗）。
+    if (m !== "POST") throw new GaError(405, "不支援的操作");
+    return createUtilityBatch(ctx, request);
   }
   if (a === "utility-candidates" && !b) {
     if (m !== "GET") throw new GaError(405, "不支援的操作");
@@ -134,6 +141,17 @@ async function utilityCandidates(ctx: Context, url: URL) {
   const filters = validated(() => parseCandidateParams(url.searchParams));
   const r = await rpc(ctx, "ga_ws_pay_ub_candidates", { p_filters: filters });
   return respond({ data: r.data ?? {}, permissions: ab });
+}
+
+/** 依買受人拆單建立水電請款單：請款管理＋水電管理；帶 idempotency_key；買受人依帳單決定（不接受 buyer_company_id）。一組時等同單張建立；回 {count, requests, groups}。 */
+async function createUtilityBatch(ctx: Context, request: NextRequest) {
+  const ab = needUtilityManage(ctx, "建立水電話費請款單");
+  const b = await body(request);
+  const { idempotency_key, ...raw } = b;
+  const payload = validated(() => validateUtilityBatchPayload(raw));
+  const r = await rpc(ctx, "ga_ws_pay_ub_create_batch", { p_payload: payload, p_key: keyOf(idempotency_key) });
+  const d = r.data || {};
+  return respond({ data: { count: d.count ?? 0, requests: ((d.requests as any[]) || []).map((row) => shape(row, ab, ctx.user.id)), groups: d.groups ?? [] }, replay: !!r.replay }, r.status === 201 ? 201 : 200);
 }
 
 async function create(ctx: Context, request: NextRequest) {
@@ -283,6 +301,13 @@ export async function paymentSettingsApi(ctx: Context, request: NextRequest, res
     const { expected_updated_at, ...raw } = b;
     const expected = validated(() => parseExpectedUpdatedAt(expected_updated_at));
     const values = validated(() => validateSettings(raw));
+    // 統編官方查核：預設買受人統編檢查碼錯誤時擋下，但只在統編有變動時（既有資料不改統編照常儲存）。
+    const nextTax = typeof values.buyer_tax_id === "string" ? values.buyer_tax_id : "";
+    if (nextTax && !buyerTaxChecksumOk(nextTax)) {
+      const cur = await rpc(ctx, "ga_ws_pay_settings_get", {});
+      // 與現值比對要用同一套正規化（全形、空白），不然格式不同會被誤判成「有變動」。
+      if (buyerTaxBlocked(nextTax, cur.data?.buyer_tax_id)) throw new GaError(400, buyerTaxChecksumMessage(nextTax), { code: "TAX_CHECKSUM_INVALID" });
+    }
     const r = await rpc(ctx, "ga_ws_pay_settings_set", { p_values: values, p_expected_updated_at: expected });
     return respond({ data: r.data });
   }

@@ -15,6 +15,8 @@ export const VENDOR_CODE_MESSAGES: Record<string, string> = {
   TAX_ID_REQUIRED: "公司與工作室請填寫 8 碼統一編號（個人可留空）",
   TAX_ID_FORMAT: "統一編號要是 8 碼數字",
   TAX_ID_DUPLICATE: "這個統一編號已經登錄在其他廠商，同一個統編不能重複建立",
+  TAX_CHECKSUM_INVALID: "統一編號的檢查碼錯誤，請確認是否輸入正確（新增或修改統編時不能儲存檢查碼錯誤的統編）",
+  TAX_CHANGED: "這個廠商的統一編號剛被修改，請重新載入後再查核",
   EMAIL_FORMAT: "Email 格式不正確",
   CONTRACT_DATES: "合約到期日不能早於合作開始日",
   CATEGORY_NOT_FOUND: "找不到勾選的服務分類，請重新整理後再試",
@@ -43,7 +45,7 @@ export function vendorErrorMessage(code: string | null | undefined, fallback = "
 }
 
 export type VendorWarning = {
-  code: "NAME_SIMILAR" | "TAX_CHECKSUM" | "OPEN_DOCS";
+  code: "NAME_SIMILAR" | "TAX_CHECKSUM" | "OPEN_DOCS" | "REGISTRY_NOT_FOUND" | "REGISTRY_DISSOLVED" | "REGISTRY_NAME_MISMATCH";
   message: string;
   vendors?: Array<{ id: string; name: string; status: string }>;
   open_purchase_orders?: number;

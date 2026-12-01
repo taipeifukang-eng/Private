@@ -2,6 +2,8 @@
 import { computed, reactive, ref } from "vue";
 import { api } from "../../api";
 import Modal from "../Modal.vue";
+import TaxRegistryHint from "./TaxRegistryHint.vue";
+import { cleanBan, fillBlanks, useTaxRegistryCheck } from "../../lib/ga-tax-registry";
 import {
   INVOICE_TYPES, PAYMENT_METHODS, PAYMENT_TERMS, VENDOR_STEPS, VENDOR_TYPE_LABELS, describeWarning, emptyVendorForm, errorCodeOf, errorText, flattenTree, formFromDetail, payloadFromForm, stepProblem, toggleRegion,
   type TreeRow, type VendorDetailData, type VendorWarning,
@@ -18,6 +20,20 @@ const busy = ref(false);
 const error = ref("");
 const existing = ref<{ id: string; name: string; status: string } | null>(null);
 const expanded = ref<Record<string, boolean>>({});
+
+// 統編官方查核：輸入滿 8 碼自動查；官方有登記時只把空白的名稱、發票抬頭、地址帶進來（不覆蓋已填的）；名稱不同只提示。
+const filledNote = ref("");
+const taxText = computed(() => form.tax_id);
+const registry = useTaxRegistryCheck(taxText, {
+  enabled: () => props.billing,
+  baseline: () => props.vendor?.tax_id,
+  onReset: () => { filledNote.value = ""; },
+  onResult: (lookup, changed) => {
+    if (!changed) return; // 編輯既有廠商、統編沒改：只顯示提示，不自動帶入空白欄位
+    const filled = fillBlanks(form, lookup, { name: "name", billing_title: "billing_title", address: "address", billing_address: "billing_address", city: "city", district: "district" });
+    filledNote.value = filled.length ? "已從官方登記帶入空白欄位：" + filled.join("、") : "";
+  },
+});
 
 // 已勾選但已停用（或分類區域權限看不到）的項目要保留顯示：從廠商詳情補進清單。
 const catRows = computed<TreeRow[]>(() => {
@@ -51,19 +67,19 @@ function toggleCat(id: string, on: boolean) {
   form.service_category_ids = Array.from(s);
 }
 function toggleReg(id: string, on: boolean) { form.service_region_ids = toggleRegion(regRows.value, form.service_region_ids, id, on); }
-const problem = computed(() => stepProblem(form, step.value, isNew));
+const problem = computed(() => stepProblem(form, step.value, isNew, props.vendor?.tax_id));
 function next() {
   if (problem.value) { error.value = problem.value; return; }
   error.value = "";
   step.value = Math.min(step.value + 1, VENDOR_STEPS.length - 1);
 }
 function jump(i: number) {
-  if (i > step.value) for (let s = step.value; s < i; s += 1) { const p = stepProblem(form, s, isNew); if (p) { error.value = p; step.value = s; return; } }
+  if (i > step.value) for (let s = step.value; s < i; s += 1) { const p = stepProblem(form, s, isNew, props.vendor?.tax_id); if (p) { error.value = p; step.value = s; return; } }
   error.value = "";
   step.value = i;
 }
 async function save() {
-  for (let s = 0; s < VENDOR_STEPS.length; s += 1) { const p = stepProblem(form, s, isNew); if (p) { error.value = p; step.value = s; return; } }
+  for (let s = 0; s < VENDOR_STEPS.length; s += 1) { const p = stepProblem(form, s, isNew, props.vendor?.tax_id); if (p) { error.value = p; step.value = s; return; } }
   if (busy.value) return;
   busy.value = true;
   error.value = "";
@@ -76,7 +92,7 @@ async function save() {
     emit("saved", res.data, res.warnings || []);
   } catch (e) {
     error.value = errorText(e);
-    if (errorCodeOf(e) === "TAX_ID_DUPLICATE") step.value = 0;
+    if (errorCodeOf(e) === "TAX_ID_DUPLICATE" || errorCodeOf(e) === "TAX_CHECKSUM_INVALID") step.value = 0;
     const ex = (e as any)?.data?.existing;
     if (ex?.id) existing.value = ex;
   } finally {
@@ -100,13 +116,17 @@ void describeWarning;
         <label>別名／品牌<input v-model="form.alias" maxlength="100" data-testid="vf-alias" /></label>
         <label>廠商類型<select v-model="form.vendor_type" data-testid="vf-type"><option v-for="(l, k) in VENDOR_TYPE_LABELS" :key="k" :value="k">{{ l }}</option></select></label>
         <label v-if="billing">統一編號（8 碼{{ isNew && form.vendor_type !== 'personal' ? '，必填' : '' }}）<input v-model="form.tax_id" inputmode="numeric" maxlength="12" data-testid="vf-tax" /></label>
+        <div v-if="billing" class="wide vf-reg">
+          <TaxRegistryHint :state="registry.state" :unchanged="!!vendor && cleanBan(form.tax_id) === cleanBan(vendor.tax_id)" :name="form.name" :billing-title="form.billing_title" :alias="form.alias" testid="vf-reg" @use-name="form.name = $event" @use-billing-title="form.billing_title = $event" />
+          <p v-if="filledNote" class="muted vf-filled" role="status" data-testid="vf-reg-filled">{{ filledNote }}</p>
+        </div>
         <label>成立日期<input v-model="form.founded_date" type="date" data-testid="vf-founded" /></label>
         <label>公司電話<input v-model="form.phone" maxlength="40" data-testid="vf-phone" /></label>
         <label>傳真<input v-model="form.fax" maxlength="40" /></label>
         <label>網站<input v-model="form.website" maxlength="200" /></label>
-        <label>縣市<input v-model="form.city" maxlength="40" /></label>
-        <label>行政區<input v-model="form.district" maxlength="40" /></label>
-        <label class="wide">公司地址<input v-model="form.address" maxlength="200" /></label>
+        <label>縣市<input v-model="form.city" maxlength="40" data-testid="vf-city" /></label>
+        <label>行政區<input v-model="form.district" maxlength="40" data-testid="vf-district" /></label>
+        <label class="wide">公司地址<input v-model="form.address" maxlength="200" data-testid="vf-address" /></label>
         <label class="wide check"><input v-model="form.same_service_address" type="checkbox" /> 服務地址同公司地址</label>
         <template v-if="!form.same_service_address">
           <label>服務縣市<input v-model="form.service_city" maxlength="40" /></label>
@@ -199,6 +219,8 @@ void describeWarning;
 .tag-off { border: 1px solid var(--line); border-radius: 10px; padding: 0 6px; font-size: 11px; color: var(--muted); }
 .vf-methods { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
 .pre { white-space: pre-line; }
+.vf-reg { min-width: 0; }
+.vf-filled { margin: 2px 0 0; font-size: 12px; }
 @media (max-width: 700px) {
   .vf-grid { grid-template-columns: minmax(0, 1fr); }
   .vf-steps button, .dialog-actions button { min-height: 44px; }

@@ -99,6 +99,7 @@ function del() {
           <div><dt>帳單月份</dt><dd>{{ monthText(bill.billing_month) }}</dd></div>
           <div><dt>供應商</dt><dd>{{ bill.provider_name || "—" }}</dd></div>
           <div><dt>繳費單位</dt><dd data-testid="bd-payee"><template v-if="bill.payee_vendor_name">{{ bill.payee_vendor_name }}</template><span v-else class="warn">未指定（請款前要補填）</span></dd></div>
+          <div><dt>買受人</dt><dd data-testid="bd-buyer"><template v-if="bill.buyer_name">{{ bill.buyer_name }}<template v-if="bill.buyer_tax_id">（{{ bill.buyer_tax_id }}）</template></template><template v-else>—</template></dd></div>
           <div><dt>請款單</dt><dd data-testid="bd-request"><template v-if="req"><button v-if="req.pr_no" type="button" class="link" data-testid="bd-open-request" @click="openRequest">{{ req.pr_no }}</button><template v-else>已在請款單內</template><template v-if="reqStatusText">（{{ reqStatusText }}）</template></template><template v-else>—</template></dd></div>
           <div><dt>{{ identifierLabel(bill.expense_type) }}</dt><dd>{{ bill.service_identifier || "—" }}</dd></div>
           <div v-if="bill.account_number"><dt>客戶帳號</dt><dd>{{ bill.account_number }}</dd></div>

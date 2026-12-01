@@ -4,18 +4,22 @@ import { api } from "../../api";
 import Modal from "../Modal.vue";
 import {
   EXPENSE_TYPES, EXPENSE_TYPE_LABELS, PAID_FIELD_LABELS, errorCodeOf, errorDataOf, errorText, emptyBillForm, formFromBill, formProblem, identifierLabel, money, monthText, payloadFromForm, storeLabel,
-  isPeriodRequired, type Anomaly, type Bill, type BillForm, type StoreOption,
+  isPeriodRequired, type Anomaly, type Bill, type BillForm, type BuyerOption, type StoreOption,
 } from "../../lib/ga-utility-bills";
 import {
   applyIdentifierPayee, applyLastPayee, filterIdentifiers, identifierHint, mergeAutoField, payeeLabel, providerNameFor,
   type AutofillData, type AutofillIdentifier, type PayeeSource,
 } from "../../../../lib/workspace/general-affairs/utility-autofill-rules";
+import {
+  FRANCHISE_UNMAPPED_WARN, applyBaseBuyer, applyIdentifierBuyer, buyerHint, buyerLabel, draftBuyerLockedText, identStoreMismatchText, type BuyerLite, type BuyerSource,
+} from "../../../../lib/workspace/general-affairs/utility-buyer-rules";
 import { addDays, gapNote, isLongPeriod, longPeriodMessage, periodDays, slashDate } from "../../../../lib/workspace/general-affairs/utility-period-rules";
 
 // G23 水電帳單新增與編輯。
 // 送出前先做金額異常檢查（V7：與近三筆同據點、同類型、同識別號碼的平均比，顯示基準與明細，仍可儲存）；已繳帳單改金額或識別欄位要二次確認並顯示原值（V6）；重複帳單用白話指出既有那一筆。
 // 供應商欄已拿掉：送出時供應商名稱＝所選繳費單位的名稱（B）。
 // 新增時選好據點與費用類型，依「同據點、同類型最近一筆帳單」自動帶繳費單位（C1）；識別號碼是可輸入也可選的清單（C3），選了號碼帶出繳費單位與帳號等欄位；衝突規則見 utility-autofill-rules（C4）。
+// 買受人（拆單）：新增時依「同號碼上一筆帳單 → 門市預設買受人 → 公司預設」自動帶入，可手動更換，手動改過的不再被覆蓋（規則見 utility-buyer-rules）；編輯時視為手動。
 // 新增後由頁面接著開詳情，附件（掃描檔、照片）在詳情上傳；上傳失敗也留在詳情可補傳。
 const props = defineProps<{ bill: Bill | null; stores: StoreOption[] }>();
 const emit = defineEmits<{ close: []; saved: [Bill, Anomaly | null]; "open-existing": [string] }>();
@@ -85,9 +89,25 @@ const payeeError = ref("");
 const locked = computed(() => props.bill?.locked ?? []);
 const isLocked = (k: string) => locked.value.includes(k);
 const anyLocked = computed(() => locked.value.length > 0);
+// 買受人清單（啟用中的公司）與門市的加盟店／門市預設資訊（只用來提醒，載入失敗不擋表單）。
+const buyers = ref<BuyerOption[]>([]);
+const defaultBuyerId = ref<string | null>(null);
+const storeMap = ref<Record<string, { is_franchise: boolean; buyer_company_id: string | null }>>({});
+const buyerError = ref("");
 onMounted(async () => {
   try { payees.value = (await api<{ data: Payee[] }>("general-affairs/utility-bills/payees")).data; } catch (e) { payeeError.value = errorText(e); }
-  if (autofill.value) applyAutofill();
+  try {
+    const r = await api<{ data: BuyerOption[]; default_id: string | null }>("general-affairs/utility-bills/buyers");
+    buyers.value = r.data;
+    defaultBuyerId.value = r.default_id;
+  } catch (e) { buyerError.value = errorText(e); }
+  try {
+    const r = await api<{ data: Array<{ store_id: string; is_franchise: boolean; buyer_company_id: string | null }> }>("general-affairs/buyer-companies/stores");
+    const m: Record<string, { is_franchise: boolean; buyer_company_id: string | null }> = {};
+    for (const x of r.data) m[x.store_id] = { is_franchise: !!x.is_franchise, buyer_company_id: x.buyer_company_id };
+    storeMap.value = m;
+  } catch { /* 提醒用，失敗就不提醒 */ }
+  if (autofill.value) applyAutofill(); else applyBuyerBase();
 });
 const payeeOptions = computed(() => {
   const list = [...payees.value];
@@ -100,6 +120,58 @@ const payeeIds = computed(() => payees.value.map((p) => p.id));
 const payeeSource = ref<PayeeSource>(isNew ? "none" : "manual");
 const payeeHint = computed(() => ((payeeSource.value === "last" || payeeSource.value === "ident") && form.payee_vendor_id ? (payeeSource.value === "last" ? "依上一筆帳單帶入，可更換" : "依所選號碼的最近一筆帳單帶入，可更換") : ""));
 function pickPayee() { payeeSource.value = "manual"; }
+
+// 買受人：選項＝啟用中的公司；編輯時原本的買受人已停用要留在選單裡；沒指定（舊帳單 NULL）顯示「沿用公司預設」。
+const buyerSource = ref<BuyerSource>(isNew ? "none" : "manual");
+const buyerIds = computed(() => buyers.value.map((b) => b.id));
+const defaultBuyer = computed<BuyerLite | null>(() => {
+  const d = autofill.value?.default_buyer;
+  if (d) return d;
+  const b = buyers.value.find((x) => x.id === defaultBuyerId.value);
+  return b ? { company_id: b.id, name: b.name, tax_id: b.tax_id } : null;
+});
+const storeBuyer = computed<BuyerLite | null>(() => autofill.value?.store_buyer ?? null);
+const buyerOptions = computed(() => {
+  const list = [...buyers.value];
+  const own = props.bill;
+  if (own?.buyer_company_id && !list.some((b) => b.id === own.buyer_company_id)) list.unshift({ id: own.buyer_company_id, name: `【已停用】${own.buyer_name || "（原買受人）"}`, tax_id: own.buyer_tax_id || "", is_default: false });
+  return list;
+});
+const buyerEmptyLabel = computed(() => (defaultBuyer.value ? `（沿用公司預設：${defaultBuyer.value.name}）` : "（未指定）"));
+const buyerPicked = computed(() => buyerOptions.value.find((b) => b.id === form.buyer_company_id) ?? null);
+const buyerText = computed(() => buyerLabel(buyerPicked.value ?? (form.buyer_company_id ? null : defaultBuyer.value)));
+const buyerHintText = computed(() => buyerHint(buyerSource.value));
+// 加盟店尚未設定門市買受人：只在目前買受人其實就是公司預設（或還沒選）時提醒；已帶出或選了別家（例如同號碼上一筆）就不再說「將使用公司預設」。
+const franchiseUnmapped = computed(() => {
+  const s = form.store_id ? storeMap.value[form.store_id] : null;
+  if (!s || !s.is_franchise || s.buyer_company_id) return false;
+  return !form.buyer_company_id || form.buyer_company_id === (defaultBuyer.value?.company_id ?? "");
+});
+// 同號碼上一筆帳單的買受人 ≠ 門市設定的買受人（規格是號碼優先，所以照號碼帶入並提醒，讓使用者一鍵改成門市設定的）。
+const identStoreMismatch = computed(() => {
+  if (!isNew || buyerSource.value !== "ident") return null;
+  const sb = storeBuyer.value;
+  if (!sb || !buyerIds.value.includes(sb.company_id) || form.buyer_company_id === sb.company_id) return null;
+  return identStoreMismatchText(sb.name, buyerPicked.value?.name || "別家公司");
+});
+function useStoreBuyer() {
+  const sb = storeBuyer.value;
+  if (!sb) return;
+  form.buyer_company_id = sb.company_id;
+  buyerSource.value = "store";
+}
+// 草稿請款單內的帳單買受人要和請款單一致，所以直接鎖住（要改請先把帳單移出請款單）。
+const inDraftRequest = computed(() => !isNew && props.bill?.payment_request?.in_request === true && props.bill.payment_request.status === "DRAFT");
+const draftBuyerNote = computed(() => (inDraftRequest.value ? draftBuyerLockedText(props.bill?.payment_request?.pr_no || "") : ""));
+// 空白選項（沿用公司預設）只給「原本就沒指定買受人的舊帳單」編輯時用；新增一律是明確的公司，手動選的才不會被伺服端依別的規則改掉。沒有任何公司可選時也要有一個空白選項。
+const showEmptyBuyer = computed(() => (!isNew && !props.bill?.buyer_company_id) || !buyerOptions.value.length || (isNew && !form.buyer_company_id && !defaultBuyer.value));
+function pickBuyer() { buyerSource.value = "manual"; }
+function applyBuyerBase() {
+  if (!isNew) return;
+  const next = applyBaseBuyer({ value: form.buyer_company_id, source: buyerSource.value }, storeBuyer.value, defaultBuyer.value, buyerIds.value);
+  form.buyer_company_id = next.value;
+  buyerSource.value = next.source;
+}
 
 // C1/C3：同據點、同費用類型的自動帶入資料（上一筆繳費單位、曾填過的號碼清單）。
 const autofill = ref<AutofillData | null>(null);
@@ -127,6 +199,12 @@ function applyAutofill() {
   const next = applyLastPayee({ value: form.payee_vendor_id, source: payeeSource.value }, autofill.value.last_payee, payeeIds.value);
   form.payee_vendor_id = next.value;
   payeeSource.value = next.source;
+  // 買受人：已由號碼帶出的，號碼不在新清單裡就退回門市預設或公司預設；其餘依門市預設、公司預設（手動選過的不動）。
+  if (buyerSource.value === "ident") {
+    const nb = applyIdentifierBuyer({ value: form.buyer_company_id, source: buyerSource.value }, currentIdent(), storeBuyer.value, defaultBuyer.value, buyerIds.value);
+    form.buyer_company_id = nb.value;
+    buyerSource.value = nb.source;
+  } else applyBuyerBase();
 }
 async function loadAutofill() {
   // 序號在 watch 觸發當下就已遞增（含清掉舊資料），這裡只取目前序號，回應回來時若條件又變了就丟棄。
@@ -162,6 +240,9 @@ function pickIdentifier(i: AutofillIdentifier) {
     const next = applyIdentifierPayee({ value: form.payee_vendor_id, source: payeeSource.value }, i, payeeIds.value);
     form.payee_vendor_id = next.value;
     payeeSource.value = next.source;
+    const nb = applyIdentifierBuyer({ value: form.buyer_company_id, source: buyerSource.value }, i, storeBuyer.value, defaultBuyer.value, buyerIds.value);
+    form.buyer_company_id = nb.value;
+    buyerSource.value = nb.source;
   }
   if (!isLocked("identifier")) {
     const acc = mergeAutoField(form.account_number, autoApplied.account_number, i.account_number);
@@ -266,6 +347,17 @@ async function save(ack = false, confirm = false) {
           <small class="muted">只列「公用事業」分類且合作中的廠商。請款時帳單必須指定繳費單位。</small>
           <small v-if="payeeError" class="field-error" role="alert">{{ payeeError }}</small>
         </label>
+        <label>買受人（請款抬頭）
+          <select v-model="form.buyer_company_id" :disabled="isLocked('buyer_company_id') || inDraftRequest" data-testid="uf-buyer" @change="pickBuyer">
+            <option v-if="showEmptyBuyer" value="">{{ buyerEmptyLabel }}</option>
+            <option v-for="b in buyerOptions" :key="b.id" :value="b.id">{{ buyerLabel(b) }}</option>
+          </select>
+          <small v-if="buyerText" class="muted" data-testid="uf-buyer-hint">買受人：{{ buyerText }}<template v-if="buyerHintText">　{{ buyerHintText }}</template></small>
+          <small v-if="draftBuyerNote" class="muted" role="status" data-testid="uf-buyer-draft-note">{{ draftBuyerNote }}</small>
+          <small v-if="identStoreMismatch" class="warn" role="status" data-testid="uf-buyer-ident-mismatch">{{ identStoreMismatch }}<button type="button" class="uf-inline-btn" data-testid="uf-buyer-use-store" @click="useStoreBuyer">改用門市設定的買受人</button></small>
+          <small v-if="franchiseUnmapped" class="warn" role="status" data-testid="uf-buyer-franchise-warn">{{ FRANCHISE_UNMAPPED_WARN }}</small>
+          <small v-if="buyerError" class="field-error" role="alert">{{ buyerError }}</small>
+        </label>
         <label v-if="form.expense_type === 'INTERNET'">線路／數據機名稱<input v-model="form.service_label" maxlength="120" placeholder="例如：POS 主線、監視器網路" data-testid="uf-label" /></label>
         <label class="uf-combo">{{ identifierLabel(form.expense_type) }}
           <input v-model="form.service_identifier" maxlength="200" autocomplete="off" role="combobox" aria-autocomplete="list" :aria-expanded="identOpen && shownIdentifiers.length > 0" :readonly="isLocked('identifier')" data-testid="uf-ident" @focus="openIdent" @click="openIdent" @input="typeIdent" @blur="closeIdentSoon" />
@@ -334,6 +426,7 @@ async function save(ack = false, confirm = false) {
 .uf-ident-list li:hover { background: var(--soft); }
 .uf-ident-list small { color: var(--muted); }
 .warn { color: #b3261e; font-weight: 600; }
+.uf-inline-btn { margin-left: 8px; min-height: 32px; font-weight: 400; }
 .uf-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 @media (max-width: 700px) {
   .uf-grid { grid-template-columns: minmax(0, 1fr); }

@@ -2,6 +2,8 @@
 import { ApiError } from "../api";
 import { VENDOR_STATUS_LABELS, VENDOR_TYPE_LABELS, vendorDisplayName, type VendorStatus } from "../../../lib/workspace/general-affairs/vendor-rules";
 import { VENDOR_CODE_MESSAGES, describeWarning, type VendorWarning } from "../../../lib/workspace/general-affairs/vendor-messages";
+import { normalizeTaxId, taxIdChecksumOk } from "../../../lib/workspace/general-affairs/vendor-rules";
+import type { RegistryStatus } from "../../../lib/workspace/general-affairs/tax-registry-rules";
 
 export { VENDOR_STATUS_LABELS, VENDOR_TYPE_LABELS, vendorDisplayName, describeWarning };
 export type { VendorStatus, VendorWarning };
@@ -10,6 +12,8 @@ export type VendorAbilities = { canView: boolean; canManage: boolean; canViewCat
 export type VendorRow = {
   id: string; name: string; alias: string | null; vendor_type: string; status: VendorStatus; tax_id?: string | null; contact_name: string | null; contact_phone: string | null; phone: string | null; email: string | null;
   tags: string[]; service_category_ids: string[]; service_region_ids: string[]; contract_required: boolean; contract_end_date: string | null; contract_due: boolean; updated_at: string;
+  /** 統編官方查核：核對狀態與時間（所有看得到廠商的人可見）；沒查過是 null。 */
+  registry_status?: RegistryStatus | null; registry_checked_at?: string | null;
 };
 export type VendorStats = { total: number; active: number; paused: number; inactive: number; contract_due: number };
 export type VendorDetailData = VendorRow & {
@@ -20,6 +24,8 @@ export type VendorDetailData = VendorRow & {
   billing_title?: string | null; billing_address?: string | null; invoice_type?: string | null; payment_terms?: string | null; payment_methods?: string[]; accounting_notes?: string | null; total_amount?: number;
   /** 第 4.5 批 P8：銀行名稱、分行、帳號、戶名（一組，帳務機密，沒有廠商檢視／管理權限者不會收到）。 */
   bank_name?: string | null; bank_branch?: string | null; bank_account?: string | null; bank_account_name?: string | null;
+  /** 統編官方查核明細（與統編同等級，只有廠商檢視／管理權限者收得到）。 */
+  registry_source?: string | null; registry_name?: string | null; registry_address?: string | null; registry_hq_tax_id?: string | null; registry_hq_name?: string | null; registry_status_desc?: string | null;
   service_categories: Array<{ id: string; name: string; status: string }>; service_regions: Array<{ id: string; name: string; status: string; region_type: string }>;
 };
 export type TreeRow = {
@@ -137,16 +143,25 @@ export function payloadFromForm(f: VendorForm, billing: boolean): Record<string,
 /** 表單步驟（無附件步驟）。 */
 export const VENDOR_STEPS = ["基本資料", "服務範圍", "聯絡人", "合作與帳務"] as const;
 /** 第幾步有必填沒填（回傳白話說明；空字串表示可以送出）。 */
-export function stepProblem(f: VendorForm, step: number, isNew: boolean): string {
+export function stepProblem(f: VendorForm, step: number, isNew: boolean, originalTax?: string | null): string {
   if (step === 0) {
     if (!f.name.trim()) return "請填寫廠商名稱";
     if (isNew && f.vendor_type !== "personal" && !f.tax_id.trim()) return "公司與工作室請填寫 8 碼統一編號（個人可留空）";
     const tax = f.tax_id.normalize("NFKC").replace(/\s/g, "");
     if (tax && !/^[0-9]{8}$/.test(tax)) return "統一編號要是 8 碼數字";
+    if (tax && taxChecksumBlocked(tax, originalTax)) return "統一編號的檢查碼錯誤，請確認是否輸入正確";
   }
   if (step === 2 && f.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) return "Email 格式不正確";
   if (step === 3 && f.cooperation_start_date && f.contract_end_date && f.contract_end_date < f.cooperation_start_date) return "合約到期日不能早於合作開始日";
   return "";
+}
+
+/** 統編檢查碼錯誤要擋下嗎：新增、或修改統編時擋；既有資料統編沒改（與原值相同）不擋。 */
+export function taxChecksumBlocked(tax: string, originalTax?: string | null): boolean {
+  const t = normalizeTaxId(tax);
+  if (!/^[0-9]{8}$/.test(t)) return false;
+  if (originalTax != null && normalizeTaxId(originalTax) === t) return false;
+  return !taxIdChecksumOk(t);
 }
 
 export const dateText = (s: string | null | undefined) => (s ? String(s).slice(0, 10) : "");

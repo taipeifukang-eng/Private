@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { taxIdChecksumOk } from '../../lib/workspace/general-affairs/vendor-rules';
 import { adminDb, cleanupM7Users, M7_EMAIL_PREFIX, M7_ROLE_PREFIX, m7Name, stores } from './m7m8-fixtures';
 
 /**
@@ -203,7 +204,11 @@ export async function setupPoUsers(keys: PoKey[]): Promise<{ users: Record<strin
 // ------------------------------------------------------------------ 種子資料
 /** 統編有部分唯一索引（ga_vendors_tax_id_norm_uidx）：測試廠商每次都用不重複的 8 碼（9 開頭），避免撞到 DEV 既有廠商或其他測試。 */
 export function uniqueTaxId(): string {
-  return String(90000000 + Math.floor(Math.random() * 9999999));
+  // 統編官方查核之後，新增或修改統編時檢查碼錯誤會被擋下（廠商與買受人公司）：測試統編一律挑能通過檢查碼的。
+  for (;;) {
+    const t = String(90000000 + Math.floor(Math.random() * 9999999));
+    if (taxIdChecksumOk(t)) return t;
+  }
 }
 
 /** 供應商（ga_vendors）：名稱帶標記，cleanup 以名稱清除。 */

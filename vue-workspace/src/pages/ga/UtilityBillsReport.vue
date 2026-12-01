@@ -2,16 +2,18 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { api } from "../../api";
 import { downloadSheetsXlsx } from "../../lib/xlsx";
-import { MATRIX_KINDS, MATRIX_KIND_LABELS, matrixTable, matrixWorkbookSheets, periodSheet, reportFileName, type MatrixData, type MatrixKind } from "../../../../lib/workspace/general-affairs/utility-report-matrix";
+import { MATRIX_KINDS, MATRIX_KIND_LABELS, appendFilterNote, matrixTable, matrixWorkbookSheets, periodSheet, reportFileName, type MatrixData, type MatrixKind } from "../../../../lib/workspace/general-affairs/utility-report-matrix";
+import { reportFileSuffix, reportFilterNote } from "../../../../lib/workspace/general-affairs/utility-buyer-rules";
 import { kwhSummary, matrixKwhTable } from "../../../../lib/workspace/general-affairs/utility-kwh-rules";
 import { detailSheet, type DetailRow } from "../../../../lib/workspace/general-affairs/utility-period-rules";
 import GaShell from "../../components/ga/GaShell.vue";
 import { useGaGuard, useLatest, useRefreshOnActivate } from "../../lib/ga";
-import { EXPENSE_TYPES, EXPENSE_TYPE_LABELS, errorText, money, taipeiToday, type ReportRow, type ReportTotals } from "../../lib/ga-utility-bills";
+import { EXPENSE_TYPES, EXPENSE_TYPE_LABELS, errorText, money, taipeiToday, type BuyerOption, type ReportRow, type ReportTotals } from "../../lib/ga-utility-bills";
 import type { WorkTab } from "../../stores";
 
 // G23 費用報表：月、季、年按據點加總四類費用；每間啟用門市都列（沒帳單算 0），其他據點名稱正規化後合併。
 // 純 CSS 長條顯示各據點占合計的比例（不做圖表套件，V10）。另有「年度逐月」檢視（每據點一列、橫向 1～12 月＋全年合計、可切費用類型）與 Excel 匯出。
+// 拆單：可依買受人篩選、勾選「排除加盟店」（月／季／年、年度逐月與 Excel 都生效；篩選說明會寫在 Excel 最後一列與檔名）。沒有篩選時照常計入全部帳單。
 const props = defineProps<{ tab: WorkTab }>();
 const allowed = useGaGuard(props.tab);
 const today = taipeiToday();
@@ -36,6 +38,17 @@ const mkwh = computed(() => (matrix.value && kind.value === "ELECTRICITY" ? matr
 const mmax = computed(() => Math.max(1, ...(mtable.value ? mtable.value.rows.map((r) => r.sum) : [0])));
 const fmt = (n: number) => n.toLocaleString("zh-TW", { maximumFractionDigits: 2 });
 const period = computed(() => (mode.value === "month" ? `${year.value}-${month.value}` : mode.value === "quarter" ? quarter.value : ""));
+const buyerId = ref("");
+const excludeFranchise = ref(false);
+const buyers = ref<BuyerOption[]>([]);
+const buyerName = computed(() => buyers.value.find((b) => b.id === buyerId.value)?.name || "");
+const filterState = computed(() => ({ buyer: buyerId.value || null, excludeFranchise: excludeFranchise.value }));
+const filterNote = computed(() => reportFilterNote(filterState.value, buyerName.value));
+function withFilters(q: URLSearchParams) {
+  if (buyerId.value) q.set("buyer_company_id", buyerId.value);
+  if (excludeFranchise.value) q.set("exclude_franchise", "1");
+  return q;
+}
 
 async function load() {
   if (!allowed.value) return;
@@ -46,7 +59,7 @@ async function load() {
   error.value = "";
   try {
     if (mode.value === "matrix") {
-      const res = await api<{ data: MatrixData }>("general-affairs/utility-bills/report-monthly?" + new URLSearchParams({ year: String(year.value) }));
+      const res = await api<{ data: MatrixData }>("general-affairs/utility-bills/report-monthly?" + withFilters(new URLSearchParams({ year: String(year.value) })));
       if (!latest.isLatest(n)) return;
       matrix.value = res.data;
       range.value = { start: `${year.value}-01-01`, end: `${year.value + 1}-01-01` };
@@ -54,6 +67,7 @@ async function load() {
     }
     const q = new URLSearchParams({ mode: mode.value, year: String(year.value) });
     if (period.value) q.set("period", period.value);
+    withFilters(q);
     const res = await api<{ data: { rows: ReportRow[]; totals: ReportTotals; start: string; end: string } }>("general-affairs/utility-bills/report?" + q);
     if (!latest.isLatest(n)) return;
     rows.value = res.data.rows;
@@ -65,13 +79,18 @@ async function load() {
     if (latest.isLatest(n)) loading.value = false;
   }
 }
-watch([mode, year, month, quarter], load);
-onMounted(load);
+watch([mode, year, month, quarter, buyerId, excludeFranchise], load);
+onMounted(async () => {
+  void load();
+  // 買受人清單只是篩選用，載入失敗不影響報表。
+  try { buyers.value = (await api<{ data: BuyerOption[] }>("general-affairs/utility-bills/buyers?include_inactive=1")).data; } catch { buyers.value = []; }
+});
 useRefreshOnActivate(props.tab, load);
 /** 「帳單明細」頁的資料：每張帳單一列，範圍和目前這張表相同（月／季／年；年度逐月用整年）。 */
 async function fetchDetails(): Promise<DetailRow[]> {
   const q = new URLSearchParams({ mode: mode.value === "matrix" ? "year" : mode.value, year: String(year.value) });
   if (mode.value === "month" || mode.value === "quarter") q.set("period", period.value);
+  withFilters(q);
   return (await api<{ data: { rows: DetailRow[] } }>("general-affairs/utility-bills/report-details?" + q)).data.rows;
 }
 async function exportXlsx() {
@@ -80,12 +99,12 @@ async function exportXlsx() {
   try {
     if (mode.value === "matrix") {
       if (!matrix.value) return;
-      const detail = detailSheet(await fetchDetails());
-      await downloadSheetsXlsx(matrixWorkbookSheets(matrix.value).concat([detail]), reportFileName("matrix", year.value));
+      const detail = appendFilterNote(detailSheet(await fetchDetails()), filterNote.value);
+      await downloadSheetsXlsx(matrixWorkbookSheets(matrix.value, filterNote.value).concat([detail]), reportFileName("matrix", year.value, null, reportFileSuffix(filterState.value, buyerName.value)));
     } else {
       const label = mode.value === "month" ? `${month.value}月` : mode.value === "quarter" ? `第${quarter.value}季` : "年報表";
-      const detail = detailSheet(await fetchDetails());
-      await downloadSheetsXlsx([periodSheet(rows.value, totals.value, label), detail], reportFileName(mode.value, year.value, mode.value === "month" ? period.value : quarter.value));
+      const detail = appendFilterNote(detailSheet(await fetchDetails()), filterNote.value);
+      await downloadSheetsXlsx([periodSheet(rows.value, totals.value, label, filterNote.value), detail], reportFileName(mode.value, year.value, mode.value === "month" ? period.value : quarter.value, reportFileSuffix(filterState.value, buyerName.value)));
     }
   } catch (e) {
     error.value = errorText(e, "匯出失敗，請稍後重試");
@@ -113,9 +132,12 @@ const lastDay = (end: string) => { const d = new Date(`${end}T00:00:00Z`); d.set
       <label v-if="mode === 'month'">月份<select v-model="month" data-testid="rp-month"><option v-for="m in 12" :key="m" :value="String(m).padStart(2, '0')">{{ m }} 月</option></select></label>
       <label v-if="mode === 'matrix'">費用類型<select v-model="kind" data-testid="rp-kind"><option v-for="k in MATRIX_KINDS" :key="k" :value="k">{{ MATRIX_KIND_LABELS[k] }}</option></select></label>
       <label v-if="mode === 'quarter'">季度<select v-model="quarter" data-testid="rp-quarter"><option v-for="q in 4" :key="q" :value="String(q)">第 {{ q }} 季</option></select></label>
+      <label>買受人<select v-model="buyerId" data-testid="rp-buyer"><option value="">全部買受人</option><option v-for="b in buyers" :key="b.id" :value="b.id">{{ b.is_active === false ? "【已停用】" : "" }}{{ b.name }}</option></select></label>
+      <label class="check"><input v-model="excludeFranchise" type="checkbox" data-testid="rp-exclude-franchise" /> 排除加盟店</label>
       <button type="button" class="primary" :disabled="!canExport || exporting" data-testid="rp-export" @click="exportXlsx">{{ exporting ? "匯出中…" : mode === "matrix" ? "匯出 Excel（合計＋水電電話網路各一頁）" : "匯出目前這張表（Excel）" }}</button>
     </div>
     <p v-if="error" class="notice error" role="alert" data-testid="rp-error">{{ error }}<button type="button" @click="load">重新載入</button></p>
+    <p v-if="filterNote" class="notice" role="status" data-testid="rp-filter-note">{{ filterNote }}（金額只含符合條件的帳單；指定買受人時只列有帳單的據點）</p>
     <p v-if="range" class="muted" data-testid="rp-range">統計期間：{{ range.start }} ～ {{ lastDay(range.end) }}<span v-if="loading" role="status">　載入中…</span></p>
     <ul v-if="mode !== 'matrix' && totals" class="stat-cards" aria-label="合計">
       <li v-for="t in EXPENSE_TYPES" :key="t"><div class="card-static"><span>{{ EXPENSE_TYPE_LABELS[t] }}</span><strong :data-testid="'rp-total-' + t">{{ money(totals[t]) }}</strong><small v-if="t === 'ELECTRICITY' && kwhOf(totals).text" class="kwh" :class="'kwh-' + kwhOf(totals).kind" data-testid="rp-total-kwh">{{ kwhOf(totals).text }}</small></div></li>
@@ -157,6 +179,9 @@ const lastDay = (end: string) => { const d = new Date(`${end}T00:00:00Z`); d.set
 </template>
 
 <style scoped>
+/* 篩選列的「排除加盟店」勾選：和旁邊有上方標籤的下拉對齊（全域 label 是 block，勾選框會掉到文字上方）。 */
+.filter-bar label.check { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.filter-bar label.check input { width: auto; min-height: 0; margin: 0; }
 .stat-cards { list-style: none; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
 .stat-cards li { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .stat-cards li.on { border-color: var(--primary); background: var(--soft); }

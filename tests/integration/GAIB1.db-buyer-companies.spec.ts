@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { adminDb, assertGaBaseline } from '../support/m7m8-fixtures';
 import { setupGa45Users, type Ga45Key, type Ga45User } from '../support/m7m8-ga45-fixtures';
-import { call, cleanupGaib1, cleanupM7Users, expectErr, fakeCompany, key, mkPo, okData, poGet, prAct, prGetRaw, receive, seedGaib1Vendor } from '../support/gaib1-fixtures';
+import { call, cleanupGaib1, cleanupM7Users, expectErr, fakeCompany, gaib1Name, key, mkPo, okData, poGet, prAct, prGetRaw, receive, seedGaib1Vendor } from '../support/gaib1-fixtures';
 
 // ga-improve-b1 階段 2（資料庫層）：G11 多家買受人公司。
 // 涵蓋：公司清單讀寫權限（讀＝請款或採購檢視／管理，寫＝請款管理）、統編格式與啟用中不重複、預設至多一家、設定讀寫相容（settings_get 回預設公司、settings_set 雙寫並更新預設公司）、
@@ -87,6 +87,21 @@ test('新增公司：第一家自動成為預設、統編格式與重複被擋�
   B = rows2.find((x) => x.tax_id === b.tax_id);
   expect(B.is_default).toBe(false);
   expect(rows2.filter((x) => x.is_default)).toHaveLength(1);
+});
+
+test('統編檢查碼：新增與修改統編時檢查碼錯誤擋下（TAX_CHECKSUM_INVALID、資料不變）；既有統編不改可照常編輯（統編官方查核）', async () => {
+  const before = (await list()).rows.length;
+  expectErr(await save({ name: '檢查碼錯誤', tax_id: '12345678' }), 400, 'TAX_CHECKSUM_INVALID', '檢查碼');
+  expect((await list()).rows).toHaveLength(before);
+  // 修改成檢查碼錯誤的統編：擋下，原統編不變
+  const cur = (await list()).rows.find((x: any) => x.id === B.id);
+  expectErr(await save({ id: B.id, name: B.name, tax_id: '12345678' }, cur.updated_at), 400, 'TAX_CHECKSUM_INVALID');
+  expect((await list()).rows.find((x: any) => x.id === B.id).tax_id).toBe(B.tax_id);
+  // 統編沒改：其他欄位（名稱）照常編輯
+  const renamed = gaib1Name('C-乙改名');
+  okData(await save({ id: B.id, name: renamed, tax_id: B.tax_id }, cur.updated_at));
+  expect((await list()).rows.find((x: any) => x.id === B.id).name).toBe(renamed);
+  B = (await list()).rows.find((x: any) => x.id === B.id);
 });
 
 test('預設公司至多一家、設定讀取回預設公司（相容舊畫面）、設定寫入會更新預設公司', async () => {

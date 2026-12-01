@@ -25,6 +25,7 @@ import { compatApi, templatesApi, unlinkedEquipment } from "./templates";
 import { transfersApi } from "./transfers";
 import { equipmentScrapsApi } from "./equipment-scraps";
 import { vendorOptionsApi, vendorsApi } from "./vendors";
+import { taxRegistryApi } from "./tax-registry";
 import { serviceCategoriesApi } from "./service-categories";
 import { serviceRegionsApi } from "./service-regions";
 import { utilityBillsApi } from "./utility-bills";
@@ -112,6 +113,9 @@ export async function dispatch(ctx: Context, request: NextRequest, segments: str
       return vendorsApi(ctx, request, rest);
     case "vendor-options":
       return vendorOptionsApi(ctx, request);
+    // 統編官方查核：廠商與買受人公司表單即時查詢（只能伺服器端呼叫政府 API）
+    case "tax-registry":
+      return taxRegistryApi(ctx, request, rest);
     case "service-categories":
       return serviceCategoriesApi(ctx, request, rest);
     case "service-regions":

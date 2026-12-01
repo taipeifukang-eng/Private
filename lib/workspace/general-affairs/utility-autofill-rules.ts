@@ -8,8 +8,12 @@ export type AutofillIdentifier = {
   service_identifier: string; billing_month: string; bill_id: string; bill_count: number;
   payee_vendor_id: string | null; payee_vendor_name: string | null; payee_tax_id: string | null;
   account_number: string | null; service_label: string | null; equipment_serial: string | null;
+  /** 該號碼最近一筆帳單的買受人（公司已停用則三欄都是 null）；舊回應沒有這三欄。 */
+  buyer_company_id?: string | null; buyer_name?: string | null; buyer_tax_id?: string | null;
 };
-export type AutofillData = { last_payee: AutofillLastPayee | null; identifiers: AutofillIdentifier[] };
+export type AutofillBuyer = { company_id: string; name: string; tax_id: string };
+/** store_buyer：這間門市的預設買受人；default_buyer：公司預設（都只含啟用中的公司）；舊回應沒有這兩欄。 */
+export type AutofillData = { last_payee: AutofillLastPayee | null; identifiers: AutofillIdentifier[]; store_buyer?: AutofillBuyer | null; default_buyer?: AutofillBuyer | null };
 
 /** 讀「自動帶入」的查詢參數整形（GET utility-bills/autofill）。據點二擇一：store_id（門市）或 location_name（其他據點）；費用類型必填。 */
 export function parseAutofillParams(params: URLSearchParams): Record<string, unknown> {

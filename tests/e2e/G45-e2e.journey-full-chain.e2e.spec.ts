@@ -654,13 +654,13 @@ test('13. 假設 (a) 與 F5：設定頁尾差旁有提示；檢視者與無廠�
   test.setTimeout(240_000);
   const SET = `${P}/payment-settings`;
   const cur = await get('clerk', SET);
-  const set = await send('clerk', 'put', SET, { buyer_title: 'QA-GA45 自家抬頭', buyer_tax_id: '12345678', expected_updated_at: cur.body.data.updated_at });
+  const set = await send('clerk', 'put', SET, { buyer_title: 'QA-GA45 自家抬頭', buyer_tax_id: '12345675', expected_updated_at: cur.body.data.updated_at });
   expect(set.status, JSON.stringify(set.body)).toBe(200);
   try {
     for (const who of ['viewer', 'novendor']) {
       const meta = await get(who, `${INV}/meta`);
       expect(meta.status, JSON.stringify(meta.body)).toBe(200);
-      expect(meta.body.settings.buyer_tax_id, who).toBe('12345678');
+      expect(meta.body.settings.buyer_tax_id, who).toBe('12345675');
     }
     const { ctx, page, errors } = await pageForUser(browser, states.viewer, testInfo);
     try {
@@ -668,7 +668,7 @@ test('13. 假設 (a) 與 F5：設定頁尾差旁有提示；檢視者與無廠�
       await nav(page, '請款單');
       await vis(page, 'pr-settings').click();
       await expect(vis(page, 'ps-tol-hint')).toContainText('重新檢查');
-      await expect(vis(page, 'ps-tax')).toHaveValue('12345678');
+      await expect(vis(page, 'ps-tax')).toHaveValue('12345675');
       expect(noConsole(errors)).toEqual([]);
     } finally {
       await ctx.close();

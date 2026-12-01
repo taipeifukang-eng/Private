@@ -13,6 +13,7 @@ import { parseAutofillParams } from "./utility-autofill-rules";
 import { checkKwh } from "./utility-kwh-rules";
 import { isUuid, pagingMeta, parsePaging } from "./rules";
 import { parseUtilityBillExtraFilters, pickPayeeField, validateSetPayee } from "./utility-payment-rules";
+import { hasReportFilters, parseReportFilters, pickBuyerField, reportFilterArgs } from "./utility-buyer-rules";
 import { scanTokenCreate, scanTokenRevoke } from "./utility-scan";
 import { GaError, body, respond, rpc, validated, type Context } from "./server";
 
@@ -45,6 +46,10 @@ export async function utilityBillsApi(ctx: Context, request: NextRequest, rest: 
   if (a === "payees") {
     if (m !== "GET") throw new GaError(405, "不支援的操作");
     return payees(ctx);
+  }
+  if (a === "buyers") {
+    if (m !== "GET") throw new GaError(405, "不支援的操作");
+    return buyers(ctx, new URL(request.url));
   }
   if (a === "set-payee") {
     if (m !== "POST") throw new GaError(405, "不支援的操作");
@@ -109,6 +114,15 @@ async function payees(ctx: Context) {
   return respond({ data: r.data ?? [], category_id: r.category_id ?? null, permissions: ab });
 }
 
+/** 拆單：帳單表單與報表篩選用的買受人清單（回公司的名稱與統編、預設公司 id；預設只回啟用中的公司，include_inactive=1 時另外附有帳單的已停用公司）。需水電網費檢視或管理（請款設定的清單要請款或採購檢視，水電人員不一定有）。 */
+async function buyers(ctx: Context, url: URL) {
+  const ab = needView(ctx);
+  // include_inactive=1（報表篩選用）：另外附上「有帳單的已停用公司」（is_active＝false），舊帳單才能單獨篩出來。
+  const inactive = ["1", "true"].includes((url.searchParams.get("include_inactive") || "").toLowerCase());
+  const r = await rpc(ctx, "ga_ws_ub_buyers", { p_include_inactive: inactive });
+  return respond({ data: r.data?.companies ?? [], default_id: r.data?.default_id ?? null, permissions: ab });
+}
+
 /** G46 批次補填繳費單位：只填空白，已有繳費單位與已刪除的跳過並回報；一次最多 200 筆。需水電話網費管理。 */
 async function setPayee(ctx: Context, request: NextRequest) {
   needManage(ctx, "補填繳費單位");
@@ -133,14 +147,19 @@ async function detail(ctx: Context, id: string) {
 async function report(ctx: Context, url: URL) {
   needView(ctx);
   const q = validated(() => parseReportParams(url.searchParams));
-  const r = await rpc(ctx, "ga_ws_ub_report", { p_mode: q.mode, p_year: q.year, p_period: q.period });
+  const f = validated(() => parseReportFilters(url.searchParams));
+  // 沒有任何篩選仍呼叫舊函式（舊資料庫、舊測試完全相容）；有買受人或排除加盟店才呼叫 _ex。
+  const r = hasReportFilters(f)
+    ? await rpc(ctx, "ga_ws_ub_report_ex", { p_mode: q.mode, p_year: q.year, p_period: q.period, ...reportFilterArgs(f) })
+    : await rpc(ctx, "ga_ws_ub_report", { p_mode: q.mode, p_year: q.year, p_period: q.period });
   return respond({ data: r.data });
 }
 
 async function reportMonthly(ctx: Context, url: URL) {
   needView(ctx);
   const year = validated(() => parseMatrixYear(url.searchParams));
-  const r = await rpc(ctx, "ga_ws_ub_year_matrix", { p_year: year });
+  const f = validated(() => parseReportFilters(url.searchParams));
+  const r = hasReportFilters(f) ? await rpc(ctx, "ga_ws_ub_year_matrix_ex", { p_year: year, ...reportFilterArgs(f) }) : await rpc(ctx, "ga_ws_ub_year_matrix", { p_year: year });
   return respond({ data: r.data });
 }
 
@@ -158,7 +177,10 @@ async function prevPeriod(ctx: Context, url: URL) {
 async function reportDetails(ctx: Context, url: URL) {
   needView(ctx);
   const q = validated(() => parseReportParams(url.searchParams));
-  const r = await rpc(ctx, "ga_ws_ub_report_details", { p_mode: q.mode, p_year: q.year, p_period: q.period });
+  const f = validated(() => parseReportFilters(url.searchParams));
+  const r = hasReportFilters(f)
+    ? await rpc(ctx, "ga_ws_ub_report_details_ex", { p_mode: q.mode, p_year: q.year, p_period: q.period, ...reportFilterArgs(f) })
+    : await rpc(ctx, "ga_ws_ub_report_details", { p_mode: q.mode, p_year: q.year, p_period: q.period });
   return respond({ data: r.data });
 }
 
@@ -184,7 +206,7 @@ async function save(ctx: Context, request: NextRequest, id: string | null) {
   needManage(ctx, "新增或編輯帳單");
   const b = await body(request);
   const expected = id ? validated(() => parseExpectedUpdatedAt(b.expected_updated_at)) : null;
-  const payload = { ...pickBillPayload(b), ...validated(() => pickPayeeField(b)) };
+  const payload = { ...pickBillPayload(b), ...validated(() => pickPayeeField(b)), ...validated(() => pickBuyerField(b)) };
   // 新增電費帳單度數必填：先在這裡擋掉（編輯時舊帳單的補填由資料庫函式判斷）。
   if (!id) {
     const k = checkKwh(String(payload.expense_type ?? ""), payload.electricity_kwh);

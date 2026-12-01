@@ -159,6 +159,8 @@ test('總務一人完整劇本', async ({ browser }, testInfo) => {
         await d.getByTestId('uf-type').selectOption('ELECTRICITY');
         await d.getByTestId('uf-month').fill('2038-03');
         await d.getByTestId('uf-payee').selectOption(vendorId);
+        // 拆單之後買受人記在帳單上（建立請款單時依帳單買受人決定抬頭，請款單頁不再選買受人）
+        await d.getByTestId('uf-buyer').selectOption(companyId);
         await d.getByTestId('uf-ident').fill(b.ident);
         await d.getByTestId('uf-amount').fill(String(b.amount));
         await d.getByTestId('uf-period-start').fill('2038-01-01');
@@ -212,7 +214,7 @@ test('總務一人完整劇本', async ({ browser }, testInfo) => {
     });
 
     // ---------- 4. 建立水電請款單
-    ok = await step(page, 'pr-create', '建立水電請款單（繳費單位、買受人、預計付款日＝今天）', async () => {
+    ok = await step(page, 'pr-create', '建立水電請款單（繳費單位、預計付款日＝今天；買受人由帳單決定）', async () => {
       await openGaSide(page);
       await shell(page).locator('aside').getByRole('button', { name: '請款單', exact: true }).locator('visible=true').first().click();
       await vis(page, 'new-pr-utility').click();
@@ -220,7 +222,7 @@ test('總務一人完整劇本', async ({ browser }, testInfo) => {
       await vis(page, 'pu-vendor').selectOption(vendorId);
       await expect(page.locator('[data-testid="pu-bill"]:visible')).toHaveCount(4, { timeout: 15_000 });
       await expect(vis(page, 'pu-count')).toHaveText('4');
-      await vis(page, 'pu-buyer').selectOption(companyId);
+      await expect(vis(page, 'pu-split-preview')).toContainText(companyName);
       await vis(page, 'pu-pay-date').fill(today);
       await vis(page, 'pu-save').click();
       await expect(vis(page, 'pu-status')).toHaveText('草稿', { timeout: 15_000 });

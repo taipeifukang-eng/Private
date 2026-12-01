@@ -5,8 +5,12 @@
 //   POST   /buyer-companies                新增或修改（有 id 是修改，帶 expected_updated_at；帶 idempotency_key）
 //   POST   /buyer-companies/:id/default    設為預設
 //   POST   /buyer-companies/:id/deactivate 停用（預設公司要先改指定其他公司）
+//   GET    /buyer-companies/stores          門市預設買受人（適用門市）清單：每間門市目前對應的公司、是否加盟店、尚未設定的加盟店數
+//   POST   /buyer-companies/:id/stores      設定這家公司的適用門市（整份取代；搬移別家的門市需 confirm_move；帶 expected_version）
+//   POST   /buyer-companies/stores/reapply  把門市的歷史帳單改成該買受人（dry_run 預設 true 先試算；草稿請款單內的不改）
 import { NextRequest } from "next/server";
 import { validateBuyerCompanyPayload } from "./buyer-company-rules";
+import { parseReapplyPayload, validateBuyerStoresPayload } from "./buyer-store-rules";
 import { isUuid } from "./rules";
 import { parseExpectedUpdatedAt } from "./vendor-rules";
 import { GaError, body, respond, rpc, validated, type Context } from "./server";
@@ -21,9 +25,29 @@ const idOf = (v: string | undefined) => {
   return v as string;
 };
 
+/** 門市對應清單：請款檢視／管理、採購檢視／管理，或水電檢視／管理（帳單表單提示加盟店用）。 */
+const canViewStores = (ctx: Context) => canView(ctx) || ctx.has("general_affairs.utility_bill.view", "general_affairs.utility_bill.manage");
+
 export async function buyerCompaniesApi(ctx: Context, request: NextRequest, rest: string[]) {
   const m = request.method;
   const [a, b] = rest;
+  // 門市預設買受人（適用門市）：必須在 idOf(a) 之前判斷，"stores" 不是公司 id。
+  if (a === "stores") {
+    if (!b && m === "GET") {
+      if (!canViewStores(ctx)) throw new GaError(403, "沒有查看門市買受人設定的權限");
+      const r = await rpc(ctx, "ga_ws_buyer_store_list", {});
+      return respond({ data: r.data?.stores ?? [], map_version: r.data?.map_version ?? null, unmapped_franchise_count: r.data?.unmapped_franchise_count ?? 0, permissions: { canEdit: !!r.data?.can_edit, canReapply: !!r.data?.can_reapply } });
+    }
+    if (b === "reapply" && m === "POST") {
+      needManage(ctx, "調整買受人公司適用門市");
+      if (!ctx.has("general_affairs.utility_bill.manage")) throw new GaError(403, "沒有修改水電帳單的權限（需要水電話網費管理權限）");
+      const raw = await body(request);
+      const p = validated(() => parseReapplyPayload(raw));
+      const r = await rpc(ctx, "ga_ws_buyer_store_reapply", { p_company: p.company_id, p_store_ids: p.store_ids, p_from_month: p.from_month, p_dry_run: p.dry_run });
+      return respond({ data: r.data });
+    }
+    throw new GaError(b ? 404 : 405, b ? "找不到這個功能" : "不支援的操作");
+  }
   if (!a) {
     if (m === "GET") {
       if (!canView(ctx)) throw new GaError(403, "沒有查看買受人公司的權限");
@@ -44,6 +68,13 @@ export async function buyerCompaniesApi(ctx: Context, request: NextRequest, rest
     throw new GaError(405, "不支援的操作");
   }
   const id = idOf(a);
+  if (b === "stores" && m === "POST") {
+    needManage(ctx, "調整買受人公司適用門市");
+    const raw = await body(request);
+    const p = validated(() => validateBuyerStoresPayload(raw));
+    const r = await rpc(ctx, "ga_ws_buyer_store_set", { p_company: id, p_store_ids: p.store_ids, p_confirm_move: p.confirm_move, p_expected_version: p.expected_version });
+    return respond({ data: r.data?.stores ?? [], map_version: r.data?.map_version ?? null, unmapped_franchise_count: r.data?.unmapped_franchise_count ?? 0, added: r.data?.added ?? 0, removed: r.data?.removed ?? 0, moved: r.data?.moved ?? 0 });
+  }
   if (b === "default" && m === "POST") {
     needManage(ctx, "調整買受人公司");
     const r = await rpc(ctx, "ga_ws_buyer_company_set_default", { p_id: id });
