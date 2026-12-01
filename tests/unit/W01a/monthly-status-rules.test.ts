@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   canDoMonthlyAction,
+  canRebuildMonth,
   canExpandPerformance,
   computeStoreStats,
   deriveMonthState,
@@ -32,7 +33,8 @@ describe('M1-x1 狀態 × 動作規則表', () => {
   // 完整 3 × 8 矩陣，逐格釘住，避免有人悄悄改規則。
   const expected: Record<MonthlyStatus, MonthlyAction[]> = {
     draft: ['add', 'edit', 'delete', 'submit'],
-    submitted: ['confirm', 'revert', 'export'],
+    // 2026-12-01 照舊版：已送審到確認前仍可新增與編輯；刪除維持只限草稿（W01a-q1）。
+    submitted: ['add', 'edit', 'confirm', 'revert', 'export'],
     confirmed: ['unconfirm', 'export'],
   };
   for (const status of MONTHLY_STATUSES) {
@@ -48,6 +50,16 @@ describe('M1-x1 狀態 × 動作規則表', () => {
     for (const bad of ['', 'DRAFT', 'in_progress', null, undefined, 1, '__proto__', 'toString']) {
       for (const action of MONTHLY_ACTIONS) expect(canDoMonthlyAction(bad, action)).toBe(false);
     }
+  });
+
+  it('2026-12-01：已送審仍可新增、編輯；已確認才擋；初始化與依異動重算只限草稿', () => {
+    expect(canDoMonthlyAction('submitted', 'add')).toBe(true);
+    expect(canDoMonthlyAction('submitted', 'edit')).toBe(true);
+    expect(canDoMonthlyAction('confirmed', 'add')).toBe(false);
+    expect(canDoMonthlyAction('confirmed', 'edit')).toBe(false);
+    expect(monthlyActionBlockedMessage('confirmed', 'edit')).toContain('取消確認');
+    expect(canRebuildMonth('draft')).toBe(true);
+    for (const s of ['submitted', 'confirmed', '', null, undefined]) expect(canRebuildMonth(s)).toBe(false);
   });
 
   it('W01a-q1：只有草稿可刪，已送審與已確認提示需先退回', () => {

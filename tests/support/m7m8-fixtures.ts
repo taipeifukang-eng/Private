@@ -155,7 +155,7 @@ export async function seedTransfer(sourceId: string, destId: string, partId: str
 export type M7User = { key: string; id: string; email: string; password: string };
 
 /** 建立測試帳號：real_store_manager（DEV 既有的真正 store_manager 角色 + 指派 VW001）、admin_ungranted（舊式管理員，沒掛任何角色）。 */
-export async function setupM7Users(keys: ('real_store_manager' | 'admin_ungranted' | 'plain_member' | 'roster_supervisor' | 'roster_area_manager' | 'bare_supervisor' | 'bare_area_manager' | 'switch_supervisor' | 'switch_area_manager')[]): Promise<{ users: Record<string, M7User>; teardown: () => Promise<string[]> }> {
+export async function setupM7Users(keys: ('real_store_manager' | 'admin_ungranted' | 'plain_member' | 'roster_supervisor' | 'roster_area_manager' | 'bare_supervisor' | 'bare_area_manager' | 'switch_supervisor' | 'switch_area_manager' | 'monthly_store_manager')[]): Promise<{ users: Record<string, M7User>; teardown: () => Promise<string[]> }> {
   runIdOrThrow();
   const db = adminDb();
   const left = await cleanupM7Users(db);
@@ -197,6 +197,23 @@ export async function setupM7Users(keys: ('real_store_manager' | 'admin_ungrante
       }
       for (const roleId of [memberRole.id, sw.id]) must(await db.from('user_roles').insert({ user_id: uid, role_id: roleId, is_active: true }), `user_roles ${key}`);
       must(await db.from('store_managers').insert({ user_id: uid, store_id: s.ZT01.id, role_type: key === 'switch_supervisor' ? 'supervisor' : 'area_manager', is_primary: false }), `store_managers ${key}`);
+    }
+    // 2026-12-01 每月人員狀態送審後補登劇本：DEV 沒有「被指派門市＋可編輯、送審、補登」的店長帳號，
+    // 臨時角色 m7m8_test_monthly_sm 只給每月人員的查看、編輯、送審、新增、補登與支援時數權限，指派 ZT01 店長（teardown 一併刪除）。
+    if (key === 'monthly_store_manager') {
+      const code = `${M7_ROLE_PREFIX}monthly_sm`;
+      let role = must(await db.from('roles').select('id').eq('code', code).maybeSingle(), '讀取月結店長測試角色') as { id: string } | null;
+      if (!role) {
+        role = must(await db.from('roles').insert({ code, name: 'M7M8 測試 月結店長', description: '每月人員狀態送審後補登劇本的測試臨時角色', is_active: true, is_system: false }).select('id').single(), '建立月結店長測試角色') as { id: string };
+        // DEV 的 monthly_staff_status 寫入 RLS 要 confirm 或 view_all（正式區是看門市名單），所以多掛 view_all 讓店長本人的寫入在 DEV 生效。
+        const wanted = ['monthly.status.view', 'monthly.status.view_all', 'monthly.status.view_own', 'monthly.status.edit', 'monthly.status.submit', 'monthly.status.add_employee', 'monthly.status.view_stats', 'monthly.allowance.edit_support_bonus', 'monthly.allowance.edit_support_hours'];
+        const perms = (must(await db.from('permissions').select('id,code').in('code', wanted), '讀取每月人員權限') as { id: string; code: string }[]) || [];
+        // DEV 沒有 monthly.status.add_employee（正式區有）：只掛 DEV 存在的碼，手動新增改由管理員操作。
+        if (!perms.some((p) => p.code === 'monthly.allowance.edit_support_bonus')) throw new Error('DEV 缺少 monthly.allowance.edit_support_bonus');
+        must(await db.from('role_permissions').insert(perms.map((p) => ({ role_id: role!.id, permission_id: p.id }))), '月結店長測試角色權限');
+      }
+      must(await db.from('user_roles').insert({ user_id: uid, role_id: role.id, is_active: true }), `user_roles ${key}`);
+      must(await db.from('store_managers').insert({ user_id: uid, store_id: s.ZT01.id, role_type: 'store_manager', is_primary: true }), `store_managers ${key}`);
     }
     // 在門市名單上（督導、區經理），掛 store_manager 角色：用來驗證 C12「三種名單身分都能唯讀看自己門市」。
     if (key === 'roster_supervisor' || key === 'roster_area_manager') {

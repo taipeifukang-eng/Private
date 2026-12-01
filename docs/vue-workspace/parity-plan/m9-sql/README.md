@@ -339,3 +339,11 @@
 - 順序：80 之後才可套用；請不要在 97 之後重跑 80（會蓋回舊版）。
 - **2026-11-30 正式區實際執行紀錄（agent 執行）**：套用前唯讀核對 md5 為 80 版 → 套用 97 成功 → `.verify.sql` 5 列 ok 全 true。
 - 已知：`WORKSPACE_ORG_PROFILE` 的錯誤訊息仍保留在 `lib/workspace/movement-errors.ts`（相容舊版函式與還原情境，新版函式不再丟出）。
+
+## 98 每月人員狀態「已送審」仍可補登與編輯（2026-12-01，DEV 已實跑，正式區 2026-12-01 已套用）
+
+- 檔案：`98_monthly_submitted_editable.sql`（替換三個存檔函式、可重複執行）、`.verify.sql`（6 列 ok 全 true）、`.rollback.sql`（換回原版）。DEV 對應 `supabase/workspace-dev/20261201100000_monthly_submitted_editable.sql`（`scripts/apply-workspace-monthly-submitted-editable-dev.cjs`）。
+- 起因：門市回報新版無法新增交通費用。新版一送審就整月鎖定，舊版要到「已確認」才鎖；使用者問卷決定照舊版。
+- 行為：`workspace_save_monthly_allowance`（五種補登）、`workspace_save_monthly_summary`（統計、支援時數）、`workspace_add_monthly_employee`（手動新增）的鎖定條件由「已送審或已確認」改為「只有已確認」。手動新增時若門市本月已送審，新列直接是 `submitted`（避免混合狀態讓審核者無法確認）。刪除人員、初始化、依異動重算、異動自動回寫（`workspace_staff_month_locked`）不變，仍只限草稿。
+- 守衛：每個函式本文（忽略 CR）md5 必須是原版或 98 版：`workspace_add_monthly_employee` a8805e34… → 7372c578…、`workspace_save_monthly_allowance` f4113e53… → 021cd825…、`workspace_save_monthly_summary` 385e026e… → d1602474…。2026-12-01 唯讀核對 DEV 與正式區原版 md5 相同。
+- **2026-12-01 正式區實際執行紀錄（agent 執行，使用者問卷授權「DEV 劇本通過後直接套正式區」）**：套用 98 成功 → `.verify.sql` 6 列 ok 全 true。

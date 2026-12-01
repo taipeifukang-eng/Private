@@ -24,6 +24,7 @@ import {
 } from "@/app/store/actions";
 import {
   canDoMonthlyAction,
+  canRebuildMonth,
   computeStoreStats,
   monthlyActionBlockedMessage,
   preSubmitReport,
@@ -494,13 +495,13 @@ export async function POST(request: Request) {
           : null;
       }
       updates.updated_at = new Date().toISOString();
-      // 舊版 updateStaffStatus 後寫覆蓋（W03-q3 同一決定）：不再用 updated_at 樂觀鎖；仍只允許草稿。
+      // 舊版 updateStaffStatus 後寫覆蓋（W03-q3 同一決定）：不再用 updated_at 樂觀鎖；草稿與已送審可改（2026-12-01 照舊版），已確認不可。
       const row = checked(
         await ctx.auth
           .from("monthly_staff_status")
           .update(updates)
           .eq("id", body.id)
-          .eq("status", "draft")
+          .in("status", ["draft", "submitted"])
           .select()
           .maybeSingle(),
       );
@@ -520,7 +521,8 @@ export async function POST(request: Request) {
       const summary = await getStoreMonthlySummary(month, body.store);
       const storeStatus = String(summary.data?.store_status || "");
       if (
-        rows.some((r) => !canDoMonthlyAction(r.status, "edit")) ||
+        // 依異動重算會整批覆寫名冊，維持只限草稿（2026-12-01 已送審可手動編輯，但不自動重算）。
+        rows.some((r) => !canRebuildMonth(r.status)) ||
         ["submitted", "confirmed"].includes(storeStatus)
       )
         throw new WorkspaceError(409, "此月份已送審或已確認，請先退回草稿再依異動重算");

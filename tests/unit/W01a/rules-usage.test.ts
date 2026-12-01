@@ -21,7 +21,7 @@ describe('M1-x1 規則表被實際引用', () => {
   });
   it('Vue 畫面引用規則表（狀態、按鈕可用性、送審前檢查、自動跳下一間、標籤）', () => {
     expect(page).toContain('lib/workspace/monthly-status-rules');
-    for (const fn of ['canDoMonthlyAction', 'rowsAllow', 'nextUnconfirmedStore', 'staffTags', 'resolveMonthState']) expect(page).toContain(fn);
+    for (const fn of ['canRebuildMonth', 'rowsAllow', 'nextUnconfirmedStore', 'staffTags', 'resolveMonthState']) expect(page).toContain(fn);
     expect(page).not.toMatch(/r\.status\s*===\s*['"]submitted['"]/);
   });
   it('規則表是純檔案：不 import 任何伺服器或 Supabase 模組', () => {

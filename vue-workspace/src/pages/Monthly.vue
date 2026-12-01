@@ -6,8 +6,8 @@ import Modal from "../components/Modal.vue";
 import MonthlyTools from "../components/MonthlyTools.vue";
 import TopScrollTable from "../components/TopScrollTable.vue";
 import {
-  canDoMonthlyAction,
   canExpandPerformance,
+  canRebuildMonth,
   levelSuffix,
   movementTypeLabel,
   nextUnconfirmedStore,
@@ -66,9 +66,10 @@ const queryChanged = computed(
 const monthState = computed(
   () => resolveMonthState(rows.value, permissions.value.storeStatus) || "not_started",
 );
+// 初始化、依異動重算會整批覆寫名冊：只限草稿（2026-12-01 已送審可手動編輯與補登，但不整批重建）。
 const monthLocked = computed(
   () =>
-    rows.value.some((r) => !canDoMonthlyAction(r.status, "edit")) ||
+    rows.value.some((r) => !canRebuildMonth(r.status)) ||
     ["submitted", "confirmed"].includes(String(permissions.value.storeStatus)),
 );
 // 規格 B.1／B.2：照舊版，門市未確認時每列（含已送審）都顯示「編輯」「刪除」，不另看 edit 權限；

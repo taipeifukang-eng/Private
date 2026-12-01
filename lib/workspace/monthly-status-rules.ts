@@ -49,9 +49,17 @@ export const MONTHLY_ACTIONS_NEED_ASSIGNMENT: readonly MonthlyAction[] = ['add',
  */
 export const MONTHLY_STATUS_RULES: Record<MonthlyStatus, Record<MonthlyAction, boolean>> = {
   draft: { add: true, edit: true, delete: true, submit: true, confirm: false, revert: false, unconfirm: false, export: false },
-  submitted: { add: false, edit: false, delete: false, submit: false, confirm: true, revert: true, unconfirm: false, export: true },
+  // 2026-12-01 照舊版：已送審到確認前仍可新增與編輯（補登交通費、誤餐費等）；刪除維持只限草稿（W01a-q1）。
+  submitted: { add: true, edit: true, delete: false, submit: false, confirm: true, revert: true, unconfirm: false, export: true },
   confirmed: { add: false, edit: false, delete: false, submit: false, confirm: false, revert: false, unconfirm: true, export: true },
 };
+
+/**
+ * 初始化本月人員、依異動重算會整批覆寫名冊：只限草稿（2026-12-01：已送審雖可手動編輯與補登，但不整批重建）。
+ */
+export function canRebuildMonth(status: unknown): boolean {
+  return status === 'draft';
+}
 
 export function isMonthlyStatus(value: unknown): value is MonthlyStatus {
   return typeof value === 'string' && (MONTHLY_STATUSES as readonly string[]).includes(value);
@@ -69,7 +77,7 @@ export function monthlyActionBlockedMessage(status: unknown, action: MonthlyActi
     return status === 'confirmed' || status === 'submitted'
       ? '已送審或已確認的人員不可刪除，請先退回草稿後再刪除'
       : '此人員目前不可刪除，請重新查詢';
-  if (action === 'add' || action === 'edit') return '此月份已送審或確認，請先退回草稿';
+  if (action === 'add' || action === 'edit') return status === 'confirmed' ? '此月份已確認，請先取消確認' : '此月份目前不可修改，請重新查詢';
   if (action === 'submit') return '只有草稿可以送出審核';
   if (action === 'confirm') return '只有已送審的月份可以確認';
   if (action === 'revert') return '只有已送審的月份可以退回草稿';
