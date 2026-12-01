@@ -8,6 +8,7 @@ import { isUuid, orIlike, pagingMeta, parsePaging } from "./rules";
 import { DISPOSAL_METHOD_LABEL, SCRAP_MESSAGES, SCRAP_PHOTO_MAX, SCRAP_STATUSES, SCRAP_TRANSITIONS, scrapAbilities, validateActionNote, validateDisposalPayload, validateScrapPayload, type ScrapWho } from "./scrap-rules";
 import { checkFile, checkTotalSize, fileExtension, isImageType, SIGNED_URL_SECONDS } from "./upload-rules";
 import { GaError, body, dbError, must, respond, rpc, type Context } from "./server";
+import { hasGaCenterSwitch } from "./members";
 
 const BUCKET = "general-affairs-attachments";
 const SELECT =
@@ -36,6 +37,7 @@ const canApprove = (ctx: Context) => dbCan(ctx.permissions, GA.scrapApprove);
 
 /** 登入者所在的所有門市（store_managers 任何身分，與上線貼標的店長判定一致）。 */
 async function memberStoreIds(ctx: Context): Promise<string[]> {
+  if (!hasGaCenterSwitch(ctx)) return [];
   const rows = ((await must((adminClient() as any).from("store_managers").select("store_id").eq("user_id", ctx.user.id))) as any[]) || [];
   return Array.from(new Set(rows.map((r) => r.store_id as string)));
 }

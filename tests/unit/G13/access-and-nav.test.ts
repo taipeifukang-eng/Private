@@ -6,6 +6,7 @@ import { resolveAccess } from '@/lib/workspace/permission-semantics';
 import { WORKSPACE_PAGE_META } from '../../../vue-workspace/src/workspace-page-meta';
 
 // G13：入口旗標（調撥／流水查看或管理、餘額查看，或門市名單任何身分）、側欄「調撥與收貨」入口、頁面註冊。
+const SC = 'general_affairs.service_center.access'; // 2026-12-01 入口總開關：店長角色／名單身分要同時有這個權限才放行
 const access = (codes: string[], opts: { roleCode?: string } = {}) =>
   resolveAccess([{ is_active: true, role: { code: opts.roleCode || 'x', role_permissions: codes.map((c) => ({ is_allowed: true, permission: { code: c, is_active: true } })) } }]);
 const items = (a: ReturnType<typeof access>, o: { storeMember?: boolean; rosterMember?: boolean } = {}) =>
@@ -22,9 +23,13 @@ describe('gaInventoryTransfers 旗標', () => {
     }
   });
   it('門市名單任何身分：有；只有店長角色代碼但不在名單：沒有', () => {
-    expect(gaFlags(access([]).has, false, false, true).gaInventoryTransfers).toBe(true);
-    expect(gaFlags(access([]).has, true, true, false).gaInventoryTransfers).toBe(false);
+    expect(gaFlags(access([SC]).has, false, false, true).gaInventoryTransfers).toBe(true);
+    expect(gaFlags(access([SC]).has, true, true, false).gaInventoryTransfers).toBe(false);
     expect(gaFlags(access([]).has, false).gaInventoryTransfers).toBe(false);
+  });
+  it('入口總開關：名單身分沒有 service_center.access，沒有調撥與收貨', () => {
+    expect(gaFlags(access([]).has, false, false, true).gaInventoryTransfers).toBe(false);
+    expect(gaFlags(access([]).has, true, true, true).gaInventoryTransfers).toBe(false);
   });
 });
 
@@ -43,11 +48,15 @@ describe('側欄：調撥與收貨', () => {
     expect(items(access(['general_affairs.service_center.access'])).filter((i) => i.kind === 'ga-inventory-transfers')).toHaveLength(0);
   });
   it('只憑門市名單身分（舊側欄不列）：補一個「調撥與收貨」入口（唯讀）；有店長角色時舊側欄已列，不再補', () => {
-    const r = items(access([]), { rosterMember: true }).filter((i) => i.kind === 'ga-inventory-transfers');
+    const r = items(access([SC]), { rosterMember: true }).filter((i) => i.kind === 'ga-inventory-transfers');
     expect(r).toHaveLength(1);
     expect(r[0]).toMatchObject({ label: '調撥與收貨' });
-    const sm = items(access([], { roleCode: 'store_manager' }), { rosterMember: true }).filter((i) => i.kind === 'ga-inventory-transfers');
+    const sm = items(access([SC], { roleCode: 'store_manager' }), { rosterMember: true }).filter((i) => i.kind === 'ga-inventory-transfers');
+    expect(sm.length).toBeGreaterThan(0);
     expect(sm.every((i) => i.href === '/general-affairs/inventory/transfers')).toBe(true);
+    // 入口總開關：沒勾 service_center.access，名單身分與店長角色都沒有
+    expect(items(access([]), { rosterMember: true }).filter((i) => i.kind === 'ga-inventory-transfers')).toHaveLength(0);
+    expect(items(access([], { roleCode: 'store_manager' }), { rosterMember: true }).filter((i) => i.kind === 'ga-inventory-transfers')).toHaveLength(0);
     expect(items(access([])).filter((i) => i.kind === 'ga-inventory-transfers')).toHaveLength(0);
   });
   it('頁面 kind 已註冊並綁旗標', () => {

@@ -16,6 +16,7 @@ import {
 } from "./inventory-transfer-rules";
 import { FILTERS_BOOL, isUuid, orIlike, pagingMeta, parsePaging } from "./rules";
 import { GaError, body, dbError, must, respond, rpc, validated, type Context } from "./server";
+import { hasGaCenterSwitch } from "./members";
 
 const TRANSFER_COLUMNS = "id,transfer_no,source_location_id,destination_location_id,status,reason,notes,shipping_method,source_confirmed_at,source_confirmed_by,shipped_at,received_at,received_by,canceled_at,canceled_by,cancel_reason,exception_type,unreceived_note,unreceived_marked_at,store_report_type,store_report_note,store_reported_at,created_at,created_by,updated_at";
 const ITEM_COLUMNS = "id,transfer_id,part_id,quantity_input,input_unit_type,notes,source_transaction_id,receipt_transaction_id,return_transaction_id";
@@ -24,6 +25,7 @@ const NIL = "00000000-0000-0000-0000-000000000000";
 
 /** 登入者在哪些門市的名單上（店長、督導、區經理任何身分都算；C10 回報問題用，2026-11-11 驗收決定 B）。 */
 async function managerStoreIds(ctx: Context): Promise<string[]> {
+  if (!hasGaCenterSwitch(ctx)) return [];
   const rows = ((await must((adminClient() as any).from("store_managers").select("store_id").eq("user_id", ctx.user.id))) as any[]) || [];
   return Array.from(new Set(rows.map((r) => r.store_id as string)));
 }

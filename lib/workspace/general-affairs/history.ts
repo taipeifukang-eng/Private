@@ -7,6 +7,7 @@ import { adminClient } from "../server";
 import { dbCan, GA } from "./access";
 import { isUuid } from "./rules";
 import { GaError, respond, rpc, type Context } from "./server";
+import { hasGaCenterSwitch } from "./members";
 
 const TYPES: Record<string, "EQUIPMENT" | "FACILITY"> = { equipment: "EQUIPMENT", facility: "FACILITY", facilities: "FACILITY", EQUIPMENT: "EQUIPMENT", FACILITY: "FACILITY" };
 const MAIN_STATUSES = ["OPEN", "CLOSED", "PENDING_INTAKE", "WAITING_STORE_SUPPLEMENT", "WAITING_GA_REVIEW", "ACCEPTED", "IN_PROGRESS", "WAITING_STORE_CONFIRMATION", "COMPLETED", "REJECTED", "CANCELED"];
@@ -46,6 +47,7 @@ const TYPE_PERMS = { EQUIPMENT: [GA.equipmentView, GA.equipmentManage], FACILITY
 async function scopeOf(ctx: Context, type: "EQUIPMENT" | "FACILITY" | null) {
   const typed = type ? dbCan(ctx.permissions, ...TYPE_PERMS[type], ...WIDE) : dbCan(ctx.permissions, ...TYPE_PERMS.EQUIPMENT, ...TYPE_PERMS.FACILITY, ...WIDE);
   if (typed) return true;
+  if (!hasGaCenterSwitch(ctx)) throw new GaError(403, "沒有查看維修紀錄的權限");
   const { data, error } = await (adminClient() as any).from("store_managers").select("id").eq("user_id", ctx.user.id).limit(1);
   if (error || !(data || []).length) throw new GaError(403, "沒有查看維修紀錄的權限");
   return false;

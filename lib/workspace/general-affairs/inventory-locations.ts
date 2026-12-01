@@ -11,6 +11,7 @@ import {
 } from "./inventory-rules";
 import { FILTERS_BOOL, isUuid, orIlike, pagingMeta, parsePaging } from "./rules";
 import { GaError, body, dbError, must, respond, rpc, validated, type Context } from "./server";
+import { hasGaCenterSwitch } from "./members";
 
 export const INV = {
   locationView: "general_affairs.inventory_location.view",
@@ -24,6 +25,7 @@ export const INV = {
 
 /** 登入者在門市名單（store_managers，任何身分）上的門市；店長、督導、區經理都算（C12）。 */
 export async function rosterStoreIds(ctx: Context): Promise<string[]> {
+  if (!hasGaCenterSwitch(ctx)) return [];
   const rows = ((await must((adminClient() as any).from("store_managers").select("store_id").eq("user_id", ctx.user.id))) as any[]) || [];
   return Array.from(new Set(rows.map((r) => r.store_id as string)));
 }

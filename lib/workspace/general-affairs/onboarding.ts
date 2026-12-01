@@ -11,6 +11,7 @@ import { attachTemplateHints } from "./label-hints";
 import { validateSerialPayload } from "./purchase-receipt-rules";
 import { checkFile, fileExtension, isImageType, SIGNED_URL_SECONDS, storagePath } from "./upload-rules";
 import { GaError, body, must, respond, rpc, validated, type Context } from "./server";
+import { hasGaCenterSwitch } from "./members";
 
 const BUCKET = "general-affairs-attachments";
 const PURPOSES = ["PRIMARY_IMAGE", "LABEL_POSITION_IMAGE"] as const;
@@ -93,6 +94,7 @@ async function serial(ctx: Context, request: NextRequest) {
 /** 待辦範圍（與資料庫函式相同）：設備／設施查看或管理、需求單管理或全部、門市管理者，或店長名單內任何身分；其餘 403（函式本身對沒範圍的人只會回空清單）。 */
 async function requireTaskScope(ctx: Context) {
   if (dbCan(ctx.permissions, GA.equipmentView, GA.equipmentManage, GA.facilityView, GA.facilityManage, "general_affairs.request.manage", "general_affairs.request.view_all", "store.manage")) return;
+  if (!hasGaCenterSwitch(ctx)) throw new GaError(403, "沒有貼標待辦的查看權限");
   const { data, error } = await (adminClient() as any).from("store_managers").select("id").eq("user_id", ctx.user.id).limit(1);
   if (error || !(data || []).length) throw new GaError(403, "沒有貼標待辦的查看權限");
 }

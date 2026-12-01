@@ -80,7 +80,10 @@ export type GaNavInput = {
 /** 舊 hooks/useNavbarPermissions.ts 的 canAccessGeneralAffairs* 旗標（同一套條件）。 */
 export function legacyNavFlags(input: GaNavInput): Record<GeneralAffairsPermissionFlag, boolean> {
   const { permissions: p, isAdmin } = input;
-  const sm = isStoreManagerRole(input.roleCodes);
+  // 入口總開關：店長角色與名單身分要有「進入總務服務中心」才放行（同 gaFlags）。
+  const centerSwitch = input.has(GA.serviceAccess);
+  const sm = isStoreManagerRole(input.roleCodes) && centerSwitch;
+  const member = !!input.storeMember && centerSwitch;
   const any = (...codes: string[]) => codes.some((c) => p.has(c));
   return {
     canAccessGeneralAffairsService: input.has(GA.serviceAccess),
@@ -91,7 +94,7 @@ export function legacyNavFlags(input: GaNavInput): Record<GeneralAffairsPermissi
         "general_affairs.inventory_balance.view", "general_affairs.inventory_transaction.view", "general_affairs.inventory_transaction.manage",
         "general_affairs.inventory_transfer.view", "general_affairs.inventory_transfer.manage",
       ),
-    canAccessGeneralAffairsEquipment: isAdmin || sm || !!input.storeMember || any(GA.equipmentView, GA.equipmentManage),
+    canAccessGeneralAffairsEquipment: isAdmin || sm || member || any(GA.equipmentView, GA.equipmentManage),
     canAccessGeneralAffairsFacilities: isAdmin || sm || any(GA.facilityView, GA.facilityManage),
     canAccessGeneralAffairsParts: isAdmin || sm || any(GA.partView, GA.partManage),
     canAccessGeneralAffairsVendors:
@@ -136,7 +139,8 @@ export function gaNavigation(input: GaNavInput): GaNavGroup[] {
   // 只憑門市名單身分（督導、區經理）進中心的人（2026-11-11 驗收決定 A）：沒有店長角色、沒有任何總務權限，也不是管理員。
   // 舊側欄的項目只要沒設旗標就會對任何進得了中心的人顯示（需求工作台、料件處理中心、盤點等），這些對他們都是點了被擋的壞入口，
   // 所以只留已移植且旗標為 true 的新版頁面（庫存總覽、調撥、庫存位置、自己門市的清冊等），不留舊網址外連與停用說明。
-  const rosterOnly = !!input.rosterMember && !isStoreManagerRole(input.roleCodes) && !input.isAdmin && !input.has(...GA_CENTER_CODES);
+  // 2026-12-01：名單身分現在必須勾「進入總務服務中心」才進得來，所以判斷「沒有其他總務權限」時要排除這個總開關本身。
+  const rosterOnly = !!input.rosterMember && !isStoreManagerRole(input.roleCodes) && !input.isAdmin && !input.has(...GA_CENTER_CODES.filter((c) => c !== GA.serviceAccess));
   const keepPorted = (i: GaNavItem): GaNavItem | null => {
     const children = i.children?.map(keepPorted).filter((c): c is GaNavItem => !!c);
     if (i.kind) return children?.length ? { ...i, children } : { ...i, children: undefined };

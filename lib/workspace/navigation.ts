@@ -295,9 +295,9 @@ export function workspaceNavigation(
     },
   ];
   const ga = groups.find((g) => g.label === "總務服務中心")!;
+  // 2026-12-01 入口總開關：店長角色與門市名單身分不再自動放行，要有「進入總務服務中心」（已列在上面的入口權限碼）才看得到。
+  const gaCenterSwitch = has("general_affairs.service_center.access");
   ga.items[0].allowed ||=
-    storeManager ||
-    !!features.gaRosterMember ||
     has(
       ...GA_MAINTENANCE_MODULE_CODES,
       ...GA_WORK_ORDER_MODULE_CODES,
@@ -307,7 +307,7 @@ export function workspaceNavigation(
       "general_affairs.service_region.manage",
       "general_affairs.cooperation_record.view",
     );
-  ga.items[1].allowed ||= storeManager;
+  ga.items[1].allowed ||= storeManager && gaCenterSwitch;
   const improvements = groups
     .flatMap((g) => g.items)
     .find((i) => i.href === "/inspection/improvements");

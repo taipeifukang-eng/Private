@@ -22,6 +22,8 @@ export interface NavRule {
   /** 預設 true：isAdminLike 一律可見（hasPermissionCode 的 admin 捷徑）。 */
   adminBypass?: boolean;
   storeManagerBypass?: boolean;
+  /** 2026-12-01 入口總開關：店長角色捷徑還要有這個權限碼才算數（舊 hook 的 isStoreManager 同步加了此條件）。 */
+  storeManagerRequires?: string;
   /** 以舊版 API 結果判斷（目前只有 generalAffairsAccess）。 */
   api?: 'generalAffairsAccess' | 'campaignEntryAccess';
   /** 只在 api 事實為真時才算數的權限碼（例如活動檢視：view_own / 舊 view 還要有任命才進得去）；僅供漂移檢查比對，不單獨放行。 */
@@ -81,7 +83,7 @@ export function isStoreManager(facts: LegacyNavFacts, data: NavMapData): boolean
 export function ruleVisible(rule: NavFlag, facts: LegacyNavFacts, data: NavMapData): boolean {
   if (rule.always) return true;
   if (rule.adminBypass !== false && isAdminLike(facts, data)) return true;
-  if (rule.storeManagerBypass && isStoreManager(facts, data)) return true;
+  if (rule.storeManagerBypass && isStoreManager(facts, data) && (!rule.storeManagerRequires || facts.permissions.includes(rule.storeManagerRequires))) return true;
   if (rule.api === 'generalAffairsAccess' && facts.generalAffairsAccess) return true;
   if (rule.api === 'campaignEntryAccess' && facts.campaignEntryAccess) return true;
   const have = new Set(facts.permissions);

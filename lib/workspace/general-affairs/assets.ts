@@ -17,6 +17,7 @@ import { SCRAP_MESSAGES } from "./scrap-rules";
 import { isUuid, orIlike, pagingMeta, parsePaging } from "./rules";
 import { SIGNED_URL_SECONDS } from "./upload-rules";
 import { GaError, body, dbError, must, respond, rpc, validated, type Context } from "./server";
+import { hasGaCenterSwitch } from "./members";
 
 const BUCKET = "general-affairs-attachments";
 const QR = "qr_token,qr_token_issued_at,qr_token_revoked_at";
@@ -56,6 +57,7 @@ export type AssetAccess = { level: AssetLevel; manage: boolean; storeIds: string
 export async function assetAccess(ctx: Context, kind: AssetKind): Promise<AssetAccess> {
   const manage = dbCan(ctx.permissions, PERMS[kind].manage);
   if (manage || dbCan(ctx.permissions, PERMS[kind].view)) return { level: "full", manage, storeIds: null };
+  if (!hasGaCenterSwitch(ctx)) throw new GaError(403, `沒有${NOUN[kind]}查看權限`);
   const mine = ((await must(adminClient().from("store_managers").select("store_id").eq("user_id", ctx.user.id))) as any[]) || [];
   const storeIds = Array.from(new Set(mine.map((r) => r.store_id as string)));
   if (!storeIds.length) throw new GaError(403, `沒有${NOUN[kind]}查看權限`);

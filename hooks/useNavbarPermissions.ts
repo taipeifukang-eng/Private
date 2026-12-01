@@ -280,9 +280,11 @@ export function useNavbarPermissions(userId: string): NavbarPermissions {
           roleCodeSet.has('owner') ||
           roleCodeSet.has('owner_role');
 
+        // 2026-12-01 入口總開關：店長角色要有「進入總務服務中心」才自動帶出庫存／設備／設施／料件入口（新舊版一致）。
         const isStoreManager =
-          roleCodeSet.has('store_manager_role') ||
-          roleCodeSet.has('store_manager');
+          (roleCodeSet.has('store_manager_role') ||
+            roleCodeSet.has('store_manager')) &&
+          permissionSet.has('general_affairs.service_center.access');
 
         const canAccessGeneralAffairsInventory =
           isAdminLike ||
