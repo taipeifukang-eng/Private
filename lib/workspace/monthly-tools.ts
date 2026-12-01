@@ -17,9 +17,10 @@ export function permit(ctx: Context, code: string) {
 }
 export async function editableMonth(ctx: Context, store: string, month: string) {
   const summary = checked(await ctx.admin.from('monthly_store_summary').select('store_status').eq('store_id', store).eq('year_month', month).maybeSingle());
-  const locked = checked(await ctx.admin.from('monthly_staff_status').select('id').eq('store_id', store).eq('year_month', month).in('status', ['submitted', 'confirmed']).limit(1));
-  if (['submitted', 'confirmed'].includes(summary?.store_status || '') || locked?.length)
-    throw new WorkspaceError(409, '此月份已送審或確認，請先退回草稿再修改');
+  // 2026-12-01 照舊版：已送審到確認前仍可補登；只有已確認才鎖。
+  const locked = checked(await ctx.admin.from('monthly_staff_status').select('id').eq('store_id', store).eq('year_month', month).eq('status', 'confirmed').limit(1));
+  if (summary?.store_status === 'confirmed' || locked?.length)
+    throw new WorkspaceError(409, '此月份已確認，請先取消確認再修改');
 }
 export function validateAllowance(kind: string, rows: any[], month: string) {
   const tool = toolFor(kind);

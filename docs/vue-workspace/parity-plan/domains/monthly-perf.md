@@ -59,7 +59,7 @@
 
 **業務規則**
 
-- 送審或確認後整月鎖定，不可再編輯各式津貼（lib/workspace/monthly-tools.ts editableMonth 回 409）
+- 2026-12-01 起照舊版：已送審到確認前仍可補登各式津貼、編輯統計／支援時數／人員列、手動新增；只有已確認才鎖（lib/workspace/monthly-tools.ts editableMonth 回 409；正式區補丁 98）。刪除人員、初始化、依異動重算仍只限草稿。
 - 非管理員需為 store_managers 指派人員才可編輯該門市（workspace/monthly/route.ts POST）
 - 確認／退回／取消確認需對應高階權限，與 edit／submit 分開判斷
 - 育才與春節獎金金額須為整數；春節分類限藥師／主管／專員；誤餐時段限中餐／晚餐／晚晚餐，身分限藥師／非藥師；交通費大於 0 必須填原因
