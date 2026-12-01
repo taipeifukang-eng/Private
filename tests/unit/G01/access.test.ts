@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { categoryPermissions, dbCan, gaFlags, GA_CENTER_CODES, isCategoryType } from '@/lib/workspace/general-affairs/access';
 import { resolveAccess } from '@/lib/workspace/permission-semantics';
-import { gaNavigation, GA_PAGE_BY_HREF } from '@/lib/workspace/general-affairs/nav';
+import { gaNavigation, GA_PAGE_BY_HREF, legacyNavFlags } from '@/lib/workspace/general-affairs/nav';
 
+const SC = 'general_affairs.service_center.access'; // 2026-12-01 入口總開關：店長角色／名單身分要同時有這個權限才放行
 const access = (codes: string[], opts: { profileRole?: string; roleCode?: string } = {}) =>
   resolveAccess(
     [{ is_active: true, role: { code: opts.roleCode || 'x', role_permissions: codes.map((c) => ({ is_allowed: true, permission: { code: c, is_active: true } })) } }],
@@ -31,8 +32,25 @@ describe('G01 入口旗標', () => {
     expect(gaFlags(access(['general_affairs.facility.view']).has, false)).toMatchObject({ gaFacilityTemplates: true, gaEquipmentTemplates: false });
   });
   it('店長身分：看得到服務中心與料件列表，但沒有分類、新增、型號', () => {
-    const f = gaFlags(access([]).has, true);
+    const f = gaFlags(access([SC]).has, true);
     expect(f).toMatchObject({ gaCenter: true, gaParts: true, gaPartCreate: false, gaEquipmentTemplates: false, gaFacilityTemplates: false, gaPartCategories: false });
+  });
+  it('入口總開關：店長角色／名單身分沒有 service_center.access，一個入口旗標都沒有；有勾才放行', () => {
+    const a = access([]);
+    for (const [sm, member, roster] of [[true, false, false], [false, true, false], [false, false, true], [true, true, true]] as const) {
+      const f = gaFlags(a.has, sm, member, roster);
+      expect(Object.entries(f).filter(([, v]) => v !== false).map(([k]) => k), `${sm}/${member}/${roster}`).toEqual([]);
+    }
+    const on = gaFlags(access([SC]).has, true, true, true);
+    expect(on).toMatchObject({ gaCenter: true, gaParts: true, gaEquipment: true, gaInventory: true, gaInventoryTransfers: true, gaInventoryLocations: true, gaTransfers: true, gaOnboardingTasks: true });
+  });
+  it('入口總開關：旗標以外，舊版側欄旗標（legacyNavFlags）也一樣——店長角色＋名單身分沒有入口權限，全部 false', () => {
+    const a = access([], { roleCode: 'store_manager' });
+    const flags = legacyNavFlags({ has: a.has, permissions: a.permissions as any, roleCodes: a.roleCodes, isAdmin: a.isAdmin, storeMember: true, rosterMember: true });
+    expect(Object.entries(flags).filter(([, v]) => v !== false).map(([k]) => k)).toEqual([]);
+    const b = access([SC], { roleCode: 'store_manager' });
+    const on = legacyNavFlags({ has: b.has, permissions: b.permissions as any, roleCodes: b.roleCodes, isAdmin: b.isAdmin, storeMember: true });
+    expect(on).toMatchObject({ canAccessGeneralAffairsService: true, canAccessGeneralAffairsInventory: true, canAccessGeneralAffairsEquipment: true, canAccessGeneralAffairsFacilities: true, canAccessGeneralAffairsParts: true });
   });
   it('服務中心入口碼清單包含維修、工單與廠商類權限', () => {
     for (const c of ['general_affairs.maintenance_request.create', 'general_affairs.work_order.view_all', 'general_affairs.service_category.view', 'general_affairs.cooperation_record.view']) expect(GA_CENTER_CODES).toContain(c);
@@ -78,9 +96,13 @@ describe('G01 側欄：沿用舊版分組與權限顯示', () => {
     expect(kinds(a)).toEqual(['ga-parts']);
   });
   it('店長身分：不列設施架型（API 會擋），仍可看料件列表', () => {
-    const a = access([], { roleCode: 'store_manager' });
-    expect(kinds(a)).toEqual(['ga-equipment', 'ga-equipment-history', 'ga-equipment-scraps', 'ga-facilities', 'ga-facility-history', 'ga-onboarding-progress', 'ga-onboarding-tasks', 'ga-parts', 'ga-transfers']); // G08／G09：店長有設施清冊與兩種維修紀錄
+    const a = access([SC], { roleCode: 'store_manager' });
+    expect(kinds(a)).toEqual(['ga-center', 'ga-equipment', 'ga-equipment-history', 'ga-equipment-scraps', 'ga-facilities', 'ga-facility-history', 'ga-onboarding-progress', 'ga-onboarding-tasks', 'ga-parts', 'ga-transfers']); // G08／G09：店長有設施清冊與兩種維修紀錄
     expect(flatten(nav(a)).find((i) => i.id === 'facility-templates')).toBeUndefined();
+  });
+  it('入口總開關：店長角色沒有 service_center.access，側欄一個已移植的入口都沒有', () => {
+    expect(kinds(access([], { roleCode: 'store_manager' }))).toEqual([]);
+    expect(kinds(access([], { roleCode: 'store_manager_role' }))).toEqual([]);
   });
   it('「規劃中」的項目照舊顯示成不可點', () => {
     const a = access(['general_affairs.inventory_balance.view']);

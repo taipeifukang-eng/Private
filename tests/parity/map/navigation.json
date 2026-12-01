@@ -160,6 +160,7 @@
     },
     "gaInventory": {
       "storeManagerBypass": true,
+      "storeManagerRequires": "general_affairs.service_center.access",
       "anyOf": [
         "general_affairs.inventory_balance.view",
         "general_affairs.inventory_transaction.view",
@@ -180,6 +181,7 @@
     },
     "gaEquipment": {
       "storeManagerBypass": true,
+      "storeManagerRequires": "general_affairs.service_center.access",
       "anyOf": [
         "general_affairs.equipment.view",
         "general_affairs.equipment.manage"
@@ -187,6 +189,7 @@
     },
     "gaFacilities": {
       "storeManagerBypass": true,
+      "storeManagerRequires": "general_affairs.service_center.access",
       "anyOf": [
         "general_affairs.facility.view",
         "general_affairs.facility.manage"
@@ -194,6 +197,7 @@
     },
     "gaParts": {
       "storeManagerBypass": true,
+      "storeManagerRequires": "general_affairs.service_center.access",
       "anyOf": [
         "general_affairs.part.view",
         "general_affairs.part.manage"

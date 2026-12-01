@@ -24,8 +24,12 @@ describe('F4 旗標', () => {
     expect(flags([GA.scrapApprove])).toMatchObject({ gaEquipmentScraps: true, gaEquipmentScrapManage: false, gaEquipmentScrapApprove: true });
   });
   it('店長與門市名單成員：有入口（看待處理報廢），沒有管理與確認', () => {
-    expect(flags([], { storeManager: true })).toMatchObject({ gaEquipmentScraps: true, gaEquipmentScrapManage: false, gaEquipmentScrapApprove: false });
-    expect(flags([], { storeMember: true })).toMatchObject({ gaEquipmentScraps: true, gaEquipmentScrapApprove: false });
+    expect(flags([GA.serviceAccess], { storeManager: true })).toMatchObject({ gaEquipmentScraps: true, gaEquipmentScrapManage: false, gaEquipmentScrapApprove: false });
+    expect(flags([GA.serviceAccess], { storeMember: true })).toMatchObject({ gaEquipmentScraps: true, gaEquipmentScrapApprove: false });
+  });
+  it('入口總開關：店長與門市名單成員沒有 service_center.access，沒有報廢入口', () => {
+    expect(flags([], { storeManager: true })).toMatchObject({ gaEquipmentScraps: false, gaEquipmentScrapManage: false, gaEquipmentScrapApprove: false });
+    expect(flags([], { storeMember: true })).toMatchObject({ gaEquipmentScraps: false, gaEquipmentScrapApprove: false });
   });
   it('什麼都沒有：全部沒有', () => {
     expect(flags([])).toMatchObject({ gaEquipmentScraps: false, gaEquipmentScrapManage: false, gaEquipmentScrapApprove: false });

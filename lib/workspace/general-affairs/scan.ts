@@ -11,6 +11,7 @@ import { ASSET_TABLE, ASSET_TYPE, pickAssetFields, type AssetKind, type AssetLev
 import { isValidQrToken } from "./qr-url";
 import { SIGNED_URL_SECONDS } from "./upload-rules";
 import { GaError, must, respond, rpc, type Context } from "./server";
+import { hasGaCenterSwitch } from "./members";
 
 const BUCKET = "general-affairs-attachments";
 const TOKEN_SELECT: Record<AssetKind, string> = {
@@ -100,7 +101,7 @@ async function scan(ctx: Context, rawToken: string) {
 
   const admin: any = adminClient();
   const memberRows = ((await must(admin.from("store_managers").select("store_id").eq("user_id", ctx.user.id).eq("store_id", row.store_id).limit(1))) as any[]) || [];
-  const isMember = memberRows.length > 0;
+  const isMember = memberRows.length > 0 && hasGaCenterSwitch(ctx);
   const canViewAll = dbCan(ctx.permissions, ...SCAN_VIEW_ALL);
   const fullLevel = dbCan(ctx.permissions, ...VIEW_PERMS[kind]);
   const manage = dbCan(ctx.permissions, kind === "equipment" ? GA.equipmentManage : GA.facilityManage);

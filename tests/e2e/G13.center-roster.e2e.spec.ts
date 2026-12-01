@@ -6,8 +6,9 @@ import {
 import { noPageOverflow, openGaCenter, pageForUser, sideLabels } from '../support/g01-ui';
 import { balanceRow, invNavTo, trRow } from '../support/g12-ui';
 
-// 2026-11-11 驗收決定 A：完全沒有角色與總務權限、只在門市名單上的督導與區經理，從全站選單進得了「總務服務中心」，
-// 只看得到自己門市的庫存總覽與調撥（唯讀），側欄沒有需要總務權限的入口，也沒有任何操作按鈕。桌機 1440 與手機 390 各跑一次。
+// 2026-11-11 驗收決定 A：只在門市名單上的督導與區經理，從全站選單進得了「總務服務中心」，只看得到自己門市的庫存總覽與調撥（唯讀），
+// 側欄沒有需要總務權限的入口，也沒有任何操作按鈕。桌機 1440 與手機 390 各跑一次。
+// 2026-12-01 入口總開關：名單身分要有「進入總務服務中心」才算數；沒勾的督導、區經理選單沒有入口，直接打 API 也被擋。
 let users: Record<string, M7User> = {};
 let teardownUsers: () => Promise<string[]> = async () => [];
 let partCat: { id: string };
@@ -18,7 +19,7 @@ test.beforeAll(async () => {
   await assertGaBaseline();
   const left = await cleanupM7M8();
   if (left.length) throw new Error(`清除上次殘留失敗：${left.join('; ')}`);
-  const made = await setupM7Users(['bare_supervisor', 'bare_area_manager']);
+  const made = await setupM7Users(['bare_supervisor', 'bare_area_manager', 'switch_supervisor', 'switch_area_manager']);
   users = made.users;
   teardownUsers = made.teardown;
   partCat = await seedCategory('part', 'G13R');
@@ -37,7 +38,7 @@ const stateOf = async (u: M7User) => {
   return state;
 };
 
-test('只靠門市名單身分的督導與區經理：選單進總務中心、看自己門市庫存與調撥、沒有操作按鈕與壞入口', async ({ browser }, testInfo) => {
+test('名單身分加總開關的督導與區經理：選單進總務中心、看自己門市庫存與調撥、沒有操作按鈕與壞入口', async ({ browser }, testInfo) => {
   test.setTimeout(480_000);
   const src = await seedLocation(null, 'R-倉');
   const mine = await seedLocation('ZT01', 'R-我的店');
@@ -52,7 +53,7 @@ test('只靠門市名單身分的督導與區經理：選單進總務中心、�
   const myReason = (await adminDb().from('ga_inventory_transfers').select('reason').eq('id', tm.id).single()).data as any;
   const theirReason = (await adminDb().from('ga_inventory_transfers').select('reason').eq('id', tt.id).single()).data as any;
 
-  for (const key of ['bare_supervisor', 'bare_area_manager']) {
+  for (const key of ['switch_supervisor', 'switch_area_manager']) {
     const { ctx, page, errors } = await pageForUser(browser, await stateOf(users[key]), testInfo);
     try {
       // 全站選單有「服務中心首頁」，進得去
@@ -84,6 +85,35 @@ test('只靠門市名單身分的督導與區經理：選單進總務中心、�
       for (const a of ['confirm_source', 'ship', 'receive', 'cancel', 'mark_unreceived']) await expect(d.getByTestId(`act-${a}`), `${key} ${a}`).toHaveCount(0);
       expect(await noPageOverflow(page), key).toBe(true);
       expect(real(errors), key).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  }
+});
+
+test('名單身分但沒勾總開關的督導與區經理：全站選單沒有總務入口，直接打總務 API 一律 403', async ({ browser }, testInfo) => {
+  test.setTimeout(240_000);
+  for (const key of ['bare_supervisor', 'bare_area_manager']) {
+    const api = await apiForUser(users[key] as any);
+    try {
+      const access = await api.get('/api/workspace/general-affairs/access');
+      expect(access.ok(), `${key} access`).toBe(true);
+      const flags = (await access.json()).flags;
+      for (const f of ['gaCenter', 'gaInventory', 'gaInventoryTransfers', 'gaInventoryLocations', 'gaEquipment', 'gaFacilities', 'gaOnboardingTasks', 'gaTransfers', 'gaEquipmentScraps']) expect(flags[f], `${key} ${f}`).toBe(false);
+      for (const path of ['inventory/balances', 'inventory/transfers', 'inventory/locations', 'equipment', 'facilities', 'transfers', 'equipment-scraps']) {
+        const r = await api.get(`/api/workspace/general-affairs/${path}`);
+        expect(r.status(), `${key} ${path}`).toBe(403);
+      }
+    } finally {
+      await api.dispose();
+    }
+    const { ctx, page } = await pageForUser(browser, await stateOf(users[key]), testInfo);
+    try {
+      await page.goto('/workspace/index.html', { waitUntil: 'networkidle' });
+      await page.waitForSelector('.menu-toggle');
+      await page.click('.menu-toggle');
+      await expect(page.locator('.workspace-menu button.catalog-item[title="服務中心首頁"]'), key).toHaveCount(0);
+      await expect(page.locator('.workspace-menu button.catalog-item[title="庫存管理"]'), key).toHaveCount(0);
     } finally {
       await ctx.close();
     }

@@ -7,6 +7,7 @@ import { WORKSPACE_PAGE_META } from '../../../vue-workspace/src/workspace-page-m
 import { assetNoun, formatDateTime, TRANSFER_EVENT_LABEL, TRANSFER_STATUS_LABEL, TRANSFER_STATUS_SHORT } from '../../../vue-workspace/src/lib/ga-transfers';
 
 // Q28 轉移單：導覽旗標（總務管理或店長身分才有入口，純查看者沒有）、頁面註冊、文字對照。
+const SC = 'general_affairs.service_center.access'; // 2026-12-01 入口總開關：店長角色／名單身分要同時有這個權限才放行
 const access = (codes: string[], opts: { roleCode?: string } = {}) =>
   resolveAccess([{ is_active: true, role: { code: opts.roleCode || 'x', role_permissions: codes.map((c) => ({ is_allowed: true, permission: { code: c, is_active: true } })) } }]);
 const flatten = (groups: any[]): any[] => groups.flatMap((g) => g.items.flatMap((i: any) => [i, ...(i.children || [])]));
@@ -23,8 +24,13 @@ describe('gaTransfers 旗標', () => {
     expect(gaFlags(access(['general_affairs.facility.view']).has, false).gaTransfers).toBe(false);
   });
   it('店長身分或名單內人員：有', () => {
-    expect(gaFlags(access([]).has, true).gaTransfers).toBe(true);
-    expect(gaFlags(access([]).has, false, true).gaTransfers).toBe(true);
+    expect(gaFlags(access([SC]).has, true).gaTransfers).toBe(true);
+    expect(gaFlags(access([SC]).has, false, true).gaTransfers).toBe(true);
+  });
+  it('入口總開關：店長身分或名單內人員沒有 service_center.access，沒有轉移單入口', () => {
+    expect(gaFlags(access([]).has, true).gaTransfers).toBe(false);
+    expect(gaFlags(access([]).has, false, true).gaTransfers).toBe(false);
+    expect(gaFlags(access([]).has, true, true, true).gaTransfers).toBe(false);
   });
 });
 
@@ -35,7 +41,10 @@ describe('導覽與頁面註冊', () => {
     expect(kinds.slice(-6)).toEqual(['ga-transfers', 'ga-equipment-scraps', 'ga-onboarding-tasks', 'ga-onboarding-review', 'ga-onboarding-progress', 'ga-asset-import']);
   });
   it('店長側欄有轉移單', () => {
-    expect(flatten(nav(access([], { roleCode: 'store_manager' }), true)).some((i) => i.kind === 'ga-transfers')).toBe(true);
+    expect(flatten(nav(access([SC], { roleCode: 'store_manager' }), true)).some((i) => i.kind === 'ga-transfers')).toBe(true);
+  });
+  it('入口總開關：店長沒有 service_center.access，側欄沒有轉移單', () => {
+    expect(flatten(nav(access([], { roleCode: 'store_manager' }), true)).some((i) => i.kind === 'ga-transfers')).toBe(false);
   });
   it('設備查看者沒有轉移單入口', () => {
     expect(flatten(nav(access(['general_affairs.service_center.access', 'general_affairs.equipment.view']))).some((i) => i.kind === 'ga-transfers')).toBe(false);

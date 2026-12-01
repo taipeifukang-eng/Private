@@ -3,6 +3,7 @@ import { gaFlags } from '@/lib/workspace/general-affairs/access';
 import { GA_PAGE_BY_HREF, gaNavigation } from '@/lib/workspace/general-affairs/nav';
 import { resolveAccess } from '@/lib/workspace/permission-semantics';
 
+const SC = 'general_affairs.service_center.access'; // 2026-12-01 入口總開關：店長角色／名單身分要同時有這個權限才放行
 const access = (codes: string[], opts: { profileRole?: string; roleCode?: string } = {}) =>
   resolveAccess([{ is_active: true, role: { code: opts.roleCode || 'x', role_permissions: codes.map((c) => ({ is_allowed: true, permission: { code: c, is_active: true } })) } }], opts.profileRole);
 const flatten = (groups: any[]): any[] => groups.flatMap((g) => g.items.flatMap((i: any) => [i, ...(i.children || [])]));
@@ -25,10 +26,15 @@ describe('第 2 批 G08／G09 旗標：設施清冊、新增設施、保固頁�
     expect(pick(gaFlags(access(['general_affairs.equipment.view']).has, false) as any)).toEqual([false, false, true, false, true, false]);
   });
   it('店長身分：設施清冊與兩種維修紀錄（只看自己門市），沒有保固頁與新增', () => {
-    expect(pick(gaFlags(access([]).has, true) as any)).toEqual([true, false, false, false, true, true]);
+    expect(pick(gaFlags(access([SC]).has, true) as any)).toEqual([true, false, false, false, true, true]);
+  });
+  it('入口總開關：店長、名單內人員沒有 service_center.access，設施／維修紀錄入口全部沒有', () => {
+    expect(pick(gaFlags(access([]).has, true) as any)).toEqual([false, false, false, false, false, false]);
+    expect(pick(gaFlags(access([]).has, false, true) as any)).toEqual([false, false, false, false, false, false]);
+    expect(pick(gaFlags(access([]).has, true, true, true) as any)).toEqual([false, false, false, false, false, false]);
   });
   it('名單內任何身分（督導、區經理）也進得了設施清冊與維修紀錄', () => {
-    expect(pick(gaFlags(access([]).has, false, true) as any)).toEqual([true, false, false, false, true, true]);
+    expect(pick(gaFlags(access([SC]).has, false, true) as any)).toEqual([true, false, false, false, true, true]);
   });
 });
 
@@ -53,7 +59,7 @@ describe('側欄接線（舊網址對應新版頁面）', () => {
     expect(items.find((i) => i.id === 'facility-list')).toMatchObject({ kind: 'ga-facilities' });
   });
   it('名單內身分（沒有 store_manager 角色代碼）沒有舊版的「設施管理」群組：新版把設施清冊與設施維修紀錄補在「資產與庫存」，沒有新增設施與保固管理', () => {
-    const groups = nav(access([]), true);
+    const groups = nav(access([SC]), true);
     const items = flatten(groups);
     expect(items.find((i) => i.id === 'facility-list-new')).toMatchObject({ kind: 'ga-facilities' });
     expect(items.find((i) => i.id === 'facility-history-new')).toMatchObject({ kind: 'ga-facility-history' });
@@ -62,9 +68,14 @@ describe('側欄接線（舊網址對應新版頁面）', () => {
     expect(groups.find((g) => g.id === 'assets-inventory')!.items.some((i) => i.id === 'facility-list-new')).toBe(true);
   });
   it('店長角色代碼：舊版側欄本來就有「設施管理」群組，不重複補', () => {
-    const items = flatten(nav(access([], { roleCode: 'store_manager' })));
+    const items = flatten(nav(access([SC], { roleCode: 'store_manager' })));
     expect(items.find((i) => i.id === 'facility-list')).toMatchObject({ kind: 'ga-facilities' });
     expect(items.find((i) => i.id === 'facility-list-new')).toBeUndefined();
+  });
+  it('入口總開關：店長角色或名單身分沒有 service_center.access，側欄沒有任何設施入口', () => {
+    for (const items of [flatten(nav(access([], { roleCode: 'store_manager' }))), flatten(nav(access([]), true)), flatten(nav(access([], { roleCode: 'store_manager' }), true))]) {
+      expect(items.filter((i) => String(i.kind || '').startsWith('ga-facilit'))).toEqual([]);
+    }
   });
   it('有設施權限時走舊版「設施管理」群組，不重複補；設施保固管理補在該群組最後', () => {
     const items = flatten(nav(access(['general_affairs.service_center.access', 'general_affairs.facility.view'])));

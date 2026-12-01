@@ -3,6 +3,14 @@
 import { adminClient, type Context } from "../server";
 import { GA, isStoreManagerRole } from "./access";
 
+/**
+ * 2026-12-01 入口總開關：店長角色與門市名單身分（店長、督導、區經理）帶來的唯讀存取，都要有「進入總務服務中心」才算數。
+ * API 端凡是「因為在名單上就放行」的地方都先問這裡；只用名單縮小已有權限者範圍的地方（例如報修的自己門市）不受影響。
+ */
+export function hasGaCenterSwitch(ctx: Pick<Context, "has">): boolean {
+  return ctx.has(GA.serviceAccess);
+}
+
 /** 已經因為角色或權限能進設備／貼標頁的人不需要再查名單（省一次查詢）。 */
 export async function isStoreMember(ctx: Context): Promise<boolean> {
   if (isStoreManagerRole(ctx.roleCodes)) return true;

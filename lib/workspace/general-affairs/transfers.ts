@@ -8,6 +8,7 @@ import { dbCan, GA } from "./access";
 import { isUuid, orIlike, pagingMeta, parsePaging } from "./rules";
 import { checkFile, checkTotalSize, fileExtension, isImageType, SIGNED_URL_SECONDS } from "./upload-rules";
 import { GaError, body, dbError, must, respond, rpc, type Context } from "./server";
+import { hasGaCenterSwitch } from "./members";
 
 const BUCKET = "general-affairs-attachments";
 export const TRANSFER_STATUSES = ["PENDING_HANDOVER", "PENDING_RECEIVE", "COMPLETED", "CANCELLED"] as const;
@@ -31,6 +32,7 @@ const canManage = (ctx: Context, assetType: string) => dbCan(ctx.permissions, as
 
 /** 登入者「店長」身分的門市（role_type = store_manager）；督導與區經理不算（解讀 (g)）。 */
 export async function managerStoreIds(ctx: Context): Promise<string[]> {
+  if (!hasGaCenterSwitch(ctx)) return [];
   const rows = ((await must((adminClient() as any).from("store_managers").select("store_id").eq("user_id", ctx.user.id).eq("role_type", "store_manager"))) as any[]) || [];
   return Array.from(new Set(rows.map((r) => r.store_id as string)));
 }

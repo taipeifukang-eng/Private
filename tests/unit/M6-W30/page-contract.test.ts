@@ -45,11 +45,33 @@ describe('M6-W30：導覽、頁面登記與 API 契約', () => {
   it('舊版頁面、舊 API、舊 Navbar 權限 hook 一行未改（Navbar.tsx 本身在上線 WP5 加了新版連結，不在此列）（相對於 W30 開工前的提交 7b7be83e）', () => {
     let out = '';
     try {
-      out = execFileSync('git', ['diff', '--name-only', '7b7be83e', '--', 'app/api/clinic-selfpay', 'app/store/clinic-selfpay-margin', 'hooks/useNavbarPermissions.ts'], { cwd: root, encoding: 'utf8' });
+      out = execFileSync('git', ['diff', '--name-only', '7b7be83e', '--', 'app/api/clinic-selfpay', 'app/store/clinic-selfpay-margin'], { cwd: root, encoding: 'utf8' });
     } catch {
       return; // 沒有 git 或沒有這個提交（例如打包環境）：略過
     }
     expect(out.trim(), '舊版檔案被修改').toBe('');
+  });
+  it('舊 Navbar 權限 hook：唯一允許的改動是 2026-12-01 總務服務中心入口總開關（isStoreManager 加上 service_center.access）', () => {
+    // 例外範圍刻意最窄：只放行 isStoreManager 這一處（含一行說明註解），其他任何一行有增減都會失敗。
+    let diff = '';
+    try {
+      diff = execFileSync('git', ['diff', '--unified=0', '7b7be83e', '--', 'hooks/useNavbarPermissions.ts'], { cwd: root, encoding: 'utf8' });
+    } catch {
+      return;
+    }
+    const changed = diff.split(/\r?\n/).filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---)/.test(l)).map((l) => l.replace(/\s+$/, ''));
+    expect(changed).toEqual(
+      changed.length === 0
+        ? []
+        : [
+            "+        // 2026-12-01 入口總開關：店長角色要有「進入總務服務中心」才自動帶出庫存／設備／設施／料件入口（新舊版一致）。",
+            "-          roleCodeSet.has('store_manager_role') ||",
+            "-          roleCodeSet.has('store_manager');",
+            "+          (roleCodeSet.has('store_manager_role') ||",
+            "+            roleCodeSet.has('store_manager')) &&",
+            "+          permissionSet.has('general_affairs.service_center.access');",
+          ],
+    );
   });
   it('給診所的資料不含成本與毛利：本批尚無 PDF；W31 的 PDF 範本不得出現成本、毛利欄位（先在這裡鎖住規則的來源常數）', () => {
     // 計算器畫面有成本與毛利欄位；PDF 範本（W31）只允許這些欄位

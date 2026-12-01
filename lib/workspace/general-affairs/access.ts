@@ -138,7 +138,13 @@ export function isStoreManagerRole(roleCodes: { has(code: string): boolean }) {
 /** storeMember：名單內任何身分（store_managers）；只影響第 2 批的設備清冊與貼標待辦入口，第 1 批旗標維持只認角色代碼。 */
 /** rosterMember：門市名單（store_managers）任何身分，G11 庫存位置唯讀入口用（C12：店長、督導、區經理）。 */
 /** dbHas：資料庫語意（沒有管理員後備），採購單入口用——採購單 API 只認資料庫權限，管理員沒勾也會被 403，入口不能比 API 寬。預設同 has。 */
-export function gaFlags(has: HasFn, storeManager: boolean, storeMember = false, rosterMember = false, dbHas: HasFn = has): GaFlags {
+export function gaFlags(has: HasFn, storeManagerRole: boolean, storeMemberRaw = false, rosterMemberRaw = false, dbHas: HasFn = has): GaFlags {
+  // 2026-12-01 入口總開關：店長角色、門市名單身分（店長、督導、區經理）的唯讀功能，都要有「進入總務服務中心」才放行；
+  // 沒勾的人選單、頁面、API 一律看不到（角色權限頁的勾選才算數）。
+  const centerSwitch = has(GA.serviceAccess);
+  const storeManager = storeManagerRole && centerSwitch;
+  const storeMember = storeMemberRaw && centerSwitch;
+  const rosterMember = rosterMemberRaw && centerSwitch;
   return {
     // 門市名單身分（督導、區經理，不限店長）也進得了中心：只看得到自己門市的庫存總覽與調撥（唯讀），側欄只列旗標為 true 的項目（2026-11-11 驗收決定 A）。
     gaCenter: storeManager || rosterMember || has(...GA_CENTER_CODES),

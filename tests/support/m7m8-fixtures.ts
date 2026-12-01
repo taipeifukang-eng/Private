@@ -155,7 +155,7 @@ export async function seedTransfer(sourceId: string, destId: string, partId: str
 export type M7User = { key: string; id: string; email: string; password: string };
 
 /** 建立測試帳號：real_store_manager（DEV 既有的真正 store_manager 角色 + 指派 VW001）、admin_ungranted（舊式管理員，沒掛任何角色）。 */
-export async function setupM7Users(keys: ('real_store_manager' | 'admin_ungranted' | 'plain_member' | 'roster_supervisor' | 'roster_area_manager' | 'bare_supervisor' | 'bare_area_manager')[]): Promise<{ users: Record<string, M7User>; teardown: () => Promise<string[]> }> {
+export async function setupM7Users(keys: ('real_store_manager' | 'admin_ungranted' | 'plain_member' | 'roster_supervisor' | 'roster_area_manager' | 'bare_supervisor' | 'bare_area_manager' | 'switch_supervisor' | 'switch_area_manager')[]): Promise<{ users: Record<string, M7User>; teardown: () => Promise<string[]> }> {
   runIdOrThrow();
   const db = adminDb();
   const left = await cleanupM7Users(db);
@@ -183,6 +183,20 @@ export async function setupM7Users(keys: ('real_store_manager' | 'admin_ungrante
       if (!memberRole) throw new Error('DEV 沒有 member 角色');
       must(await db.from('user_roles').insert({ user_id: uid, role_id: memberRole.id, is_active: true }), `user_roles ${key}`);
       must(await db.from('store_managers').insert({ user_id: uid, store_id: s.ZT01.id, role_type: key === 'bare_supervisor' ? 'supervisor' : 'area_manager', is_primary: false }), `store_managers ${key}`);
+    }
+    // 2026-12-01 入口總開關：同樣只在 ZT01 名單上，另掛只有「進入總務服務中心」一個權限的臨時角色（m7m8_test_ga_switch，teardown 一併刪除）。
+    if (key === 'switch_supervisor' || key === 'switch_area_manager') {
+      const memberRole = must(await db.from('roles').select('id').eq('code', 'member').maybeSingle(), '讀取 member 角色') as { id: string } | null;
+      if (!memberRole) throw new Error('DEV 沒有 member 角色');
+      const code = `${M7_ROLE_PREFIX}ga_switch`;
+      let sw = must(await db.from('roles').select('id').eq('code', code).maybeSingle(), '讀取總開關測試角色') as { id: string } | null;
+      if (!sw) {
+        sw = must(await db.from('roles').insert({ code, name: 'M7M8 測試 總務入口總開關', description: '只有 service_center.access 的測試臨時角色', is_active: true, is_system: false }).select('id').single(), '建立總開關測試角色') as { id: string };
+        const perm = must(await db.from('permissions').select('id').eq('code', 'general_affairs.service_center.access').single(), '讀取 service_center.access') as { id: string };
+        must(await db.from('role_permissions').insert({ role_id: sw.id, permission_id: perm.id }), '總開關測試角色權限');
+      }
+      for (const roleId of [memberRole.id, sw.id]) must(await db.from('user_roles').insert({ user_id: uid, role_id: roleId, is_active: true }), `user_roles ${key}`);
+      must(await db.from('store_managers').insert({ user_id: uid, store_id: s.ZT01.id, role_type: key === 'switch_supervisor' ? 'supervisor' : 'area_manager', is_primary: false }), `store_managers ${key}`);
     }
     // 在門市名單上（督導、區經理），掛 store_manager 角色：用來驗證 C12「三種名單身分都能唯讀看自己門市」。
     if (key === 'roster_supervisor' || key === 'roster_area_manager') {

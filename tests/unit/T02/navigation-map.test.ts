@@ -59,7 +59,7 @@ describe('navigation.json 規則表不得與舊版原始碼漂移', () => {
     const inHook = new Set<string>();
     for (const m of Array.from(hookSource.matchAll(/'([a-z_]+(?:\.[a-z_]+)+)'/g))) inHook.add(m[1]);
     const known = new Set<string>();
-    for (const r of [...data.navRules, ...Object.values(data.navFlags)]) { for (const c of expandCodes(r.anyOf, data.codeSets)) known.add(c); for (const c of r.apiCodes || []) known.add(c); }
+    for (const r of [...data.navRules, ...Object.values(data.navFlags)]) { for (const c of expandCodes(r.anyOf, data.codeSets)) known.add(c); for (const c of r.apiCodes || []) known.add(c); if (r.storeManagerRequires) known.add(r.storeManagerRequires); }
     // canCreateInspection(inspection.create)、canManageUsers/Roles 的 mutation / assign 碼不控制任何入口，不需在規則表。
     const notNavEntry = new Set([
       'inspection.create',
@@ -70,6 +70,28 @@ describe('navigation.json 規則表不得與舊版原始碼漂移', () => {
     ]);
     const missing = Array.from(inHook).filter((c) => !known.has(c) && !notNavEntry.has(c));
     expect(missing).toEqual([]);
+  });
+});
+
+describe('舊版 hook 的入口總開關（2026-12-01）', () => {
+  // useNavbarPermissions 是 React hook（連 supabase），無法在單元測試直接執行，改檢查原始碼：isStoreManager 一定要同時要求 service_center.access，
+  // 且每個依 isStoreManager 放行的 canAccessGeneralAffairs* 都沒有繞過它（沒有另外用角色碼判斷店長）。
+  it('isStoreManager 要同時有店長角色碼與 general_affairs.service_center.access', () => {
+    const m = hookSource.match(/const isStoreManager =([\s\S]*?);/);
+    expect(m, '找不到 isStoreManager').toBeTruthy();
+    expect(m![1]).toMatch(/store_manager_role/);
+    expect(m![1]).toMatch(/store_manager'/);
+    expect(m![1]).toMatch(/&&\s*permissionSet\.has\('general_affairs\.service_center\.access'\)/);
+  });
+  it('hook 內店長角色碼只在 isStoreManager 一處判斷（其他旗標都引用 isStoreManager）', () => {
+    expect(hookSource.match(/roleCodeSet\.has\('store_manager(_role)?'\)/g)).toHaveLength(2);
+  });
+  it('規則表的店長捷徑都要求 service_center.access，沒有這個權限的店長角色看不到總務入口', () => {
+    const bypass = Object.entries(data.navFlags).filter(([, f]) => f.storeManagerBypass);
+    expect(bypass.length).toBeGreaterThan(0);
+    for (const [name, f] of bypass) expect(f.storeManagerRequires, name).toBe('general_affairs.service_center.access');
+    const f = facts({ roleCodes: ['store_manager_role'] });
+    for (const i of legacyNavItems(f, data)) expect(i.href.startsWith('/general-affairs'), i.href).toBe(false);
   });
 });
 
@@ -101,8 +123,13 @@ describe('舊版 Navbar 規則求值', () => {
     expect(hrefs(facts({ generalAffairsAccess: true }))).toContain('/general-affairs');
     expect(hrefs(facts({ generalAffairsAccess: true }))).not.toContain('/general-affairs/inventory');
     expect(hrefs(facts({ permissions: ['general_affairs.vendor.view'] }))).toContain('/general-affairs');
-    const sm = hrefs(facts({ roleCodes: ['store_manager'] }));
+    // 2026-12-01 入口總開關：店長角色要有 service_center.access 才有捷徑；只有角色碼沒有入口。
+    const sm = hrefs(facts({ roleCodes: ['store_manager'], permissions: ['general_affairs.service_center.access'], generalAffairsAccess: true }));
     expect(sm).toEqual(expect.arrayContaining(['/general-affairs', '/general-affairs/inventory']));
+    const smNoSwitch = hrefs(facts({ roleCodes: ['store_manager'] }));
+    expect(smNoSwitch).not.toContain('/general-affairs');
+    expect(smNoSwitch).not.toContain('/general-affairs/inventory');
+    expect(hrefs(facts({ roleCodes: ['store_manager_role'] }))).not.toContain('/general-affairs/inventory');
     const maintenanceOnly = hrefs(facts({ permissions: ['general_affairs.work_order.view_all'] }));
     expect(maintenanceOnly).toContain('/general-affairs');
     expect(maintenanceOnly).not.toContain('/general-affairs/inventory');
