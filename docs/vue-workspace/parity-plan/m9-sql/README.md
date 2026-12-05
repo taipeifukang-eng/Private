@@ -347,3 +347,94 @@
 - 行為：`workspace_save_monthly_allowance`（五種補登）、`workspace_save_monthly_summary`（統計、支援時數）、`workspace_add_monthly_employee`（手動新增）的鎖定條件由「已送審或已確認」改為「只有已確認」。手動新增時若門市本月已送審，新列直接是 `submitted`（避免混合狀態讓審核者無法確認）。刪除人員、初始化、依異動重算、異動自動回寫（`workspace_staff_month_locked`）不變，仍只限草稿。
 - 守衛：每個函式本文（忽略 CR）md5 必須是原版或 98 版：`workspace_add_monthly_employee` a8805e34… → 7372c578…、`workspace_save_monthly_allowance` f4113e53… → 021cd825…、`workspace_save_monthly_summary` 385e026e… → d1602474…。2026-12-01 唯讀核對 DEV 與正式區原版 md5 相同。
 - **2026-12-01 正式區實際執行紀錄（agent 執行，使用者問卷授權「DEV 劇本通過後直接套正式區」）**：套用 98 成功 → `.verify.sql` 6 列 ok 全 true。
+
+## 99 總務商品主檔與財產編號 基礎線（2026-12-04，DEV 已實跑，正式區尚未套用，等使用者同意）
+
+- 檔案：`99_ga_item_master_foundation.sql`（可重複執行；開頭有前置守衛，缺依賴就中止）、`.verify.sql`（唯讀，23 列 ok 全 true）、`.rollback.sql`（若已有 `store_id` 為空的設備會中止，要先處理）。DEV 對應 `supabase/workspace-dev/20261204100000_ga_item_master_foundation.sql`（`scripts/apply-workspace-ga-item-master-foundation-dev.cjs`，加 `--rollback` 還原）。規格：`../ga-item-master-spec.md`。
+- 內容：管理分類 6 筆、品類 40 筆種子、資產分類碼 9 筆、品號序號與取號函式；`ga_parts` 加 `item_category_id`／`legacy_part_code`／`part_code_assigned_at`；財產編號序號表、批次表、事件表、產號與判斷函式（門檻 `ga_workflow_settings`：`property_ledger_threshold` 80000、`property_control_threshold` 20000、`property_ledger_min_life_years` 2）；`ga_equipment` 新增 18 個欄位、`store_id` 放寬可空並以 CHECK 保證有放置處；保管人檢視 `ga_equipment_custody_v`；權限碼 11 個並授權給 `admin` 角色。
+- 不動：`ga_equipment.asset_code` 產生規則、`ga_asset_code_sequences`、`ga_next_equipment_asset_code`、`ga_ws_po_receive`、`ga_ws_po_dispatch`。只對兩個函式動字串（`ga_validate_equipment` 加 `store_id` 空值分支、`ga_ws_update_part_guarded` 白名單加兩個欄位），預期字串不在就中止。
+- 既有設備 `registration_status` 一律補成 `CONFIRMED`（既有資料視為已建檔），之後新建預設 `DRAFT`；`property_type` 預設 `NONE`。
+- 已知限制：總部／倉庫設備（`store_id` 為空）目前不能開轉移單與報廢單（兩張表的門市欄位必填），會回白話錯誤 `HQ_EQUIPMENT_UNSUPPORTED`；後續交接與盤點線再決定是否放寬。
+- 權限：`has_permission` 在正式區不檢查 `roles.is_active`、沒有 admin 放行，所以本檔明確把 11 個新碼授權給 `admin` 角色；其他角色（會計、總務、店長、人資）要在勾選頁另外授權。
+- 正式區現有設備都是測試資料；本檔不刪任何資料。
+
+## 100 採購建卡接上品號與財產編號（A 線，2026-12-04，DEV 已實跑，正式區尚未套用，等使用者同意）
+
+- 前置：99 必須已套用（缺函式就中止）。檔案：`100_ga_item_master_po.sql`（可重複執行）、`.verify.sql`（唯讀，5 列 ok 全 true）、`.rollback.sql`（換回原版並刪除新函式）。DEV 對應 `supabase/workspace-dev/20261204110000_ga_item_master_po.sql`（`scripts/apply-workspace-ga-item-master-po-dev.cjs`，加 `--rollback` 還原）。規格：`../ga-item-master-spec.md`。
+- 內容：只替換 `ga_po_make_equipment`（簽章不變；到貨直接建設備與配發兩條路徑共用，所以不動 `ga_ws_po_receive`、`ga_ws_po_dispatch`）。建設備時多寫 `part_id`、`acquisition_amount_net`（未稅單價）、`acquisition_amount_gross`（採購品項換算成每基本單位的含稅單價，不含運費與調整分攤），再呼叫 `ga_assign_equipment_property`：含稅單價 >= 80,000 且耐用 >= 2 年列帳、>= 20,000 列管、資訊儲存設備至少列管、其餘不編財產編號；同一採購品項共用流水，訂購數量（基本單位）>= 2 用 3 碼子編碼。需要財產編號卻沒有資產分類碼時回 422 `ASSET_CLASS_REQUIRED`（中文說明，整張進貨單不寫入）。資產編號 `asset_code` 仍由 `ga_validate_equipment` 觸發器依原規則產生，完全不動；新建設備建檔狀態為 `DRAFT`（到「建檔確認」勾選後才鎖定，確認前可改判斷）。
+- 順手修正基礎線一個 bug：`ga_ws_property_change_judgement` 的「只改類別、不重新產號」路徑會報 `record "v_n" is not assigned yet`（99 已含這個錯，99 → 100 套完就是修好的版本；用字串替換，找不到預期字串就中止）。
+- 另加一個新函式 `ga_ws_equipment_set_asset_class`（設備詳情「選資產分類碼」；只限 `property.manage`、尚未建檔確認且還沒有財產編號的設備）。
+- 審查補強：選資產分類碼會留財產事件 `ASSET_CLASS_SET`（`ga_property_events` 的事件類型 CHECK 約束換成含新類型的版本，可重複執行；rollback 不還原約束，多一種類型無害）；缺分類碼的到貨錯誤訊息在採購品項沒有料件時改成「請改選已指定品類的料件」。採購單送核准、下訂時 API 會先擋「到貨直接建設備、含稅單價達列管門檻、卻沒有料件或料件沒有品類」的品項。
+- 守衛：函式本文（忽略 CR）md5 必須是原版（`882da03d24ab79fcfd3fe274c9c45656`，與 34-b4 的版本相同）或已是 100 版（`07a6af9eaf57653ab13c6e0df47a4cd1`），否則中止、不改任何東西。**套用前請先唯讀核對正式區現行 md5 確實是原版**（DEV 已確認相同；正式區本次沒有連線）。
+- 上線影響：既有料件都還沒有品類。到貨建卡時，只要含稅單價達列管門檻（或品類為資訊儲存設備），而料件沒有指定品類（或品類沒有預設資產分類碼），就會被擋下並提示先到「商品主檔設定」與料件管理補品類與分類碼；單價低於門檻的設備照舊建卡（只是不編財產編號）。上線前請先把常用設備料件指定品類。
+
+## 102 總務設備盤點（C 線，2026-12-04，DEV 已實跑，正式區尚未套用，等使用者同意）
+
+- 檔案：`102_ga_stocktake.sql`（可重複執行；開頭有前置守衛，缺依賴就中止）、`.verify.sql`（唯讀，10 列 ok 全 true）、`.rollback.sql`（會刪掉盤點資料，已套用到設備與庫存的結果不會還原）。DEV 對應 `supabase/workspace-dev/20261204130000_ga_stocktake.sql`（`scripts/apply-workspace-ga-stocktake-dev.cjs`，加 `--rollback` 還原）。規格第 6、8 節。
+- 前置：99（`ga_equipment_custody_v`、設備新欄位、盤點權限碼）；庫存過帳 `ga_post_inventory_transaction`、`ga_inv_map_error` 已存在。
+- 內容：盤點計畫／單位／項目／事件四張表（全開 RLS，只有 service_role 可直接存取）；函式 `ga_ws_stocktake_create／mark／add_surplus／unit_done／review／transition`（authenticated，驗權限並在同一交易寫事件）與內部函式（差異標籤、預設處理方式、進度、彙總，只有 service_role）。不新增權限碼，沿用 99 的 `general_affairs.stocktake.view／manage／count／approve`。
+- 流程與狀態：初盤中 COUNTING → 複盤中 RECOUNTING → 待核准 PENDING_APPROVAL → 已結案 CLOSED（或 CANCELED）；駁回回複盤。建立計畫時產生清冊快照（設備逐件；門市／倉庫範圍的數量品項依庫存餘額；抽盤依比例隨機抽）。店長（`stocktake.count`）只能初盤自己是名單成員的門市單位；總務（`stocktake.manage`）全部。核准（`stocktake.approve`）時依各項目處理方式套用：更新設備狀態與位置說明、數量差異用 `ga_post_inventory_transaction`（ADJUST_IN／ADJUST_OUT，參考單據 `STOCKTAKE`）；盤虧「轉報廢」與盤盈「補建卡」只記錄待辦，由總務事後走報廢單與設備建立。
+- 權限提醒：核准人若有庫存數量要調整，還需要 `inventory_transaction.manage` 與 `part.view`（或 `part.manage`），否則核准時會擋下並說明。正式區 `has_permission` 不檢查 `roles.is_active`、沒有 admin 放行；99 只授權給 `admin` 角色，店長角色要初盤請在權限勾選頁勾 `stocktake.count`、總務勾 `manage`、主管勾 `approve`。
+- 已知限制：保管人不符只記錄在報告，不自動改保管人；總部設備的報廢單目前仍不支援（見 99 的 `HQ_EQUIPMENT_UNSUPPORTED`）。
+
+## 101 期初建檔與財產目錄（B 線，2026-12-04，DEV 已實跑，正式區尚未套用，等使用者同意）
+
+- 檔案：`101_ga_property_register.sql`（可重複執行；開頭有前置守衛，缺 99 就中止）、`.verify.sql`（唯讀，10 列 ok 全 true）、`.rollback.sql`。DEV 對應 `supabase/workspace-dev/20261204120000_ga_property_register.sql`（`scripts/apply-workspace-ga-property-register-dev.cjs`，加 `--rollback` 還原）。**前置：99。**
+- 內容：`ga_property_import_batches`（匯入批次，防重複送出）；預設料件分類「期初建檔設備」（`OPENING-EQUIP`，期初建檔自動建新品號時放的分類，已存在不動）；`ga_ws_property_opening_import`（整批預檢＋整批寫入，需 `general_affairs.property.manage`：品號／品類、金額、日期、放置處、分類碼、舊財產編號重複逐列檢查，有錯整批不寫；同一列數量 n 為同一批，批次鍵 `OPENING`，n>=2 加子編碼；設備卡號沿用既有觸發器；不需貼標的品類與沒有門市的設備直接標貼標完成，不進貼標待辦）；`ga_ws_property_register_update`（修改草稿設備的建檔欄位，已建檔確認的擋下，已有財產編號時改資產分類碼會在同一交易內作廢舊編號並重新產號、留事件；金額不可為負；放置處改變時同步貼標待辦）。另含基礎線函式修正：`ga_ws_property_change_judgement` 重新產號改用新 uuid 當批次鍵（修掉同一件設備第三次重新產號報 `BATCH_QTY_EXCEEDED`；找不到預期字串會中止，rollback 不還原這項修正）。匯入上限 300 列、全部數量合計 300 件（使用者身分語句逾時 8 秒；DEV 實測 2000 件預檢要 22 秒）；預檢帶識別碼時也會回報「已匯入過」。rollback 只刪描述字串與種子相同的 `OPENING-EQUIP` 分類。
+- 不動：`ga_equipment.asset_code` 產生規則、`ga_asset_code_sequences`、`ga_next_equipment_asset_code`、`ga_ws_po_receive`、`ga_ws_po_dispatch`，也不改任何既有觸發器；不新增權限碼。
+- 權限提醒：99 只把 11 個新碼授權給 `admin` 角色；會計要在權限勾選頁勾 `general_affairs.property.view`（財產目錄，不需要其他總務權限，也不需要「進入總務服務中心」），總務勾 `general_affairs.property.manage`（期初建檔、建檔確認、改判斷）。
+- 前端：期初建檔（Excel 匯入與單筆新增）、建檔確認、財產目錄（篩選與匯出 Excel）、設備標籤依品類標籤規格列印（大標 100x40 mm、小標 25x15 mm、存放處標籤 60x25 mm）。API 掛在 `/api/workspace/general-affairs/property/`。
+- 正式區現有設備都是測試資料；本檔不刪任何資料。
+
+## 103 總務交接作業：店長交接單、人員設備交接單、總務暫管清單（2026-12-04，DEV 已實跑，正式區尚未套用，等使用者同意）
+
+- 檔案：`103_ga_handover.sql`（可重複執行；開頭前置守衛：缺 99 的欄位、檢視或權限碼就中止）、`.verify.sql`（唯讀，13 列 ok 全 true）、`.rollback.sql`（還有「總務暫管中」的清單時中止）。DEV 對應 `supabase/workspace-dev/20261204140000_ga_handover.sql`（`scripts/apply-workspace-ga-handover-dev.cjs`，加 `--rollback` 還原）。前置：99。規格第 7 節。
+- 內容：8 張新表（店長交接單與設備快照、人員設備交接單與設備快照、總務暫管清單與設備、單據歷程、設備保管人事件；全部開 RLS，只有 service_role 可讀寫，使用者端只能呼叫函式）；11 個函式 `ga_ws_handover_create／check／sign／close／cancel`、`ga_ws_custody_handover_create／update／sign／close／cancel`、`ga_ws_custody_holding_transfer`；內部小工具 `ga_handover_log`、`ga_handover_signature_ok`、`ga_handover_user_can_sign`；3 條單號序列；`ga_equipment_custody_v` 加保管狀態 `GA_HOLDING`（總務暫管中，其餘既有四種狀態與欄位不變）。
+- 規則：同一門市同時只能有一張進行中的店長交接單；只有單上的交出店長與接收店長能點收、簽名各自那一欄（總務也不能代簽），兩位都要有 `general_affairs.handover.sign`；每項設備都點收後才能簽名，有差異必須寫說明；雙方簽完才能由總務結案。人員設備交接單：沒有保管設備不能開單；一人同時只有一張進行中；簽名（電子或登記紙本已簽）後才能結案；有接手人就逐台把 `custodian_employee_id` 換成接手人並寫 `ga_custody_events`，沒有接手人就建一份暫管清單並清空保管人（設備仍留在原使用單位）；暫管清單可整份轉給新人（已被刪除、已有保管人或已移到門市的設備略過並記錄）。
+- 權限：不新增權限碼、不授權給任何角色。`handover.manage`／`handover.sign` 由 99 建立並授權給 `admin`；總務角色要勾 `handover.manage`、店長角色要勾 `handover.sign`、人資要勾 `custody.view`（人員異動畫面的保管設備提醒），都在權限勾選頁另外授權；正式區 `has_permission` 不檢查 `roles.is_active`、沒有 admin 放行，函式內的權限檢查語意相同。簽名圖存在資料表欄位（PNG／JPEG／WebP data URL，1.5MB 內，與巡店簽名同規格）。
+- 前端：店長交接單（列表、內容、單上 QR 開手機簽收頁、逐項點收與電子簽名、總務結案）、人員設備交接單（建單、列印含簽名欄、電子簽名或紙本已簽、結案、取消）、總務暫管清單（整份轉給新人）；人員異動畫面選到有保管設備的人會顯示提醒（不擋作業）。API 掛在 `/api/workspace/general-affairs/handovers`、`custody-handovers`、`custody-holding`、`custody-reminder`。
+- 守衛與維護提醒：`103.sql` 與 `.rollback.sql` 開頭都有檢視守衛，`ga_equipment_custody_v` 不是 99 版或 103 版形狀（欄位或定義被別的補丁改過）就中止，不會靜默蓋掉。新增 `ga_custody_held_employees`（建單挑人在資料庫端分組，只給 service_role）。人員交接結案與暫管轉移會略過已報廢的設備並記錄。`GA_HOLDING`（總務暫管中）看的是「設備還在未轉出的暫管清單」，不是即時實況：暫管中的設備若被別處手動指定保管人再清空，會又顯示暫管，所以改保管人請一律走交接流程。
+- 已知限制：交接單建好後不會跟著設備異動更新快照（要重來就取消後重建）；店長交接不改設備資料（門市設備的保管人本來就是即時算該店現任店長）。
+
+## 104 總部與倉庫設備的轉移單與報廢單（T1，2026-12-05，DEV 已實跑，正式區尚未套用，等使用者同意）
+
+- 檔案：`104_ga_hq_transfer_scrap.sql`（可重複執行；開頭前置守衛與 9 個函式的 md5 守衛）、`.verify.sql`（唯讀，全部 ok 為 true）、`.rollback.sql`（已有總部或倉庫的轉移單、報廢單、PLACE_TRANSFER 異動紀錄時中止，不刪任何資料）。DEV 對應 `supabase/workspace-dev/20261205100000_ga_hq_transfer_scrap.sql`（`scripts/apply-workspace-ga-hq-transfer-scrap-dev.cjs`，加 `--rollback` 還原）；DEV 整合驗證 `node scripts/check-ga-hq-transfer-scrap-dev.cjs`（交易內 60 項，整筆回滾不留資料）。
+- 前置：99（`ga_equipment.store_id` 可空與 `ga_equipment_placement_check`）。**套用前請先唯讀核對正式區 9 個函式現行 md5 確實是原版**（DEV 已確認：`ga_ws_transfer_create` c0895e16…、`ga_ws_transfer_confirm_handover` 1a77fd84…、`ga_ws_transfer_confirm_receive` c9b96e56…、`ga_ws_correct_asset_store` 9f7d5794…、`ga_ws_asset_move_preview` 3777875f…、`ga_ws_scrap_candidates` 8d02a7c9…、`ga_ws_scrap_save` 2fb77730…、`ga_ws_scrap_action` 566a78ce…、`ga_ws_transfer_cancel` ef5a8cba…）；不是原版會整支中止、不做任何修改。
+- 轉移單：轉出端與轉入端都可以是「門市」「總部使用單位（可帶保管員工，可空）」「倉庫（庫存位置）」。轉到門市時清空使用單位、庫存位置、保管人；轉到總部要選使用單位；轉到倉庫要選庫存位置；完成時依 `ga_equipment_placement_check` 設定欄位。門市端仍由該店店長確認交出／收到，總部或倉庫端由有 `general_affairs.equipment.manage` 的總務確認（正式區 `has_permission` 不檢查 `roles.is_active`、沒有 admin 放行）。完成事件：門市對門市仍是 `STORE_TRANSFER`（行為不變，仍會把進行中的維修單一起搬走），其餘是新類型 `PLACE_TRANSFER`（不搬維修單）。設施只能在門市之間轉移。
+- 資料表變更：`ga_asset_transfers` 的 `from_store_id／to_store_id` 放寬可空，新增 `from_kind／to_kind`（預設 STORE）、`from_department_id／from_location_id／to_department_id／to_location_id／to_custodian_id`、`from_place／to_place`（發起當時的顯示文字）與形狀限制；`ga_asset_events` 新增 `from_place／to_place` 並擴充事件類型限制；`ga_equipment_scrap_orders` 的 `store_id` 放寬可空，新增 `place_label／source_type／source_id`。既有資料列全部維持原樣。
+- 報廢單：總部與倉庫設備（`store_id` 為空）也能開單，流程與權限與門市相同（建單／送出／撤回要設備管理權限，確認／駁回要設備報廢確認權限且不可自己確認，回報已處理由總務代報且不算「代報」標記）。候選設備與清單的「門市」欄改顯示放置處文字。
+- 內部函式 `ga_scrap_create_draft(p_equipment_ids uuid[], p_reason text, p_actor uuid, p_source text DEFAULT 'MANUAL', p_source_id uuid DEFAULT NULL, p_disposal_method text DEFAULT 'DISCARD', p_replacement_equipment_id uuid DEFAULT NULL, p_request_id uuid DEFAULT NULL) RETURNS jsonb`：建立報廢單草稿（DRAFT），總務手動建單（`ga_ws_scrap_save`）與日後盤點核准後的盤虧共用；只有 service_role 與其他 SECURITY DEFINER 函式可執行。每台設備各自判斷，不合格的略過並回報：`{"created":[{"equipment_id","id","scrap_no"}],"skipped":[{"equipment_id","code","reason"}]}`，code 為 NOT_FOUND／ALREADY_OPEN／EQUIPMENT_NOT_ELIGIBLE；參數不合法直接丟例外；不檢查權限（呼叫端負責）。來源寫進報廢單 `source_type／source_id` 與 CREATED 事件。
+- 其他：移除 99 的 `HQ_EQUIPMENT_UNSUPPORTED` 擋板（兩個觸發器與 `ga_hq_equipment_unsupported`）；`ga_ws_correct_asset_store` 遇到總部或倉庫設備回白話提示（要換地點請用轉移單）；`ga_ws_asset_move_preview` 對總部設備回空清單；新增內部函式 `ga_place_label／ga_equipment_place_label`（放置處顯示文字）。不動 `asset_code` 取號、`ga_ws_po_receive`、`ga_ws_po_dispatch`、`ga_validate_equipment`。
+- 前端：轉移單頁與發起視窗可選轉入地點類型（門市／總部單位＋保管人／倉庫），總部或倉庫端的單由總務在「待我處理」確認；設備詳情異動紀錄顯示轉出轉入文字；報廢單候選與清單顯示放置處。API：`/api/workspace/general-affairs/transfers/targets`（單位與庫存位置）、`/transfers/targets/employees?q=`（保管人搜尋）。
+- 審查補強：發起轉移單時若設備有進行中的報廢單（草稿、待確認、待處理），回 409「這項資產有進行中的報廢單，請先處理」（code OPEN_SCRAP），避免確認收到時被觸發器攔下或總部／倉庫互轉後報廢單的放置處過期；取消轉移單（`ga_ws_transfer_cancel`）的異動事件改帶 `from_place／to_place`，總部或倉庫轉移單被取消後異動紀錄仍看得到轉出轉入。還原檔現在可重複執行（欄位已移除時略過檢查）。
+- 提醒：套用 104 之後，99 的「總部設備不能開轉移單／報廢單」擋板消失；舊版 Next.js 沒有轉移單與報廢單的路徑，不受影響。
+
+## 105 判斷改成不編號時作廢舊財產編號（2026-12-05，DEV 已實跑，正式區尚未套用，等使用者同意）
+
+- 檔案：`105_ga_property_none_void.sql`（可重複執行）、`.verify.sql`（唯讀，7 列 ok 全 true）、`.rollback.sql`（換回 101 版函式）。DEV 對應 `supabase/workspace-dev/20261205110000_ga_property_none_void.sql`（`scripts/apply-workspace-ga-property-none-void-dev.cjs`，加 `--rollback` 還原）。前置：99、100、101。規格 `../ga-item-master-spec.md` 第 10 節第 2 點。
+- 內容：只替換 `ga_ws_property_change_judgement`（簽章不變；能把 `property_type` 改成 `NONE` 的唯一路徑，期初建檔與到貨建卡只對沒有編號的新設備判斷，草稿修改函式不改類別）。改成不編號時，已有的財產編號在同一交易內作廢（寫 `PROPERTY_NO_VOIDED` 事件）並清空 `property_no／serial／sub／batch`，不用再勾「重新產號」；只限建檔確認前（DRAFT），已確認一律回 `CONFIRMED_LOCKED`。另把現有「DRAFT 且不編號卻有編號」的件整理掉（作廢並留事件；已確認的不動）。前端：改判斷視窗在選不編號時提示「現有編號會一併作廢」。
+- 守衛：函式本文（忽略 CR）md5 必須是 101 套用後版本（`f59e10f31595e8b5ec624fe831203fff`）或已是 105 版（`b46606ae6719dfdf39dbe20957a6cd39`），否則中止、不改任何東西。**套用前請先唯讀核對正式區現行 md5**（DEV 已確認；正式區本次沒有連線）。不動 `asset_code` 取號、`ga_ws_po_receive`、`ga_ws_po_dispatch`。
+
+## 106 盤點後續：盤虧報廢草稿與盤盈補建卡待辦（T4，2026-12-05，DEV 已實跑，正式區尚未套用，等使用者同意）
+
+- 檔案：`106_ga_stocktake_followup.sql`（可重複執行；開頭前置守衛與 2 個函式的 md5 守衛）、`.verify.sql`（唯讀，10 列 ok 全 true）、`.rollback.sql`（已有補建卡待辦資料或其事件時中止，不刪任何資料；可重複還原）。DEV 對應 `supabase/workspace-dev/20261205120000_ga_stocktake_followup.sql`（`scripts/apply-workspace-ga-stocktake-followup-dev.cjs`，加 `--rollback` 還原）；DEV 整合驗證 `node scripts/check-ga-stocktake-followup-dev.cjs`（交易內 38 項，整筆回滾不留資料）。前置：102（盤點）與 104（內部函式 `ga_scrap_create_draft`）。規格 `../ga-item-master-spec.md` 第 10 節第 4 點。
+- 內容：
+  1. 替換 `ga_ws_stocktake_transition`（簽章不變，只動核准）：盤虧（判定不在）或處理方式為「轉報廢」的設備，核准時呼叫 `ga_scrap_create_draft` 建立報廢單草稿（一台一張，來源 `STOCKTAKE`＋計畫 id，原因帶盤點計畫號與計畫名稱，建單人是核准的主管）；已報廢、非使用中或已有進行中報廢單的設備略過，原因記在該項目的 `apply_result` 與核准事件。盤盈且清冊外（沒有設備卡）的項目寫入新表 `ga_stocktake_card_todos`。回傳與 `APPROVED` 事件新增 `scrap_drafts`、`scrap_skipped`、`card_todos`（原有 `follow_scrap` 等欄位照舊）。
+  2. 替換 `ga_stocktake_default_disposition`：盤虧設備沒指定處理方式時預設改為「轉報廢」（原本是待查）；複盤時明確選待查或不處理的照選的，不產生草稿。
+  3. 新表 `ga_stocktake_card_todos`（補建卡待辦：計畫、盤點項目〔唯一〕、名稱、地點、掃到的資訊 jsonb、狀態 OPEN／DONE／CANCELLED、完成時連結的設備 id、完成與取消人時間原因；RLS 只開 service_role）；兩個使用者函式 `ga_ws_stocktake_card_todo_complete`（結案並連結設備，要財產管理權限，設備必須是待辦建立之後新建且沒連結過別筆）與 `ga_ws_stocktake_card_todo_cancel`（要填原因 300 字內，盤點管理或財產管理權限）；盤點事件類型新增 `CARD_TODO_DONE`、`CARD_TODO_CANCELED`。
+  4. 前端：盤點計畫內容頁列出盤虧產生的報廢單與補建卡待辦（盤點計畫清單頁也列所有待處理的待辦）；補建設備卡會開期初建檔單筆新增並帶入名稱、序號與盤點註記，建好後待辦自動結案（單筆新增 API 多收選填的 `stocktakeTodoId`）；報廢單詳情顯示來源是哪一份盤點。
+- 守衛：2 個既有函式本文（忽略 CR）md5 必須是原版（`ga_ws_stocktake_transition` 為 `7b0144ca86f85b0db245baa3a0f1de3f`、`ga_stocktake_default_disposition` 為 `c24337f86659c9f14b7afa35a3d8f3b0`，與 102 檔內函式本文相同）或已是 106 版（`d4d0e1146f976bedac5f74bf257c7981`、`075745a307798afc5821621047a4b566`），否則整支中止、不改任何東西。**套用前請先唯讀核對正式區現行 md5**（DEV 已確認；正式區本次沒有連線）。不動 `asset_code` 取號、`ga_ws_po_receive`、`ga_ws_po_dispatch`；不新增權限碼。
+- 套用順序：102 → 104 → 106（106 不依賴 105）。
+- 補強（整合驗證後）：還原檔加上 md5 守衛（兩個函式現行本文必須是 106 版或原版，否則中止、不改任何東西，可重複還原）；單筆新增帶補建卡待辦時，數量必須為 1（API 與預檢都擋，畫面鎖住數量欄），避免一個待辦連結到多台設備。
+
+## 99～106 整合驗證與上線順序（2026-12-05 整合驗證，DEV 已確認；正式區尚未套用，等使用者同意）
+
+- **套用順序（不能換）：99 → 100 → 101 → 102 → 103 → 104 → 105 → 106。** 各檔前置：100 需要 99；101 需要 99、100（101 會用字串替換改寫 99 的 `ga_ws_property_change_judgement`，檔內有預期字串檢查）；102、103 需要 99～101 的設備與財產欄位；104 需要 99（`ga_equipment_placement_check`）與既有轉移單、報廢單；105 需要 99、100、101；106 需要 102 與 104（`ga_scrap_create_draft`）。每份都可重複執行，套用後各自跑 `.verify.sql`（全部 ok 為 true）。
+- **同一函式被多份檔案替換的對照（沒有互相覆蓋，最後一版為準）**：
+  - `ga_ws_property_change_judgement`：99 建立 → 101 字串替換 → 105 整支替換。105 守衛接受 101 版 `f59e10f3…` 或 105 版 `b46606ae…`；不要在 105 之後重跑 99 或 101（101 重跑時預期字串已不存在，會中止，不會蓋回）。
+  - `ga_ws_stocktake_transition`、`ga_stocktake_default_disposition`：102 建立 → 106 替換。106 守衛接受 102 版（`7b0144ca…`、`c24337f8…`）或 106 版（`d4d0e114…`、`075745a3…`）；不要在 106 之後重跑 102（會蓋回舊版）。
+  - 104 替換的 9 個轉移單與報廢單函式：原版來自 M7/M8 與 ga-s2 的舊檔，104 之後沒有其他檔案再替換。`ga_ws_transfer_create` 在 104 改成 9 個參數的新簽章（舊簽章保留不動，守衛分別檢查）。
+  - 不動項目在 99～106 全部一致：`asset_code` 取號、`ga_ws_po_receive`、`ga_ws_po_dispatch`、`ga_next_equipment_asset_code`。
+- **DEV 現行版本核對（2026-12-05 唯讀查詢）**：12 個被替換的函式現行本文 md5 都等於最後一版（105：`b46606ae…`；106：`d4d0e114…`、`075745a3…`；104：`ga_ws_transfer_create` 為 `6aa1a78c…`、`ga_ws_transfer_cancel` 為 `8a208fe7…`，其餘 7 個為各自的 104 版）。
+- **正式區套用前必做**：唯讀核對正式區上述函式現行 md5 是否為各檔守衛接受的「原版」（104 的 9 個原版值、105 的 101 版、106 的 102 版）；不符時該檔會整支中止、不改任何東西。另外唯讀查「已確認且不編號卻有編號」的設備筆數（105 只整理草稿，已確認的要走異動流程個案處理）。
+- **跨功能整合驗證**：`node scripts/check-ga-cross-features-dev.cjs`（`tests/integration/GAXC.cross-features.sql`，交易內 19 項，整筆回滾）：總部設備轉門市、再轉回倉庫、倉庫設備報廢（含報廢中不能發起轉移）、草稿件改成不編號後財產編號作廢清空並留事件。

@@ -226,7 +226,7 @@ async function listParts(ctx: Context, locationId: string, url: URL) {
   let q = (adminClient() as any).from("ga_inventory_location_parts").select(select, { count: "exact" }).eq("location_id", locationId).is("deleted_at", null);
   if (active !== null) q = q.eq("is_active", active);
   if (partId) q = q.eq("part_id", partId);
-  if (search) q = q.or(orIlike(["name", "part_code", "barcode", "brand", "model", "specification"], search), { foreignTable: "ga_parts" });
+  if (search) q = q.or(orIlike(["name", "part_code", "legacy_part_code", "barcode", "brand", "model", "specification"], search), { foreignTable: "ga_parts" });
   const res = await q.order("updated_at", { ascending: false }).order("id").range(from, to);
   if (res.error) throw dbError(res.error);
   const rows = (res.data as any[]) || [];

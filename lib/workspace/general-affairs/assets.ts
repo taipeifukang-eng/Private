@@ -20,10 +20,12 @@ import { GaError, body, dbError, must, respond, rpc, validated, type Context } f
 import { hasGaCenterSwitch } from "./members";
 
 const BUCKET = "general-affairs-attachments";
+// 商品主檔與財產編號（2026-12-04）：品號、財產編號、列帳／列管、放置處、安裝於。
+const PROPERTY = "part_id,property_type,property_no,legacy_property_no,asset_class_code,acquisition_amount_gross,acquisition_amount_net,useful_life_years,registration_status,use_department_id,inventory_location_id,custodian_employee_id,installed_in_equipment_id";
 const QR = "qr_token,qr_token_issued_at,qr_token_revoked_at";
 const ONBOARDING = "onboarding_status,onboarding_review_note,onboarding_reviewed_at,onboarding_reviewed_by,onboarding_requires_primary_photo,onboarding_requires_label_photo";
 const FULL_SELECT: Record<AssetKind, string> = {
-  equipment: `id,store_id,category_id,template_id,name,asset_code,barcode,brand,model,serial_number,status,criticality,area,location_detail,purpose,installed_at,purchased_at,activated_at,purchase_amount,specs,tags,notes,has_warranty,warranty_end_date,image_path,created_at,updated_at,${ONBOARDING},${QR}`,
+  equipment: `id,store_id,category_id,template_id,name,asset_code,barcode,brand,model,serial_number,status,criticality,area,location_detail,purpose,installed_at,purchased_at,activated_at,purchase_amount,specs,tags,notes,has_warranty,warranty_end_date,image_path,created_at,updated_at,${PROPERTY},${ONBOARDING},${QR}`,
   facilities: `id,store_id,category_id,facility_template_id,name,facility_code,status,criticality,area,location_detail,quantity,unit,is_fixed_asset,installed_at,purchased_at,purchase_unit_amount,purchase_amount,last_renovated_at,description,specs,tags,image_path,notes,created_at,updated_at,${ONBOARDING},${QR}`,
 };
 const BASIC_SELECT: Record<AssetKind, string> = {
@@ -94,7 +96,67 @@ async function assetApi(ctx: Context, request: NextRequest, rest: string[], kind
   if (id && action === "correct-store" && m === "POST") return correctStore(ctx, kind, request, id);
   if (id && action === "restore" && m === "POST") return restore(ctx, kind, request, id);
   if (id && action === "events" && m === "GET") return events(ctx, kind, id);
+  // 商品主檔與財產編號：改判斷、選資產分類碼、安裝於、財產事件（只有設備；權限由資料庫函式再判斷一次）
+  if (kind === "equipment" && id && action === "judgement" && m === "POST") return changeJudgement(ctx, request, id);
+  if (kind === "equipment" && id && action === "asset-class" && m === "POST") return setAssetClass(ctx, request, id);
+  if (kind === "equipment" && id && action === "install" && m === "POST") return installEquipment(ctx, request, id);
+  if (kind === "equipment" && id && action === "property-events" && m === "GET") return propertyEvents(ctx, id);
   throw new GaError(404, "找不到這個功能");
+}
+
+// ---------------------------------------------------------------------------------------- 財產判斷、分類碼、安裝於
+const PROPERTY_TYPES_INPUT = ["LEDGER", "CONTROL", "NONE"];
+
+async function changeJudgement(ctx: Context, request: NextRequest, rawId: string) {
+  requireUuid(rawId, "設備 id");
+  if (!dbCan(ctx.permissions, GA.propertyManage)) throw new GaError(403, "沒有財產管理權限（改列帳／列管判斷需要「期初建檔、建檔確認、改判斷」權限）");
+  const b = await body(request);
+  const type = String(b.new_type ?? "").trim().toUpperCase();
+  if (!PROPERTY_TYPES_INPUT.includes(type)) throw new GaError(400, "判斷結果只能是列帳、列管或不編號");
+  const reason = String(b.reason ?? "").trim();
+  if (!reason) throw new GaError(400, "請填寫改判斷原因");
+  if (reason.length > 200) throw new GaError(400, "改判斷原因不可超過 200 字");
+  const r = await rpc(ctx, "ga_ws_property_change_judgement", {
+    p_equipment_id: rawId, p_new_type: type, p_reason: reason, p_regenerate: b.regenerate === true,
+    p_expected_updated_at: typeof b.expected_updated_at === "string" ? b.expected_updated_at : null,
+  });
+  return respond({ data: r.data });
+}
+
+async function setAssetClass(ctx: Context, request: NextRequest, rawId: string) {
+  requireUuid(rawId, "設備 id");
+  if (!dbCan(ctx.permissions, GA.propertyManage)) throw new GaError(403, "沒有財產管理權限");
+  const b = await body(request);
+  const code = String(b.asset_class_code ?? "").trim();
+  if (!/^[0-9]{2}$/.test(code)) throw new GaError(400, "請選擇資產分類碼");
+  const r = await rpc(ctx, "ga_ws_equipment_set_asset_class", { p_equipment_id: rawId, p_class: code, p_expected_updated_at: typeof b.expected_updated_at === "string" ? b.expected_updated_at : null });
+  return respond({ data: r.data });
+}
+
+async function installEquipment(ctx: Context, request: NextRequest, rawId: string) {
+  requireUuid(rawId, "設備 id");
+  requireManage(ctx, "equipment");
+  const b = await body(request);
+  const hostRaw = b.installed_in === null || b.installed_in === undefined || b.installed_in === "" ? null : String(b.installed_in);
+  if (hostRaw !== null) requireUuid(hostRaw, "主機設備 id");
+  const note = String(b.note ?? "").trim();
+  if (note.length > 200) throw new GaError(400, "備註不可超過 200 字");
+  const r = await rpc(ctx, "ga_ws_equipment_install", { p_equipment_id: rawId, p_installed_in: hostRaw, p_note: note || null });
+  return respond({ data: r.data });
+}
+
+/** 這台設備的財產事件（判斷改動、編號產生與作廢、換裝、建檔確認）與目前安裝在它身上的零件。 */
+async function propertyEvents(ctx: Context, rawId: string) {
+  const access = await assetAccess(ctx, "equipment");
+  if (access.level !== "full") throw new GaError(403, "沒有設備查看權限");
+  requireUuid(rawId, "設備 id");
+  await loadOne(ctx, "equipment", rawId, access);
+  const admin: any = adminClient();
+  const [events, installed] = await Promise.all([
+    must(admin.from("ga_property_events").select("id,event_type,from_value,to_value,voided_property_no,new_property_no,reason,actor_name,created_at").eq("equipment_id", rawId).order("created_at", { ascending: false }).limit(100)),
+    must(admin.from("ga_equipment").select("id,name,asset_code,property_no").eq("installed_in_equipment_id", rawId).is("deleted_at", null).limit(50)),
+  ]);
+  return respond({ data: events || [], installed_here: installed || [] });
 }
 
 // ---------------------------------------------------------------------------------------- 關聯資料與縮圖
@@ -116,6 +178,29 @@ async function relations(kind: AssetKind, rows: any[], level: AssetLevel) {
     r.store = s.get(r.store_id) || null;
     r.category = c.get(r.category_id) || null;
     if (level === "full") r.template = t.get(r[tpl.column]) || null;
+  }
+  if (kind === "equipment" && level === "full") await propertyRelations(rows);
+}
+
+/** 設備的品號、資產分類、保管人與放置處（即時算）、安裝於。保管人檢視只開給服務端，這裡補進每一列。 */
+async function propertyRelations(rows: any[]) {
+  const admin: any = adminClient();
+  const ids = rows.map((r) => r.id);
+  const partIds = Array.from(new Set(rows.map((r) => r.part_id).filter(Boolean)));
+  const hostIds = Array.from(new Set(rows.map((r) => r.installed_in_equipment_id).filter(Boolean)));
+  const [custody, parts, classes, hosts] = await Promise.all([
+    must(admin.from("ga_equipment_custody_v").select("equipment_id,holder_kind,use_department_name,location_name,custodian_kind,custodian_name").in("equipment_id", ids)),
+    partIds.length ? must(admin.from("ga_parts").select("id,name,part_code,legacy_part_code").in("id", partIds)) : [],
+    must(admin.from("ga_asset_classes").select("code,name")),
+    hostIds.length ? must(admin.from("ga_equipment").select("id,name,asset_code").in("id", hostIds)) : [],
+  ]);
+  const by = (list: any, key: string) => new Map(((list as any[]) || []).map((x) => [x[key], x]));
+  const cu = by(custody, "equipment_id"), pa = by(parts, "id"), cl = by(classes, "code"), ho = by(hosts, "id");
+  for (const r of rows) {
+    r.custody = cu.get(r.id) || null;
+    r.part = pa.get(r.part_id) || null;
+    r.asset_class = r.asset_class_code ? cl.get(r.asset_class_code) || null : null;
+    r.installed_in = r.installed_in_equipment_id ? ho.get(r.installed_in_equipment_id) || null : null;
   }
 }
 
@@ -214,7 +299,7 @@ function applyFilters(q: any, kind: AssetKind, level: AssetLevel, access: AssetA
   if (access.storeIds) q = q.in("store_id", access.storeIds);
   if (f.search) {
     // 基本層級只能用名稱與編號搜尋，避免用序號、品牌型號探測看不到的欄位。
-    const cols = level === "basic" ? ["name", CODE_COLUMN[kind]] : kind === "equipment" ? ["name", "asset_code", "barcode", "brand", "model", "serial_number"] : ["name", "facility_code", "area", "location_detail"];
+    const cols = level === "basic" ? ["name", CODE_COLUMN[kind]] : kind === "equipment" ? ["name", "asset_code", "barcode", "brand", "model", "serial_number", "property_no", "legacy_property_no"] : ["name", "facility_code", "area", "location_detail"];
     q = q.or(orIlike(cols, f.search));
   }
   if (f.storeId) q = q.eq("store_id", f.storeId);
@@ -317,7 +402,7 @@ async function one(ctx: Context, kind: AssetKind, rawId: string) {
   const row = await loadOne(ctx, kind, rawId, access);
   await Promise.all([relations(kind, [row], access.level), thumbnails(kind, [row])]);
   // 進行中的轉移單（讀不到就當沒有：轉移單表有自己的讀取範圍）
-  const t = await (ctx.auth as any).from("ga_asset_transfers").select("id,transfer_no,status,from_store_id,to_store_id,open_request_count,requested_at")
+  const t = await (ctx.auth as any).from("ga_asset_transfers").select("id,transfer_no,status,from_store_id,to_store_id,from_kind,to_kind,open_request_count,requested_at")
     .eq("asset_type", ASSET_TYPE[kind]).eq("asset_id", row.id).in("status", ["PENDING_HANDOVER", "PENDING_RECEIVE"]).maybeSingle();
   row.open_transfer = t.error ? null : t.data || null;
   return respond({

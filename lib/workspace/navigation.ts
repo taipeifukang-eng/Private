@@ -6,6 +6,7 @@ import {
 } from "@/lib/permissions/rbac-management";
 import type { WorkspaceNavKind } from "./page-kinds";
 import { type Context, CAMPAIGN_PAGE_CODES } from "./server";
+import { GA_ITEM_MASTER_CODES } from "./general-affairs/access";
 import {
   GA_MAINTENANCE_MODULE_CODES,
   GA_WORK_ORDER_MODULE_CODES,
@@ -306,6 +307,8 @@ export function workspaceNavigation(
       "general_affairs.service_region.view",
       "general_affairs.service_region.manage",
       "general_affairs.cooperation_record.view",
+      // 2026-12-04 商品主檔、財產、盤點、交接（會計只有 property.view 也要看得到服務中心入口）
+      ...GA_ITEM_MASTER_CODES.filter((c) => c !== "general_affairs.custody.view"),
     );
   ga.items[1].allowed ||= storeManager && gaCenterSwitch;
   const improvements = groups

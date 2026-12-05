@@ -131,6 +131,19 @@ export type Session = {
     gaEquipmentScraps: boolean;
     gaEquipmentScrapManage: boolean;
     gaEquipmentScrapApprove: boolean;
+    /** 商品主檔與財產編號（2026-12-04）：與 lib/workspace/general-affairs/access.ts 的 GaFlags 同名。 */
+    gaItemMaster: boolean;
+    gaItemMasterManage: boolean;
+    gaPropertyRegister: boolean;
+    gaPropertyCatalog: boolean;
+    gaStocktake: boolean;
+    gaStocktakeManage: boolean;
+    gaStocktakeCount: boolean;
+    gaStocktakeApprove: boolean;
+    gaHandover: boolean;
+    gaHandoverManage: boolean;
+    gaHandoverSign: boolean;
+    gaCustodyView: boolean;
   };
   /** 總務服務中心側欄（照舊版分組與權限顯示）；沒有任何可見項目時為空陣列。 */
   gaNavigation?: GaNavGroup[];

@@ -151,6 +151,19 @@ export const WORKSPACE_DETAIL_KINDS = [
   "ga-payment-requests",
   "ga-payment-request-edit",
   "ga-payment-request-print",
+  // 2026-12-04 商品主檔與財產編號（基礎線建立骨架；A 主檔、B 期初建檔與財產目錄、C 盤點、D 交接各自填入）。
+  "ga-item-master",
+  "ga-property-opening",
+  "ga-property-confirm",
+  "ga-property-catalog",
+  "ga-stocktake-plans",
+  "ga-stocktake-detail",
+  "ga-stocktake-count",
+  "ga-handovers",
+  "ga-handover-detail",
+  "ga-handover-sign",
+  "ga-custody-handovers",
+  "ga-custody-holding",
   // M9 F01S：系統管理員的「頁面回舊版設定」（由角色權限管理頁的按鈕開啟，不在選單出現）。
   "page-fallbacks",
 ] as const;

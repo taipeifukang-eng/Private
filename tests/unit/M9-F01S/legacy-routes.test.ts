@@ -39,9 +39,35 @@ describe('legacy-routes 完整性', () => {
 
   it('沒有舊版的頁面清單固定（新增或移除要同步更新此測試與 m9-fallback 說明）', () => {
     expect(WORKSPACE_TAB_KINDS.filter((k) => LEGACY_ROUTE_MAP[k] === null).sort()).toEqual([
-      'ga-asset-import', 'ga-asset-scan', 'ga-equipment-scraps', 'ga-facility-labels', 'ga-onboarding-progress', 'ga-onboarding-review', 'ga-onboarding-tasks',
-      'ga-payment-request-edit', 'ga-payment-request-print', 'ga-payment-requests', 'ga-purchase-approvals', 'ga-purchase-invoice-edit',
-      'ga-purchase-invoices', 'ga-purchase-order-edit', 'ga-purchase-orders', 'ga-transfers', 'page-fallbacks',
+      'ga-asset-import',
+      'ga-asset-scan',
+      'ga-custody-handovers',
+      'ga-custody-holding',
+      'ga-equipment-scraps',
+      'ga-facility-labels',
+      'ga-handover-detail',
+      'ga-handover-sign',
+      'ga-handovers',
+      'ga-item-master',
+      'ga-onboarding-progress',
+      'ga-onboarding-review',
+      'ga-onboarding-tasks',
+      'ga-payment-request-edit',
+      'ga-payment-request-print',
+      'ga-payment-requests',
+      'ga-property-catalog',
+      'ga-property-confirm',
+      'ga-property-opening',
+      'ga-purchase-approvals',
+      'ga-purchase-invoice-edit',
+      'ga-purchase-invoices',
+      'ga-purchase-order-edit',
+      'ga-purchase-orders',
+      'ga-stocktake-count',
+      'ga-stocktake-detail',
+      'ga-stocktake-plans',
+      'ga-transfers',
+      'page-fallbacks',
     ]);
   });
 

@@ -11,6 +11,7 @@ import { openGaPage } from "../../lib/ga";
 import { fmtTime } from "../../lib/ga-inventory-stock";
 import { FULFIL_TEXT, PO_STATUS_LABEL, dateText, eventText, money, newKey, num, orderBackfilled, orderedDay, visibleActions, type DispatchView, type PoDetail, type Receiving } from "../../lib/ga-purchase";
 import { backdateRange, isBackfilled, validateOrderedOn } from "../../../../lib/workspace/general-affairs/backdate-rules";
+import type { CardPreview } from "../../../../lib/workspace/general-affairs/po-card-rules";
 import { receiptVoidBlock } from "../../../../lib/workspace/general-affairs/purchase-receipt-rules";
 import { ADJ_KIND_LABELS, PLACE_ORDER_NO_STOCK_HINT, PO_ACTION_LABEL, PRICE_MODE_LABELS, reasonRequired, type PoAction } from "../../../../lib/workspace/general-affairs/purchase-order-rules";
 
@@ -32,6 +33,8 @@ async function registerVoucher(receiptId: string) {
   payPanel.value?.openVoucher(receiptId);
 }
 const po = ref<PoDetail | null>(null);
+// 商品主檔：每個品項預計是否建卡、列帳／列管／不編號（唯讀提示；key = 品項 id）。
+const cardPreview = ref<Record<string, CardPreview>>({});
 const receiving = ref<Receiving | null>(null);
 const loading = ref(true);
 const error = ref("");
@@ -91,8 +94,9 @@ async function load() {
   loading.value = true;
   error.value = "";
   try {
-    const res = await api<{ data: PoDetail; receiving: Receiving }>(`general-affairs/purchase-orders/${props.id}`);
+    const res = await api<{ data: PoDetail; receiving: Receiving; card_preview?: Record<string, CardPreview> }>(`general-affairs/purchase-orders/${props.id}`);
     po.value = res.data;
+    cardPreview.value = res.card_preview || {};
     receiving.value = res.receiving;
     stale.value = false;
   } catch (e) {
@@ -241,7 +245,7 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
               <td>{{ i.line_no }}</td>
               <td>{{ i.item_name }}<small v-if="i.spec" class="muted"> {{ i.spec }}</small><small v-if="i.request_no" class="muted">　需求單 {{ i.request_no }}</small><small v-if="i.over_request_reason" class="muted">　超量原因：{{ i.over_request_reason }}</small></td>
               <td>{{ num(i.quantity) }} {{ i.unit }}</td><td>{{ po.price_mode === "INCL" && i.unit_price_gross != null ? money(i.unit_price_gross) : money(i.unit_price) }}<small v-if="po.price_mode === 'INCL'" class="muted" data-testid="pd-excl-price">　推算未稅 {{ money(i.unit_price) }}</small></td><td>{{ money(po.price_mode === "INCL" && i.line_gross != null ? i.line_gross : i.line_amount) }}</td>
-              <td>{{ FULFIL_TEXT[i.fulfil_mode] }}<small v-if="i.target_store_name" class="muted">　送 {{ i.target_store_name }}</small></td>
+              <td>{{ FULFIL_TEXT[i.fulfil_mode] }}<small v-if="i.target_store_name" class="muted">　送 {{ i.target_store_name }}</small><small v-if="cardPreview[i.id]" class="muted card-hint" :data-testid="'pd-card-hint-' + i.line_no" :title="cardPreview[i.id].text">{{ cardPreview[i.id].known ? (cardPreview[i.id].needs_card ? '預計建卡：' + cardPreview[i.id].property_label : '不建卡（數量管理）') : '建卡：尚未指定品類' }}</small></td>
               <td data-testid="pd-received">{{ num(i.received_qty) }}</td><td>{{ i.fulfil_mode === "STOCK" ? num(i.dispatched_qty) : "-" }}</td>
             </tr>
           </tbody>
@@ -285,7 +289,7 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
       </template>
       <div class="dialog-actions"><button type="button" data-testid="pd-close" @click="emit('close')">關閉</button></div>
     </div>
-    <PoReceiptDialog v-if="panel === 'receipt' && po && receiving" :order="po" :receiving="receiving" @close="panel = ''" @done="onReceipt" />
+    <PoReceiptDialog v-if="panel === 'receipt' && po && receiving" :order="po" :receiving="receiving" :card-preview="cardPreview" @close="panel = ''" @done="onReceipt" />
     <Modal v-if="panel === 'voidReceipt' && voidTarget" :title="'作廢進貨 ' + voidTarget.receipt_no" :busy="busy" @cancel="panel = ''">
       <div class="pd-form" data-testid="void-receipt-form">
         <p class="muted">作廢後會把這張進貨單入的庫存沖回（留下反向庫存交易）、扣回採購單的已驗入數量並重算採購單狀態；原進貨紀錄保留不刪除。已被請款單使用、已配發成設備、連結有效發票、採購單已結案的進貨不能作廢。</p>

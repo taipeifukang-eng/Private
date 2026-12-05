@@ -5,7 +5,8 @@ import { api } from "../../api";
 import AssetSitePicker from "../../components/ga/AssetSitePicker.vue";
 import GaShell from "../../components/ga/GaShell.vue";
 import LabelHintBlock from "../../components/ga/LabelHintBlock.vue";
-import { buildPrintDocument, EXCLUDE_TEXT, type LabelItem } from "../../lib/ga-labels";
+import { buildPrintDocument, buildSpecPrintDocument, EXCLUDE_TEXT, type LabelItem } from "../../lib/ga-labels";
+import { countLabelGroups, labelGroupOf, LABEL_GROUP_LABELS, type LabelGroup } from "../../../../lib/workspace/general-affairs/property-register-rules";
 import { useDebounced, useGaGuard, useLatest } from "../../lib/ga";
 import type { WorkTab } from "../../stores";
 
@@ -67,8 +68,17 @@ watch([storeId, debounced, status], load);
 watch(() => props.tab.payload?.storeId, (v) => { if (typeof v === "string") storeId.value = v; });
 onMounted(load);
 
+// 品類標籤規格（大標／小標／存放處標籤／舊式）：不同尺寸不能在同一次列印，先挑一種再列印；只有一種時自動就是那一種。
+const group = ref<"" | LabelGroup>("");
+const groups = computed(() => (isFacility.value ? [] : countLabelGroups(data.value?.items || [])));
+const shownItems = computed(() => (group.value ? (data.value?.items || []).filter((i) => labelGroupOf(i.labelSpec) === group.value) : data.value?.items || []));
+const mixed = computed(() => !group.value && groups.value.length > 1);
+const printItems = computed(() => (mixed.value ? [] : shownItems.value));
+const printGroup = computed<LabelGroup>(() => (group.value || groups.value[0]?.group || "LEGACY"));
+watch(groups, (g) => { if (group.value && !g.some((x) => x.group === group.value)) group.value = ""; });
+
 function print() {
-  if (!data.value?.items.length) return;
+  if (!printItems.value.length) return;
   notice.value = "";
   const w = window.open("", "_blank", "width=420,height=560");
   if (!w) {
@@ -76,7 +86,8 @@ function print() {
     return;
   }
   w.document.open();
-  w.document.write(buildPrintDocument(data.value.items, { watermark: data.value.watermark, noun: noun.value }));
+  const g = printGroup.value;
+  w.document.write(g === "LEGACY" || isFacility.value ? buildPrintDocument(printItems.value, { watermark: data.value!.watermark, noun: noun.value }) : buildSpecPrintDocument(printItems.value, g, { watermark: data.value!.watermark }));
   w.document.close();
   w.focus();
   // 等 QR 圖載入完成再開列印視窗。
@@ -92,7 +103,7 @@ function print() {
       <p class="muted">列印既有{{ noun }}的永久 QR 掃描入口（60 x 25 mm，一張一頁）。標籤不印門市與位置，{{ noun }}轉移到別間門市時不需要重印。</p>
     </div>
     <div class="actions">
-      <button type="button" class="primary" :disabled="loading || !data?.items.length" @click="print"><Printer :size="16" /> 列印 {{ data?.items.length || 0 }} 張</button>
+      <button type="button" class="primary" :disabled="loading || !printItems.length" data-testid="label-print" @click="print"><Printer :size="16" /> 列印 {{ printItems.length }} 張</button>
     </div>
   </header>
   <GaShell :tab="tab" :crumbs="['總務服務中心', `${noun}管理`, 'QR 標籤列印']">
@@ -103,6 +114,13 @@ function print() {
       <label class="grow">搜尋<input v-model="search" type="search" :placeholder="`${noun}名稱或編號`" /></label>
       <label>狀態<select v-model="status"><option value="">全部（不含已作廢）</option><option v-for="s in statuses" :key="s[0]" :value="s[0]">{{ s[1] }}</option></select></label>
     </div>
+
+    <div v-if="groups.length" class="groups" role="group" aria-label="標籤規格" data-testid="label-groups">
+      <button type="button" :class="{ on: !group }" :aria-pressed="!group" @click="group = ''">全部 {{ data?.items.length || 0 }}</button>
+      <button v-for="g in groups" :key="g.group" type="button" :class="{ on: group === g.group }" :aria-pressed="group === g.group" @click="group = g.group">{{ LABEL_GROUP_LABELS[g.group] }} {{ g.count }}</button>
+    </div>
+    <p v-if="mixed" class="notice warn" role="status" data-testid="label-mixed">這批標籤有 {{ groups.length }} 種尺寸（大標、小標、存放處標籤、舊式），不同尺寸不能一起印。請先在上面挑一種再按列印。</p>
+    <p v-else-if="groups.length && printGroup === 'NONE'" class="muted" data-testid="label-none-note">這類品項不貼在物品上，標籤貼在存放處（櫃位、箱子、抽屜）。</p>
 
     <p v-if="presetStore" class="muted" data-testid="label-preset-store">已依門市「{{ presetStore }}」篩選；可在上方重新選擇門市。</p>
     <template v-if="data">
@@ -125,16 +143,18 @@ function print() {
       </div>
     </template>
 
-    <div class="list-meta"><span>可列印 {{ data?.items.length || 0 }} 張<template v-if="data && data.matched > data.items.length">（符合 {{ data.matched }} 張）</template></span><span v-if="loading" role="status">載入中…</span></div>
+    <div class="list-meta"><span>可列印 {{ shownItems.length }} 張<template v-if="data && data.matched > data.items.length">（符合 {{ data.matched }} 張）</template></span><span v-if="loading" role="status">載入中…</span></div>
     <ul class="sheet" aria-label="標籤預覽">
-      <li v-for="item in data?.items || []" :key="item.id" class="label-wrap">
+      <li v-for="item in shownItems" :key="item.id" class="label-wrap">
         <div class="label" data-testid="label-card">
           <div class="qr" v-html="item.svg" />
           <div class="txt">
+            <div v-if="item.labelSpec" class="spec" data-testid="label-spec">{{ LABEL_GROUP_LABELS[labelGroupOf(item.labelSpec)] }}</div>
+            <div v-if="item.propertyNo" class="pno" data-testid="label-pno">財產編號 {{ item.propertyNo }}</div>
             <div class="cap">{{ noun }}編號</div>
             <div class="code" :class="{ missing: !item.code }">{{ item.code || "尚未設定編號" }}</div>
             <div class="nm">{{ item.name }}</div>
-            <div class="store muted">{{ item.storeCode }} {{ item.storeName }}</div>
+            <div class="store muted">{{ item.storeCode }} {{ item.storeName }}<template v-if="!item.storeCode && item.place">{{ item.place }}</template></div>
           </div>
           <span v-if="data?.watermark" class="wm" aria-hidden="true">測試</span>
         </div>
@@ -147,6 +167,11 @@ function print() {
 </template>
 
 <style scoped>
+.groups { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 10px; }
+.groups button { min-height: 40px; }
+.groups button.on { background: var(--primary); color: #fff; border-color: var(--primary); }
+.spec { font-size: 8px; color: #555; }
+.pno { font-size: 9px; font-weight: 800; }
 .page-heading { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
 .actions .primary { min-height: 44px; display: inline-flex; gap: 6px; align-items: center; }
 .base { margin: 4px 0 8px; overflow-wrap: anywhere; }

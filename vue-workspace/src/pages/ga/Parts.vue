@@ -105,6 +105,15 @@ async function save() {
   }
 }
 
+// 指定品類並改成新品號後：把新品號、品類與舊代碼放回表單，並更新版本（避免接著儲存時被當成別人改過）。
+function onAssigned(row: Record<string, any>) {
+  if (!editing.value) return;
+  editing.value = { ...editing.value, ...row } as Part;
+  form.value = { ...form.value, part_code: String(row.part_code ?? ""), item_category_id: String(row.item_category_id ?? ""), legacy_part_code: String(row.legacy_part_code ?? "") };
+  notice.value = `已指定品類，新品號 ${row.part_code}`;
+  void load();
+}
+
 // ---- 停用／啟用
 async function toggleActive(p: Part) {
   notice.value = "";
@@ -182,9 +191,9 @@ async function confirmDelete() {
         <thead><tr><th>料件</th><th>品牌／型號／規格</th><th>分類</th><th>單位</th><th>狀態</th><th v-if="seeNotes">內部備註</th><th v-if="canManage">操作</th></tr></thead>
         <tbody>
           <tr v-for="p in rows" :key="p.id">
-            <td><strong>{{ p.name }}</strong><small>{{ [p.part_code, p.barcode].filter(Boolean).join(" / ") || "未設定代碼" }}</small></td>
+            <td><strong>{{ p.name }}</strong><small>{{ [p.part_code, p.barcode].filter(Boolean).join(" / ") || "未設定代碼" }}</small><small v-if="p.legacy_part_code" class="legacy">舊代碼 {{ p.legacy_part_code }}</small></td>
             <td>{{ [p.brand, p.model, p.specification].filter(Boolean).join(" / ") || "—" }}</td>
-            <td>{{ p.category?.name || "—" }}</td>
+            <td>{{ p.category?.name || "—" }}<small v-if="p.item_category" class="legacy">品類 {{ p.item_category.name }}（{{ p.item_category.code }}）</small></td>
             <td>{{ p.base_unit }}<small v-if="p.purchase_unit">採購：{{ p.purchase_unit }}（×{{ p.purchase_to_base_rate }}）</small></td>
             <td><span class="state-text" :class="{ done: p.is_active }">{{ p.is_active ? "啟用中" : "已停用" }}</span></td>
             <td v-if="seeNotes">{{ p.notes || "—" }}</td>
@@ -200,7 +209,7 @@ async function confirmDelete() {
     </div>
     <ul class="part-cards" aria-label="料件清單">
       <li v-for="p in rows" :key="p.id" class="part-card">
-        <div class="card-title"><strong>{{ p.name }}</strong><small>{{ [p.part_code, p.barcode].filter(Boolean).join(" / ") || "未設定代碼" }}</small></div>
+        <div class="card-title"><strong>{{ p.name }}</strong><small>{{ [p.part_code, p.barcode].filter(Boolean).join(" / ") || "未設定代碼" }}</small><small v-if="p.legacy_part_code">舊代碼 {{ p.legacy_part_code }}</small></div>
         <p class="card-line">{{ [p.brand, p.model, p.specification].filter(Boolean).join(" / ") || "—" }}</p>
         <p class="card-line muted">{{ p.category?.name || "—" }} · 單位 {{ p.base_unit }}<template v-if="p.purchase_unit">（採購 {{ p.purchase_unit }} ×{{ p.purchase_to_base_rate }}）</template></p>
         <p v-if="seeNotes && p.notes" class="card-line muted">內部備註：{{ p.notes }}</p>
@@ -221,7 +230,7 @@ async function confirmDelete() {
 
     <Modal v-if="editing" title="編輯料件" wide :busy="saving" @cancel="editing = null">
       <form @submit.prevent="save">
-        <PartForm v-model="form" :unit-locked="unitLocked" :can-see-notes="seeNotes" :disabled="saving || detailBusy" :errors="formErrors" />
+        <PartForm v-model="form" :unit-locked="unitLocked" :can-see-notes="seeNotes" :disabled="saving || detailBusy" :errors="formErrors" :part-id="editing.id" :can-assign="canManage" @assigned="onAssigned" />
         <p v-if="formError" class="field-error" role="alert">{{ formError }}</p>
         <div class="dialog-actions">
           <button type="button" :disabled="saving" @click="editing = null">取消</button>
@@ -249,6 +258,7 @@ async function confirmDelete() {
 </template>
 
 <style scoped>
+.legacy { display: block; color: var(--muted); font-size: 12px; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .actions button { min-height: 30px; padding: 3px 10px; font-size: 12px; }
 .filter-cat { min-width: 240px; flex: 1; }

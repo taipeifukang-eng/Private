@@ -246,7 +246,7 @@ async function options(ctx: Context, url: URL) {
     if (!s.partView) return respond({ data: [], total: 0, meta: pagingMeta(page, pageSize, 0), partCatalogAccess: false, message: "缺少「料件查看」權限，因此無法載入料件選項，也不能建立調撥單。" });
     const sel = `id,part_id,part:ga_parts${search ? "!inner" : ""}(${PART_PUBLIC},is_active)`;
     let q = db.from("ga_inventory_location_parts").select(sel, { count: "exact" }).eq("location_id", source).eq("is_active", true).is("deleted_at", null);
-    if (search) q = q.or(orIlike(["name", "part_code", "barcode", "brand", "model", "specification"], search), { foreignTable: "ga_parts" });
+    if (search) q = q.or(orIlike(["name", "part_code", "legacy_part_code", "barcode", "brand", "model", "specification"], search), { foreignTable: "ga_parts" });
     const res = await q.order("created_at", { ascending: false }).order("id").range(from, to);
     if (res.error) throw dbError(res.error);
     const rows = ((res.data as any[]) || []).filter((r) => r.part && r.part.is_active === true);

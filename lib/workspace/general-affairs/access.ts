@@ -28,7 +28,29 @@ export const GA = {
   utilityBillManage: "general_affairs.utility_bill.manage",
   /** ga-s2 F4：設備報廢確認（確認／駁回報廢單；不可確認自己提出或最後送出的單，管理員也不例外）。 */
   scrapApprove: "general_affairs.equipment_scrap.approve",
+  /** 商品主檔與財產編號（2026-12-04 規格第 8 節）：品類／品號主檔。 */
+  itemMasterView: "general_affairs.item_master.view",
+  itemMasterManage: "general_affairs.item_master.manage",
+  /** 財產目錄（會計）、期初建檔／建檔確認／改判斷。 */
+  propertyView: "general_affairs.property.view",
+  propertyManage: "general_affairs.property.manage",
+  /** 盤點：查看／管理（建計畫、複盤、處理差異）／初盤（掃 QR）／核准差異。 */
+  stocktakeView: "general_affairs.stocktake.view",
+  stocktakeManage: "general_affairs.stocktake.manage",
+  stocktakeCount: "general_affairs.stocktake.count",
+  stocktakeApprove: "general_affairs.stocktake.approve",
+  /** 交接：總務建單與結案／店長點收簽名；人資在異動、離職畫面看保管設備。 */
+  handoverManage: "general_affairs.handover.manage",
+  handoverSign: "general_affairs.handover.sign",
+  custodyView: "general_affairs.custody.view",
 } as const;
+
+/** 2026-12-04 商品主檔與財產編號的新權限碼（規格第 8 節），權限勾選頁與角色說明用同一份。 */
+export const GA_ITEM_MASTER_CODES: readonly string[] = [
+  GA.itemMasterView, GA.itemMasterManage, GA.propertyView, GA.propertyManage,
+  GA.stocktakeView, GA.stocktakeManage, GA.stocktakeCount, GA.stocktakeApprove,
+  GA.handoverManage, GA.handoverSign, GA.custodyView,
+];
 
 export type CategoryType = "equipment" | "facility" | "part";
 
@@ -63,6 +85,8 @@ export const GA_CENTER_CODES: readonly string[] = [
   "general_affairs.service_region.view",
   "general_affairs.service_region.manage",
   "general_affairs.cooperation_record.view",
+  // 商品主檔、財產、盤點、交接（custody.view 是人資看保管設備，不算進服務中心入口）
+  ...GA_ITEM_MASTER_CODES.filter((c) => c !== "general_affairs.custody.view"),
 ];
 
 import { WO_OWN_CODES, WO_UPDATE_CODES, WO_VIEW_ALL_CODES } from "./work-order-rules";
@@ -128,6 +152,21 @@ export type GaFlags = {
   gaEquipmentScraps: boolean;
   gaEquipmentScrapManage: boolean;
   gaEquipmentScrapApprove: boolean;
+  /** 商品主檔與財產編號（2026-12-04）：品類設定、期初建檔／建檔確認、財產目錄；入口條件與 API 相同（資料庫語意）。 */
+  gaItemMaster: boolean;
+  gaItemMasterManage: boolean;
+  gaPropertyRegister: boolean;
+  gaPropertyCatalog: boolean;
+  /** 盤點：計畫與差異（查看／管理／核准任一）、管理、初盤（掃描）、核准。 */
+  gaStocktake: boolean;
+  gaStocktakeManage: boolean;
+  gaStocktakeCount: boolean;
+  gaStocktakeApprove: boolean;
+  /** 交接：店長交接單列表與詳情（總務管理或店長簽收）、總務管理（建單、結案、人員設備交接、總務暫管）、店長簽收頁、人資看保管設備。 */
+  gaHandover: boolean;
+  gaHandoverManage: boolean;
+  gaHandoverSign: boolean;
+  gaCustodyView: boolean;
 };
 
 export function isStoreManagerRole(roleCodes: { has(code: string): boolean }) {
@@ -209,6 +248,18 @@ export function gaFlags(has: HasFn, storeManagerRole: boolean, storeMemberRaw = 
     gaEquipmentScraps: storeManager || storeMember || has(GA.equipmentView, GA.equipmentManage) || dbHas(GA.scrapApprove),
     gaEquipmentScrapManage: has(GA.equipmentManage),
     gaEquipmentScrapApprove: dbHas(GA.scrapApprove),
+    gaItemMaster: dbHas(GA.itemMasterView, GA.itemMasterManage),
+    gaItemMasterManage: dbHas(GA.itemMasterManage),
+    gaPropertyRegister: dbHas(GA.propertyManage),
+    gaPropertyCatalog: dbHas(GA.propertyView, GA.propertyManage),
+    gaStocktake: dbHas(GA.stocktakeView, GA.stocktakeManage, GA.stocktakeApprove),
+    gaStocktakeManage: dbHas(GA.stocktakeManage),
+    gaStocktakeCount: dbHas(GA.stocktakeCount),
+    gaStocktakeApprove: dbHas(GA.stocktakeApprove),
+    gaHandover: dbHas(GA.handoverManage, GA.handoverSign),
+    gaHandoverManage: dbHas(GA.handoverManage),
+    gaHandoverSign: dbHas(GA.handoverSign),
+    gaCustodyView: dbHas(GA.custodyView),
     gaInventoryTransfers: rosterMember || has("general_affairs.inventory_transfer.view", "general_affairs.inventory_transfer.manage", "general_affairs.inventory_transaction.view", "general_affairs.inventory_transaction.manage", "general_affairs.inventory_balance.view"),
   };
 }

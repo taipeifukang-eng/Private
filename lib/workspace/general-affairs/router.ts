@@ -8,8 +8,10 @@ import { categoriesApi } from "./categories";
 import { crossDeptMaintenanceApi, maintenanceCategoriesApi } from "./cross-dept-maintenance";
 import { maintenanceApi } from "./history";
 import { inventoryApi } from "./inventory";
+import { assetClassesApi, itemCategoriesApi, itemMgmtCategoriesApi } from "./item-categories";
 import { isRosterMember, isStoreMember } from "./members";
 import { onboardingApi } from "./onboarding";
+import { propertyApi } from "./property";
 import { fulfillmentsApi } from "./part-fulfillments";
 import { partsApi } from "./parts";
 import { buyerCompaniesApi } from "./buyer-companies";
@@ -24,6 +26,9 @@ import { scanApi } from "./scan";
 import { compatApi, templatesApi, unlinkedEquipment } from "./templates";
 import { transfersApi } from "./transfers";
 import { equipmentScrapsApi } from "./equipment-scraps";
+import { handoversApi } from "./handovers";
+import { custodyHandoversApi, custodyHoldingApi, custodyReminderApi } from "./custody";
+import { stocktakesApi } from "./stocktakes";
 import { vendorOptionsApi, vendorsApi } from "./vendors";
 import { taxRegistryApi } from "./tax-registry";
 import { serviceCategoriesApi } from "./service-categories";
@@ -54,6 +59,13 @@ export async function dispatch(ctx: Context, request: NextRequest, segments: str
       return categoriesApi(ctx, request, rest);
     case "parts":
       return partsApi(ctx, request, rest);
+    // 商品主檔（2026-12-04）：管理分類、品類、資產分類碼
+    case "item-mgmt-categories":
+      return itemMgmtCategoriesApi(ctx, request, rest);
+    case "item-categories":
+      return itemCategoriesApi(ctx, request, rest);
+    case "asset-classes":
+      return assetClassesApi(ctx, request);
     case "templates":
       return templatesApi(ctx, request, rest);
     case "unlinked-equipment":
@@ -73,10 +85,23 @@ export async function dispatch(ctx: Context, request: NextRequest, segments: str
       return onboardingApi(ctx, request, rest);
     case "asset-import":
       return assetImportApi(ctx, request, rest);
+    case "property":
+      return propertyApi(ctx, request, rest);
     case "transfers":
       return transfersApi(ctx, request, rest);
+    case "stocktakes":
+      return stocktakesApi(ctx, request, rest);
     case "equipment-scraps":
       return equipmentScrapsApi(ctx, request, rest);
+    // 第三批交接：店長交接單、人員設備交接單、總務暫管清單、人資保管設備提醒
+    case "handovers":
+      return handoversApi(ctx, request, rest);
+    case "custody-handovers":
+      return custodyHandoversApi(ctx, request, rest);
+    case "custody-holding":
+      return custodyHoldingApi(ctx, request, rest);
+    case "custody-reminder":
+      return custodyReminderApi(ctx, request);
     case "qr":
       return qrApi(ctx, request, rest);
     case "assets":

@@ -87,6 +87,18 @@ import AssetTransfers from "./pages/ga/AssetTransfers.vue";
 import EquipmentScraps from "./pages/ga/EquipmentScraps.vue";
 import OnboardingProgress from "./pages/ga/OnboardingProgress.vue";
 import AssetImport from "./pages/ga/AssetImport.vue";
+import ItemMaster from "./pages/ga/ItemMaster.vue";
+import PropertyOpening from "./pages/ga/PropertyOpening.vue";
+import PropertyConfirm from "./pages/ga/PropertyConfirm.vue";
+import PropertyCatalog from "./pages/ga/PropertyCatalog.vue";
+import StocktakePlans from "./pages/ga/StocktakePlans.vue";
+import StocktakeDetail from "./pages/ga/StocktakeDetail.vue";
+import StocktakeCount from "./pages/ga/StocktakeCount.vue";
+import HandoverList from "./pages/ga/HandoverList.vue";
+import HandoverDetail from "./pages/ga/HandoverDetail.vue";
+import HandoverSign from "./pages/ga/HandoverSign.vue";
+import CustodyHandovers from "./pages/ga/CustodyHandovers.vue";
+import CustodyHolding from "./pages/ga/CustodyHolding.vue";
 import InventoryLocations from "./pages/ga/InventoryLocations.vue";
 import GaInventory from "./pages/ga/GaInventory.vue";
 import InventoryTransfers from "./pages/ga/InventoryTransfers.vue";
@@ -235,6 +247,18 @@ const components: Record<WorkTabKind, Component> = {
   "ga-purchase-orders": PurchaseOrders,
   "ga-purchase-order-edit": PurchaseOrderEdit,
   "ga-purchase-approvals": PurchaseApprovals,
+  "ga-item-master": ItemMaster,
+  "ga-property-opening": PropertyOpening,
+  "ga-property-confirm": PropertyConfirm,
+  "ga-property-catalog": PropertyCatalog,
+  "ga-stocktake-plans": StocktakePlans,
+  "ga-stocktake-detail": StocktakeDetail,
+  "ga-stocktake-count": StocktakeCount,
+  "ga-handovers": HandoverList,
+  "ga-handover-detail": HandoverDetail,
+  "ga-handover-sign": HandoverSign,
+  "ga-custody-handovers": CustodyHandovers,
+  "ga-custody-holding": CustodyHolding,
   "ga-work-orders": WorkOrderCenter,
   "ga-vendors": Vendors,
   "ga-vendor-categories": VendorCategories,

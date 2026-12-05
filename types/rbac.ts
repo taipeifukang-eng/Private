@@ -131,6 +131,11 @@ export const FEATURE_NAMES: Record<string, string> = {
   equipment_template: '公司設備型號',
   equipment_scrap: '設備報廢', // ga-s2 F4：general_affairs.equipment_scrap.approve
   equipment_category: '設備分類',
+  item_master: '商品主檔', // 2026-12-04 general_affairs.item_master.*
+  property: '財產目錄與建檔', // general_affairs.property.*
+  stocktake: '盤點作業', // general_affairs.stocktake.*
+  handover: '交接作業', // general_affairs.handover.*
+  custody: '保管設備', // general_affairs.custody.view
   equipment_trip: '設備出勤紀錄', export: '報表匯出', export_download: '匯出檔案下載',
   export_meal: '膳食費匯出', export_stores: '門市資料匯出', export_support: '支援資料匯出',
   facility: '設施管理',
@@ -192,5 +197,5 @@ export const ACTION_NAMES: Record<string, string> = {
   upload_external: '上傳外部資料', upload_external_m2: '上傳第二階段外部資料',
   upload_fks0701: '上傳 FKS0701', upload_fks0701_m2: '上傳第二階段 FKS0701',
   upload_pre: '上傳盤點前資料', upload_recount: '上傳複盤資料', upload_uninventoried: '上傳未盤點資料',
-  upload_photo: '上傳照片', use: '使用', view_own_store: '查看自己門市',
+  count: '初盤', sign: '簽收', upload_photo: '上傳照片', use: '使用', view_own_store: '查看自己門市',
 };

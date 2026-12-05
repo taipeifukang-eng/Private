@@ -7,12 +7,13 @@ import GaShell from "../../components/ga/GaShell.vue";
 import TransferCreateDialog from "../../components/ga/TransferCreateDialog.vue";
 import MovedRequestsList from "../../components/ga/MovedRequestsList.vue";
 import { moveHeadline, moveResultText } from "../../lib/ga-asset-move";
-import { assetNoun, formatDateTime, TRANSFER_EVENT_LABEL, TRANSFER_STATUS_LABEL, TRANSFER_STATUS_SHORT, type TransferDetail, type TransferRow } from "../../lib/ga-transfers";
+import { assetNoun, formatDateTime, handoverWaitText, transferFromText, transferStatusLabel, transferToText, TRANSFER_EVENT_LABEL, TRANSFER_STATUS_SHORT, type TransferDetail, type TransferRow } from "../../lib/ga-transfers";
 import { useDebounced, useGaGuard, useLatest } from "../../lib/ga";
 import { checkTotalSize, type PreparedFile } from "../../lib/upload";
 import type { WorkTab } from "../../stores";
 
 // Q28 設備／設施轉移單：總務發起 → 轉出門市店長確認交出 → 轉入門市店長確認收到（可拍照）才正式換店；QR 標籤沿用。
+// 總部與倉庫的設備也能轉移：轉出或轉入端是總部單位或倉庫時，沒有店長，由有設備管理權限的總務確認；轉到門市會清空使用單位、庫存位置與保管人。
 // 店長在手機看到「待我處理」一張一卡、大按鈕；總務在桌機看表格、可發起與取消。全程寫入異動紀錄，這裡的時間軸就是該單的歷程。
 const props = defineProps<{ tab: WorkTab }>();
 const allowed = useGaGuard(props.tab);
@@ -28,7 +29,7 @@ type TabKey = (typeof TABS)[number]["key"];
 const rows = ref<TransferRow[]>([]);
 const total = ref(0);
 const todoCount = ref(0);
-const perms = ref({ create: false, createEquipment: false, createFacility: false, isStoreManager: false });
+const perms = ref({ create: false, createEquipment: false, createFacility: false, isStoreManager: false, canHandleHq: false });
 const view = ref<TabKey>(String(props.tab.payload?.view || "") as TabKey || "open");
 const type = ref("");
 const search = ref("");
@@ -40,7 +41,8 @@ const error = ref("");
 const notice = ref("");
 const latest = useLatest();
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
-const tabs = computed(() => TABS.filter((t) => t.key !== "todo" || perms.value.isStoreManager));
+// 「待我處理」：店長一定有；總務只有在總部／倉庫那一端真的有單要處理時才出現。
+const tabs = computed(() => TABS.filter((t) => t.key !== "todo" || perms.value.isStoreManager || (perms.value.canHandleHq && todoCount.value > 0)));
 let firstLoad = true;
 
 async function load() {
@@ -78,9 +80,9 @@ onMounted(load);
 
 // ------------------------------------------------------------------------------------------ 發起
 const creating = ref(false);
-function created(info: { transfer_no: string; open_count: number }) {
+function created(info: { transfer_no: string; open_count: number; from_store?: boolean }) {
   creating.value = false;
-  notice.value = `已發起轉移單 ${info.transfer_no}，等轉出門市店長確認交出` + (info.open_count ? `（還有 ${info.open_count} 張未結案單；維修類進行中的單會在轉入門市確認收到時一起轉過去）` : "");
+  notice.value = `已發起轉移單 ${info.transfer_no}，${handoverWaitText(info.from_store !== false)}` + (info.open_count ? `（還有 ${info.open_count} 張未結案單；維修類進行中的單會在轉入門市確認收到時一起轉過去）` : "");
   view.value = "open";
   load();
 }
@@ -137,8 +139,8 @@ async function confirmStep() {
     for (const p of photos.value) fd.append("files", p.file);
     const done = await api<{ data: { moved_request_count?: number; unlinked_work_order_count?: number } }>(`general-affairs/transfers/${t.id}/${mode.value}`, { method: "POST", body: fd });
     notice.value = mode.value === "handover"
-      ? `已確認交出「${t.asset_name}」，等 ${t.to_store_name} 店長確認收到`
-      : `已確認收到「${t.asset_name}」，這${assetNoun(t.asset_type)}現在屬於 ${t.to_store_name}，原 QR 標籤繼續可用${moveResultText(done?.data)}`;
+      ? `已確認交出「${t.asset_name}」，等 ${toWho(t)} 確認收到`
+      : `已確認收到「${t.asset_name}」，這${assetNoun(t.asset_type)}現在${isStoreKind(t.to_kind) ? "屬於" : "放在"} ${transferToText(t)}，原 QR 標籤繼續可用${isStoreKind(t.to_kind) && isStoreKind(t.from_kind) ? moveResultText(done?.data) : ""}`;
     openSeq++;
     current.value = null;
     await load();
@@ -158,7 +160,7 @@ async function confirmCancel() {
   detailError.value = "";
   try {
     await api(`general-affairs/transfers/${t.id}/cancel`, { method: "POST", body: JSON.stringify({ reason: reason.value.trim() }) });
-    notice.value = `已取消轉移單 ${t.transfer_no}，${assetNoun(t.asset_type)}仍屬於 ${t.from_store_name}`;
+    notice.value = `已取消轉移單 ${t.transfer_no}，${assetNoun(t.asset_type)}仍${isStoreKind(t.from_kind) ? "屬於" : "在"} ${transferFromText(t)}`;
     openSeq++;
     current.value = null;
     await load();
@@ -170,7 +172,17 @@ async function confirmCancel() {
   }
 }
 const emptyText = computed(() => (error.value ? "資料載入失敗" : view.value === "todo" ? "目前沒有需要你處理的轉移單" : "沒有符合的轉移單"));
-const route = (t: TransferRow) => `${t.from_store_name || "—"} → ${t.to_store_name || "—"}`;
+const route = (t: TransferRow) => `${transferFromText(t)} → ${transferToText(t)}`;
+const isStoreKind = (k?: string | null) => !k || k === "STORE";
+/** 這張單的維修單會不會跟著搬：只有門市對門市才會（總部與倉庫沒有門市可以接手）。 */
+const followsRequests = (t: TransferRow) => isStoreKind(t.from_kind) && isStoreKind(t.to_kind);
+const toWho = (t: TransferRow) => (isStoreKind(t.to_kind) ? `${transferToText(t)} 店長` : "總務");
+const statusText = (t: TransferRow) => transferStatusLabel(t.status, t.from_kind, t.to_kind);
+/** 時間軸事件文字：總部或倉庫端沒有店長，改說「總務」。 */
+function eventLabel(t: TransferDetail, type: string) {
+  if (type === "TRANSFER_HANDED_OVER" && !isStoreKind(t.from_kind)) return "總務確認交出";
+  return TRANSFER_EVENT_LABEL[type] || type;
+}
 </script>
 
 <template>
@@ -178,7 +190,7 @@ const route = (t: TransferRow) => `${t.from_store_name || "—"} → ${t.to_stor
     <div>
       <p class="eyebrow">總務服務中心 / 設備與設施</p>
       <h1>設備轉移單</h1>
-      <p class="muted">設備或設施要換門市，請走轉移單：總務發起 → 轉出門市店長確認交出 → 轉入門市店長確認收到（可拍照）後才正式換店，QR 標籤沿用，全程留紀錄。</p>
+      <p class="muted">設備或設施要換門市，請走轉移單：總務發起 → 轉出門市店長確認交出 → 轉入門市店長確認收到（可拍照）後才正式換店，QR 標籤沿用，全程留紀錄。總部與倉庫的設備也可以在門市、總部單位、倉庫之間轉移，總部或倉庫那一端由總務確認。</p>
     </div>
     <button v-if="perms.create" type="button" class="primary" @click="creating = true">發起轉移單</button>
   </header>
@@ -205,7 +217,7 @@ const route = (t: TransferRow) => `${t.from_store_name || "—"} → ${t.to_stor
             <td>{{ t.transfer_no }}</td>
             <td><strong>{{ t.asset_name }}</strong> <span class="badge">{{ assetNoun(t.asset_type) }}</span><br /><small class="muted">{{ t.asset_code || "尚無編號" }}</small></td>
             <td>{{ route(t) }}</td>
-            <td><span class="state" :class="'s-' + t.status">{{ TRANSFER_STATUS_LABEL[t.status] }}</span></td>
+            <td><span class="state" :class="'s-' + t.status">{{ statusText(t) }}</span></td>
             <td>{{ formatDateTime(t.requested_at) }}<br /><small class="muted">{{ t.requested_by_name }}</small></td>
             <td class="ops">
               <button v-if="t.canHandover" type="button" class="primary" @click="open(t, 'handover')">確認交出</button>
@@ -223,8 +235,8 @@ const route = (t: TransferRow) => `${t.from_store_name || "—"} → ${t.to_stor
         <div class="card-head"><strong>{{ t.asset_name }}</strong><span class="badge">{{ assetNoun(t.asset_type) }}</span></div>
         <p class="line muted">{{ t.transfer_no }} · {{ t.asset_code || "尚無編號" }}</p>
         <p class="route">{{ route(t) }}</p>
-        <p><span class="state" :class="'s-' + t.status">{{ TRANSFER_STATUS_SHORT[t.status] }}</span> <span class="muted">{{ TRANSFER_STATUS_LABEL[t.status] }}</span></p>
-        <p v-if="t.open_request_count && (t.status === 'PENDING_HANDOVER' || t.status === 'PENDING_RECEIVE')" class="notice" role="note">還有 {{ t.open_request_count }} 張未結案單；進行中的維修單會在確認收到時一起轉到新門市。</p>
+        <p><span class="state" :class="'s-' + t.status">{{ TRANSFER_STATUS_SHORT[t.status] }}</span> <span class="muted">{{ statusText(t) }}</span></p>
+        <p v-if="t.open_request_count && (t.status === 'PENDING_HANDOVER' || t.status === 'PENDING_RECEIVE')" class="notice" role="note">還有 {{ t.open_request_count }} 張未結案單；{{ followsRequests(t) ? "進行中的維修單會在確認收到時一起轉到新門市。" : "因為轉出或轉入端不是門市，這些單會留在原處、不會跟著搬。" }}</p>
         <button v-if="t.canHandover" type="button" class="primary big" @click="open(t, 'handover')">確認交出</button>
         <button v-if="t.canReceive" type="button" class="primary big" @click="open(t, 'receive')">確認收到</button>
         <button type="button" class="big" @click="open(t)">查看詳情</button>
@@ -245,16 +257,16 @@ const route = (t: TransferRow) => `${t.from_store_name || "—"} → ${t.to_stor
       <p v-if="detailError" class="notice error" role="alert">{{ detailError }}</p>
       <dl class="info">
         <div><dt>轉移單號</dt><dd>{{ current.transfer_no }}</dd></div>
-        <div><dt>狀態</dt><dd>{{ TRANSFER_STATUS_LABEL[current.status] }}</dd></div>
+        <div><dt>狀態</dt><dd>{{ statusText(current) }}</dd></div>
         <div><dt>{{ assetNoun(current.asset_type) }}</dt><dd>{{ current.asset_name }}（{{ current.asset_code || "尚無編號" }}）</dd></div>
         <div><dt>轉出 → 轉入</dt><dd>{{ route(current) }}</dd></div>
         <div class="wide"><dt>轉移原因</dt><dd>{{ current.reason }}<template v-if="current.note">（{{ current.note }}）</template></dd></div>
       </dl>
-      <p v-if="current.open_request_count && (current.status === 'PENDING_HANDOVER' || current.status === 'PENDING_RECEIVE')" class="notice" role="note">發起時還有 {{ current.open_request_count }} 張未結案單；進行中的維修單會在確認收到時一起轉到 {{ current.to_store_name }}，添購等其他類型的單留在 {{ current.from_store_name }}。</p>
+      <p v-if="current.open_request_count && (current.status === 'PENDING_HANDOVER' || current.status === 'PENDING_RECEIVE')" class="notice" role="note">{{ followsRequests(current) ? `發起時還有 ${current.open_request_count} 張未結案單；進行中的維修單會在確認收到時一起轉到 ${transferToText(current)}，添購等其他類型的單留在 ${transferFromText(current)}。` : `發起時還有 ${current.open_request_count} 張未結案單；因為轉出或轉入端不是門市，這些單會留在原處、不會跟著搬。` }}</p>
 
       <template v-if="mode === 'handover' || mode === 'receive'">
-        <p class="notice" role="note">{{ mode === "handover" ? "確認後，這" + assetNoun(current.asset_type) + "會等 " + current.to_store_name + " 店長確認收到才換店。" : "確認後，這" + assetNoun(current.asset_type) + "會立刻改屬於 " + current.to_store_name + "，QR 標籤沿用。" }}</p>
-        <p class="notice" role="note" data-testid="transfer-move-note">{{ moveHeadline(current.to_store_name) }}{{ mode === "receive" ? "確認收到後，這些單會出現在你的門市；原門市只會留下已結案的單。" : "" }}</p>
+        <p class="notice" role="note">{{ mode === "handover" ? "確認後，這" + assetNoun(current.asset_type) + "會等 " + toWho(current) + " 確認收到才換地點。" : "確認後，這" + assetNoun(current.asset_type) + (isStoreKind(current.to_kind) ? "會立刻改屬於 " : "會立刻改放在 ") + transferToText(current) + "，QR 標籤沿用。" + (isStoreKind(current.to_kind) ? "" : "使用單位、保管人與庫存位置會依轉入地點更新。") }}</p>
+        <p v-if="followsRequests(current)" class="notice" role="note" data-testid="transfer-move-note">{{ moveHeadline(current.to_store_name) }}{{ mode === "receive" ? "確認收到後，這些單會出現在你的門市；原門市只會留下已結案的單。" : "" }}</p>
         <label>備註（選填）<textarea v-model="note" rows="2" maxlength="500" aria-label="備註" /></label>
         <UploadPicker v-model="photos" :max="3" images-only :disabled="actionBusy" label="拍照／選擇照片（最多 3 張）" @busy="(b: boolean) => (pickerBusy = b)" />
         <div class="dialog-actions">
@@ -263,7 +275,7 @@ const route = (t: TransferRow) => `${t.from_store_name || "—"} → ${t.to_stor
         </div>
       </template>
       <template v-else-if="mode === 'cancel'">
-        <p class="notice" role="note">取消後{{ assetNoun(current.asset_type) }}仍屬於 {{ current.from_store_name }}，不會換店。</p>
+        <p class="notice" role="note">取消後{{ assetNoun(current.asset_type) }}仍{{ isStoreKind(current.from_kind) ? "屬於" : "在" }} {{ transferFromText(current) }}，不會換地點。</p>
         <label>取消原因（必填）<input v-model="reason" maxlength="200" aria-label="取消原因" /></label>
         <div class="dialog-actions">
           <button type="button" :disabled="actionBusy" @click="close">返回</button>
@@ -276,7 +288,7 @@ const route = (t: TransferRow) => `${t.from_store_name || "—"} → ${t.to_stor
           <h4>歷程</h4>
           <ol v-if="current.events.length" aria-label="轉移歷程">
             <li v-for="e in current.events" :key="e.id" data-testid="transfer-event">
-              <strong>{{ TRANSFER_EVENT_LABEL[e.event_type] || e.event_type }}</strong> {{ formatDateTime(e.created_at) }} · {{ e.actor_name || "—" }}
+              <strong>{{ eventLabel(current, e.event_type) }}</strong> {{ formatDateTime(e.created_at) }} · {{ e.actor_name || "—" }}
               <template v-if="e.reason">　原因：{{ e.reason }}</template><template v-if="e.note">　備註：{{ e.note }}</template>
             </li>
           </ol>

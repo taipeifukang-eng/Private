@@ -9,16 +9,18 @@ import { isUuid, orIlike, pagingMeta, parsePaging } from "./rules";
 import { checkFile, checkTotalSize, fileExtension, isImageType, SIGNED_URL_SECONDS } from "./upload-rules";
 import { GaError, body, dbError, must, respond, rpc, type Context } from "./server";
 import { hasGaCenterSwitch } from "./members";
+import { parseTransferTarget, transferAbilities, transferTodoFilter, type TransferLike } from "./transfer-rules";
 
 const BUCKET = "general-affairs-attachments";
 export const TRANSFER_STATUSES = ["PENDING_HANDOVER", "PENDING_RECEIVE", "COMPLETED", "CANCELLED"] as const;
 export const TRANSFER_PHOTO_MAX = 3;
 const SELECT =
-  "id,transfer_no,asset_type,asset_id,asset_name,asset_code,from_store_id,to_store_id,status,reason,note,open_request_count,requested_by_name,requested_at,handover_by_name,handover_at,handover_note,received_by_name,received_at,receive_note,cancelled_by_name,cancelled_at,cancel_reason,created_at,updated_at";
+  "id,transfer_no,asset_type,asset_id,asset_name,asset_code,from_store_id,to_store_id,from_kind,to_kind,from_department_id,to_department_id,from_location_id,to_location_id,to_custodian_id,from_place,to_place,status,reason,note,open_request_count,requested_by_name,requested_at,handover_by_name,handover_at,handover_note,received_by_name,received_at,receive_note,cancelled_by_name,cancelled_at,cancel_reason,created_at,updated_at";
 
 export async function transfersApi(ctx: Context, request: NextRequest, rest: string[]) {
   const [id, action] = rest;
   const m = request.method;
+  if (id === "targets" && m === "GET") return targets(ctx, action, new URL(request.url));
   if (!id && m === "GET") return list(ctx, new URL(request.url));
   if (!id && m === "POST") return create(ctx, request);
   if (id && !action && m === "GET") return one(ctx, id);
@@ -38,14 +40,9 @@ export async function managerStoreIds(ctx: Context): Promise<string[]> {
 }
 
 type Row = Record<string, any>;
-/** 每張單的「我能做什麼」：前端按鈕顯示與 API 預檢共用同一套規則（最終仍由資料庫函式判斷）。 */
+/** 每張單的「我能做什麼」：前端按鈕顯示與 API 預檢共用同一套規則（transfer-rules.ts；最終仍由資料庫函式判斷）。門市端認店長，總部或倉庫端認有管理權限的總務。 */
 function abilities(ctx: Context, t: Row, mine: string[]) {
-  const open = t.status === "PENDING_HANDOVER" || t.status === "PENDING_RECEIVE";
-  return {
-    canHandover: t.status === "PENDING_HANDOVER" && mine.includes(t.from_store_id),
-    canReceive: t.status === "PENDING_RECEIVE" && mine.includes(t.to_store_id),
-    canCancel: open && canManage(ctx, t.asset_type),
-  };
+  return transferAbilities(t as TransferLike, { mine, manage: canManage(ctx, t.asset_type) });
 }
 
 async function decorate(ctx: Context, rows: Row[], mine: string[]) {
@@ -75,13 +72,11 @@ async function list(ctx: Context, url: URL) {
   if (storeId && !isUuid(storeId)) throw new GaError(400, "門市 id 格式錯誤");
   const q = (p.get("q") || "").trim();
 
-  const todoFilter = (ids: string[]) => {
-    const list = ids.join(",");
-    return `and(status.eq.PENDING_HANDOVER,from_store_id.in.(${list})),and(status.eq.PENDING_RECEIVE,to_store_id.in.(${list}))`;
-  };
+  const manageEq = canManage(ctx, "EQUIPMENT");
+  const todo = transferTodoFilter(mine, manageEq);
   const build = (head = false) => {
     let query = (ctx.auth as any).from("ga_asset_transfers").select(SELECT, head ? { count: "exact", head: true } : { count: "exact" });
-    if (mineOnly) query = mine.length ? query.or(todoFilter(mine)) : query.eq("id", "00000000-0000-0000-0000-000000000000");
+    if (mineOnly) query = todo ? query.or(todo) : query.eq("id", "00000000-0000-0000-0000-000000000000");
     if (statuses.length) query = query.in("status", statuses);
     if (type) query = query.eq("asset_type", type);
     if (storeId) query = query.or(`from_store_id.eq.${storeId},to_store_id.eq.${storeId}`);
@@ -92,8 +87,8 @@ async function list(ctx: Context, url: URL) {
   if (res.error) throw dbError(res.error);
   // 「待我處理」張數：不受目前篩選影響，給手機分頁角標用。
   let todoCount = 0;
-  if (mine.length) {
-    const c = await (ctx.auth as any).from("ga_asset_transfers").select("id", { count: "exact", head: true }).or(todoFilter(mine));
+  if (todo) {
+    const c = await (ctx.auth as any).from("ga_asset_transfers").select("id", { count: "exact", head: true }).or(todo);
     todoCount = c.error ? 0 : c.count || 0;
   }
   const total = res.count || 0;
@@ -102,7 +97,7 @@ async function list(ctx: Context, url: URL) {
     total,
     meta: pagingMeta(page, pageSize, total),
     todoCount,
-    permissions: { create: dbCan(ctx.permissions, GA.equipmentManage, GA.facilityManage), createEquipment: dbCan(ctx.permissions, GA.equipmentManage), createFacility: dbCan(ctx.permissions, GA.facilityManage), isStoreManager: mine.length > 0 },
+    permissions: { create: dbCan(ctx.permissions, GA.equipmentManage, GA.facilityManage), createEquipment: dbCan(ctx.permissions, GA.equipmentManage), createFacility: dbCan(ctx.permissions, GA.facilityManage), isStoreManager: mine.length > 0, canHandleHq: manageEq },
   });
 }
 
@@ -112,7 +107,7 @@ async function one(ctx: Context, rawId: string) {
   const t = (await must((ctx.auth as any).from("ga_asset_transfers").select(SELECT).eq("id", rawId).maybeSingle())) as Row | null;
   if (!t) throw new GaError(404, "找不到轉移單，或不是您可以查看的轉移單");
   const [row] = await decorate(ctx, [t], mine);
-  const events = (await must((ctx.auth as any).from("ga_asset_events").select("id,event_type,reason,note,open_request_count,actor_name,created_at,from_store_id,to_store_id").eq("transfer_id", rawId).order("created_at").order("id"))) as Row[];
+  const events = (await must((ctx.auth as any).from("ga_asset_events").select("id,event_type,reason,note,open_request_count,actor_name,created_at,from_store_id,to_store_id,from_place,to_place").eq("transfer_id", rawId).order("created_at").order("id"))) as Row[];
   const photos = ((await must((ctx.auth as any).from("ga_asset_transfer_photos").select("id,step,storage_path,file_name,content_type,uploaded_at").eq("transfer_id", rawId).order("uploaded_at"))) as Row[]) || [];
   // 簽名網址每次重簽（Q3）；只有通過上面 RLS 讀取的轉移單才會走到這裡。
   const paths = photos.map((x) => x.storage_path);
@@ -135,8 +130,10 @@ async function create(ctx: Context, request: NextRequest) {
   if (type !== "EQUIPMENT" && type !== "FACILITY") throw new GaError(400, "資產類型錯誤");
   if (!canManage(ctx, type)) throw new GaError(403, type === "FACILITY" ? "沒有設施管理權限" : "沒有設備管理權限");
   if (!isUuid(b.assetId)) throw new GaError(400, "缺少或錯誤的資產 id");
-  if (!isUuid(b.toStoreId)) throw new GaError(400, "請選擇轉入門市");
-  const r = await rpc(ctx, "ga_ws_transfer_create", { p_type: type, p_asset_id: b.assetId, p_to_store_id: b.toStoreId, p_reason: String(b.reason ?? ""), p_note: typeof b.note === "string" ? b.note : null });
+  // 轉入地點：門市、總部使用單位（可帶保管員工）或倉庫（庫存位置）；沒指定類型時，有 toStoreId 就是門市（舊版呼叫方式）。
+  const target = parseTransferTarget(b, type);
+  if (!target.ok) throw new GaError(400, target.message);
+  const r = await rpc(ctx, "ga_ws_transfer_create", { p_type: type, p_asset_id: b.assetId, p_reason: String(b.reason ?? ""), p_note: typeof b.note === "string" ? b.note : null, ...target.value });
   return respond({ data: r.data }, 201);
 }
 
@@ -171,11 +168,16 @@ async function step(ctx: Context, request: NextRequest, rawId: string, which: "H
     if (!total.ok) throw new GaError(400, total.message);
   }
   // 預檢：先確認看得到這張單，且是對的店長與對的步驟，避免替沒資格的人把檔案傳進儲存空間（最終仍由資料庫函式判斷）。
-  const t = (await must((ctx.auth as any).from("ga_asset_transfers").select("id,status,from_store_id,to_store_id,asset_type").eq("id", rawId).maybeSingle())) as Row | null;
+  const t = (await must((ctx.auth as any).from("ga_asset_transfers").select("id,status,from_store_id,to_store_id,from_kind,to_kind,asset_type").eq("id", rawId).maybeSingle())) as Row | null;
   if (!t) throw new GaError(404, "找不到轉移單，或不是您可以處理的轉移單");
   const mine = await managerStoreIds(ctx);
-  if (which === "HANDOVER" && !mine.includes(t.from_store_id)) throw new GaError(403, "只有轉出門市的店長可以確認交出");
-  if (which === "RECEIVE" && !mine.includes(t.to_store_id)) throw new GaError(403, "只有轉入門市的店長可以確認收到");
+  // 門市端認該店店長；總部或倉庫端認有管理權限的總務（與資料庫函式同規則；不論單目前狀態，先擋掉沒資格的人）。
+  const side = which === "HANDOVER" ? { kind: t.from_kind, store: t.from_store_id } : { kind: t.to_kind, store: t.to_store_id };
+  const isStoreSide = side.kind === "STORE" || !side.kind;
+  if (isStoreSide ? !mine.includes(side.store) : !canManage(ctx, t.asset_type)) {
+    const word = which === "HANDOVER" ? "交出" : "收到";
+    throw new GaError(403, isStoreSide ? `只有${which === "HANDOVER" ? "轉出" : "轉入"}門市的店長可以確認${word}` : `${which === "HANDOVER" ? "轉出" : "轉入"}端是總部或倉庫，只有有設備管理權限的總務可以確認${word}`);
+  }
 
   const admin = adminClient() as any;
   const prefix = `asset-transfers/${rawId}/${which.toLowerCase()}/`;
@@ -205,4 +207,22 @@ async function cancel(ctx: Context, request: NextRequest, rawId: string) {
   if (!dbCan(ctx.permissions, GA.equipmentManage, GA.facilityManage)) throw new GaError(403, "沒有取消轉移單的權限");
   const r = await rpc(ctx, "ga_ws_transfer_cancel", { p_transfer_id: rawId, p_reason: String(b.reason ?? "") });
   return respond({ data: r.data });
+}
+
+/** 轉入地點選單：GET transfers/targets → 啟用中的總部使用單位與庫存位置；GET transfers/targets/employees?q= → 搜尋在職員工（保管人）。只給有設備管理權限的總務。 */
+async function targets(ctx: Context, sub: string | undefined, url: URL) {
+  if (!canManage(ctx, "EQUIPMENT")) throw new GaError(403, "沒有設備管理權限");
+  const admin = adminClient() as any;
+  if (sub === "employees") {
+    const q = (url.searchParams.get("q") || "").trim();
+    if (!q) return respond({ data: [] });
+    const rows = ((await must(admin.from("store_employees").select("id,employee_code,employee_name,current_position").or(orIlike(["employee_name", "employee_code"], q)).eq("is_active", true).order("employee_name").limit(20))) as any[]) || [];
+    return respond({ data: rows.map((r) => ({ id: r.id, code: r.employee_code, name: r.employee_name, position: r.current_position })) });
+  }
+  if (sub) throw new GaError(404, "找不到這個功能");
+  const [departments, locations] = await Promise.all([
+    must(admin.from("organization_units").select("id,code,name,type").eq("status", "active").order("sort_order").order("name").limit(2000)),
+    must(admin.from("ga_inventory_locations").select("id,code,name,location_type").is("deleted_at", null).eq("is_active", true).order("name").limit(2000)),
+  ]);
+  return respond({ departments: (departments as any[]) || [], locations: (locations as any[]) || [] });
 }

@@ -10,6 +10,7 @@ import { dbCan } from "./access";
 import { type PoWho, canViewPo, maskVendorBilling, normalizePage, poAbilities, validateActionPayload, validateCreatePayload, validateHeader, validateItems, validateSettingsPayload } from "./purchase-order-rules";
 import { validateDispatchPayload, validateReceiptPayload, validateReceiptVoidPayload } from "./purchase-receipt-rules";
 import { paymentAbilities } from "./payment-rules";
+import { assertPayloadItemsCardable, assertStoredItemsCardable, cardDataForPo, loadCardSettings } from "./po-card";
 import { PR } from "./requests";
 import { isUuid, orIlike, pagingMeta, parsePaging } from "./rules";
 import { GaError, body, dbError, respond, rpc, validated, type Context } from "./server";
@@ -142,7 +143,9 @@ async function detail(ctx: Context, id: string) {
   requireView(who);
   const r = await rpc(ctx, "ga_ws_po_get", { p_id: id });
   const rc = await rpc(ctx, "ga_ws_po_receipts_get", { p_po_id: id });
-  return respond({ data: shape(r.data, who), receiving: rc.data });
+  // 商品主檔：每個品項「預計是否建卡、列帳／列管／不編號」的唯讀提示（key = 品項 id）；算不出來不影響採購單本身。
+  const card = await cardDataForPo(id).catch(() => ({ preview: {}, parts: {} }));
+  return respond({ data: shape(r.data, who), receiving: rc.data, card_preview: card.preview, card_parts: card.parts });
 }
 
 /** 採購單的發票與請款摘要（進貨憑證狀態、已連發票、累計驗入含稅、已請款、已付款、尚可請款額）；需請款檢視＋採購評估檢視（資料庫判斷）。 */
@@ -202,6 +205,7 @@ async function create(ctx: Context, request: NextRequest) {
   if (problem) throw new GaError(403, problem);
   const b = await body(request);
   const v = validated(() => validateCreatePayload(b));
+  await assertPayloadItemsCardable(v.items as any[], v.header.price_mode === "INCL" ? "INCL" : "EXCL");
   const r = await rpc(ctx, "ga_ws_po_create", { p_header: v.header, p_items: v.items, p_create_key: v.idempotency_key });
   return respond({ data: shape(r.data, who), replay: !!r.replay }, r.status === 201 ? 201 : 200);
 }
@@ -215,6 +219,16 @@ async function update(ctx: Context, request: NextRequest, id: string) {
   const expected = expectedOf(b);
   const header = validated(() => validateHeader(b.header ?? {}));
   const items = b.items === undefined ? null : validated(() => validateItems(b.items));
+  if (items) {
+    // 沒帶計價方式就用採購單目前的設定
+    let mode: "EXCL" | "INCL" = header.price_mode === "INCL" ? "INCL" : "EXCL";
+    if (!header.price_mode) {
+      const cur = await (adminClient() as any).from("ga_purchase_orders").select("price_mode").eq("id", id).maybeSingle();
+      if (cur.error) throw dbError(cur.error);
+      mode = cur.data?.price_mode === "INCL" ? "INCL" : "EXCL";
+    }
+    await assertPayloadItemsCardable(items as any[], mode);
+  }
   const r = await rpc(ctx, "ga_ws_po_update", { p_id: id, p_header: header, p_items: items, p_expected_updated_at: expected });
   return respond({ data: shape(r.data, who) });
 }
@@ -228,6 +242,8 @@ async function act(ctx: Context, request: NextRequest, id: string) {
   if (["reject", "revoke_approval", "short_close"].includes(v.action) && !v.note) {
     throw new GaError(400, v.action === "reject" ? "駁回必須填寫原因" : v.action === "revoke_approval" ? "撤回核准必須填寫原因" : "短收結案必須填寫原因");
   }
+  // 商品主檔：送核准、下訂前，要建卡的品項不可是「只登錄到貨」（料件後來才指定品類的舊草稿也在這裡擋）。
+  if (v.action === "submit" || v.action === "place_order") await assertStoredItemsCardable(id);
   // F1：下訂可帶「實際下訂日」（補登，選填）；上面已檢查過一次（400 白話），資料庫函式再檢查一次。其他動作維持原函式。
   const r = v.action === "place_order"
     ? await rpc(ctx, "ga_ws_po_place_order", { p_id: id, p_expected_updated_at: v.expected_updated_at, p_ordered_on: v.ordered_on, p_note: v.note })
@@ -325,8 +341,8 @@ async function options(ctx: Context, url: URL) {
     return done(await q.order("is_default", { ascending: false }).order("code").range(from, to));
   }
   if (type === "part") {
-    let q = admin.from("ga_parts").select("id,name,part_code,brand,model,specification,base_unit,purchase_unit,purchase_to_base_rate,equipment_template_id", { count: "exact" }).eq("is_active", true).is("deleted_at", null);
-    if (search) q = q.or(orIlike(["name", "part_code", "barcode", "brand", "model", "specification"], search));
+    let q = admin.from("ga_parts").select("id,name,part_code,brand,model,specification,base_unit,purchase_unit,purchase_to_base_rate,equipment_template_id,item_category_id", { count: "exact" }).eq("is_active", true).is("deleted_at", null);
+    if (search) q = q.or(orIlike(["name", "part_code", "legacy_part_code", "barcode", "brand", "model", "specification"], search));
     const res = await q.order("name").order("id").range(from, to);
     if (res.error) throw dbError(res.error);
     const tplIds = Array.from(new Set(((res.data as any[]) || []).map((r) => r.equipment_template_id).filter(Boolean)));
@@ -336,10 +352,22 @@ async function options(ctx: Context, url: URL) {
       if (t.error) throw dbError(t.error);
       for (const r of t.data || []) tpls.set(r.id, r);
     }
+    const catIds = Array.from(new Set(((res.data as any[]) || []).map((r) => r.item_category_id).filter(Boolean)));
+    const cats = new Map<string, any>();
+    if (catIds.length) {
+      const c = await admin.from("ga_item_categories").select("id,mgmt_code,code,name,is_info_storage,default_asset_class_code,default_useful_life_years").in("id", catIds);
+      if (c.error) throw dbError(c.error);
+      for (const r of c.data || []) cats.set(r.id, r);
+    }
     return respond({
-      data: ((res.data as any[]) || []).map((r) => ({ ...r, equipment_template: r.equipment_template_id ? tpls.get(r.equipment_template_id) || null : null })),
+      data: ((res.data as any[]) || []).map((r) => ({ ...r, equipment_template: r.equipment_template_id ? tpls.get(r.equipment_template_id) || null : null, item_category: r.item_category_id ? cats.get(r.item_category_id) || null : null })),
       total: res.count || 0, meta: pagingMeta(page, pageSize, res.count || 0),
     });
+  }
+  if (type === "property-settings") {
+    // 列帳／列管門檻與稅率（採購單編輯畫面即時預計建卡用）
+    const s2 = await loadCardSettings();
+    return respond({ data: { thresholds: s2.thresholds, tax_rate: s2.taxRate } });
   }
   if (type === "template") {
     let q = admin.from("ga_equipment_templates").select("id,name,brand,model,is_active", { count: "exact" }).eq("is_active", true).is("deleted_at", null);

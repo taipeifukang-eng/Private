@@ -4,7 +4,9 @@
 //   新增遇到「品牌＋型號＋規格」相同的既有料件時，先回傳既有料件，使用者確認後（confirm_duplicate）才建立。
 import { NextRequest } from "next/server";
 import { validateDeletionReason, validatePartPayload } from "../../general-affairs/parts/validation";
+import { adminClient } from "../server";
 import { dbCan, GA } from "./access";
+import { isNewPartCode } from "./item-master-rules";
 import {
   changedUnitFields, duplicateKey, FILTERS_BOOL, isUuid, orIlike, pagingMeta, parsePaging,
   partColumns, PART_SORT_COLUMNS, stripNotes, UNIT_LOCK_MESSAGE, partDeleteBlockText,
@@ -33,6 +35,7 @@ export async function partsApi(ctx: Context, request: NextRequest, rest: string[
   if (method === "GET" && id && !action) return one(ctx, id);
   if (method === "GET" && id && action === "usage") return usage(ctx, id);
   if (method === "POST" && !id) return create(ctx, request);
+  if (method === "POST" && id && action === "assign-category") return assignCategory(ctx, request, id);
   if (method === "PATCH" && id && !action) return update(ctx, request, id);
   if (method === "DELETE" && id && !action) return remove(ctx, request, id);
   throw new GaError(404, "找不到這個功能");
@@ -47,7 +50,7 @@ async function list(ctx: Context, url: URL) {
   const ascending = url.searchParams.get("sortOrder") === "asc";
   let query = (ctx.auth as any).from("ga_parts").select(partColumns(access.canSeeNotes) + SELECT_CATEGORY, { count: "exact" }).is("deleted_at", null);
   const search = (url.searchParams.get("search") || "").trim();
-  if (search) query = query.or(orIlike(["name", "part_code", "barcode", "brand", "model", "specification"], search));
+  if (search) query = query.or(orIlike(["name", "part_code", "legacy_part_code", "barcode", "brand", "model", "specification"], search));
   const categoryId = url.searchParams.get("categoryId") || "";
   if (categoryId) {
     if (!isUuid(categoryId)) throw new GaError(400, "分類 id 格式錯誤");
@@ -59,6 +62,7 @@ async function list(ctx: Context, url: URL) {
   if (active !== null) query = query.eq("is_active", active);
   const res = await query.order(sortBy, { ascending }).order("id").range(from, to);
   if (res.error) throw dbError(res.error);
+  await attachItemCategories((res.data || []) as any[]);
   return respond({
     data: res.data || [],
     meta: pagingMeta(page, pageSize, res.count || 0),
@@ -87,6 +91,7 @@ async function one(ctx: Context, rawId: string) {
   const row = (await must((ctx.auth as any).from("ga_parts").select(partColumns(access.canSeeNotes) + SELECT_CATEGORY).eq("id", rawId).is("deleted_at", null).maybeSingle())) as any;
   if (!row) throw new GaError(404, "找不到料件");
   const warnings = access.manage ? await duplicatesOf(ctx, row, row.id) : [];
+  await attachItemCategories([row]);
   return respond({ data: stripNotes(row, access.canSeeNotes), duplicates: warnings, permissions: { manage: access.manage, seeNotes: access.canSeeNotes } });
 }
 
@@ -97,16 +102,70 @@ async function usage(ctx: Context, rawId: string) {
   return respond({ data: r.data, deleteBlock: partDeleteBlockText(r.data) });
 }
 
+
+/** 商品主檔：料件列帶上品類（管理分類碼、英文碼、名稱）。品類表依權限控管讀取，所以由服務端補，不用巢狀查詢。 */
+async function attachItemCategories(rows: any[]) {
+  const ids = Array.from(new Set(rows.map((r) => r?.item_category_id).filter(Boolean)));
+  for (const r of rows) r.item_category = null;
+  if (!ids.length) return;
+  const cats = (await must((adminClient() as any).from("ga_item_categories").select("id,mgmt_code,code,name,is_active").in("id", ids))) as any[];
+  const byId = new Map((cats || []).map((c) => [c.id, c]));
+  for (const r of rows) r.item_category = byId.get(r.item_category_id) || null;
+}
+
+/** 新增料件時選了品類：品類必須存在且啟用（品號才取得到）。 */
+async function usableItemCategory(raw: unknown) {
+  const id = String(raw ?? "").trim();
+  if (!isUuid(id)) throw new GaError(400, "品類 id 格式錯誤");
+  const cat = (await must((adminClient() as any).from("ga_item_categories").select("id,code,name,is_active").eq("id", id).maybeSingle())) as any;
+  if (!cat) throw new GaError(400, "找不到這個品類");
+  if (!cat.is_active) throw new GaError(400, `品類「${cat.name}」已停用，不能用來產生品號`);
+  return cat as { id: string; code: string; name: string };
+}
+
+const NEW_CODE_MESSAGE = "新格式品號（例如 01MONI001）由系統依品類自動產生，不能手動輸入；請先選品類";
+
 async function create(ctx: Context, request: NextRequest) {
   if (!dbCan(ctx.permissions, GA.partManage)) throw new GaError(403, "沒有料件管理權限");
   const b = await body(request);
+  const rawCategory = b.item_category_id;
+  const hasCategory = rawCategory !== undefined && rawCategory !== null && String(rawCategory).trim() !== "";
   const payload = validated(() => validatePartPayload(b)) as Record<string, any>;
+  if (hasCategory) {
+    await usableItemCategory(rawCategory);
+    delete payload.part_code; // 品號由資料庫依品類取號，不接受手動輸入
+  } else if (isNewPartCode(payload.part_code)) {
+    throw new GaError(400, NEW_CODE_MESSAGE);
+  }
   const duplicates = await duplicatesOf(ctx, payload);
   if (duplicates.length && b.confirm_duplicate !== true) {
     throw new GaError(409, "已有品牌、型號與規格相同的料件，請確認是否仍要新增", { code: "DUPLICATE", duplicates });
   }
-  const row = await must((ctx.auth as any).from("ga_parts").insert(payload).select("*").single()).catch(templateInvalid);
+  let row = (await must((ctx.auth as any).from("ga_parts").insert(payload).select("*").single()).catch(templateInvalid)) as any;
+  if (hasCategory) {
+    try {
+      await rpc(ctx, "ga_ws_assign_part_code", { p_part_id: row.id, p_item_category_id: String(rawCategory).trim() });
+    } catch (e) {
+      // 取號失敗（極少見：剛好被停用或流水用完）時，把剛建立、還沒被任何地方用到的料件移除，避免留下沒有品號的半成品。
+      await (adminClient() as any).from("ga_parts").delete().eq("id", row.id);
+      throw e;
+    }
+    row = await must((ctx.auth as any).from("ga_parts").select("*").eq("id", row.id).single());
+  }
+  await attachItemCategories([row]);
   return respond({ data: row, duplicates }, 201);
+}
+
+/** 既有料件指定品類並改成新品號（舊代碼保存在 legacy_part_code；已經有新品號的料件不能再改品類）。 */
+async function assignCategory(ctx: Context, request: NextRequest, rawId: string) {
+  if (!dbCan(ctx.permissions, GA.partManage, GA.itemMasterManage)) throw new GaError(403, "沒有料件管理權限");
+  if (!isUuid(rawId)) throw new GaError(400, "料件 id 格式錯誤");
+  const b = await body(request);
+  const cat = await usableItemCategory(b.item_category_id);
+  const r = await rpc(ctx, "ga_ws_assign_part_code", { p_part_id: rawId, p_item_category_id: cat.id });
+  const row = r.data?.part ? { ...r.data.part } : null;
+  if (row) await attachItemCategories([row]);
+  return respond({ data: row, part_code: r.data?.part_code });
 }
 
 async function update(ctx: Context, request: NextRequest, rawId: string) {
@@ -116,6 +175,11 @@ async function update(ctx: Context, request: NextRequest, rawId: string) {
   const patch = validated(() => validatePartPayload(b, { partial: true })) as Record<string, any>;
   const current = (await must((ctx.auth as any).from("ga_parts").select("*").eq("id", rawId).is("deleted_at", null).maybeSingle())) as any;
   if (!current) throw new GaError(404, "找不到料件");
+  // 品號（新格式）由系統產生後不能修改；舊代碼仍可編輯，但不能手動打成新格式。
+  if ("part_code" in patch) {
+    if (isNewPartCode(current.part_code) && patch.part_code !== current.part_code) throw new GaError(400, "品號由系統產生，不能修改");
+    if (!isNewPartCode(current.part_code) && isNewPartCode(patch.part_code)) throw new GaError(400, NEW_CODE_MESSAGE);
+  }
   const unitChanges = changedUnitFields(current, patch);
   if (unitChanges.length) {
     // 單位欄位：鎖列、檢查庫存與交易、更新在同一個資料庫交易內完成（不可拆成兩步）。

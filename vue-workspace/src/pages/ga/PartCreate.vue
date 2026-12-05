@@ -21,14 +21,14 @@ const duplicates = ref<Dup[]>([]);
 
 async function submit(confirmDuplicate = false) {
   if (saving.value || !allowed.value) return;
-  errors.value = validatePartForm(form.value);
+  errors.value = validatePartForm(form.value, { creating: true });
   if (Object.keys(errors.value).length) return;
   saving.value = true;
   error.value = "";
   try {
-    const body = { ...partPayload(form.value, { canSeeNotes: true }), confirm_duplicate: confirmDuplicate };
-    await api("general-affairs/parts", { method: "POST", body: JSON.stringify(body) });
-    created.value = form.value.name;
+    const body = { ...partPayload(form.value, { canSeeNotes: true, creating: true }), confirm_duplicate: confirmDuplicate };
+    const res = await api<{ data: { part_code?: string | null } }>("general-affairs/parts", { method: "POST", body: JSON.stringify(body) });
+    created.value = form.value.name + (res.data?.part_code ? `（品號 ${res.data.part_code}）` : "");
     duplicates.value = [];
     props.tab.dirty = false;
     form.value = emptyPart();
@@ -54,7 +54,7 @@ function backToList() {
     <div>
       <p class="eyebrow">總務服務中心 / 料件管理</p>
       <h1>新增料件</h1>
-      <p class="muted">建立料件主檔。基本庫存單位建立後，有庫存或交易就不能再改，請先確認。</p>
+      <p class="muted">建立料件主檔。先選品類，品號（例如 01MONI001）由系統依品類自動產生。基本庫存單位建立後，有庫存或交易就不能再改，請先確認。</p>
     </div>
     <button @click="backToList">回料件列表</button>
   </header>
@@ -72,7 +72,7 @@ function backToList() {
     <form class="ga-create" @submit.prevent="submit(false)" @input="markDirty">
       <fieldset :disabled="saving">
         <legend>料件資料</legend>
-        <PartForm v-model="form" can-see-notes :errors="errors" />
+        <PartForm v-model="form" can-see-notes creating :errors="errors" />
       </fieldset>
       <div class="form-footer"><span>{{ saving ? "儲存中…" : "" }}</span><button type="submit" class="primary" :disabled="saving">新增料件</button></div>
     </form>
