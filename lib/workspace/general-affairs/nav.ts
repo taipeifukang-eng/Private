@@ -226,8 +226,8 @@ export function gaNavigation(input: GaNavInput): GaNavGroup[] {
   if (flags.gaStocktake) ensure("stocktake", "盤點作業", { id: "stocktake-plans", label: "盤點計畫", kind: "ga-stocktake-plans" });
   if (flags.gaStocktakeCount) ensure("stocktake", "盤點作業", { id: "stocktake-count", label: "掃描初盤", kind: "ga-stocktake-count" });
   if (flags.gaHandover) ensure("handover", "交接作業", { id: "handovers", label: "店長交接單", kind: "ga-handovers" });
-  if (flags.gaHandoverManage) ensure("handover", "交接作業", { id: "custody-handovers", label: "人員設備交接單", kind: "ga-custody-handovers" });
-  if (flags.gaHandoverManage) ensure("handover", "交接作業", { id: "custody-holding", label: "總務暫管清單", kind: "ga-custody-holding" });
+  if (flags.gaHandoverRead) ensure("handover", "交接作業", { id: "custody-handovers", label: "人員設備交接單", kind: "ga-custody-handovers" });
+  if (flags.gaHandoverRead) ensure("handover", "交接作業", { id: "custody-holding", label: "總務暫管清單", kind: "ga-custody-holding" });
   if (extra.length) {
     const target = out.find((g) => g.id === "assets-inventory");
     if (target) target.items.push(...extra);

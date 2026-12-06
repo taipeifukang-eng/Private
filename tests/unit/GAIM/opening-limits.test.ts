@@ -73,7 +73,14 @@ describe('期初建檔上限：2,000 列', () => {
   });
   it('單列數量 1～999；1000 不行', () => {
     expect(mapOpeningRow({ row_no: 2, cells: { name: 'a', acquired_at: '2026-01-01', item_category_code: 'MONI', store_code: 'ZT01', quantity: '999' } }).errors).toEqual([]);
-    expect(mapOpeningRow({ row_no: 2, cells: { name: 'a', acquired_at: '2026-01-01', item_category_code: 'MONI', store_code: 'ZT01', quantity: '1000' } }).errors.join()).toContain('整數 1 到 999');
+    expect(mapOpeningRow({ row_no: 2, cells: { name: 'a', acquired_at: '2026-01-01', item_category_code: 'MONI', store_code: 'ZT01', quantity: '1000' } }).errors.join()).toContain('單一列的數量最多 999 件');
+  });
+  it('單列超過 999 的錯誤訊息白話：說明分成多列、合計仍可到 2,000；非數字才顯示「不是有效的數量」', () => {
+    const msg = (q: string) => mapOpeningRow({ row_no: 2, cells: { name: 'a', acquired_at: '2026-01-01', item_category_code: 'MONI', store_code: 'ZT01', quantity: q } }).errors.join();
+    expect(msg('1200')).toContain('分成多列');
+    expect(msg('1200')).toContain('2,000');
+    expect(msg('0')).toContain('不是有效的數量');
+    expect(msg('abc')).toContain('不是有效的數量');
   });
   it('全檔數量合計 2,000：依列序累加，超過的那一列起不能匯入', () => {
     const mk = (n: number, q: number) => ({ row_no: n, cells: { name: `n${n}`, acquired_at: '2026-01-01', item_category_code: 'MONI', store_code: 'ZT01', quantity: String(q) } });

@@ -53,6 +53,9 @@ module.exports = async function stage3(shared = {}) {
   s = L.sh(page);
   await s.getByTestId('stocktake-tag-MISSING').click();
   await L.settle(page);
+  await page.getByText('載入中…').locator('visible=true').waitFor({ state: 'hidden', timeout: 30000 }).catch(() => {});
+  await s.getByTestId('stocktake-item').filter({ hasText: '外接硬碟' }).first().waitFor({ timeout: 30000 });
+  await s.getByTestId('stocktake-item').filter({ hasText: '門市電腦' }).waitFor({ state: 'detached', timeout: 30000 });
   await L.shot(page, `${G}/27-recount-missing.png`, [{ sel: s.getByTestId('stocktake-summary'), n: 1 }, { sel: s.getByTestId('stocktake-item').first(), n: 2 }, { sel: s.getByTestId('stocktake-review').first(), n: 3 }]);
   await s.getByTestId('stocktake-review').first().click();
   await L.dialog(page).getByTestId('review-save').waitFor();
@@ -85,13 +88,18 @@ module.exports = async function stage3(shared = {}) {
   await hs.getByTestId('stocktake-row').filter({ hasText: PLAN_NAME }).getByTestId('stocktake-open').click();
   await hp.getByTestId('stocktake-detail-status').locator('visible=true').waitFor();
   await L.settle(hp);
+  await hp.getByText('載入中…').locator('visible=true').waitFor({ state: 'hidden', timeout: 30000 }).catch(() => {});
   hs = L.sh(hp);
   await L.shot(hp, `${H}/02-report-summary.png`, [{ sel: hs.getByTestId('stocktake-summary'), n: 1 }, { sel: hs.getByTestId('stocktake-act-approve'), n: 2 }]);
   await hs.getByTestId('stocktake-tag-SURPLUS').click();
   await L.settle(hp);
+  await hp.getByText('載入中…').locator('visible=true').waitFor({ state: 'hidden', timeout: 30000 }).catch(() => {});
+  await hs.getByTestId('stocktake-item').first().waitFor();
   await L.shot(hp, `${H}/03-report-surplus.png`, [{ sel: hs.getByTestId('stocktake-item').first(), n: 1 }]);
   await hs.getByTestId('stocktake-tag-MISMATCH').click();
   await L.settle(hp);
+  await hp.getByText('載入中…').locator('visible=true').waitFor({ state: 'hidden', timeout: 30000 }).catch(() => {});
+  await hs.getByTestId('stocktake-item').first().waitFor();
   await L.shot(hp, `${H}/04-report-mismatch.png`, [{ sel: hs.getByTestId('stocktake-item').first(), n: 1 }]);
   await hp.evaluate(() => window.scrollTo(0, 0));
   await hs.getByTestId('stocktake-act-approve').click();
@@ -102,6 +110,9 @@ module.exports = async function stage3(shared = {}) {
   await L.settle(hp);
   hs = L.sh(hp);
   await hs.getByTestId('stocktake-tag-MISSING').click().catch(() => {});
+  await L.settle(hp);
+  await hp.getByText('載入中…').locator('visible=true').waitFor({ state: 'hidden', timeout: 30000 }).catch(() => {});
+  await hs.getByTestId('stocktake-item').first().waitFor().catch(() => {});
   await hp.evaluate(() => window.scrollTo(0, 0));
   await L.shot(hp, `${H}/06-approved.png`, [{ sel: hp.getByTestId('stocktake-detail-status').locator('visible=true'), n: 1 }, { sel: hs.getByTestId('stocktake-export'), n: 2 }]);
   // 匯出

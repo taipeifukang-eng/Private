@@ -8,11 +8,14 @@ import HandoverStatusBadge from "../../components/ga/HandoverStatusBadge.vue";
 import { useDebounced, useGaGuard, useLatest, useRefreshOnActivate } from "../../lib/ga";
 import { formatDateTime } from "../../lib/ga-transfers";
 import type { CustodyRow } from "../../lib/ga-handovers";
-import type { WorkTab } from "../../stores";
+import { useSession, type WorkTab } from "../../stores";
 
 // 人員設備交接單（總部）：離職或異動人員保管中的設備，總務建單 → 列印或電子簽名 → 結案（有接手人轉保管人，沒有轉總務暫管清單）。
 const props = defineProps<{ tab: WorkTab }>();
 const allowed = useGaGuard(props.tab);
+// 只有「交接唯讀」的人（人資主管）只能看清單與內容，不能建單；寫入權限以 gaHandoverManage 為準（API 也會擋）。
+const session = useSession();
+const canManage = computed(() => !!(session.data?.capabilities as Record<string, boolean> | undefined)?.gaHandoverManage);
 const TABS = [
   { key: "OPEN", label: "進行中" },
   { key: "CLOSED", label: "已結案" },
@@ -56,9 +59,9 @@ async function load() {
 }
 watch([status, debounced], () => { page.value = 1; load(); });
 watch(page, load);
-onMounted(() => { load(); if (preset.value) creating.value = true; });
+onMounted(() => { load(); if (preset.value && canManage.value) creating.value = true; });
 // 頁籤已開著時從別處再點「建立交接單」連結：payload 更新後也要開建單視窗（key 讓預設搜尋重新生效）。
-watch(() => props.tab.payload, () => { if (preset.value) creating.value = true; });
+watch(() => props.tab.payload, () => { if (preset.value && canManage.value) creating.value = true; });
 useRefreshOnActivate(props.tab, load);
 
 function saved(info: { id: string; handover_no: string; item_count: number }) {
@@ -77,7 +80,7 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : "沒有�
       <h1>人員設備交接單</h1>
       <p class="muted">人員離職或異動時，把他保管中的設備交接出去。可列印給他簽名，或在總務的手機、平板直接電子簽名；有接手人就轉給接手人，沒有就轉成「總務暫管清單」。</p>
     </div>
-    <button v-if="allowed" type="button" class="primary" data-testid="custody-create" @click="creating = true">建立交接單</button>
+    <button v-if="allowed && canManage" type="button" class="primary" data-testid="custody-create" @click="creating = true">建立交接單</button>
   </header>
   <GaShell :tab="tab" :crumbs="['總務服務中心', '交接作業', '人員設備交接單']">
     <p v-if="!allowed" class="notice error" role="alert">你沒有使用這個頁面的權限。</p>
@@ -102,7 +105,7 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : "沒有�
               <td>{{ r.receiver_name || "（無，轉暫管）" }}</td>
               <td><HandoverStatusBadge :status="r.status" /><br v-if="r.outcome_label" /><small v-if="r.outcome_label" class="muted">{{ r.outcome_label }}</small></td>
               <td>{{ r.signed_at ? "已簽" : "未簽" }}</td>
-              <td><button type="button" :class="{ primary: r.status === 'OPEN' }" data-testid="custody-row-open" @click="detailId = r.id">{{ r.status === "OPEN" ? "處理" : "查看" }}</button></td>
+              <td><button type="button" :class="{ primary: r.status === 'OPEN' }" data-testid="custody-row-open" @click="detailId = r.id">{{ r.status === "OPEN" && canManage ? "處理" : "查看" }}</button></td>
             </tr>
             <tr v-if="!rows.length && !loading"><td colspan="8" class="empty">{{ emptyText }}</td></tr>
           </tbody>
@@ -114,7 +117,7 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : "沒有�
           <p class="muted">{{ r.handover_no }} · {{ r.reason_label }} · {{ r.item_count }} 件</p>
           <p>{{ r.department_name || "—" }} {{ r.position || "" }}</p>
           <p class="muted">接手人：{{ r.receiver_name || "（無，轉暫管）" }}　{{ r.signed_at ? "已簽名" : "未簽名" }}</p>
-          <button type="button" class="big" :class="{ primary: r.status === 'OPEN' }" @click="detailId = r.id">{{ r.status === "OPEN" ? "處理" : "查看詳情" }}</button>
+          <button type="button" class="big" :class="{ primary: r.status === 'OPEN' }" @click="detailId = r.id">{{ r.status === "OPEN" && canManage ? "處理" : "查看詳情" }}</button>
         </li>
         <li v-if="!rows.length && !loading" class="empty">{{ emptyText }}</li>
       </ul>
@@ -123,7 +126,7 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : "沒有�
         <button :disabled="page <= 1 || loading" @click="page--">上一頁</button>
         <button :disabled="page >= pages || loading" @click="page++">下一頁</button>
       </footer>
-      <CustodyCreateDialog v-if="creating" :key="preset" :preset-code="preset" @close="creating = false" @saved="saved" />
+      <CustodyCreateDialog v-if="creating && canManage" :key="preset" :preset-code="preset" @close="creating = false" @saved="saved" />
       <CustodyHandoverDialog v-if="detailId" :id="detailId" @close="detailId = ''" @changed="load" />
     </template>
   </GaShell>

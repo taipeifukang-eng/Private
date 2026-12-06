@@ -113,7 +113,7 @@ const ROLE_ROWS = {
       ['property.view', '看財產目錄、匯出 Excel'],
       ['stocktake.manage', '建立盤點計畫、結束初盤進入複盤、複盤、送審、取消、列印盤點表'],
       ['stocktake.view', '看盤點計畫與差異報告、匯出差異報告'],
-      ['handover.manage', '建立店長交接單、人員設備交接單、結案、管理總務暫管清單'],
+      ['handover.manage', '建立店長交接單、人員設備交接單、簽名登記、結案、取消、管理總務暫管清單（整份轉給新人）；也包含查看'],
       ['equipment.view', '看設備資料（盤點、貼標頁面要用）'],
       ['equipment.manage', '改設備資料、處理報廢與補建卡（盤點後續要用）'],
     ],
@@ -123,7 +123,7 @@ const ROLE_ROWS = {
     perms: [
       ['stocktake.approve', '核准或駁回盤點差異報告、匯出差異報告（核准權限只給人資主管，總務不勾）'],
       ['custody.view', '在人員異動、離職畫面看到「保管設備」提醒'],
-      ['handover.manage', '人員設備交接單、總務暫管清單（目前這個權限同時含「建單、結案」的寫入權限）'],
+      ['handover.view', '只能看：店長交接單、人員設備交接單、總務暫管清單（進度、內容、列印）。不能建單、簽名登記、結案、取消，也不能把暫管清單轉給新人'],
     ],
     extra: [['employee.promotion.batch', '人員異動管理的「批次輸入異動」頁（不是 general_affairs. 開頭；人資主管通常已經有，沒有才補勾）']],
   },
@@ -161,7 +161,7 @@ function permChapter(no, keys, who) {
   ].map(step).join('')}</ol>`;
   const notes = [];
   if (keys.includes('ga')) notes.push(warn('<b>總務不能核准盤點。</b>盤點差異報告的核准（<code>stocktake.approve</code>）只勾給人資主管，總務角色不要勾；系統會擋，也能避免「自己盤、自己核准」。'));
-  if (keys.includes('hr')) notes.push(warn('<b>人資主管的 <code>handover.manage</code> 目前含寫入權限。</b>人資主管可以看人員設備交接單與總務暫管清單，也同時能建單、結案。如果希望人資只能「看」不能「改」，需要另外新增一個唯讀權限（待你決定，目前系統沒有）。'));
+  if (keys.includes('hr')) notes.push(warn('<b>人資主管勾的是 <code>handover.view</code>（只看），不要勾 <code>handover.manage</code>。</b>勾 view 就能進「人員設備交接單」「總務暫管清單」查看內容、進度與列印，但看不到「建立交接單」「簽名」「結案」「取消」「整份轉給新人」這些按鈕，系統也不接受這些動作。建單與結案由總務（<code>handover.manage</code>）負責。如果人資原本是靠 <code>handover.manage</code> 進這兩頁，請改勾 <code>handover.view</code>。'));
   if (keys.includes('store')) notes.push(tip('店長用的是<b>門市名單身分</b>（店長、督導、區經理）；名單身分要勾 <code>service_center.access</code> 才看得到總務服務中心。正式區預設都不勾，勾好前店長進不來。'));
   notes.push(tip('這些權限在正式區<b>由你自己在權限勾選頁勾</b>；工程人員不會代勾。DEV（測試環境）已用示範角色驗證過同一份清單。'));
   return chapter(no, 'perm', '正式區上線時的權限設定', '上線前，在權限勾選頁把下面的權限勾給對應的角色。沒有勾的人，選單裡就不會看到那些功能。', null, stepsHtml + permTable(keys) + notes.join(''), true);

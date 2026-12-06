@@ -14,6 +14,8 @@ const ORDER_COLUMNS =
 
 const manage = (ctx: Context) => dbCan(ctx.permissions, GA.handoverManage);
 const sign = (ctx: Context) => dbCan(ctx.permissions, GA.handoverSign);
+/** 看全部交接單：管理或唯讀；只有 sign 的店長只看自己的單。 */
+const readAll = (ctx: Context) => dbCan(ctx.permissions, GA.handoverManage, GA.handoverView);
 
 export async function handoversApi(ctx: Context, request: NextRequest, rest: string[]) {
   const [id, action] = rest;
@@ -31,7 +33,7 @@ export async function handoversApi(ctx: Context, request: NextRequest, rest: str
 }
 
 function requireAccess(ctx: Context) {
-  if (!manage(ctx) && !sign(ctx)) throw new GaError(403, "沒有店長交接單的查看權限");
+  if (!readAll(ctx) && !sign(ctx)) throw new GaError(403, "沒有店長交接單的查看權限");
 }
 
 async function storeNames(ids: string[]) {
@@ -42,7 +44,7 @@ async function storeNames(ids: string[]) {
 }
 
 function decorate(ctx: Context, o: Row, stores: Map<string, string>) {
-  return { ...o, store_name: stores.get(o.store_id) || null, status_label: (HANDOVER_STATUS_LABEL as Record<string, string>)[o.status] || o.status, ...handoverAbilities(o as any, { userId: ctx.user.id, manage: manage(ctx), sign: sign(ctx) }) };
+  return { ...o, store_name: stores.get(o.store_id) || null, status_label: (HANDOVER_STATUS_LABEL as Record<string, string>)[o.status] || o.status, ...handoverAbilities(o as any, { userId: ctx.user.id, manage: manage(ctx), sign: sign(ctx), read: readAll(ctx) }) };
 }
 
 async function list(ctx: Context, url: URL) {
@@ -58,7 +60,7 @@ async function list(ctx: Context, url: URL) {
   const build = (head = false) => {
     let query = (adminClient() as any).from("ga_handover_orders").select(ORDER_COLUMNS, head ? { count: "exact", head: true } : { count: "exact" });
     // 店長（沒有總務權限）只看得到自己是交出或接收店長的單。
-    if (!canManage) query = query.or(`out_user_id.eq.${ctx.user.id},in_user_id.eq.${ctx.user.id}`);
+    if (!readAll(ctx)) query = query.or(`out_user_id.eq.${ctx.user.id},in_user_id.eq.${ctx.user.id}`);
     return query;
   };
   let query = build();
@@ -87,7 +89,7 @@ async function one(ctx: Context, rawId: string) {
   const admin = adminClient() as any;
   const o = (await must(admin.from("ga_handover_orders").select(ORDER_COLUMNS + ",out_signature,in_signature").eq("id", rawId).maybeSingle())) as Row | null;
   // 不是自己的單一律說找不到（不洩漏單存在與否）。
-  if (!o || (!manage(ctx) && o.out_user_id !== ctx.user.id && o.in_user_id !== ctx.user.id)) throw new GaError(404, "找不到交接單，或不是您可以查看的交接單");
+  if (!o || (!readAll(ctx) && o.out_user_id !== ctx.user.id && o.in_user_id !== ctx.user.id)) throw new GaError(404, "找不到交接單，或不是您可以查看的交接單");
   const [stores, items, events] = await Promise.all([
     storeNames([o.store_id]),
     must(admin.from("ga_handover_items").select("id,equipment_id,asset_code,property_no,name,brand,model,serial_number,equipment_status,sort_order,out_status,out_note,out_checked_at,in_status,in_note,in_checked_at").eq("order_id", rawId).order("sort_order")),
@@ -101,14 +103,19 @@ async function one(ctx: Context, rawId: string) {
   } catch (e) {
     signUrlError = e instanceof Error ? e.message : "QR 網址設定有問題";
   }
-  // 簽名圖只給單上兩位店長與總務看（上面已擋）；只有已簽的欄位才有圖。
+  // 簽名圖與簽名網址只給單上兩位店長與總務（manage）；只有 view 的人（例如人資主管）只拿到「已簽／未簽」布林與簽名時間，不回傳簽名圖與 sign_url。
+  const seeSecrets = manage(ctx) || !!row.party;
+  const { out_signature, in_signature, ...rest } = row as Row;
   return respond({
     data: {
-      ...row,
+      ...rest,
+      out_signed: !!o.out_signed_at,
+      in_signed: !!o.in_signed_at,
+      ...(seeSecrets ? { out_signature: out_signature ?? null, in_signature: in_signature ?? null } : {}),
       items: items || [],
       events: events || [],
-      sign_url: signUrl,
-      sign_url_error: signUrlError,
+      sign_url: seeSecrets ? signUrl : null,
+      sign_url_error: seeSecrets ? signUrlError : null,
       pending: row.party ? pendingCheckCount((items || []) as any[], row.party) : 0,
     },
   });
@@ -156,7 +163,7 @@ async function loadOrder(rawId: string) {
 
 async function check(ctx: Context, request: NextRequest, rawId: string) {
   const o = await loadOrder(rawId);
-  const ab = handoverAbilities(o as any, { userId: ctx.user.id, manage: manage(ctx), sign: sign(ctx) });
+  const ab = handoverAbilities(o as any, { userId: ctx.user.id, manage: manage(ctx), sign: sign(ctx), read: readAll(ctx) });
   if (!ab.canCheck) throw new GaError(ab.party ? 409 : 403, ab.signProblem || "目前不能點收", ab.party ? { code: "STALE" } : {});
   const v = validateChecks((await body(request)).checks);
   if (!v.ok) throw new GaError(400, v.message);
@@ -166,7 +173,7 @@ async function check(ctx: Context, request: NextRequest, rawId: string) {
 
 async function signOrder(ctx: Context, request: NextRequest, rawId: string) {
   const o = await loadOrder(rawId);
-  const ab = handoverAbilities(o as any, { userId: ctx.user.id, manage: manage(ctx), sign: sign(ctx) });
+  const ab = handoverAbilities(o as any, { userId: ctx.user.id, manage: manage(ctx), sign: sign(ctx), read: readAll(ctx) });
   if (!ab.canSign) throw new GaError(ab.party ? 409 : 403, ab.signProblem || "目前不能簽名", ab.party ? { code: "STALE" } : {});
   const signature = (await body(request)).signature;
   const problem = validateSignature(signature);

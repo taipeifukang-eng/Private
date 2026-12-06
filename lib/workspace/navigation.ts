@@ -309,6 +309,7 @@ export function workspaceNavigation(
       "general_affairs.cooperation_record.view",
       // 2026-12-04 商品主檔、財產、盤點、交接（會計只有 property.view 也要看得到服務中心入口）
       ...GA_ITEM_MASTER_CODES.filter((c) => c !== "general_affairs.custody.view"),
+      "general_affairs.handover.view",
     );
   ga.items[1].allowed ||= storeManager && gaCenterSwitch;
   const improvements = groups

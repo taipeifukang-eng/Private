@@ -15,6 +15,11 @@ const manage = (ctx: Context) => dbCan(ctx.permissions, GA.handoverManage);
 const requireManage = (ctx: Context) => {
   if (!manage(ctx)) throw new GaError(403, "沒有人員設備交接的操作權限");
 };
+/** 讀取（清單、明細、選人員）：交接唯讀或交接管理都可以；寫入仍只認 manage。 */
+const requireRead = (ctx: Context) => {
+  if (!dbCan(ctx.permissions, GA.handoverView, GA.handoverManage)) throw new GaError(403, "沒有查看人員設備交接的權限");
+};
+const requireAccess = (ctx: Context, request: NextRequest) => (request.method === "GET" ? requireRead(ctx) : requireManage(ctx));
 const HANDOVER_COLUMNS =
   "id,handover_no,employee_id,employee_code,employee_name,department_name,position,reason_kind,receiver_employee_id,receiver_name,status,sign_method,signed_at,signed_by_name,outcome,moved_count,skipped_count,note,closed_by_name,closed_at,canceled_by_name,canceled_at,canceled_reason,created_by_name,created_at,updated_at";
 const HOLDING_COLUMNS =
@@ -22,7 +27,7 @@ const HOLDING_COLUMNS =
 const HELD = (q: any) => q.not("custodian_employee_id", "is", null).is("deleted_at", null).neq("status", "SCRAPPED");
 
 export async function custodyHandoversApi(ctx: Context, request: NextRequest, rest: string[]) {
-  requireManage(ctx);
+  requireAccess(ctx, request);
   const [id, action] = rest;
   const m = request.method;
   if (!id && m === "GET") return list(ctx, new URL(request.url));
@@ -38,7 +43,7 @@ export async function custodyHandoversApi(ctx: Context, request: NextRequest, re
 }
 
 export async function custodyHoldingApi(ctx: Context, request: NextRequest, rest: string[]) {
-  requireManage(ctx);
+  requireAccess(ctx, request);
   const [id, action] = rest;
   const m = request.method;
   if (!id && m === "GET") return holdingList(ctx, new URL(request.url));

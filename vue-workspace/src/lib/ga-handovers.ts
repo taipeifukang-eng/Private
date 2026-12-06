@@ -19,7 +19,7 @@ export type HandoverItem = {
 };
 export type HandoverEvent = { id: string; event_type: string; actor_name: string | null; note: string | null; metadata: Record<string, any>; created_at: string };
 export type HandoverDetail = HandoverRow & {
-  out_signature: string | null; in_signature: string | null; items: HandoverItem[]; events: HandoverEvent[]; sign_url: string | null; sign_url_error: string | null; pending: number;
+  out_signature?: string | null; in_signature?: string | null; out_signed: boolean; in_signed: boolean; items: HandoverItem[]; events: HandoverEvent[]; sign_url: string | null; sign_url_error: string | null; pending: number;
 };
 
 export type CustodyRow = {

@@ -36,7 +36,8 @@ export type HandoverOrderLike = {
   out_signed_at?: string | null;
   in_signed_at?: string | null;
 };
-export type HandoverWho = { userId: string; manage: boolean; sign: boolean };
+/** read：交接唯讀（handover.view）；只能看，不含任何寫入能力。 */
+export type HandoverWho = { userId: string; manage: boolean; sign: boolean; read?: boolean };
 
 /** 這個人在單上是哪一位：只有單上登記的兩位店長才有身分，其他人（含總務）都是 null。 */
 export function handoverPartyOf(order: Pick<HandoverOrderLike, "out_user_id" | "in_user_id">, userId: string): HandoverParty | null {
@@ -49,7 +50,7 @@ export const partySigned = (order: HandoverOrderLike, party: HandoverParty) => !
 
 export type HandoverAbilities = {
   party: HandoverParty | null;
-  /** 看得到這張單：總務（manage）看全部；店長只看自己是交出或接收的單。 */
+  /** 看得到這張單：總務（manage）與交接唯讀（view）看全部；店長只看自己是交出或接收的單。 */
   canView: boolean;
   /** 能逐項點收：自己是單上店長、有簽收權限、單還在簽收中、自己那一欄還沒簽。 */
   canCheck: boolean;
@@ -74,7 +75,7 @@ export function handoverAbilities(order: HandoverOrderLike, who: HandoverWho): H
   else if (!open) signProblem = "這張交接單目前不能簽名";
   return {
     party,
-    canView: who.manage || !!party,
+    canView: who.manage || !!who.read || !!party,
     canCheck,
     canSign: canCheck,
     canClose: who.manage && order.status === "WAITING_CLOSE" && !!order.out_signed_at && !!order.in_signed_at,

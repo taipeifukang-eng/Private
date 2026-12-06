@@ -40,6 +40,7 @@ export const GA = {
   stocktakeCount: "general_affairs.stocktake.count",
   stocktakeApprove: "general_affairs.stocktake.approve",
   /** 交接：總務建單與結案／店長點收簽名；人資在異動、離職畫面看保管設備。 */
+  handoverView: "general_affairs.handover.view",
   handoverManage: "general_affairs.handover.manage",
   handoverSign: "general_affairs.handover.sign",
   custodyView: "general_affairs.custody.view",
@@ -51,6 +52,9 @@ export const GA_ITEM_MASTER_CODES: readonly string[] = [
   GA.stocktakeView, GA.stocktakeManage, GA.stocktakeCount, GA.stocktakeApprove,
   GA.handoverManage, GA.handoverSign, GA.custodyView,
 ];
+
+/** 2026-12-06 新增的「交接唯讀」權限（補丁 108）；不在 2026-12-04 那 11 個之內，另外列。 */
+export const GA_HANDOVER_VIEW_CODES: readonly string[] = [GA.handoverView];
 
 export type CategoryType = "equipment" | "facility" | "part";
 
@@ -87,6 +91,7 @@ export const GA_CENTER_CODES: readonly string[] = [
   "general_affairs.cooperation_record.view",
   // 商品主檔、財產、盤點、交接（custody.view 是人資看保管設備，不算進服務中心入口）
   ...GA_ITEM_MASTER_CODES.filter((c) => c !== "general_affairs.custody.view"),
+  GA.handoverView,
 ];
 
 import { WO_OWN_CODES, WO_UPDATE_CODES, WO_VIEW_ALL_CODES } from "./work-order-rules";
@@ -167,6 +172,7 @@ export type GaFlags = {
   gaHandoverManage: boolean;
   gaHandoverSign: boolean;
   gaCustodyView: boolean;
+  gaHandoverRead: boolean;
 };
 
 export function isStoreManagerRole(roleCodes: { has(code: string): boolean }) {
@@ -256,7 +262,8 @@ export function gaFlags(has: HasFn, storeManagerRole: boolean, storeMemberRaw = 
     gaStocktakeManage: dbHas(GA.stocktakeManage),
     gaStocktakeCount: dbHas(GA.stocktakeCount),
     gaStocktakeApprove: dbHas(GA.stocktakeApprove),
-    gaHandover: dbHas(GA.handoverManage, GA.handoverSign),
+    gaHandover: dbHas(GA.handoverView, GA.handoverManage, GA.handoverSign),
+    gaHandoverRead: dbHas(GA.handoverView, GA.handoverManage),
     gaHandoverManage: dbHas(GA.handoverManage),
     gaHandoverSign: dbHas(GA.handoverSign),
     gaCustodyView: dbHas(GA.custodyView),

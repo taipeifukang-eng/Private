@@ -182,7 +182,8 @@ export function mapOpeningRow(raw: OpeningRawRow): OpeningMapped {
   let quantity = 1;
   if (c.quantity) {
     const q = parseDecimal(c.quantity);
-    if (q === null || !Number.isInteger(q) || q < 1 || q > MAX_OPENING_ROW_QUANTITY) err("quantity", `「${c.quantity}」不是有效的數量（整數 1 到 ${MAX_OPENING_ROW_QUANTITY}）`);
+    if (q !== null && Number.isInteger(q) && q > MAX_OPENING_ROW_QUANTITY) err("quantity", `單一列的數量最多 ${MAX_OPENING_ROW_QUANTITY} 件，「${c.quantity}」超過了；請把這一列分成多列（整份檔案合計仍可到 ${MAX_OPENING_QUANTITY.toLocaleString("en-US")} 件）`);
+    else if (q === null || !Number.isInteger(q) || q < 1) err("quantity", `「${c.quantity}」不是有效的數量（整數 1 到 ${MAX_OPENING_ROW_QUANTITY}）`);
     else quantity = q;
   }
   if (quantity > 1 && c.serial_number) err("serial_number", "數量大於 1 時請留空（序號每件不同，請分列填寫）");

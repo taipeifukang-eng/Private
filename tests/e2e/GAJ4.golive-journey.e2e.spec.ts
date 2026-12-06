@@ -16,9 +16,9 @@ import { fakeCameraArgs, writeQrY4m } from '../support/fake-camera';
 //  4. 店長（一律用手機 390×844 的畫面）初盤：一件用「相機掃 QR」（Chromium 假相機＋jsQR）、一件標不在（盤虧）、
 //     一件標毀損＋地點不符（資料不符）、一筆清冊外物品（盤盈）；其餘用 API 補標在，回報完成。
 //  5. 總務在畫面按「結束初盤，進入複盤」再「送審」。
-//  6. 人資主管（只有 stocktake.approve／custody.view／handover.manage／employee.promotion.batch；不含 stocktake.view，驗證 approve 單獨可進頁、看報告）在畫面核准。
+//  6. 人資主管（只有 stocktake.approve／custody.view／handover.view／employee.promotion.batch；不含 stocktake.view，驗證 approve 單獨可進頁、看報告）在畫面核准。
 //  7. 人資主管在畫面匯出差異報告 → 讀回 xlsx：核准人是人資主管、盤虧列帶報廢單草稿、盤盈列帶補建卡待辦。
-//  8. 人資主管看不到不該看的：不能建盤點計畫、不能期初建檔／建檔確認、側欄沒有這些項目；但看得到保管設備提醒、人員設備交接單、暫管清單。
+//  8. 人資主管看不到不該看的：不能建盤點計畫、不能期初建檔／建檔確認、側欄沒有這些項目；但看得到保管設備提醒、人員設備交接單、暫管清單（只讀：沒有建立／結案／轉移按鈕，直接呼叫建立或轉移 API 得 403）。
 // 測試資料名稱帶 [自動測試]M7M8 標記（含上傳檔名）；臨時角色 m7m8_test_gaj_* 不與角色矩陣撞名。
 // 相機：假相機參數放在檔案層級 launchOptions（與 GAQR 同做法），QR 內容在店長掃描前才寫入影像檔。
 test.use({ actionTimeout: 20_000, navigationTimeout: 30_000 });
@@ -30,7 +30,7 @@ const real = (errors: string[]) => errors.filter((e) => !/Failed to load resourc
 const db = () => adminDb();
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 // 人資主管示範角色的最少權限（與 scripts/seed-ga-demo-hr-role-dev.cjs 的 PERMS 相同）
-const HR_PERMS = ['general_affairs.stocktake.approve', 'general_affairs.custody.view', 'general_affairs.handover.manage', 'employee.promotion.batch'];
+const HR_PERMS = ['general_affairs.stocktake.approve', 'general_affairs.custody.view', 'general_affairs.handover.view', 'employee.promotion.batch'];
 
 let ga: Persona;
 let sm: Persona;
@@ -284,6 +284,9 @@ test('人資主管在畫面核准盤點（只有 approve，沒有 view／manage�
     await expect(page.getByTestId('stocktake-tag-SURPLUS').locator('visible=true')).toBeVisible();
     await expect(page.getByTestId('stocktake-tag-MISSING').locator('visible=true')).toBeVisible();
     await expect(page.getByTestId('stocktake-tag-MISMATCH').locator('visible=true')).toBeVisible();
+    // 人資主管只有交接唯讀（handover.view）：差異頁不能出現「建立店長交接單」與「建立人員設備交接單」按鈕
+    await expect(page.getByTestId('stocktake-store-handover'), '人資主管看不到「建立店長交接單」').toHaveCount(0);
+    await expect(page.getByTestId('stocktake-custody-handover'), '人資主管看不到「建立人員設備交接單」').toHaveCount(0);
     await sh(page).getByTestId('stocktake-act-approve').click();
     await dialog(page).getByTestId('stocktake-act-note').fill('核准上線盤點');
     await dialog(page).getByTestId('stocktake-act-confirm').click();
@@ -366,6 +369,19 @@ test('人資主管看不到不該看的：不能建盤點、不能期初建檔�
   expect((await callApi(hr, 'GET', 'custody-reminder?employeeCode=NOBODY1')).status).toBe(200);
   expect((await callApi(hr, 'GET', 'custody-handovers')).status).toBe(200);
   expect((await callApi(hr, 'GET', 'custody-holding')).status).toBe(200);
+  // 交接唯讀（handover.view）：看得到店長交接單清單（但不能建單），寫入類 API 一律 403（不能只靠隱藏按鈕）
+  const storeList = await callApi(hr, 'GET', 'handovers');
+  expect(storeList.status, JSON.stringify(storeList.body)).toBe(200);
+  expect(storeList.body.permissions?.create, '人資主管不能建店長交接單').toBe(false);
+  const FAKE = '99999999-9999-4999-8999-999999999999';
+  expect((await callApi(hr, 'POST', 'custody-handovers', { employee_id: FAKE })).status, '建立人員設備交接單').toBe(403);
+  expect((await callApi(hr, 'PATCH', `custody-handovers/${FAKE}`, { note: 'x' })).status, '編輯人員設備交接單').toBe(403);
+  expect((await callApi(hr, 'POST', `custody-handovers/${FAKE}/sign`, { method: 'PAPER' })).status, '簽名登記').toBe(403);
+  expect((await callApi(hr, 'POST', `custody-handovers/${FAKE}/close`, {})).status, '結案').toBe(403);
+  expect((await callApi(hr, 'POST', `custody-handovers/${FAKE}/cancel`, { reason: 'x' })).status, '取消').toBe(403);
+  expect((await callApi(hr, 'POST', `custody-holding/${FAKE}/transfer`, { receiver_employee_id: FAKE })).status, '整份轉給新人').toBe(403);
+  expect((await callApi(hr, 'POST', 'handovers', { store_id: sid.VW001, out_user_id: FAKE, in_user_id: hr.id })).status, '建立店長交接單').toBe(403);
+  expect((await callApi(hr, 'POST', `handovers/${FAKE}/close`, {})).status, '店長交接單結案').toBe(403);
   // 店長與總務對照：店長看不到差異報告匯出
   expect((await sm.api.fetch(`/api/workspace/general-affairs/stocktakes/${S.plan.id}/report/export`)).status()).toBe(403);
 
@@ -378,6 +394,15 @@ test('人資主管看不到不該看的：不能建盤點、不能期初建檔�
     const labels = (await aside.getByRole('button').allTextContents()).join('|');
     for (const gone of ['期初建檔', '建檔確認', '商品主檔設定', '掃描初盤']) expect(labels, `人資主管側欄不該有「${gone}」`).not.toContain(gone);
     for (const want of ['盤點計畫', '人員設備交接單', '總務暫管清單']) expect(labels, `人資主管側欄應有「${want}」`).toContain(want);
+    // 開人員設備交接單與總務暫管清單：能進頁，但沒有「建立交接單」按鈕
+    await nav(page, '人員設備交接單');
+    await expect(page.getByRole('heading', { name: '人員設備交接單' }).locator('visible=true').first()).toBeVisible();
+    await expect(page.getByText('你沒有使用這個頁面的權限')).toHaveCount(0);
+    await expect(page.locator('[data-testid="custody-create"]:visible'), '人資主管看不到「建立交接單」').toHaveCount(0);
+    await nav(page, '總務暫管清單');
+    await expect(page.getByRole('heading', { name: '總務暫管清單' }).locator('visible=true').first()).toBeVisible();
+    await expect(page.getByText('你沒有使用這個頁面的權限')).toHaveCount(0);
+    await expect(page.locator('[data-testid="holding-transfer"]:visible'), '人資主管看不到「整份轉給新人」').toHaveCount(0);
     expect(real(errors)).toEqual([]);
   } finally {
     await ctx.close();

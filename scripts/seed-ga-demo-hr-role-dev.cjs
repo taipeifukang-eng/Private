@@ -28,7 +28,7 @@ const CRED_FILE = path.join(root, '.tmp-check', 'ga-demo-hr-account.json');
 const PERMS = [
   'general_affairs.stocktake.approve', // 核准盤點差異報告、匯出差異報告、進盤點計畫頁
   'general_affairs.custody.view', // 異動畫面的保管設備提醒
-  'general_affairs.handover.manage', // 人員設備交接單、總務暫管清單兩頁（現行規則以此放行）
+  'general_affairs.handover.view', // 人員設備交接單、總務暫管清單兩頁（只看不能建單、結案、轉給新人；不給 manage）
   'employee.promotion.batch', // 保管設備提醒顯示在「批次異動驗證」頁
 ];
 

@@ -104,6 +104,8 @@ module.exports = async function stage2(shared = {}) {
   await L.shot(m, `${M}/06-mark-present.png`, [{ sel: L.dialog(m).getByTestId('mark-present'), n: 1 }, { sel: L.dialog(m).getByTestId('mark-save'), n: 2 }]);
   await L.dialog(m).getByTestId('mark-save').click();
   await ms.getByTestId('count-notice').waitFor();
+  await m.locator('dialog[open]').waitFor({ state: 'detached', timeout: 30000 });
+  await L.settle(m);
   // 手動輸入設備卡號：外接硬碟標「不在」
   await ms.getByTestId('count-code').fill(absent.asset_code);
   await L.shot(m, `${M}/07-manual-code.png`, [{ sel: ms.getByTestId('count-code'), n: 1 }, { sel: ms.getByTestId('count-lookup'), n: 2 }]);
@@ -113,6 +115,8 @@ module.exports = async function stage2(shared = {}) {
   await L.shot(m, `${M}/08-mark-absent.png`, [{ sel: L.dialog(m).getByTestId('mark-absent'), n: 1 }, { sel: L.dialog(m).getByTestId('mark-note'), n: 2 }]);
   await L.dialog(m).getByTestId('mark-save').click();
   await ms.getByTestId('count-notice').waitFor();
+  await m.locator('dialog[open]').waitFor({ state: 'detached', timeout: 30000 });
+  await L.settle(m);
   // 門市電腦：在，但毀損＋地點不符
   await ms.getByTestId('count-code').fill(mismatch.asset_code);
   await ms.getByTestId('count-lookup').click();
@@ -124,6 +128,8 @@ module.exports = async function stage2(shared = {}) {
   await L.shot(m, `${M}/09-mark-damaged.png`, [{ sel: L.dialog(m).getByTestId('mark-condition'), n: 1 }, { sel: L.dialog(m).getByTestId('mark-location'), n: 2 }, { sel: L.dialog(m).getByTestId('mark-actual-location'), n: 3 }]);
   await L.dialog(m).getByTestId('mark-save').click();
   await ms.getByTestId('count-notice').waitFor();
+  await m.locator('dialog[open]').waitFor({ state: 'detached', timeout: 30000 });
+  await L.settle(m);
   // 盤盈：清冊外的物品
   await ms.getByTestId('count-free-surplus').click();
   await L.dialog(m).getByTestId('surplus-name').fill(SURPLUS);

@@ -283,7 +283,7 @@ function eventText(e: PlanDetail["events"][number]) {
               <p class="line">盤點：<b>{{ resultText(i) }}</b><template v-if="diffText(i)">（差異 {{ diffText(i) }}）</template><template v-if="flagsText(i)"> · {{ flagsText(i) }}</template><template v-if="i.recounted_by_name"> · 已複盤（{{ i.recounted_by_name }}）</template></p>
               <p v-if="i.custodian_mismatch" class="line custody-hint" data-testid="stocktake-custodian-hint">保管人不符：盤點不會自動更改保管人，請用交接單更改。
                 <button v-if="caps?.gaHandoverManage" type="button" class="link" data-testid="stocktake-custody-handover" @click="openGaPage('ga-custody-handovers', undefined, { employeeCode: i.snap_custodian || undefined })">建立人員設備交接單</button>
-                <button v-if="caps?.gaHandover" type="button" class="link" data-testid="stocktake-store-handover" @click="openGaPage('ga-handovers', undefined, { storeId: unitStoreId(i) })">建立店長交接單</button></p>
+                <button v-if="caps?.gaHandoverManage" type="button" class="link" data-testid="stocktake-store-handover" @click="openGaPage('ga-handovers', undefined, { storeId: unitStoreId(i) })">建立店長交接單</button></p>
               <p v-if="i.count_note || i.recount_note" class="line muted">註記：{{ [i.count_note, i.recount_note].filter(Boolean).join("；") }}</p>
               <p class="line">處理：{{ STOCKTAKE_DISPOSITION_LABEL[i.effective_disposition] }}<template v-if="!i.disposition"> <small class="muted">（預設）</small></template><template v-if="i.review_note"> · {{ i.review_note }}</template></p>
               <p v-if="i.applied_at && i.apply_result?.after" class="line applied">已套用：{{ appliedText(i) }}</p>

@@ -164,6 +164,33 @@ module.exports = async function stage4(shared = {}) {
   await L.shot(page, `${G}/59-custody-closed.png`, [{ sel: top().getByTestId('custody-open-holding'), n: 1 }]);
   await page.keyboard.press('Escape');
 
+  // ================= 人資（只有 handover.view）：看交接單與暫管清單。放在「整份轉給新人」之前，才拍得到暫管中的清單。
+  await L.enterGa(hp);
+  await L.nav(hp, '人員設備交接單');
+  const hs = L.sh(hp);
+  await hs.getByTestId('custody-tab-all').click(); // 清單預設只顯示「進行中」，剛結案的單要切到「全部」才看得到
+  await L.settle(hp);
+  await hs.getByTestId('custody-row').first().waitFor({ timeout: 30000 });
+  if (await hp.getByTestId('custody-create').locator('visible=true').count()) throw new Error('人資（唯讀）不應看到「建立交接單」');
+  await L.shot(hp, `${H}/12-custody-list.png`, [{ sel: hs.getByTestId('custody-row').first(), n: 1 }, { sel: hs.getByTestId('custody-row-open').locator('visible=true').first(), n: 2 }]);
+  await hs.getByTestId('custody-row-open').locator('visible=true').first().click();
+  await L.settle(hp);
+  const hcd = L.dialog(hp);
+  await hcd.getByTestId('custody-detail').waitFor({ timeout: 30000 });
+  for (const t of ['custody-sign', 'custody-close', 'custody-cancel']) if (await hcd.getByTestId(t).count()) throw new Error('人資（唯讀）不應看到按鈕 ' + t);
+  await L.shot(hp, `${H}/12b-custody-detail.png`, [{ sel: hcd.getByTestId('custody-item').first(), n: 1 }, { sel: hcd.getByTestId('custody-print'), n: 2 }]);
+  await hp.keyboard.press('Escape');
+  await L.nav(hp, '總務暫管清單');
+  await hs.getByTestId('holding-row').first().waitFor({ timeout: 30000 });
+  await L.shot(hp, `${H}/13-holding-list.png`, [{ sel: hs.getByTestId('holding-row').first(), n: 1 }]);
+  await hs.getByTestId('holding-row').first().getByTestId('holding-row-open').click();
+  await L.settle(hp);
+  const hhd = L.dialog(hp);
+  await hhd.getByTestId('holding-detail').waitFor();
+  if (await hhd.getByTestId('holding-transfer').count()) throw new Error('人資（唯讀）不應看到「整份轉給新人」');
+  await L.shot(hp, `${H}/13b-holding-detail.png`, [{ sel: hhd.getByTestId('holding-item').first(), n: 1 }]);
+  await hp.keyboard.press('Escape');
+
   // ================= 總務暫管清單 → 新人到職整份轉移
   await L.nav(page, '總務暫管清單');
   s = L.sh(page);
@@ -186,12 +213,6 @@ module.exports = async function stage4(shared = {}) {
   await L.settle(page);
   await L.shot(page, `${G}/63-holding-transferred.png`);
 
-  // ================= 人資：看交接單與暫管清單
-  await L.enterGa(hp);
-  await L.nav(hp, '人員設備交接單');
-  await L.shot(hp, `${H}/12-custody-list.png`);
-  await L.nav(hp, '總務暫管清單');
-  await L.shot(hp, `${H}/13-holding-list.png`);
   errors.push(...ga.errors, ...hr.errors);
   console.log('stage4 errors', errors);
   if (!shared.browser) await ga.browser.close();

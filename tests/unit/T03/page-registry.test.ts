@@ -48,8 +48,8 @@ const GA_CAPABILITY: Record<string, string> = {
   'ga-handovers': 'gaHandover',
   'ga-handover-detail': 'gaHandover',
   'ga-handover-sign': 'gaHandoverSign',
-  'ga-custody-handovers': 'gaHandoverManage',
-  'ga-custody-holding': 'gaHandoverManage',
+  'ga-custody-handovers': 'gaHandoverRead',
+  'ga-custody-holding': 'gaHandoverRead',
   'ga-vendors': 'gaVendors', 'ga-vendor-categories': 'gaVendorCategories', 'ga-vendor-regions': 'gaVendorRegions', // 第 6 批 G20／G21
   'ga-vendor-stats': 'gaVendorStats', 'ga-purchase-analysis': 'gaPurchaseAnalysis', // 第 6 批 G22
   'ga-utility-bills': 'gaUtilityBills', 'ga-utility-bills-report': 'gaUtilityBills', // 第 6 批 G23

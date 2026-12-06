@@ -44,7 +44,7 @@ useRefreshOnActivate(props.tab, load);
 
 const diffCount = computed(() => (d.value?.items || []).filter((i) => i.out_status === "DIFF" || i.in_status === "DIFF").length);
 const shown = computed(() => (d.value?.items || []).filter((i) => !showDiffOnly.value || i.out_status === "DIFF" || i.in_status === "DIFF"));
-const showSignatures = computed(() => !!d.value && (!!d.value.out_signature || !!d.value.in_signature));
+const showSignatures = computed(() => !!d.value && (!!d.value.out_signature || !!d.value.in_signature || d.value.out_signed || d.value.in_signed));
 
 function startMode(m: "close" | "cancel") { mode.value = m; text.value = ""; error.value = ""; }
 async function run(kind: "close" | "cancel") {
@@ -142,7 +142,11 @@ async function copyLink() {
           <h3>簽名</h3>
           <div class="sig-grid">
             <figure v-if="d.out_signature"><img :src="d.out_signature" alt="交出店長簽名" /><figcaption>交出店長 {{ d.out_name }}　{{ formatDateTime(d.out_signed_at) }}</figcaption></figure>
+            <p v-else-if="d.out_signed" class="muted" data-testid="handover-out-signed">交出店長 {{ d.out_name }}：已簽名　{{ formatDateTime(d.out_signed_at) }}（簽名圖僅單上店長與總務可看）</p>
+            <p v-else class="muted">交出店長 {{ d.out_name }}：尚未簽名</p>
             <figure v-if="d.in_signature"><img :src="d.in_signature" alt="接收店長簽名" /><figcaption>接收店長 {{ d.in_name }}　{{ formatDateTime(d.in_signed_at) }}</figcaption></figure>
+            <p v-else-if="d.in_signed" class="muted" data-testid="handover-in-signed">接收店長 {{ d.in_name }}：已簽名　{{ formatDateTime(d.in_signed_at) }}（簽名圖僅單上店長與總務可看）</p>
+            <p v-else class="muted">接收店長 {{ d.in_name }}：尚未簽名</p>
           </div>
         </section>
 
