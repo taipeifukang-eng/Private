@@ -50,7 +50,7 @@ test('總務：轉移單頁發起（必填檢查、搜尋選設備、選轉入�
   const { ctx, page, errors } = await pageFor(browser, 'ga_works', testInfo);
   try {
     await openGaCenter(page);
-    await gaNavTo(page, '轉移單');
+    await gaNavTo(page, '設備轉移單');
     await expect(heading(page, '設備轉移單')).toBeVisible();
     await page.getByRole('button', { name: '發起轉移單' }).click();
     await dialog(page).getByRole('searchbox', { name: '搜尋要轉移的資產' }).fill(eq.name);
@@ -146,7 +146,7 @@ test('店長（ZT01 帳號）：待我處理 → 確認交出（附照片）→ 
   const b = await pageFor(browser, 'ga_store_manager_b', testInfo);
   try {
     await openGaCenter(a.page);
-    await gaNavTo(a.page, '轉移單');
+    await gaNavTo(a.page, '設備轉移單');
     await expect(heading(a.page, '設備轉移單')).toBeVisible();
     // A 店長：有待我處理角標，預設就在「待我處理」，沒有發起按鈕
     await expect(tab(a.page, /待我處理/)).toHaveAttribute('aria-selected', 'true');
@@ -177,7 +177,7 @@ test('店長（ZT01 帳號）：待我處理 → 確認交出（附照片）→ 
 
     // B 店店長：待我處理只有已交出的那張；設施那張還在等 A 店，不在待辦
     await openGaCenter(b.page);
-    await gaNavTo(b.page, '轉移單');
+    await gaNavTo(b.page, '設備轉移單');
     await expect(tab(b.page, /待我處理/)).toHaveAttribute('aria-selected', 'true');
     await expect(transferRow(b.page, eq.name)).toBeVisible();
     await expect(transferRow(b.page, fac.name)).toHaveCount(0);
@@ -215,7 +215,7 @@ test('沒有權限的人：無權限者看不到轉移單入口也進不了頁�
     const res = await denied.ctx.request.get('/api/workspace/general-affairs/transfers');
     expect(res.status()).toBe(403);
     await openGaCenter(viewer.page);
-    await expect(viewer.page.locator('[data-testid="ga-shell"]:visible aside .ga-link', { hasText: '轉移單' })).toHaveCount(0);
+    await expect(viewer.page.locator('[data-testid="ga-shell"]:visible aside .ga-link', { hasText: '設備轉移單' })).toHaveCount(0);
     const vr = await viewer.ctx.request.get('/api/workspace/general-affairs/transfers');
     expect(vr.status()).toBe(200);
     const created = await viewer.ctx.request.post('/api/workspace/general-affairs/transfers', {

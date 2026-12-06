@@ -415,23 +415,12 @@ async function one(ctx: Context, kind: AssetKind, rawId: string) {
 // ---------------------------------------------------------------------------------------- 新增
 const reasonOf = (kind: AssetKind, value: unknown) => validated(() => (kind === "equipment" ? equipmentReason(value) : facilityReason(value)));
 
+export const EQUIPMENT_CREATE_CLOSED = "新增設備請改用「商品與財產 → 期初建檔」的單筆新增，才會有品號與財產編號";
 async function create(ctx: Context, kind: AssetKind, request: NextRequest) {
   requireManage(ctx, kind);
+  // 整併第一批 A1：設備不再能從這裡單筆新增，一律走期初建檔（才會有品號、設備卡號與財產編號）。設施第二批才併入，這裡維持可用。
+  if (kind === "equipment") throw new GaError(400, EQUIPMENT_CREATE_CLOSED, { code: "USE_PROPERTY_OPENING" });
   const b = await body(request);
-  if (kind === "equipment") {
-    const quantity = b.quantity === undefined ? 1 : Number(b.quantity);
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) throw new GaError(400, "新增數量必須是 1 至 100 的整數");
-    const normalized = validated(() => validateEquipmentPayload(b)) as Record<string, any>;
-    if (normalized.status === "SCRAPPED") throw new GaError(400, SCRAP_MESSAGES.useScrapOrder, { code: "USE_SCRAP_ORDER" });
-    if (quantity > 1 && normalized.asset_code) throw new GaError(400, "一次新增多台時不能指定同一個資產編號（留空由系統自動產生）");
-    const payload = { ...normalized, ...(normalized.has_warranty === false ? { warranty_end_date: null } : {}), created_by: ctx.user.id, updated_by: ctx.user.id };
-    const rows = Array.from({ length: quantity }, () => ({ ...payload, ...(quantity > 1 ? { serial_number: null, barcode: null, onboarding_status: "NEEDS_EQUIPMENT_PHOTO" } : {}) }));
-    // 單一 insert 陳述式：任何一台（例如編號重複）失敗，整批都不會建立。
-    const created = ((await must((ctx.auth as any).from("ga_equipment").insert(rows).select("*"))) as any[]) || [];
-    await relations(kind, created, "full");
-    const items = created.map((r) => pickAssetFields(kind, r, "full"));
-    return respond({ data: items[0] || null, items, createdCount: items.length, warnings: quantity === 1 && created[0] ? await warnings(ctx, kind, created[0]) : [] }, 201);
-  }
   const payload = validated(() => validateFacilityPayload(b)) as Record<string, any>;
   const created = (await must((ctx.auth as any).from("ga_facilities").insert(payload).select("*").single())) as any;
   await relations(kind, [created], "full");

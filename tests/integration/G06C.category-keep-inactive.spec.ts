@@ -98,8 +98,8 @@ test('G06C 新版 API：停用分類下的設備不換分類可儲存（含畫�
   expect(bad.body.error).toContain(MSG_EQ);
   expect((await row('ga_equipment', eq.id)).category_id).toBe(cat.id);
   const created = await j(await apis.ga_works.post(`${NEW}/equipment`, { data: { store_id: sid.ZT01, category_id: cat.id, name: m7Name('API-EQ-NEW'), brand: 'B' } }));
-  expect(created.status).toBe(400);
-  expect(created.body.error).toContain(MSG_EQ);
+  expect(created.status).toBe(400); // 整併第一批 A1：設備單筆新增 API 已關閉（先擋下，不再走分類檢查）
+  expect(created.body.code).toBe('USE_PROPERTY_OPENING');
   const moved = await j(await apis.ga_works.patch(`${NEW}/equipment/${eq.id}`, { data: { category_id: eqOn.id, expected_updated_at: cur } }));
   expect(moved.status).toBe(200);
   expect((await row('ga_equipment', eq.id)).category_id).toBe(eqOn.id);

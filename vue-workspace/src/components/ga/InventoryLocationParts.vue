@@ -189,7 +189,7 @@ async function confirmRemove() {
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <p v-if="notice" class="notice success" role="status">{{ notice }}</p>
     <div class="panel-filter">
-      <label class="grow">搜尋料件<input v-model="search" type="search" placeholder="名稱、代碼、條碼、品牌、型號、規格" /></label>
+      <label class="grow">搜尋料件<input v-model="search" type="search" placeholder="名稱、品號、舊代碼、條碼、品牌、型號、規格" /></label>
       <label>狀態<select v-model="activeFilter" aria-label="設定狀態"><option value="">全部</option><option value="true">啟用中</option><option value="false">已停用</option></select></label>
     </div>
     <p v-if="loading" class="muted" role="status">載入中…</p>

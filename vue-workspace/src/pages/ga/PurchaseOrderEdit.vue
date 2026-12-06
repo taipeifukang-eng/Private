@@ -163,7 +163,7 @@ function classBlockMsg(it: Item, idx: number): string {
 }
 function setMode(it: Item, mode: "part" | "free") {
   it.mode = mode;
-  if (mode === "free") { it.part = null; it.part_id = ""; it.history = null; if (it.fulfil_mode === "STOCK") it.fulfil_mode = "NO_STOCK"; }
+  if (mode === "free") { it.part = null; it.part_id = ""; it.history = null; it.fulfil_mode = "NO_STOCK"; }
   else if (it.fulfil_mode === "NO_STOCK") it.fulfil_mode = "STOCK";
 }
 function addItem() { items.value.push(blank()); props.tab.dirty = true; }
@@ -313,6 +313,7 @@ const overRequired = (i: Item) => !!i.request_id;
               <button v-if="!readOnlyBody && items.length > 1" type="button" class="link" :data-testid="'pe-remove-' + idx" @click="removeItem(idx)">移除此項</button>
             </div>
             <PoPicker v-if="it.mode === 'part'" v-model="it.part_id" kind="part" label="料件" required :testid="'pe-part-' + idx" :disabled="readOnlyBody" :initial="it.part" @pick="(p: any) => onPart(it, p)" />
+            <p v-if="it.mode === 'free'" class="muted" :data-testid="'pe-free-note-' + idx">自由品名只能用在「只登錄到貨」（例如運費、安裝費、服務費）；要入庫或建設備請改選「選料件」，從商品主檔選品號。</p>
             <p v-if="it.part?.equipment_template" class="muted" :data-testid="'pe-part-template-' + idx">這個料件可轉成設備型號：{{ it.part.equipment_template.name }}</p>
             <div class="pe-grid">
               <label>品名<input v-model="it.item_name" maxlength="200" :disabled="readOnlyBody" :data-testid="'pe-name-' + idx" @input="dirty" /></label>
@@ -328,11 +329,12 @@ const overRequired = (i: Item) => !!i.request_id;
             </div>
             <label>到貨後怎麼處理
               <select v-model="it.fulfil_mode" :disabled="readOnlyBody" :data-testid="'pe-mode-' + idx" @change="dirty">
-                <option v-if="it.mode === 'part'" value="STOCK">{{ FULFIL_TEXT.STOCK }}（預設）</option>
-                <option value="DIRECT_ASSET">{{ FULFIL_TEXT.DIRECT_ASSET }}</option>
+                <option v-if="it.mode === 'part' || it.fulfil_mode === 'STOCK'" value="STOCK">{{ FULFIL_TEXT.STOCK }}（預設）</option>
+                <option v-if="it.mode === 'part' || it.fulfil_mode === 'DIRECT_ASSET'" value="DIRECT_ASSET">{{ FULFIL_TEXT.DIRECT_ASSET }}</option>
                 <option value="NO_STOCK">{{ FULFIL_TEXT.NO_STOCK }}（不入庫、不建設備）</option>
               </select>
             </label>
+            <p v-if="it.mode === 'free' && (it.fulfil_mode === 'DIRECT_ASSET' || it.fulfil_mode === 'STOCK')" class="notice error" role="alert" :data-testid="'pe-free-legacy-' + idx">第 {{ idx + 1 }} 項是舊的自由品名，但到貨要「{{ FULFIL_TEXT[it.fulfil_mode] }}」；現在這種品項必須先選料件（品號），請按上面的「選料件」改選，否則無法儲存。</p>
             <p v-if="hint(it)" class="pe-card-hint" :class="{ unknown: !hint(it)!.known && !classBlockMsg(it, idx) }" role="note" :data-testid="'pe-card-hint-' + idx">{{ hint(it)!.text }}</p>
             <p v-if="classBlockMsg(it, idx)" class="notice error" role="alert" :data-testid="'pe-class-block-' + idx">{{ classBlockMsg(it, idx) }}</p>
             <p v-if="blockMsg(it, idx)" class="notice error" role="alert" :data-testid="'pe-card-block-' + idx">{{ blockMsg(it, idx) }}</p>

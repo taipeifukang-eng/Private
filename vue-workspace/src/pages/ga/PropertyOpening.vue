@@ -142,6 +142,8 @@ const todo = ref<StocktakeTodo | null>(null);
 const todoDoneText = ref("");
 // 盤點補建卡：切到單筆新增並帶入名稱、序號與盤點註記；同一筆待辦不會重複帶入
 function applyTodo(payload: unknown) {
+  // 從「新增設備」頁帶過來：直接切到單筆新增
+  if ((payload as { mode?: string } | undefined)?.mode === "single") mode.value = "single";
   const t = (payload as { stocktakeTodo?: StocktakeTodo } | undefined)?.stocktakeTodo;
   if (!t || typeof t.id !== "string" || todo.value?.id === t.id) return;
   todo.value = t;

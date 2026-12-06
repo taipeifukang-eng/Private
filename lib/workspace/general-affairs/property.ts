@@ -53,7 +53,7 @@ async function filters(ctx: Context) {
   });
 }
 
-const EQUIPMENT_COLUMNS = "id,asset_code,name,brand,model,serial_number,specs,status,purchased_at,acquisition_amount_gross,acquisition_amount_net,useful_life_years,property_type,property_no,legacy_property_no,asset_class_code,registration_status,store_id,use_department_id,inventory_location_id,area,location_detail,notes,updated_at,part_id";
+const EQUIPMENT_COLUMNS = "id,asset_code,name,brand,model,serial_number,specs,status,purchased_at,acquisition_amount_gross,acquisition_amount_net,useful_life_years,property_type,property_no,legacy_property_no,asset_class_code,registration_status,store_id,use_department_id,inventory_location_id,onboarding_status,area,location_detail,notes,updated_at,part_id";
 
 /** 組目錄查詢。需要依管理分類／品類篩選時，改用 !inner 內連接料件與品類。 */
 export async function buildQuery(admin: any, f: CatalogFilters, extra: { registration?: "DRAFT"; importBatchId?: string; needsNo?: boolean }, withCount: boolean): Promise<{ query: any }> {
@@ -74,6 +74,7 @@ export async function buildQuery(admin: any, f: CatalogFilters, extra: { registr
   else if (f.holder === "DEPARTMENT") q = q.is("store_id", null).not("use_department_id", "is", null);
   else if (f.holder === "WAREHOUSE") q = q.is("store_id", null).is("use_department_id", null);
   if (f.status) q = q.eq("status", f.status);
+  if (f.onboarding) q = q.eq("onboarding_status", f.onboarding);
   const registration = extra.registration || f.registration;
   if (registration) q = q.eq("registration_status", registration);
   if (extra.importBatchId) q = q.eq("specs->>property_import_batch_id", extra.importBatchId);
@@ -142,6 +143,7 @@ export async function toCatalogRows(admin: any, rows: any[]): Promise<CatalogRow
       locationDetail: r.location_detail ?? null,
       status: r.status,
       registrationStatus: r.registration_status,
+      onboardingStatus: r.onboarding_status ?? null,
       legacyPropertyNo: r.legacy_property_no ?? null,
       notes: r.notes ?? null,
       updatedAt: r.updated_at,

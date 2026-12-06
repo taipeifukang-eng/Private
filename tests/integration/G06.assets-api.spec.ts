@@ -164,59 +164,17 @@ test('G06 清單：搜尋含逗號括號不壞、分頁與精確筆數、分類�
 });
 
 // ----------------------------------------------------------------------------- 新增
-test('G07 新增：一次 1-100 台各自獨立、數量與欄位驗證、權限；資產編號自動產生；任一編號重複整批失敗（全成或全不變）', async () => {
-  const one = await send('ga_works', 'post', 'equipment', eqPayload('C1', 'ZT02', { serial_number: 'SN-C1', specs: { entry_mode: 'NEW_PURCHASE', purchase_source_supplier: '供應商甲', warranty_claim_method: 'ONLINE_REGISTRATION' } }));
-  expect(one.status).toBe(201);
-  expect(one.body.createdCount).toBe(1);
-  const created = await row('ga_equipment', one.body.data.id);
-  expect(created).toMatchObject({ store_id: sid.ZT02, category_id: eqCat.id, serial_number: 'SN-C1', status: 'ACTIVE' });
-  expect(created.specs).toMatchObject({ purchase_source_supplier: '供應商甲', warranty_claim_method: 'ONLINE_REGISTRATION' });
-  expect(created.created_by).toBeTruthy();
-  expect(created.qr_token).toMatch(/^[a-z0-9]{24,64}$/);
-
-  const many = await send('ga_works', 'post', 'equipment', eqPayload('CM', 'ZT02', { quantity: 5, serial_number: 'SN-IGNORED', barcode: 'BC-IGNORED' }));
-  expect(many.status).toBe(201);
-  expect(many.body.createdCount).toBe(5);
-  const manyRows = await rowsWhere('ga_equipment', 'name', m7Name('CM'));
-  expect(manyRows).toHaveLength(5);
-  expect(new Set(manyRows.map((r) => r.qr_token)).size).toBe(5); // 每台各自的 QR
-  expect(manyRows.every((r) => r.serial_number === null && r.barcode === null)).toBe(true); // 多台時序號與條碼不複製
-
-  for (const q of [0, 101, 1.5, 'x']) {
-    const bad = await send('ga_works', 'post', 'equipment', eqPayload('CBAD', 'ZT02', { quantity: q }));
-    expect(bad.status, String(q)).toBe(400);
+test('整併第一批 A1：設備單筆新增 API 已關閉（400 白話訊息、不建任何資料）；沒權限仍是 403；設施新增維持可用', async () => {
+  const msg = '新增設備請改用「商品與財產 → 期初建檔」的單筆新增，才會有品號與財產編號';
+  for (const payload of [eqPayload('C1', 'ZT02'), eqPayload('CM', 'ZT02', { quantity: 5 }), eqPayload('CBAD', 'ZT02', { quantity: 0 }), { ...eqPayload('CV', 'ZT02'), name: ' ' }]) {
+    const r = await send('ga_works', 'post', 'equipment', payload);
+    expect(r.status).toBe(400);
+    expect(r.body.error).toContain(msg);
+    expect(r.body.code).toBe('USE_PROPERTY_OPENING');
   }
-  expect(await rowsWhere('ga_equipment', 'name', m7Name('CBAD'))).toEqual([]);
-  expect((await send('ga_works', 'post', 'equipment', { ...eqPayload('CV', 'ZT02'), name: ' ' })).status).toBe(400);
-  expect((await send('ga_works', 'post', 'equipment', { ...eqPayload('CV', 'ZT02'), store_id: 'x' })).status).toBe(400);
-  expect((await send('ga_works', 'post', 'equipment', eqPayload('CV', 'ZT02', { has_warranty: false, warranty_end_date: '2030-01-01' }))).status).toBe(400);
-  expect((await send('ga_works', 'post', 'equipment', eqPayload('CV2', 'ZT02', { quantity: 2, asset_code: 'SAME-CODE' }))).status).toBe(400);
   expect((await send('ga_equipment_view', 'post', 'equipment', eqPayload('CV3', 'ZT02'))).status).toBe(403);
   expect((await send('ga_facility_edit', 'post', 'equipment', eqPayload('CV4', 'ZT02'))).status).toBe(403);
-  for (const s of ['CV', 'CV2', 'CV3', 'CV4']) expect(await rowsWhere('ga_equipment', 'name', m7Name(s))).toEqual([]);
-
-  // 有購買日期且分類代碼合格：資產編號自動產生，每台不同
-  const auto = await send('ga_works', 'post', 'equipment', { store_id: sid.ZT02, category_id: codedCat.id, name: m7Name('AUTO'), quantity: 3, purchased_at: '2026-11-10' });
-  expect(auto.status).toBe(201);
-  const codes = auto.body.items.map((i: any) => i.asset_code);
-  expect(codes.every((c: string) => /^[A-Z]{2}[0-9]{2}20261110[0-9]{3}$/.test(c))).toBe(true);
-  expect(new Set(codes).size).toBe(3);
-
-  // 指定的資產編號重複：409，且沒有留下任何一台
-  const withCode = await send('ga_works', 'post', 'equipment', eqPayload('CODE1', 'ZT02', { asset_code: `AC-DUP-${Date.now()}` }));
-  expect(withCode.status).toBe(201);
-  const dup = await send('ga_works', 'post', 'equipment', eqPayload('CODE2', 'ZT02', { asset_code: withCode.body.data.asset_code }));
-  expect(dup.status).toBe(409);
-  expect(await rowsWhere('ga_equipment', 'name', m7Name('CODE2'))).toEqual([]);
-
-  // 整批全成或全不變：同一個 insert 陳述式裡有一台編號重複，整批都不建立
-  const before = (await adminDb().from('ga_equipment').select('id', { count: 'exact', head: true }).like('name', `${m7Name('ATOM')}%`)).count;
-  const batch = await rpcClients.ga_works.from('ga_equipment').insert([
-    { store_id: sid.ZT02, category_id: eqCat.id, name: m7Name('ATOM-1'), asset_code: `${withCode.body.data.asset_code}-N` },
-    { store_id: sid.ZT02, category_id: eqCat.id, name: m7Name('ATOM-2'), asset_code: withCode.body.data.asset_code },
-  ]);
-  expect(batch.error).toBeTruthy();
-  expect((await adminDb().from('ga_equipment').select('id', { count: 'exact', head: true }).like('name', `${m7Name('ATOM')}%`)).count).toBe(before);
+  for (const s of ['C1', 'CM', 'CBAD', 'CV', 'CV3', 'CV4']) expect(await rowsWhere('ga_equipment', 'name', m7Name(s))).toEqual([]);
 });
 
 // ----------------------------------------------------------------------------- 編輯

@@ -123,10 +123,10 @@ const LEGACY_TITLES: Record<string, string> = {
   'ga-equipment': '設備清冊', 'ga-equipment-create': '新增設備', 'ga-onboarding-tasks': '貼標待辦', 'ga-onboarding-review': '貼標複核', // M7/M8 G01 新增 kind
   'ga-facilities': '設施清冊', 'ga-facility-create': '新增設施', 'ga-equipment-warranties': '設備保固管理', 'ga-facility-warranties': '設施保固管理',
   'ga-equipment-history': '設備維修紀錄', 'ga-facility-history': '設施維修紀錄', // G08／G09
-  'ga-equipment-labels': '設備 QR 標籤列印', 'ga-facility-labels': '設施 QR 標籤列印', 'ga-asset-scan': '資產掃描', 'ga-transfers': '設備轉移單', 'ga-equipment-scraps': '設備報廢', 'ga-onboarding-progress': '上線貼標進度', 'ga-asset-import': '設備設施 Excel 匯入', // G10、Q28、Q29
+  'ga-equipment-labels': '設備 QR 標籤列印', 'ga-facility-labels': '設施 QR 標籤列印', 'ga-asset-scan': '資產掃描', 'ga-transfers': '設備轉移單', 'ga-equipment-scraps': '設備報廢', 'ga-onboarding-progress': '上線貼標進度', 'ga-asset-import': '設施 Excel 匯入（暫時）', // G10、Q28、Q29
   'ga-inventory-locations': '庫存位置與料件設定', // 第 3 批 G11
   'ga-inventory': '庫存餘額與流水', // 第 3 批 G12
-  'ga-inventory-transfers': '庫存調撥單', // 第 3 批 G13
+  'ga-inventory-transfers': '庫存調撥與收貨', // 第 3 批 G13
   'ga-report-create': '新增需求', 'ga-my-reports': '我的追蹤', 'ga-requests': '總務需求工作台', 'ga-part-fulfillments': '料件處理中心', // 第 4 批 G14 至 G17
   'ga-purchase-orders': '採購單', 'ga-purchase-order-edit': '採購單編輯', 'ga-purchase-approvals': '待簽核採購單', // 第 4 批 G25
   'ga-work-orders': '工單中心', 'cross-dept-maintenance': '總務組維修', // 第 5 批 G18、G19

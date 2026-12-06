@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { canManageEquipment } from '@/lib/general-affairs/equipment/access';
-import { validateEquipmentPayload } from '@/lib/general-affairs/equipment/validation';
 
 export const dynamic = 'force-dynamic';
+
+const EQUIPMENT_CREATE_CLOSED_MESSAGE = '新增設備請改用「商品與財產 → 期初建檔」的單筆新增，才會有品號與財產編號';
 
 const EQUIPMENT_SORT_COLUMNS = new Set(['name', 'asset_code', 'status', 'updated_at', 'created_at', 'warranty_end_date']);
 
@@ -189,47 +190,8 @@ export async function POST(request: NextRequest) {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return jsonError('未登入', 401);
     if (!await canManageEquipment()) return jsonError('沒有設備管理權限', 403);
-
-    const body = await request.json();
-    const quantity = body.quantity === undefined ? 1 : Number(body.quantity);
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
-      return jsonError('新增數量必須是 1 至 100 的整數', 400);
-    }
-    const normalized = validateEquipmentPayload(body);
-    if (normalized.status === 'SCRAPPED') return jsonError('報廢請改用設備報廢單（需使用新版）', 400); // ga-s2 F4
-    const payload = {
-      ...normalized,
-      ...(normalized.has_warranty === false ? { warranty_end_date: null } : {}),
-      created_by: user.id,
-      updated_by: user.id,
-    };
-
-    const rows = Array.from({ length: quantity }, () => ({
-      ...payload,
-      ...(quantity > 1 ? {
-        serial_number: null,
-        barcode: null,
-        onboarding_status: 'NEEDS_EQUIPMENT_PHOTO',
-      } : {}),
-    }));
-
-    const { data, error } = await supabase
-      .from('ga_equipment')
-      .insert(rows)
-      .select('*');
-
-    if (error) throw error;
-
-    const created = data || [];
-    const primary = created[0];
-    const warnings = quantity === 1 && primary ? await buildEquipmentWarnings(supabase, primary) : [];
-    return NextResponse.json({
-      success: true,
-      data: primary ? withQrScanPath(primary) : null,
-      items: created.map(withQrScanPath),
-      createdCount: created.length,
-      warnings,
-    }, { status: 201 });
+    // 整併第一批 A1：設備不再能單筆建立，一律走期初建檔（才會有品號、設備卡號與財產編號）。
+    return jsonError(EQUIPMENT_CREATE_CLOSED_MESSAGE, 400);
   } catch (error) {
     return jsonError(error);
   }

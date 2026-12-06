@@ -352,7 +352,7 @@ export function validateItems(input: unknown): PoItemInput[] {
     for (const k of Object.keys(r)) if (!(ITEM_FIELDS as readonly string[]).includes(k)) throw new Error(`第 ${n} 項不支援的欄位：${k}`);
     const part = uuidOrNull(r.part_id, `第 ${n} 項的料件`);
     const name = text(r.item_name) || null;
-    if (!part && !name) throw new Error(`第 ${n} 項請選擇料件或填寫品名`);
+    if (!part && !name) throw new Error(`第 ${n} 項請選擇料件，或（只登錄到貨的品項）填寫品名`);
     if (name && name.length > 200) throw new Error(`第 ${n} 項品名不可超過 200 字`);
     const spec = text(r.spec) || null;
     if (spec && spec.length > 200) throw new Error(`第 ${n} 項規格不可超過 200 字`);
@@ -362,7 +362,7 @@ export function validateItems(input: unknown): PoItemInput[] {
     const price = hasKey(r, "unit_price") && text(r.unit_price) !== "" ? num(r.unit_price, `第 ${n} 項單價`, true) : 0;
     const mode = (text(r.fulfil_mode).toUpperCase() || (part ? "STOCK" : "NO_STOCK")) as FulfilMode;
     if (!(FULFIL_MODES as readonly string[]).includes(mode)) throw new Error(`第 ${n} 項的處理方式錯誤`);
-    if (mode === "STOCK" && !part) throw new Error(`第 ${n} 項要入總部庫存，必須選擇料件（自由品名請選「只登錄到貨」）`);
+    if ((mode === "STOCK" || mode === "DIRECT_ASSET") && !part) throw new Error(`第 ${n} 項要${FULFIL_LABEL[mode]}，必須選擇商品主檔的品號（只有「只登錄到貨」的品項，例如運費、安裝費，可以只填自由品名）`);
     const store = uuidOrNull(r.target_store_id, `第 ${n} 項的門市`);
     if (mode === "DIRECT_ASSET") {
       if (!store) throw new Error(`第 ${n} 項要直接建立設備，請選擇送往的門市`);

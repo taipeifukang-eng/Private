@@ -7,8 +7,8 @@ test('總務：側欄「Excel 匯入」開新版頁籤；代碼對照 API 200；
   const { ctx, page, errors } = await pageFor(browser, 'ga_works', testInfo);
   try {
     await openGaCenter(page);
-    await gaNavTo(page, 'Excel 匯入');
-    await expect(visibleHeading(page, '設備與設施 Excel 匯入')).toBeVisible();
+    await gaNavTo(page, '設施 Excel 匯入（暫時）');
+    await expect(visibleHeading(page, '設施 Excel 匯入（暫時）')).toBeVisible();
     await expect(page.getByTestId('download-template').locator('visible=true')).toBeVisible();
     await expect(page.getByRole('button', { name: '選擇 Excel 檔' }).locator('visible=true')).toBeVisible();
     expect(await page.evaluate(async () => (await fetch('/api/workspace/general-affairs/asset-import/reference')).status)).toBe(200);
@@ -25,7 +25,7 @@ test('設備管理與設施管理者有入口；設備查看者與店長沒有�
     try {
       await openGaCenter(page);
       const labels = await sideLabels(page);
-      expect(labels.includes('Excel 匯入'), role).toBe(expected);
+      expect(labels.includes('設施 Excel 匯入（暫時）'), role).toBe(expected);
       expect(errors, role).toEqual([]); // 先檢查頁面錯誤，再打會回 403 的 API（那次 403 本身會進 console）
       expect(await page.evaluate(async () => (await fetch('/api/workspace/general-affairs/asset-import/reference')).status), role).toBe(expected ? 200 : 403);
     } finally {

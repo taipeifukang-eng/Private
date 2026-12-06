@@ -55,6 +55,20 @@ export async function gaNavTo(page: Page, label: string, group?: string) {
   await shell(page).locator('aside').getByRole('button', { name: label, exact: true }).click();
 }
 
+/**
+ * 選單已沒有入口的頁面（例如新增設備）。深連結（#/open/…）只收導覽類頁面，明細類頁面（如 ga-equipment-create）不收，
+ * 所以新增設備改走「設備清冊」頁的「新增設備」按鈕；其餘 kind 才用深連結（需整頁重新載入，只換 # 不會重新處理）。
+ */
+export async function openGaKind(page: Page, kind: string) {
+  if (kind === 'ga-equipment-create') {
+    await gaNavTo(page, '設備清冊', '設備管理');
+    await page.getByRole('button', { name: '新增設備', exact: true }).locator('visible=true').first().click();
+    return;
+  }
+  await page.goto('about:blank');
+  await page.goto(`/workspace/index.html#/open/${kind}`, { waitUntil: 'networkidle' });
+}
+
 export async function sideLabels(page: Page): Promise<string[]> {
   await openGaSide(page);
   return shell(page).locator('aside .ga-link').allTextContents();

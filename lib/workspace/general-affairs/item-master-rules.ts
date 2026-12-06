@@ -45,3 +45,13 @@ export function parsePartCode(value: string | null | undefined): ParsedPartCode 
   if (!PART_CODE_PATTERN.test(text)) return null;
   return { mgmtCode: text.slice(0, 2), categoryCode: text.slice(2, 6), serial: Number(text.slice(6, 9)) };
 }
+
+/** 總務整併 A3：新增料件必須選品類，品號一律由系統依品類產生。回傳錯誤訊息；沒有問題回傳 null。 */
+export const PART_CREATE_NEEDS_CATEGORY_MESSAGE = "新增料件必須選品類，品號由系統依品類自動產生";
+export const PART_CREATE_NO_MANUAL_CODE_MESSAGE = "品號由系統依品類自動產生，不能手動輸入";
+export function partCreateCategoryError(input: { item_category_id?: unknown; part_code?: unknown }): string | null {
+  const cat = String(input.item_category_id ?? "").trim();
+  if (!cat) return PART_CREATE_NEEDS_CATEGORY_MESSAGE;
+  if (String(input.part_code ?? "").trim()) return PART_CREATE_NO_MANUAL_CODE_MESSAGE;
+  return null;
+}

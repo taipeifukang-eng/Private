@@ -3,7 +3,7 @@ import {
   adminDb, apiForUser, assertGaBaseline, cleanupM7M8, m7Name, row, rowsWhere, seedCategory, seedEquipment, seedEquipmentTemplate, seedFacility, seedPart, seedRepairRequest, setupM7Users, stores,
   type M7User,
 } from '../support/m7m8-fixtures';
-import { gaNavTo, noPageOverflow, openGaCenter, pageFor, pageForUser } from '../support/g01-ui';
+import { gaNavTo, noPageOverflow, openGaCenter, pageFor, pageForUser, openGaKind } from '../support/g01-ui';
 import { makePng } from '../support/png';
 import { apiAs } from '../support/auth';
 
@@ -58,53 +58,19 @@ const managerState = async () => {
 };
 const png = () => makePng({ width: 120, height: 80, inkPixels: 20 });
 
-test('G07 新增設備畫面：驗證提示、一次 3 台各自獨立、離開前有未儲存內容會確認', async ({ browser }, testInfo) => {
+test('G07 新增設備畫面（整併第一批 A1）：只剩說明與按鈕，按下去直接到期初建檔的單筆新增，不再有建設備的表單', async ({ browser }, testInfo) => {
   const { ctx: c, page, errors } = await pageFor(browser, 'ga_works', testInfo);
   try {
     await openGaCenter(page);
-    await gaNavTo(page, '新增設備', '設備管理');
+    await openGaKind(page, 'ga-equipment-create'); // 整併第一批：選單已拿掉入口，改用深連結
     await expect(heading(page, '新增設備')).toBeVisible();
-    const form = page.locator('form.ga-create:visible');
-    // 缺欄位會在畫面上提示，不送出
-    await form.getByRole('button', { name: '新增設備' }).click();
-    await expect(form.getByText('請選擇門市')).toBeVisible();
-    await expect(form.getByText('請選擇設備分類')).toBeVisible();
-    await expect(form.getByText('請輸入設備名稱')).toBeVisible();
-    await form.getByLabel('新增數量').fill('101');
-    await form.getByRole('button', { name: '新增設備' }).click();
-    await expect(form.getByText('新增數量必須是 1 至 100 的整數')).toBeVisible();
-    // 填寫
-    await form.getByRole('combobox', { name: /所屬門市/ }).fill('ZT04');
-    await form.getByRole('option').filter({ hasText: 'ZT04' }).first().getByRole('button').click();
-    await pickCategory(page, form, '設備分類', eqCat.code);
-    const name = m7Name('E2E-新增');
-    await form.getByLabel('設備名稱').fill(name);
-    await form.getByLabel('品牌', { exact: true }).fill('E2E品牌');
-    await form.getByLabel('放置位置').fill('收銀台旁');
-    await form.getByLabel('購買金額（每台）').fill('4500');
-    await form.getByLabel('購買來源／供應商').fill('某供應商');
-    await form.getByLabel('新增數量').fill('3');
-    // 一次多台不能指定同一個資產編號
-    await form.getByLabel('資產編號').fill('SAME-CODE');
-    await form.getByRole('button', { name: '新增設備' }).click();
-    await expect(form.getByText('一次新增多台時不能指定同一個資產編號')).toBeVisible();
-    await form.getByLabel('資產編號').fill('');
-    // 離開前確認：有未儲存內容時關閉頁籤會跳出確認
-    await page.getByRole('button', { name: '關閉 新增設備' }).click();
-    await expect(page.getByText('以下工作尚未儲存')).toBeVisible();
-    await page.getByRole('button', { name: '繼續編輯' }).click();
-    await expect(form.getByLabel('設備名稱')).toHaveValue(name);
-    await form.getByRole('button', { name: '新增設備' }).click();
-    await expect(notice(page, '已新增 3 台設備')).toBeVisible();
-    const created = await rowsWhere('ga_equipment', 'name', name);
-    expect(created).toHaveLength(3);
-    expect(new Set(created.map((r) => r.qr_token)).size).toBe(3);
-    expect(created[0]).toMatchObject({ brand: 'E2E品牌', location_detail: '收銀台旁', purchase_amount: 4500 });
-    expect(created[0].specs.purchase_source_supplier).toBe('某供應商');
-    // 儲存後頁籤不再顯示未儲存標記
-    await expect(page.getByLabel('尚未儲存')).toHaveCount(0);
+    await expect(page.getByText('新增設備請改用「商品與財產 → 期初建檔」的單筆新增，才會有品號與財產編號。').locator('visible=true')).toBeVisible();
+    await expect(page.locator('form.ga-create:visible')).toHaveCount(0);
+    // ga_works 沒有「期初建檔」權限（general_affairs.property.manage）：按鈕停用並說明；有權限者按下去到單筆新增，見 GAC1 劇本。
+    await expect(page.getByTestId('go-property-opening').locator('visible=true')).toBeDisabled();
+    await expect(page.getByText('你目前沒有期初建檔的使用權限，請聯絡總務主管開通。').locator('visible=true')).toBeVisible();
     expect(await noPageOverflow(page)).toBe(true);
-    expect(errors.filter((e) => !/status of 400/.test(e))).toEqual([]);
+    expect(errors).toEqual([]);
   } finally {
     await c.close();
   }

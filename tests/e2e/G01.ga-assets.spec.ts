@@ -117,8 +117,8 @@ test('G03 料件畫面：新增、重複確認、編輯、單位鎖定、附件�
     await gaNavTo(page, '新增料件', '料件管理');
     await expect(heading(page, '新增料件')).toBeVisible();
     const form = page.locator('form.ga-create:visible');
-    await pickCategory(page, form, '料件分類', ctx.partCat.code);
-    await expect(form).toContainText(ctx.partCat.name);
+    // 總務整併 A3：新增料件必選品類（品號自動產生），不再選舊料件分類
+    await form.getByTestId('part-item-category').selectOption({ index: 1 });
     const name1 = m7Name('E2E-甲料件');
     await form.getByLabel('料件名稱').fill(name1);
     await form.getByLabel('品牌', { exact: true }).fill('E2EB');
@@ -134,7 +134,7 @@ test('G03 料件畫面：新增、重複確認、編輯、單位鎖定、附件�
     await form.getByRole('button', { name: '新增料件' }).click();
     await expect(notice(page, `已新增料件「${name1}」`)).toBeVisible();
     // 同品牌＋型號＋規格再新增 -> 先顯示既有料件，確認後才建立
-    await pickCategory(page, form, '料件分類', ctx.partCat.code);
+    await form.getByTestId('part-item-category').selectOption({ index: 1 });
     const name2 = m7Name('E2E-乙料件');
     await form.getByLabel('料件名稱').fill(name2);
     await form.getByLabel('品牌', { exact: true }).fill('E2EB');

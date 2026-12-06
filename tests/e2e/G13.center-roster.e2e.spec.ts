@@ -72,7 +72,7 @@ test('名單身分加總開關的督導與區經理：選單進總務中心、�
       await expect(balanceRow(page, pm.name), key).toHaveCount(1);
       await expect(balanceRow(page, pt.name), key).toHaveCount(0);
       // 調撥與收貨：只看到自己門市的單，沒有建單與動作按鈕；可回報（決定 B）但不能收貨或取消
-      await invNavTo(page, '調撥與收貨');
+      await invNavTo(page, '庫存調撥與收貨');
       await expect(page.getByTestId('open-create'), key).toHaveCount(0);
       await expect(page.getByTestId('readonly-note').locator('visible=true'), key).toContainText('唯讀檢視');
       await searchBox(page).fill(myReason.reason);

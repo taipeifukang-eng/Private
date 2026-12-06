@@ -461,7 +461,7 @@ test('到貨日期：不可晚於今天、必須有效、不可早於下訂日�
 
 // ----------------------------------------------------------------------------- 直接建設備、只登錄、多列
 test('直接建設備（D16）：到貨驗入就在同一交易建設備送門市，不入庫存；帶型號、購價、保固、供應商與來源連結；整數量', async () => {
-  const po = await ordered([{ item_name: m7Name('直送印表機'), quantity: 3, unit_price: 800, unit: '台', fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tpl1.id }]);
+  const po = await ordered([{ part_id: partBox2.id, item_name: m7Name('直送印表機'), quantity: 3, unit_price: 800, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tpl1.id }]);
   const it = itemId(po);
   const r = await recv('purchaser', po, [{ po_item_id: it, delivered_qty: 2, reason: '先到兩台' }]);
   expect(r.status).toBe(201);
@@ -499,7 +499,7 @@ test('直接建設備（D16）：到貨驗入就在同一交易建設備送門�
   expect(eq3).toHaveLength(3);
   expect(new Set(eq3.map((e) => e.asset_code)).size).toBe(3);
   // 型號沒有預設保固：不標有保固
-  const po2 = await ordered([{ item_name: m7Name('直送二'), quantity: 1, unit_price: 500, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.VW001, equipment_template_id: tpl2.id }]);
+  const po2 = await ordered([{ part_id: partBox2.id, item_name: m7Name('直送二'), quantity: 1, unit_price: 500, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.VW001, equipment_template_id: tpl2.id }]);
   expect((await recv('purchaser', po2, [full(po2)])).status).toBe(201);
   const [e2] = await dbEquipBySource(po2.id);
   expect(e2).toMatchObject({ has_warranty: false, warranty_end_date: null, warranty_start_date: today(), store_id: sid.VW001 });
@@ -507,19 +507,19 @@ test('直接建設備（D16）：到貨驗入就在同一交易建設備送門�
 
 test('直接建設備遇到問題整筆回復：型號已停用、型號所屬分類無法產生資產編號；整數量多列中第二列失敗第一列也不留', async () => {
   const tplLate = await seedEquipmentTemplate(eqCatId, 'RC-T4');
-  const poLate = await ordered([{ item_name: m7Name('停用型號'), quantity: 1, unit_price: 100, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tplLate.id }]);
+  const poLate = await ordered([{ part_id: partBox2.id, item_name: m7Name('停用型號'), quantity: 1, unit_price: 100, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tplLate.id }]);
   await db().from('ga_equipment_templates').update({ is_active: false }).eq('id', tplLate.id);
   expectErr(await recv('purchaser', poLate, [full(poLate)]), 422, 'TEMPLATE_INVALID');
   expect(await dbReceipts(poLate.id)).toHaveLength(0);
   expect(Number((await dbItem(itemId(poLate))).received_qty)).toBe(0);
-  const poCode = await ordered([{ item_name: m7Name('無編號'), quantity: 1, unit_price: 100, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tplNoCode.id }]);
+  const poCode = await ordered([{ part_id: partBox2.id, item_name: m7Name('無編號'), quantity: 1, unit_price: 100, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tplNoCode.id }]);
   expectErr(await recv('purchaser', poCode, [full(poCode)]), 422, 'ASSET_CODE_UNAVAILABLE', '第二層分類代碼');
   expect(await dbReceipts(poCode.id)).toHaveLength(0);
   expect(await dbEquipBySource(poCode.id)).toHaveLength(0);
   // 多列：第一列是入庫存（先成功）、第二列直接建設備但型號無法取號 → 第一列的入帳也要回復
   const poMix = await ordered([
     { part_id: partB.id, quantity: 2, unit_price: 100 },
-    { item_name: m7Name('壞型號'), quantity: 1, unit_price: 100, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tplNoCode.id },
+    { part_id: partBox2.id, item_name: m7Name('壞型號'), quantity: 1, unit_price: 100, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tplNoCode.id },
   ]);
   const b0 = await balance(loc.id, partB.id);
   expectErr(await recv('purchaser', poMix, [full(poMix, 1), full(poMix, 2)]), 422, 'ASSET_CODE_UNAVAILABLE');
@@ -534,7 +534,7 @@ test('只登錄（NO_STOCK）與一次登錄多種品項：不入庫、不建設
   const po = await ordered([
     { part_id: partB.id, quantity: 2, unit_price: 100 },
     { item_name: m7Name('自由品名'), quantity: 4, unit_price: 50, unit: '包' },
-    { item_name: m7Name('直送設備'), quantity: 1, unit_price: 700, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tpl2.id },
+    { part_id: partBox2.id, item_name: m7Name('直送設備'), quantity: 1, unit_price: 700, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tpl2.id },
   ]);
   expect(po.items.map((i: any) => i.fulfil_mode)).toEqual(['STOCK', 'NO_STOCK', 'DIRECT_ASSET']);
   const b0 = await balance(loc.id, partB.id);
@@ -740,7 +740,7 @@ test('配發規則：數量與識別、門市、品項種類、型號決定（�
   expectErr(await disp('purchaser', { item: itemId(poM), store: sid.VW001, qty: 1, tpl: tpl2.id }), 400, 'TEMPLATE_REASON_REQUIRED');
   expect((await disp('purchaser', { item: itemId(poM), store: sid.VW001, qty: 1, tpl: tpl2.id, reason: '原型號已停用，改款' })).status).toBe(201);
   // 品項種類與狀態：直接建設備的品項、還沒到貨的單、只登錄的品項都不能配發
-  const poDirect = await ordered([{ item_name: m7Name('直送X'), quantity: 1, unit_price: 100, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tpl2.id }]);
+  const poDirect = await ordered([{ part_id: partBox2.id, item_name: m7Name('直送X'), quantity: 1, unit_price: 100, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tpl2.id }]);
   expectErr(await disp('purchaser', { item: itemId(poDirect), store: sid.VW001, qty: 1, tpl: tpl2.id }), 409, 'NOT_DISPATCHABLE', '直接建立設備');
   const poNo = await ordered([{ item_name: m7Name('自由Y'), quantity: 1, unit_price: 100 }]);
   expectErr(await disp('purchaser', { item: itemId(poNo), store: sid.VW001, qty: 1, tpl: tpl2.id }), 409, 'NOT_DISPATCHABLE');

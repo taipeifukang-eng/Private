@@ -7,7 +7,7 @@ export const PART_COMPATIBILITY_TYPES = [
 export type PartCompatibilityType = typeof PART_COMPATIBILITY_TYPES[number];
 
 export type PartPayload = {
-  category_id: string;
+  category_id?: string | null;
   name: string;
   part_code?: string | null;
   barcode?: string | null;

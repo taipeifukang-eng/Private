@@ -72,7 +72,7 @@ test('劇本：設備轉移（總務發起 → A 店店長手機交出 → B 店
   try {
     // ---------------------------------------------------------------- 步驟 1：總務（桌機）發起
     await openGaCenter(ga.page);
-    await gaNavTo(ga.page, '轉移單');
+    await gaNavTo(ga.page, '設備轉移單');
     await expect(heading(ga.page, '設備轉移單')).toBeVisible();
     await ga.page.getByRole('button', { name: '發起轉移單' }).click();
     await dialog(ga.page).getByRole('searchbox', { name: '搜尋要轉移的資產' }).fill(eq.name);
@@ -93,7 +93,7 @@ test('劇本：設備轉移（總務發起 → A 店店長手機交出 → B 店
 
     // 步驟 1 對 B 店的畫面：A 店還沒交出，B 店的「待我處理」不該出現這張單，也不能有「確認收到」按鈕
     await openGaCenter(b.page);
-    await gaNavTo(b.page, '轉移單');
+    await gaNavTo(b.page, '設備轉移單');
     await tab(b.page, /待我處理/).click();
     await expect(tab(b.page, /待我處理/)).toHaveAttribute('aria-selected', 'true');
     await expect(transferRow(b.page, eq.name)).toHaveCount(0);
@@ -102,7 +102,7 @@ test('劇本：設備轉移（總務發起 → A 店店長手機交出 → B 店
 
     // ---------------------------------------------------------------- 步驟 2：A 店店長（手機）看到並確認交出
     await openGaCenter(a.page);
-    await gaNavTo(a.page, '轉移單');
+    await gaNavTo(a.page, '設備轉移單');
     await expect(tab(a.page, /待我處理/)).toHaveAttribute('aria-selected', 'true');
     const cardA = transferRow(a.page, eq.name);
     await expect(cardA).toBeVisible();
@@ -124,7 +124,7 @@ test('劇本：設備轉移（總務發起 → A 店店長手機交出 → B 店
     // ---------------------------------------------------------------- 步驟 3：總務（桌機）看到狀態更新、有交出照片
     await ga.page.reload({ waitUntil: 'networkidle' });
     await openGaCenter(ga.page);
-    await gaNavTo(ga.page, '轉移單');
+    await gaNavTo(ga.page, '設備轉移單');
     await expect(transferRow(ga.page, eq.name)).toContainText('等轉入門市確認收到');
     await transferRow(ga.page, eq.name).getByRole('button', { name: /查看/ }).click();
     await expect(dialog(ga.page).getByTestId('transfer-event')).toHaveCount(2);
@@ -135,7 +135,7 @@ test('劇本：設備轉移（總務發起 → A 店店長手機交出 → B 店
     // ---------------------------------------------------------------- 步驟 4：B 店店長（手機）看到並確認收到
     await b.page.reload({ waitUntil: 'networkidle' });
     await openGaCenter(b.page);
-    await gaNavTo(b.page, '轉移單');
+    await gaNavTo(b.page, '設備轉移單');
     await expect(tab(b.page, /待我處理/)).toHaveAttribute('aria-selected', 'true');
     const cardB = transferRow(b.page, eq.name);
     await expect(cardB).toBeVisible();
@@ -186,7 +186,7 @@ test('劇本：設備轉移（總務發起 → A 店店長手機交出 → B 店
     // 5.3 轉移單詳情（總務桌機）：三筆時間軸、兩段照片、操作人；已完成分頁
     await ga.page.reload({ waitUntil: 'networkidle' });
     await openGaCenter(ga.page);
-    await gaNavTo(ga.page, '轉移單');
+    await gaNavTo(ga.page, '設備轉移單');
     await tab(ga.page, '已完成').click();
     await transferRow(ga.page, eq.name).getByRole('button', { name: /查看/ }).click();
     const events = dialog(ga.page).getByTestId('transfer-event');
@@ -278,7 +278,7 @@ test('劇本：設備轉移（總務發起 → A 店店長手機交出 → B 店
   const g = await open(browser, 'ga_works', 'desktop');
   try {
     await openGaCenter(m.page);
-    await gaNavTo(m.page, '轉移單');
+    await gaNavTo(m.page, '設備轉移單');
     await expect(heading(m.page, '設備轉移單')).toBeVisible();
     await expect(m.page.getByRole('button', { name: '發起轉移單' })).toHaveCount(0);
     await tab(m.page, '進行中').click();
@@ -286,9 +286,9 @@ test('劇本：設備轉移（總務發起 → A 店店長手機交出 → B 店
     await expect(cardM).toBeVisible();
     await expect(cardM.getByRole('button', { name: /^取消/ })).toHaveCount(0);
     await openGaCenter(v.page);
-    await expect(v.page.locator('[data-testid="ga-shell"]:visible aside .ga-link', { hasText: '轉移單' })).toHaveCount(0);
+    await expect(v.page.locator('[data-testid="ga-shell"]:visible aside .ga-link', { hasText: '設備轉移單' })).toHaveCount(0);
     await openGaCenter(g.page);
-    await gaNavTo(g.page, '轉移單');
+    await gaNavTo(g.page, '設備轉移單');
     const rowG = transferRow(g.page, second.name);
     await expect(rowG).toBeVisible();
     await expect(rowG.getByRole('button', { name: /確認交出|確認收到/ })).toHaveCount(0);

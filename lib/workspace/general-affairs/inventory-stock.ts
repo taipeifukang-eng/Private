@@ -84,7 +84,7 @@ async function access(ctx: Context) {
 
 // ---------------------------------------------------------------- 共用：把位置與料件、門市補到列上
 export const LOCATION_PUBLIC = "id,code,name,location_type,store_id,allow_negative_stock,is_default";
-export const PART_PUBLIC = "id,name,part_code,barcode,brand,model,specification,base_unit,purchase_unit,purchase_to_base_rate,minimum_issue_qty,allow_fractional_issue,allow_unpacking";
+export const PART_PUBLIC = "id,name,part_code,legacy_part_code,barcode,brand,model,specification,base_unit,purchase_unit,purchase_to_base_rate,minimum_issue_qty,allow_fractional_issue,allow_unpacking";
 
 export async function lookup(table: string, columns: string, ids: string[]) {
   const unique = Array.from(new Set(ids.filter(Boolean)));

@@ -15,7 +15,15 @@ const apis: Record<string, APIRequestContext> = {};
 let users: Record<string, M7User> = {};
 let teardownUsers: () => Promise<string[]> = async () => [];
 const ROLES = ['ga_staff', 'ga_works', 'ga_part_view', 'ga_part_edit', 'ga_category_view', 'ga_category_edit', 'ga_template_view', 'ga_template_edit', 'ga_facility_view', 'ga_facility_edit', 'ga_store_manager_b', 'denied'];
-let ctx: { partCat: any; eqCat: any; facCat: any };
+let ctx: { partCat: any; eqCat: any; facCat: any; itemCat: any };
+
+// 新增料件必須選品類（品號由系統產生）：測試專用品類，結束時一併清掉
+const dropItemCat = async () => {
+  const cats = (await adminDb().from('ga_item_categories').select('id').eq('code', 'GBQA')).data || [];
+  if (!cats.length) return;
+  await adminDb().from('ga_item_part_seq').delete().in('item_category_id', cats.map((c: any) => c.id));
+  await adminDb().from('ga_item_categories').delete().in('id', cats.map((c: any) => c.id));
+};
 
 test.describe.configure({ mode: 'serial' });
 test.beforeAll(async () => {
@@ -28,11 +36,15 @@ test.beforeAll(async () => {
   users = s.users;
   teardownUsers = s.teardown;
   for (const k of Object.keys(users)) apis[k] = await apiForUser(users[k]);
-  ctx = { partCat: await seedCategory('part', 'PC'), eqCat: await seedCategory('equipment', 'EC'), facCat: await seedCategory('facility', 'FC') };
+  await dropItemCat();
+  const itemCat = await adminDb().from('ga_item_categories').insert({ mgmt_code: '01', code: 'GBQA', name: '[自動測試]M7M8 GB 品類', default_asset_class_code: null, default_useful_life_years: 3, label_spec: 'BIG' }).select('*').single();
+  if (itemCat.error) throw new Error(`建立測試品類失敗：${itemCat.error.message}`);
+  ctx = { partCat: await seedCategory('part', 'PC'), eqCat: await seedCategory('equipment', 'EC'), facCat: await seedCategory('facility', 'FC'), itemCat: itemCat.data };
 });
 test.afterAll(async () => {
   for (const c of Object.values(apis)) await c.dispose();
   expect(await cleanupM7M8(), '清除總務測試資料').toEqual([]);
+  await dropItemCat();
   expect(await teardownUsers(), '清除帳號').toEqual([]);
 });
 
@@ -84,7 +96,7 @@ test('G01 舊式管理員（沒掛任何角色）：導覽與旗標看得到，�
     expect(r.status, p).toBe(403);
     expect(r.body.error).toMatch(/沒有/);
   }
-  const create = await send('admin_ungranted', 'post', 'parts', { category_id: ctx.partCat.id, name: m7Name('adm'), base_unit: '個' });
+  const create = await send('admin_ungranted', 'post', 'parts', { item_category_id: ctx.itemCat.id, name: m7Name('adm'), base_unit: '個' });
   expect(create.status).toBe(403);
   expect(await rowsWhere('ga_parts', 'name', m7Name('adm'))).toEqual([]);
 });
@@ -211,21 +223,23 @@ test('Q4 刪除分類：限完全沒有子分類與項目（含已停用的）�
 });
 
 // ----------------------------------------------------------------------------- G03 料件
-const partBody = (suffix: string, over: Record<string, unknown> = {}) => ({ category_id: ctx.partCat.id, name: m7Name(suffix), base_unit: '個', ...over });
+const partBody = (suffix: string, over: Record<string, unknown> = {}) => ({ item_category_id: ctx.itemCat.id, name: m7Name(suffix), base_unit: '個', ...over });
 
 test('G03 料件新增：欄位驗證、單位換算、寫入欄位回讀；只有管理權限能新增', async () => {
-  const ok = await send('ga_part_edit', 'post', 'parts', partBody('N1', { part_code: m7Code('p1').toLowerCase(), brand: 'B', model: 'M', specification: 'S1', purchase_unit: '箱', purchase_to_base_rate: 12, notes: '內部備註 N1', tags: ['a', 'b'] }));
+  const ok = await send('ga_part_edit', 'post', 'parts', partBody('N1', { brand: 'B', model: 'M', specification: 'S1', purchase_unit: '箱', purchase_to_base_rate: 12, notes: '內部備註 N1', tags: ['a', 'b'] }));
   expect(ok.status).toBe(201);
   const db = await row('ga_parts', ok.body.data.id);
-  expect(db).toMatchObject({ part_code: m7Code('p1'), base_unit: '個', purchase_unit: '箱', is_active: true, notes: '內部備註 N1', tags: ['a', 'b'] });
+  expect(db.part_code).toMatch(/^01GBQA\d{3}$/); // 品號由系統依品類產生
+  expect(db).toMatchObject({ base_unit: '個', purchase_unit: '箱', is_active: true, notes: '內部備註 N1', tags: ['a', 'b'] });
   expect(Number(db.purchase_to_base_rate)).toBe(12);
   expect(db.created_by).toBeTruthy();
   expect((await send('ga_part_edit', 'post', 'parts', partBody('N2', { name: '' }))).status).toBe(400);
   expect((await send('ga_part_edit', 'post', 'parts', partBody('N3', { base_unit: '' }))).status).toBe(400);
   expect((await send('ga_part_edit', 'post', 'parts', partBody('N4', { purchase_unit: '箱' }))).status).toBe(400); // 沒有換算率
-  expect((await send('ga_part_edit', 'post', 'parts', partBody('N5', { category_id: 'zz' }))).status).toBe(400);
+  expect((await send('ga_part_edit', 'post', 'parts', partBody('N5', { item_category_id: 'zz' }))).status).toBe(400);
   expect((await send('ga_part_edit', 'post', 'parts', partBody('N6', { created_by: ok.body.data.created_by }))).status).toBe(400); // 系統欄位不可由前端指定
-  expect((await send('ga_part_edit', 'post', 'parts', partBody('N7', { part_code: m7Code('p1') }))).status).toBe(409); // 代碼重複
+  expect((await send('ga_part_edit', 'post', 'parts', partBody('N7', { part_code: m7Code('p1') }))).status).toBe(400); // 品號不能手動輸入
+  expect((await send('ga_part_edit', 'post', 'parts', { name: m7Name('N7b'), base_unit: '個' })).status).toBe(400); // 沒選品類
   expect((await send('ga_part_view', 'post', 'parts', partBody('N8'))).status).toBe(403);
   expect((await send('ga_store_manager_b', 'post', 'parts', partBody('N9'))).status).toBe(403);
   expect(await rowsWhere('ga_parts', 'name', m7Name('N2'))).toEqual([]);

@@ -116,7 +116,7 @@ test('審查 3、4：驗入基本單位量用實際入帳料件的換算率；�
 test('審查 5：直接建設備遇到要求序號的分類，送出就擋下並建議改走入庫存再配發', async () => {
   const serCat = await seedCategory('equipment', 'RV-SER', { requires_serial_number: true });
   const tpl = await seedEquipmentTemplate(serCat.id, 'RV-TS');
-  const po = await mk([{ item_name: m7Name('RV 要求序號設備'), quantity: 1, unit_price: 100, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tpl.id }]);
+  const po = await mk([{ part_id: part.id, item_name: m7Name('RV 要求序號設備'), quantity: 1, unit_price: 100, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tpl.id }]);
   const r = await act(po, 'place_order');
   expect(r.ok).toBe(false);
   expect(r.status).toBe(422);
@@ -126,7 +126,7 @@ test('審查 5：直接建設備遇到要求序號的分類，送出就擋下並
 
 test('審查 11：直接建設備單次最多 200 台', async () => {
   const tpl = await seedEquipmentTemplate(eqCatId, 'RV-T1');
-  const po = await mk([{ item_name: m7Name('RV 大量設備'), quantity: 201, unit_price: 1, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tpl.id }]);
+  const po = await mk([{ part_id: part.id, item_name: m7Name('RV 大量設備'), quantity: 201, unit_price: 1, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tpl.id }]);
   const o = await step(po, 'place_order');
   const r = await recv(o, [{ po_item_id: itemId(o), delivered_qty: 201 }]);
   expect(r.ok).toBe(false);

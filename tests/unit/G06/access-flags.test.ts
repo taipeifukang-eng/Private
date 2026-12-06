@@ -39,7 +39,7 @@ describe('第 2 批旗標：設備清冊、新增設備、貼標待辦、貼標�
     const groups = nav(a);
     const group = groups.find((g) => g.id === 'assets-inventory')!;
     expect(group.items.slice(-4).map((i: any) => i.kind)).toEqual(['ga-onboarding-tasks', 'ga-onboarding-review', 'ga-onboarding-progress', 'ga-asset-import']);
-    expect(flatten(groups).find((i) => i.id === 'equipment-new')).toMatchObject({ kind: 'ga-equipment-create' });
+    expect(flatten(groups).find((i) => i.id === 'equipment-new')).toBeUndefined(); // 整併第一批：新增設備入口拿掉（改走期初建檔）
   });
   it('店長側欄只有貼標待辦、沒有複核', () => {
     const items = flatten(nav(access([SC], { roleCode: 'store_manager' })));

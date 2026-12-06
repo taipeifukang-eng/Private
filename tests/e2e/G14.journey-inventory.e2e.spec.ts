@@ -163,7 +163,7 @@ test('劇本 1：總務建位置與料件設定 → 入庫 → 建調撥交出�
     expect(await dbBal(srcId, part.id)).toBe(20); // 建單不動庫存
     // 確認交出（扣來源）→ 運送中
     await openGaCenter(page);
-    await invNavTo(page, '調撥與收貨');
+    await invNavTo(page, '庫存調撥與收貨');
     for (const [no, qty, left] of [[noA, 5, 15], [noB, 4, 11]] as const) {
       await openDetail(page, no);
       await expect(statusBadge(page)).toHaveText('待來源確認交出');
@@ -186,7 +186,7 @@ test('劇本 1：總務建位置與料件設定 → 入庫 → 建調撥交出�
   try {
     const page = mgr.page;
     await openGaCenter(page);
-    await invNavTo(page, '調撥與收貨');
+    await invNavTo(page, '庫存調撥與收貨');
     await expect(page.getByTestId('open-create')).toHaveCount(0);
     await searchBox(page).fill(tag);
     await expect(trRow(page)).toHaveCount(2);
@@ -215,7 +215,7 @@ test('劇本 1：總務建位置與料件設定 → 入庫 → 建調撥交出�
   try {
     const page = ga2.page;
     await openGaCenter(page);
-    await invNavTo(page, '調撥與收貨');
+    await invNavTo(page, '庫存調撥與收貨');
     await openDetail(page, noB);
     await expect(dialog(page).getByTestId('report-box')).toContainText('只看到 2 個');
     const d = dialog(page);
@@ -239,7 +239,7 @@ test('劇本 1：總務建位置與料件設定 → 入庫 → 建調撥交出�
   try {
     const page = works.page;
     await openGaCenter(page);
-    await invNavTo(page, '調撥與收貨');
+    await invNavTo(page, '庫存調撥與收貨');
     await openDetail(page, noA);
     await runAction(page, 'receive', '確認收貨完成', '門市已點收');
     await expect(statusBadge(page)).toHaveText('已收貨');
@@ -328,7 +328,7 @@ test('劇本 2（C11）：運送中超過天數標紅並可用卡片篩選；收
   try {
     const page = ga.page;
     await openGaCenter(page);
-    await invNavTo(page, '調撥與收貨');
+    await invNavTo(page, '庫存調撥與收貨');
     await searchBox(page).fill(tag);
     await expect(page.getByTestId('stat-all').locator('visible=true')).toHaveText('2');
     await expect(page.getByTestId('stat-overdue').locator('visible=true')).toHaveText('1');
@@ -375,7 +375,7 @@ test('劇本 3：店長（手機）不能過帳、不能收貨、看不到內部
     await openGaCenter(page);
     await invNavTo(page, '庫存總覽');
     await expect(page.getByTestId('open-post')).toHaveCount(0); // 不能過帳（介面）
-    await invNavTo(page, '調撥與收貨');
+    await invNavTo(page, '庫存調撥與收貨');
     await openDetail(page, t.no);
     const d = dialog(page);
     await expect(d.getByTestId('act-receive')).toHaveCount(0); // 不能收貨（介面）

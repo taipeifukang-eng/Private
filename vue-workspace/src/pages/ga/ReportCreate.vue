@@ -212,7 +212,7 @@ const PURCHASE_RESOURCES = ["PART", "GENERAL_SUPPLY", "OTHER_PURCHASE"] as const
           <select v-model="f.resourceType" aria-label="補充類型" data-testid="f-resource"><option v-for="r in PURCHASE_RESOURCES" :key="r" :value="r">{{ RESOURCE_LABEL[r] }}</option></select>
         </label>
         <div v-if="f.resourceType === 'PART'" class="grp">
-          <label>搜尋料件<input v-model="partSearch" type="search" placeholder="名稱、料號、品牌" data-testid="f-part-search" /></label>
+          <label>搜尋料件<input v-model="partSearch" type="search" placeholder="名稱、品號、品牌" data-testid="f-part-search" /></label>
           <label>料件
             <select v-model="f.partId" aria-label="料件" data-testid="f-part" @change="pickedPartLabel = parts.find((p) => p.id === f.partId)?.name || ''; if (!f.unit) f.unit = parts.find((p) => p.id === f.partId)?.base_unit || ''"><option value="">請選擇料件</option><option v-for="p in parts" :key="p.id" :value="p.id">{{ p.name }}{{ p.part_code ? "（" + p.part_code + "）" : "" }}</option></select>
             <small v-if="fieldErrors.part" class="field-error" role="alert">{{ fieldErrors.part }}</small>

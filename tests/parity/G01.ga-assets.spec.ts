@@ -21,7 +21,13 @@ const N = '/api/workspace/general-affairs';
 const apis: Record<string, APIRequestContext> = {};
 let users: Record<string, M7User> = {};
 let teardownUsers: () => Promise<string[]> = async () => [];
-let ctx: { partCat: any; eqCat: any; facCat: any };
+let ctx: { partCat: any; eqCat: any; facCat: any; itemCat: any };
+const dropItemCat = async () => {
+  const cats = (await adminDb().from('ga_item_categories').select('id').eq('code', 'GPQA')).data || [];
+  if (!cats.length) return;
+  await adminDb().from('ga_item_part_seq').delete().in('item_category_id', cats.map((c: any) => c.id));
+  await adminDb().from('ga_item_categories').delete().in('id', cats.map((c: any) => c.id));
+};
 const ROLES = ['ga_staff', 'ga_works', 'ga_part_view', 'ga_part_edit', 'ga_category_view', 'ga_category_edit', 'ga_template_view', 'ga_template_edit', 'ga_facility_view', 'ga_facility_edit', 'ga_store_manager_b', 'ga_vendor_manager', 'denied', 'ga_vendor_view', 'ga_vendor_edit', 'store_manager'];
 
 test.beforeAll(async () => {
@@ -34,11 +40,15 @@ test.beforeAll(async () => {
   users = s.users;
   teardownUsers = s.teardown;
   apis.real_store_manager = await apiForUser(users.real_store_manager);
-  ctx = { partCat: await seedCategory('part', 'PC'), eqCat: await seedCategory('equipment', 'EC'), facCat: await seedCategory('facility', 'FC') };
+  await dropItemCat();
+  const itemCat = await adminDb().from('ga_item_categories').insert({ mgmt_code: '01', code: 'GPQA', name: '[自動測試]M7M8 GP 品類', default_asset_class_code: null, default_useful_life_years: 3, label_spec: 'BIG' }).select('*').single();
+  if (itemCat.error) throw new Error(`建立測試品類失敗：${itemCat.error.message}`);
+  ctx = { partCat: await seedCategory('part', 'PC'), eqCat: await seedCategory('equipment', 'EC'), facCat: await seedCategory('facility', 'FC'), itemCat: itemCat.data };
 });
 test.afterAll(async () => {
   for (const c of Object.values(apis)) await c.dispose();
   expect(await cleanupM7M8(), '清除總務測試資料').toEqual([]);
+  await dropItemCat();
   expect(await teardownUsers(), '清除帳號').toEqual([]);
 });
 
@@ -56,7 +66,7 @@ function diffKeys(diffs: Diff[], label: string, legacy: any, native: any) {
   for (const k of Object.keys(native || {})) if (!(k in (legacy || {}))) diffs.push({ kind: 'only-native', key: `${label}#${k}` });
   for (const k of Object.keys(legacy || {})) if (!(k in (native || {}))) diffs.push({ kind: 'only-legacy', key: `${label}#${k}` });
 }
-const SYS = new Set(['specification', 'brand', 'id', 'created_at', 'updated_at', 'created_by', 'updated_by', 'deleted_at', 'deleted_by', 'name', 'code', 'part_code', 'model', 'storage_path', 'uploaded_at', 'uploaded_by', 'file_name']);
+const SYS = new Set(['specification', 'brand', 'id', 'created_at', 'updated_at', 'created_by', 'updated_by', 'deleted_at', 'deleted_by', 'name', 'code', 'part_code', 'item_category_id', 'legacy_part_code', 'model', 'storage_path', 'uploaded_at', 'uploaded_by', 'file_name']);
 const dbCols = (r: any) => Object.keys(r || {}).filter((k) => !SYS.has(k));
 const form = (files: { name: string; mimeType: string; buffer: Buffer }[], fields: Record<string, string>) => {
   const fd = new FormData();
@@ -246,24 +256,28 @@ test('分類寫入：同一份輸入新增與編輯回讀相同；Q4 底下有�
   assertNoUnlistedDiffs(record({ entry: e.id, mechanism: 'write-readback', title: '分類寫入', legacy: { endpoint: `POST/PATCH/DELETE ${L}/categories` }, native: { endpoint: `POST/PATCH/DELETE ${N}/categories`, status: 201 }, compared: { steps: 8 }, diffs }));
 });
 
-test('料件寫入：同一份輸入新增、編輯回讀相同；Q6 重複、有庫存改單位、有庫存刪除，舊版放行、新版擋下；缺欄位與權限錯誤相同', async () => {
+test('料件寫入：新增只剩新版（舊版已關閉回 400）；編輯回讀相同；Q6 重複、有庫存改單位、有庫存刪除，舊版放行、新版擋下；缺欄位與權限錯誤相同', async () => {
   const e = entry('part-write');
   const diffs: Diff[] = [];
-  const input = (suffix: string, over: Record<string, unknown> = {}) => ({ category_id: ctx.partCat.id, name: m7Name(suffix), part_code: m7Code(suffix), brand: 'PB', model: `PM-${suffix}`, specification: `PS-${suffix}`, base_unit: '個', purchase_unit: '箱', purchase_to_base_rate: 6, minimum_issue_qty: 2, allow_unpacking: true, tags: ['x'], notes: '備註', ...over });
-  const a = await apis.ga_staff.post(`${L}/parts`, { data: input('WA') });
+  const fields = (suffix: string, over: Record<string, unknown> = {}) => ({ name: m7Name(suffix), brand: 'PB', model: `PM-${suffix}`, specification: `PS-${suffix}`, base_unit: '個', purchase_unit: '箱', purchase_to_base_rate: 6, minimum_issue_qty: 2, allow_unpacking: true, tags: ['x'], notes: '備註', ...over });
+  // 新版：品類必選、品號由系統產生
+  const input = (suffix: string, over: Record<string, unknown> = {}) => ({ item_category_id: ctx.itemCat.id, ...fields(suffix), ...over });
+  // 舊版新增已關閉（無法取品號），舊版這邊的對照列改由資料庫直接建立，欄位與新版相同
+  const legacyPart = (suffix: string, over: Record<string, unknown> = {}) => seedPart(null as any, suffix, { part_code: m7Code(suffix), ...fields(suffix), ...over });
+  const closed = await apis.ga_staff.post(`${L}/parts`, { data: { category_id: ctx.partCat.id, ...fields('WC'), part_code: m7Code('WC') } });
+  expect(closed.status()).toBe(400);
   const b = await apis.ga_staff.post(`${N}/parts`, { data: input('WB') });
-  if (a.status() !== b.status()) diffs.push({ kind: 'status', key: 'create:status', legacy: a.status(), native: b.status() });
-  const ra = (await body(a)).data, rb = (await body(b)).data;
+  expect(b.status()).toBe(201);
+  const ra = await legacyPart('WA');
+  const rb = (await body(b)).data;
   const da = (await rowsWhere('ga_parts', 'id', ra.id))[0], db = (await rowsWhere('ga_parts', 'id', rb.id))[0];
   diffRows(diffs, 'create', da, db, dbCols(da));
   const pa = await apis.ga_staff.patch(`${L}/parts/${ra.id}`, { data: { description: '新說明', minimum_issue_qty: 3, is_active: false } });
   const pb = await apis.ga_staff.patch(`${N}/parts/${rb.id}`, { data: { description: '新說明', minimum_issue_qty: 3, is_active: false } });
   if (pa.status() !== pb.status()) diffs.push({ kind: 'status', key: 'edit:status', legacy: pa.status(), native: pb.status() });
   diffRows(diffs, 'edit', (await rowsWhere('ga_parts', 'id', ra.id))[0], (await rowsWhere('ga_parts', 'id', rb.id))[0], ['description', 'minimum_issue_qty', 'is_active']);
-  for (const [label, data] of [['no-name', input('WX', { name: '' })], ['no-unit', input('WY', { base_unit: '' })], ['dup-code', input('WA')], ['system-field', input('WZ', { created_by: 'x' })]] as const) {
-    const x = await apis.ga_staff.post(`${L}/parts`, { data });
-    const y = await apis.ga_staff.post(`${N}/parts`, { data });
-    if (x.status() !== y.status()) diffs.push({ kind: 'status', key: `create-error:${label}`, legacy: x.status(), native: y.status() });
+  for (const [label, data] of [['no-name', input('WX', { name: '' })], ['no-unit', input('WY', { base_unit: '' })], ['manual-code', input('WA', { part_code: m7Code('WA') })], ['no-item-category', input('WN', { item_category_id: '' })], ['system-field', input('WZ', { created_by: 'x' })]] as const) {
+    expect((await apis.ga_staff.post(`${N}/parts`, { data })).status(), `create-error:${label}`).toBe(400);
   }
   for (const role of ['ga_part_view', 'denied']) {
     const x = await apis[role].post(`${L}/parts`, { data: input('WP') });
@@ -271,13 +285,11 @@ test('料件寫入：同一份輸入新增、編輯回讀相同；Q6 重複、�
     if (x.status() !== y.status()) diffs.push({ kind: 'status', key: `create-permission:${role}`, legacy: x.status(), native: y.status() });
   }
   // Q6 重複（品牌＋型號＋規格）
-  const dupL = await apis.ga_staff.post(`${L}/parts`, { data: input('DL', { part_code: m7Code('DL1'), model: 'DUPM', specification: 'DUPS', brand: 'DUPB' }) });
-  const dupL2 = await apis.ga_staff.post(`${L}/parts`, { data: input('DL2', { part_code: m7Code('DL2'), model: 'DUPM', specification: 'DUPS', brand: 'DUPB' }) });
-  const dupN = await apis.ga_staff.post(`${N}/parts`, { data: input('DN', { part_code: m7Code('DN1'), model: 'DUPM2', specification: 'DUPS2', brand: 'DUPB2' }) });
-  const dupN2 = await apis.ga_staff.post(`${N}/parts`, { data: input('DN2', { part_code: m7Code('DN2'), model: 'DUPM2', specification: 'DUPS2', brand: 'DUPB2' }) });
-  expect(dupL.status()).toBe(201);
+  // 舊版新增已關閉；新版先建一筆，同品牌型號規格再建第二筆要 409 DUPLICATE（舊版原本直接放行）
+  const dupN = await apis.ga_staff.post(`${N}/parts`, { data: input('DN', { model: 'DUPM2', specification: 'DUPS2', brand: 'DUPB2' }) });
+  const dupN2 = await apis.ga_staff.post(`${N}/parts`, { data: input('DN2', { model: 'DUPM2', specification: 'DUPS2', brand: 'DUPB2' }) });
   expect(dupN.status()).toBe(201);
-  if (dupL2.status() !== dupN2.status()) diffs.push({ kind: 'status', key: 'part-duplicate-create', legacy: dupL2.status(), native: dupN2.status() });
+  expect(dupN2.status()).toBe(409);
   // Q6 有庫存改單位、刪除
   const loc = await seedLocation(null, 'WL');
   await seedBalance(loc.id, ra.id, 2);
@@ -289,8 +301,8 @@ test('料件寫入：同一份輸入新增、編輯回讀相同；Q6 重複、�
   const xn = await apis.ga_staff.delete(`${N}/parts/${rb.id}`, { data: { deletion_reason: '對等' } });
   if (xl.status() !== xn.status()) diffs.push({ kind: 'status', key: 'part-delete-with-stock', legacy: xl.status(), native: xn.status() });
   // 沒庫存、沒未結單時刪除：兩邊都成功，回讀相同
-  const c1 = (await body(await apis.ga_staff.post(`${L}/parts`, { data: input('XL', { part_code: m7Code('XL'), model: 'XM1', specification: 'XS1' }) }))).data;
-  const c2 = (await body(await apis.ga_staff.post(`${N}/parts`, { data: input('XN', { part_code: m7Code('XN'), model: 'XM2', specification: 'XS2' }) }))).data;
+  const c1 = await legacyPart('XL', { model: 'XM1', specification: 'XS1' });
+  const c2 = (await body(await apis.ga_staff.post(`${N}/parts`, { data: input('XN', { model: 'XM2', specification: 'XS2' }) }))).data;
   const d1 = await apis.ga_staff.delete(`${L}/parts/${c1.id}`, { data: { deletion_reason: '一樣的原因' } });
   const d2 = await apis.ga_staff.delete(`${N}/parts/${c2.id}`, { data: { deletion_reason: '一樣的原因' } });
   if (d1.status() !== d2.status()) diffs.push({ kind: 'status', key: 'part-delete-clean:status', legacy: d1.status(), native: d2.status() });

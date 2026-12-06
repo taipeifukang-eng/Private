@@ -4,7 +4,7 @@ import { api, ApiError } from "../../api";
 import GaShell from "../../components/ga/GaShell.vue";
 import Modal from "../../components/Modal.vue";
 import { useDebounced, useGaGuard, useLatest, useRefreshOnActivate, openGaPage } from "../../lib/ga";
-import { HOLDER_LABELS, brandSerialText, money, propertyTypeText, specModelText, storeText, type CatalogRow, type PropertyRef } from "../../lib/ga-property";
+import { HOLDER_LABELS, brandSerialText, money, onboardingStatusText, ONBOARDING_LABEL, ONBOARDING_STATUSES, propertyTypeText, specModelText, storeText, type CatalogRow, type PropertyRef } from "../../lib/ga-property";
 import type { WorkTab } from "../../stores";
 
 // 建檔確認（總務，權限 general_affairs.property.manage）：只列「草稿」設備（期初建檔匯入或新增後、尚未確認的件），
@@ -23,7 +23,7 @@ const batchId = ref(typeof (props.tab.payload as { importBatchId?: string } | un
 
 const q = ref("");
 const debouncedQ = useDebounced(q, 300);
-const f = ref({ type: "", assetClass: "", holder: "", storeId: "", needsNo: false });
+const f = ref({ type: "", assetClass: "", holder: "", storeId: "", onboarding: "", needsNo: false });
 const page = ref(1);
 const selected = ref<Set<string>>(new Set());
 
@@ -33,6 +33,7 @@ function params() {
   if (f.value.assetClass) p.set("assetClass", f.value.assetClass);
   if (f.value.holder) p.set("holder", f.value.holder);
   if (f.value.storeId) p.set("storeId", f.value.storeId);
+  if (f.value.onboarding) p.set("onboarding", f.value.onboarding);
   if (f.value.needsNo) p.set("needsNo", "1");
   if (batchId.value) p.set("importBatchId", batchId.value);
   if (debouncedQ.value.trim()) p.set("q", debouncedQ.value.trim());
@@ -250,6 +251,7 @@ const typeChoices = [["LEDGER", "列帳"], ["CONTROL", "列管"], ["NONE", "不�
         <label>資產分類碼<select v-model="f.assetClass"><option value="">全部</option><option v-for="c in ref0?.assetClasses || []" :key="c.code" :value="c.code">{{ c.code }} {{ c.name }}</option></select></label>
         <label>放在哪裡<select v-model="f.holder"><option value="">全部</option><option v-for="(t, k) in HOLDER_LABELS" :key="k" :value="k">{{ t }}</option></select></label>
         <label>門市<select v-model="f.storeId"><option value="">全部</option><option v-for="s in ref0?.stores || []" :key="s.id" :value="s.id">{{ storeText(s) }}</option></select></label>
+        <label>貼標狀態<select v-model="f.onboarding" data-testid="filter-onboarding"><option value="">全部</option><option v-for="s in ONBOARDING_STATUSES" :key="s" :value="s">{{ ONBOARDING_LABEL[s].equipment }}</option></select></label>
         <label class="check"><input v-model="f.needsNo" type="checkbox" /> 只看缺財產編號的</label>
       </div>
 
@@ -259,7 +261,7 @@ const typeChoices = [["LEDGER", "列帳"], ["CONTROL", "列管"], ["NONE", "不�
           <caption class="sr-only">待確認的草稿設備</caption>
           <thead><tr>
             <th><input type="checkbox" :checked="allOnPage" aria-label="全選本頁" @change="toggleAll" /></th>
-            <th>設備卡號</th><th>財產編號</th><th>品號</th><th>名稱</th><th>規格型號</th><th>取得日期</th><th class="num">含稅</th><th>判斷</th><th>分類碼</th><th>放在哪裡</th><th>廠牌序號</th><th>舊編號</th><th>操作</th>
+            <th>設備卡號</th><th>財產編號</th><th>品號</th><th>名稱</th><th>規格型號</th><th>取得日期</th><th class="num">含稅</th><th>判斷</th><th>分類碼</th><th>放在哪裡</th><th>貼標狀態</th><th>廠牌序號</th><th>舊編號</th><th>操作</th>
           </tr></thead>
           <tbody>
             <tr v-for="r in rows" :key="r.id" :class="{ warn: needsNo(r) }" data-testid="confirm-row">
@@ -274,11 +276,12 @@ const typeChoices = [["LEDGER", "列帳"], ["CONTROL", "列管"], ["NONE", "不�
               <td>{{ propertyTypeText(r.propertyType) }}</td>
               <td>{{ r.assetClassCode || "—" }}</td>
               <td>{{ r.useUnit }}<template v-if="r.custodian">／{{ r.custodian }}</template><template v-if="r.location"><br /><span class="muted">{{ r.location }}</span></template></td>
+              <td data-testid="onboarding-cell">{{ onboardingStatusText(r.onboardingStatus) }}</td>
               <td>{{ brandSerialText(r.brand, r.serialNumber) || "—" }}</td>
               <td class="mono">{{ r.legacyPropertyNo || "—" }}</td>
               <td class="ops"><button type="button" :aria-label="`編輯 ${r.name}`" @click="openEdit(r)">編輯</button><button type="button" :aria-label="`改判斷 ${r.name}`" @click="openJudge(r)">改判斷</button></td>
             </tr>
-            <tr v-if="!rows.length && !loading"><td colspan="14" class="empty">{{ error ? "資料載入失敗" : "目前沒有待確認的草稿設備" }}</td></tr>
+            <tr v-if="!rows.length && !loading"><td colspan="15" class="empty">{{ error ? "資料載入失敗" : "目前沒有待確認的草稿設備" }}</td></tr>
           </tbody>
         </table>
       </div>

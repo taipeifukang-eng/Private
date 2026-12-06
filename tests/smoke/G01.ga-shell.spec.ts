@@ -42,16 +42,14 @@ test('側欄開啟新版頁籤：分類、料件、型號與適用料件設定�
     await expect(page.getByRole('heading', { name: '設備分類', exact: true }).locator('visible=true')).toBeVisible();
     await gaNavTo(page, '公司設備型號', '設備管理');
     await expect(page.getByRole('heading', { name: '公司設備型號', exact: true }).locator('visible=true')).toBeVisible();
-    await gaNavTo(page, '料件分類', '料件管理');
-    await expect(page.getByRole('heading', { name: '料件分類', exact: true }).locator('visible=true')).toBeVisible();
     await gaNavTo(page, '適用料件設定', '料件管理');
     await expect(page.getByRole('heading', { name: '適用料件設定', exact: true }).locator('visible=true')).toBeVisible();
     await gaNavTo(page, '料件列表', '料件管理');
     await expect(page.getByRole('heading', { name: '料件列表', exact: true }).locator('visible=true')).toBeVisible();
     const tabs = await page.locator('[role="tab"]').count();
-    await gaNavTo(page, '料件分類', '料件管理'); // 已開著：切過去
+    await gaNavTo(page, '適用料件設定', '料件管理'); // 已開著：切過去
     expect(await page.locator('[role="tab"]').count()).toBe(tabs);
-    await expect(page.getByRole('heading', { name: '料件分類', exact: true }).locator('visible=true')).toBeVisible();
+    await expect(page.getByRole('heading', { name: '適用料件設定', exact: true }).locator('visible=true')).toBeVisible();
     expect(await noPageOverflow(page)).toBe(true);
     expect(errors).toEqual([]);
   } finally {

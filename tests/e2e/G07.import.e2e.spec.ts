@@ -49,8 +49,8 @@ test('預檢結果列數多（40 列，超過一屏）：每一列捲到畫面�
   const { ctx, page, errors } = await pageFor(browser, 'ga_works', testInfo);
   try {
     await openGaCenter(page);
-    await gaNavTo(page, 'Excel 匯入');
-    const lines = Array.from({ length: 40 }, (_, i) => importEquipmentLine(`E2E-多列${i}`, 'ZT01', eqCat.code, { 資產編號: '' }));
+    await gaNavTo(page, '設施 Excel 匯入（暫時）');
+    const lines = Array.from({ length: 40 }, (_, i) => importFacilityLine(`E2E-多列${i}`, 'ZT01', facCat.code));
     await upload(page, 'many', buildImportXlsx(lines));
     await expect(rowsOf(page)).toHaveCount(40);
     // 頁面確實比一屏長，才測得出按鈕列黏在畫面上蓋住資料列的問題
@@ -77,44 +77,46 @@ test('總務：下載範本 -> 上傳有錯的檔案（標出列與原因、不�
   const { ctx, page, errors } = await pageFor(browser, 'ga_works', testInfo);
   try {
     await openGaCenter(page);
-    await gaNavTo(page, 'Excel 匯入');
-    await expect(visibleHeading(page, '設備與設施 Excel 匯入')).toBeVisible();
+    await gaNavTo(page, '設施 Excel 匯入（暫時）');
+    await expect(visibleHeading(page, '設施 Excel 匯入（暫時）')).toBeVisible();
     expect(await noPageOverflow(page)).toBe(true);
 
     // 下載範本：檔案是 xlsx，第一個工作表是中文表頭
     const download = page.waitForEvent('download');
     await page.getByTestId('download-template').locator('visible=true').click();
     const d = await download;
-    expect(d.suggestedFilename()).toBe('設備設施匯入範本.xlsx');
+    expect(d.suggestedFilename()).toBe('設施匯入範本.xlsx');
     const wb = XLSX.readFile(await d.path());
     expect(wb.SheetNames[0]).toBe('匯入資料');
     expect((XLSX.utils.sheet_to_json(wb.Sheets['匯入資料'], { header: 1 }) as string[][])[0]).toEqual(IMPORT_HEADERS);
 
     // 有錯的檔案：第 3 列門市不存在、第 4 列日期格式錯
-    const good = importEquipmentLine('E2E-好', 'ZT01', eqCat.code);
-    const badStore = importEquipmentLine('E2E-錯店', 'NOPE99', eqCat.code);
+    const good = importFacilityLine('E2E-好', 'ZT01', facCat.code);
+    const badStore = importFacilityLine('E2E-錯店', 'NOPE99', facCat.code);
     const badDate = importFacilityLine('E2E-錯日', 'ZT01', facCat.code, { 安裝日期: '2026-02-31' });
-    await upload(page, 'bad', buildImportXlsx([good, badStore, badDate]));
+    const eqRow = importEquipmentLine('E2E-設備列', 'ZT01', eqCat.code); // 整併第一批 A2：設備列一律擋下
+    await upload(page, 'bad', buildImportXlsx([good, badStore, badDate, eqRow]));
     const preview = page.getByTestId('import-preview').locator('visible=true');
     await expect(preview).toBeVisible();
-    await expect(preview.getByTestId('error-count')).toHaveText('2');
-    await expect(preview).toContainText('有 2 列沒有通過檢查，整批都不會匯入');
-    await expect(rowsOf(page)).toHaveCount(3);
+    await expect(preview.getByTestId('error-count')).toHaveText('3');
+    await expect(preview).toContainText('有 3 列沒有通過檢查，整批都不會匯入');
+    await expect(rowsOf(page)).toHaveCount(4);
     await expect(rowsOf(page).nth(0)).toHaveAttribute('data-ok', '1');
     await expect(rowsOf(page).nth(1)).toContainText('找不到門市代碼「NOPE99」');
     await expect(rowsOf(page).nth(1)).toContainText('3'); // Excel 列號
     await expect(rowsOf(page).nth(2)).toContainText('「安裝日期」「2026-02-31」不是有效日期');
     await expect(page.getByTestId('commit-import').locator('visible=true')).toBeDisabled();
-    await expectNoBarOverlap(page, 3);
+    await expect(rowsOf(page).nth(3)).toContainText('設備請改用期初建檔匯入');
+    await expectNoBarOverlap(page, 4);
     await expectTidyCheckbox(page, '只看有問題的列');
     await page.getByLabel('只看有問題的列').locator('visible=true').check();
-    await expect(rowsOf(page)).toHaveCount(2);
+    await expect(rowsOf(page)).toHaveCount(3);
     expect(await noPageOverflow(page)).toBe(true);
     expect(await countRows([good.名稱 as string])).toBe(0); // 預檢不寫入
 
     // 改好重傳：全部通過
-    const e1 = importEquipmentLine('E2E-設備一', 'ZT01', eqCat.code, { 狀態: '使用中', 重要程度: '高' });
-    const e2 = importEquipmentLine('E2E-設備二', 'VW001', eqCat.code);
+    const e1 = importFacilityLine('E2E-設施三', 'ZT01', facCat.code, { 狀態: '使用中', 重要程度: '高' });
+    const e2 = importFacilityLine('E2E-設施四', 'VW001', facCat.code);
     const f1 = importFacilityLine('E2E-設施一', 'ZT01', facCat.code, { 數量: 2, 單位: '座' });
     const f2 = importFacilityLine('E2E-設施二', 'VW001', facCat.code);
     await upload(page, 'good', buildImportXlsx([e1, e2, f1, f2]));
@@ -131,12 +133,13 @@ test('總務：下載範本 -> 上傳有錯的檔案（標出列與原因、不�
     // 完成摘要
     const done = page.getByTestId('import-done').locator('visible=true');
     await expect(done).toBeVisible();
-    await expect(done.getByTestId('done-summary')).toContainText('共匯入 4 筆：設備 2 台、設施 2 項，涵蓋 2 間門市');
+    await expect(done.getByTestId('done-summary')).toContainText('共匯入 4 筆：設備 0 台、設施 4 項，涵蓋 2 間門市');
     expect(await noPageOverflow(page)).toBe(true);
-    const eq = ((await adminDb().from('ga_equipment').select('name,store_id,onboarding_status,criticality').in('name', [e1.名稱 as string, e2.名稱 as string])).data || []) as any[];
+    const eq = ((await adminDb().from('ga_facilities').select('name,store_id,onboarding_status,criticality').in('name', [e1.名稱 as string, e2.名稱 as string])).data || []) as any[];
     const fac = ((await adminDb().from('ga_facilities').select('name,quantity,unit,onboarding_status').in('name', [f1.名稱 as string, f2.名稱 as string])).data || []) as any[];
     expect(eq).toHaveLength(2);
     expect(fac).toHaveLength(2);
+    expect(await countRows([eqRow.名稱 as string])).toBe(0);
     expect([...eq, ...fac].every((x) => x.onboarding_status === 'NEEDS_EQUIPMENT_PHOTO')).toBe(true);
     expect(eq.find((x) => x.name === e1.名稱).criticality).toBe('HIGH');
     expect(fac.find((x) => x.name === f1.名稱)).toMatchObject({ quantity: 2, unit: '座' });
@@ -158,8 +161,8 @@ test('檔案不對時給白話說明：不是 Excel、缺欄位；選錯檔不�
   const { ctx, page, errors } = await pageFor(browser, 'ga_works', testInfo);
   try {
     await openGaCenter(page);
-    await gaNavTo(page, 'Excel 匯入');
-    await expect(visibleHeading(page, '設備與設施 Excel 匯入')).toBeVisible();
+    await gaNavTo(page, '設施 Excel 匯入（暫時）');
+    await expect(visibleHeading(page, '設施 Excel 匯入（暫時）')).toBeVisible();
     await fileInput(page).setInputFiles({ name: 'x.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b') });
     await expect(page.locator('.notice.error:visible')).toContainText('只收 Excel（.xlsx）檔');
     await upload(page, 'nohead', buildImportXlsx([{ 類型: '設備', 名稱: m7Name('NH') }], ['類型', '名稱']));
@@ -178,7 +181,7 @@ test('沒有權限者：設備查看者、店長、無權限者側欄沒有「Ex
     const { ctx, page } = await pageFor(browser, role, testInfo);
     try {
       await openGaCenter(page);
-      expect(await sideLabels(page), role).not.toContain('Excel 匯入');
+      expect(await sideLabels(page), role).not.toContain('設施 Excel 匯入（暫時）');
       const caps = await page.evaluate(async () => (await (await fetch('/api/workspace/session')).json()).capabilities);
       expect(caps.gaAssetImport, role).toBe(false);
       expect(await page.evaluate(async () => (await fetch('/api/workspace/general-affairs/asset-import/reference')).status), role).toBe(403);
@@ -196,16 +199,16 @@ test('沒有權限者：設備查看者、店長、無權限者側欄沒有「Ex
 });
 
 test('B10 可能重複：預檢標黃色提醒與摘要計數；確認匯入時多一句提醒，取消不寫入、仍要匯入才寫入；沒有重複就不跳提醒', async ({ browser }, testInfo) => {
-  const existing = await adminDb().from('ga_equipment').insert({ store_id: (await adminDb().from('stores').select('id').eq('store_code', 'ZT01').single()).data!.id, category_id: eqCat.id, name: m7Name('E2E-既有'), brand: 'B', model: 'M' }).select('*').single();
+  const existing = await adminDb().from('ga_facilities').insert({ store_id: (await adminDb().from('stores').select('id').eq('store_code', 'ZT01').single()).data!.id, category_id: facCat.id, name: m7Name('E2E-既有') }).select('*').single();
   expect(existing.error).toBeNull();
   const { ctx, page, errors } = await pageFor(browser, 'ga_works', testInfo);
   try {
     await openGaCenter(page);
-    await gaNavTo(page, 'Excel 匯入');
-    const dupExisting = importEquipmentLine('E2E-既有', 'ZT01', eqCat.code, { 名稱: ` ${m7Name('E2E-既有').toUpperCase()} `, 資產編號: '' });
-    const dupA = importEquipmentLine('E2E-同檔', 'ZT01', eqCat.code, { 資產編號: '' });
-    const dupB = importEquipmentLine('E2E-同檔', 'ZT01', eqCat.code, { 資產編號: '' });
-    const fine = importEquipmentLine('E2E-不重複', 'ZT01', eqCat.code);
+    await gaNavTo(page, '設施 Excel 匯入（暫時）');
+    const dupExisting = importFacilityLine('E2E-既有', 'ZT01', facCat.code, { 名稱: ` ${m7Name('E2E-既有').toUpperCase()} ` });
+    const dupA = importFacilityLine('E2E-同檔', 'ZT01', facCat.code, { 資產編號: '' });
+    const dupB = importFacilityLine('E2E-同檔', 'ZT01', facCat.code, { 資產編號: '' });
+    const fine = importFacilityLine('E2E-不重複', 'ZT01', facCat.code);
     await upload(page, 'dup', buildImportXlsx([dupExisting, dupA, dupB, fine]));
     const preview = page.getByTestId('import-preview').locator('visible=true');
     await expect(preview).toBeVisible();
@@ -238,8 +241,8 @@ test('B10 可能重複：預檢標黃色提醒與摘要計數；確認匯入時�
     // 沒有重複：直接匯入，不跳提醒
     await page.reload({ waitUntil: 'networkidle' });
     await openGaCenter(page);
-    await gaNavTo(page, 'Excel 匯入');
-    await upload(page, 'nodup', buildImportXlsx([importEquipmentLine('E2E-全新', 'ZT01', eqCat.code, { 資產編號: '' })]));
+    await gaNavTo(page, '設施 Excel 匯入（暫時）');
+    await upload(page, 'nodup', buildImportXlsx([importFacilityLine('E2E-全新', 'ZT01', facCat.code, { 資產編號: '' })]));
     await expect(page.getByTestId('import-preview').locator('visible=true').getByTestId('dup-count')).toHaveText('0');
     await expect(page.getByTestId('dup-notice')).toHaveCount(0);
     await page.getByTestId('commit-import').locator('visible=true').click();

@@ -166,8 +166,6 @@ test('新增料件：選品類預覽品號、儲存後取得新品號；品類�
     const sh = tab(page);
     S.partName = m7Name('GU-螢幕料件');
     await sh.getByLabel('料件名稱').fill(S.partName);
-    await sh.getByRole('combobox', { name: /料件分類/ }).click();
-    await sh.getByRole('listbox').getByRole('option').first().click();
     await sh.getByLabel(/基本庫存單位/).fill('台');
     // 沒選品類先送出 → 擋下
     await sh.locator('button[type="submit"]').click();

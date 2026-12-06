@@ -1,4 +1,4 @@
-// Q29 Excel 匯入既有設備與設施的 API。
+// Q29 Excel 匯入既有設施的 API（整併第一批 A2：設備列一律擋下，設備改走期初建檔；設施併入商品主檔後整個關閉）。
 // 流程：下載範本 -> 上傳（伺服端用 xlsx 解析，限 2MB、500 列）-> 逐列預檢（check）-> 確認後整批寫入（commit，全成或全不變）。
 // 預檢與寫入都呼叫 ga_ws_import_assets（同一段資料庫程式，預檢會真的嘗試寫入再撤回，所以資料庫所有規則都會在預檢回報）；
 // commit 會重新讀取檔案並重新檢查，不信任預檢結果。匯入後的設備／設施依資料庫預設進入「待上傳照片」貼標待辦（設施比照設備，解讀 (b)）。
@@ -69,17 +69,17 @@ async function template() {
   const guide = [["欄位", "是否必填", "說明"], ...IMPORT_COLUMNS.map((c) => [c.header, c.required ? "必填" : "選填", c.hint]),
     [], ["注意"], [`1. 只讀取第一個工作表「${IMPORT_SHEET_NAME}」，第一列是欄位標題，第二列起填資料；單次最多 ${MAX_IMPORT_ROWS} 列。`],
     ["2. 任何一列有錯，整批都不會匯入；先在畫面上看預檢結果、改好再上傳。"],
-    ["3. 匯入後每台設備與設施都會進入「貼標待辦」，由店長上傳照片與貼標位置照片，再由總務複核。"]];
+    ["3. 這份範本只收設施；設備請改用「商品與財產 → 期初建檔」匯入，填「設備」的列整批會被擋下。"],
+    ["4. 匯入後每項設施都會進入「貼標待辦」，由店長上傳照片與貼標位置照片，再由總務複核。"]];
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(guide), "填寫說明");
   const codes: string[][] = [["門市代碼", "門市名稱"], ...ref.stores.map((s) => [s.store_code, s.short_name || s.store_name]), [],
-    ["設備分類代碼", "設備分類名稱"], ...ref.equipmentCategories.map((c) => [c.code, c.name]), [],
     ["設施分類代碼", "設施分類名稱"], ...ref.facilityCategories.map((c) => [c.code, c.name])];
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(codes), "代碼對照");
   const buffer: Buffer = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
   return new Response(new Uint8Array(buffer), {
     headers: {
       "Content-Type": XLSX_TYPE,
-      "Content-Disposition": "attachment; filename=asset-import-template.xlsx; filename*=UTF-8''%E8%A8%AD%E5%82%99%E8%A8%AD%E6%96%BD%E5%8C%AF%E5%85%A5%E7%AF%84%E6%9C%AC.xlsx",
+      "Content-Disposition": "attachment; filename=asset-import-template.xlsx; filename*=UTF-8''%E8%A8%AD%E6%96%BD%E5%8C%AF%E5%85%A5%E7%AF%84%E6%9C%AC.xlsx",
       "Cache-Control": "no-store",
     },
   });

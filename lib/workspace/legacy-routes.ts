@@ -164,7 +164,7 @@ export const NO_LEGACY_REASON: Partial<Record<WorkTabKind, string>> = {
   "ga-onboarding-tasks": "上線貼標待辦是新功能，舊版沒有。",
   "ga-onboarding-review": "上線貼標複核是新功能，舊版沒有。",
   "ga-onboarding-progress": "上線貼標進度是新功能，舊版沒有。",
-  "ga-asset-import": "設備設施 Excel 匯入是新功能，舊版沒有。",
+  "ga-asset-import": "設施 Excel 匯入（暫時）是新功能，舊版沒有。",
   "ga-purchase-orders": "採購單（含到貨、配發）是新功能，舊版沒有。",
   "ga-purchase-order-edit": "採購單編輯是新功能，舊版沒有。",
   "ga-purchase-approvals": "待簽核採購單是新功能，舊版沒有。",

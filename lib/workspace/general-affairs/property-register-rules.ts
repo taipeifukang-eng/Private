@@ -1,5 +1,6 @@
 // 期初建檔、建檔確認、財產目錄的純規則（無相依，可單元測試）：目錄篩選參數、顯示欄位組合、Excel 匯出欄位、草稿修改欄位白名單、標籤規格分組。
 import { PROPERTY_TYPE_LABELS, type PropertyType } from "./property-rules";
+import { ONBOARDING_LABEL, ONBOARDING_STATUSES } from "./asset-fields";
 import type { LabelSpec } from "./item-master-rules";
 import type { OpeningMapped } from "./property-import-columns";
 
@@ -25,6 +26,8 @@ export type CatalogFilters = {
   holder: "" | HolderKind;
   status: string;
   registration: "" | "DRAFT" | "CONFIRMED";
+  /** 貼標狀態（onboarding_status）；空字串＝不篩。 */
+  onboarding: "" | (typeof ONBOARDING_STATUSES)[number];
   q: string;
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,6 +40,7 @@ export function parseCatalogFilters(params: URLSearchParams, defaultType: Catalo
   const holder = get("holder").toUpperCase();
   const reg = get("registration").toUpperCase();
   const status = get("status").toUpperCase();
+  const onboarding = get("onboarding").toUpperCase();
   return {
     type: (["TAGGED", "LEDGER", "CONTROL", "NONE", "ALL"] as const).find((t) => t === type) ?? defaultType,
     assetClass: /^[0-9]{2}$/.test(get("assetClass")) ? get("assetClass") : "",
@@ -48,6 +52,7 @@ export function parseCatalogFilters(params: URLSearchParams, defaultType: Catalo
     holder: (["STORE", "DEPARTMENT", "WAREHOUSE"] as const).find((h) => h === holder) ?? "",
     status: status in EQUIPMENT_STATUS_LABELS ? status : "",
     registration: (["DRAFT", "CONFIRMED"] as const).find((r) => r === reg) ?? "",
+    onboarding: ONBOARDING_STATUSES.find((o) => o === onboarding) ?? "",
     q: get("q").slice(0, 100),
   };
 }
@@ -80,6 +85,8 @@ export type CatalogRow = {
   locationDetail: string | null;
   status: string;
   registrationStatus: "DRAFT" | "CONFIRMED";
+  /** 貼標狀態代碼（待上傳照片、待複核、已完成…）；顯示用 onboardingStatusText。 */
+  onboardingStatus: string | null;
   legacyPropertyNo: string | null;
   notes: string | null;
   updatedAt: string;
@@ -109,6 +116,11 @@ export function placeText(kind: HolderKind, locationName: string | null | undefi
 
 export function propertyTypeText(type: string | null | undefined): string {
   return PROPERTY_TYPE_LABELS[(type as PropertyType) || "NONE"] ?? "—";
+}
+/** 貼標狀態白話（沿用貼標流程的中文名稱）；不認得的值原樣顯示，空值顯示「—」。 */
+export function onboardingStatusText(status: string | null | undefined): string {
+  if (!status) return "—";
+  return (ONBOARDING_LABEL as Record<string, { equipment: string }>)[status]?.equipment ?? status;
 }
 export function moneyText(n: number | null | undefined): string {
   return n === null || n === undefined ? "" : String(n);

@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { canAccessPartCatalog, canManageParts } from '@/lib/general-affairs/parts/access';
-import { validatePartPayload } from '@/lib/general-affairs/parts/validation';
 
 export const dynamic = 'force-dynamic';
+
+const PART_CREATE_CLOSED_MESSAGE = '新增料件請改用新版「料件管理」，必須選品類，品號由系統依品類自動產生';
 
 const PART_SORT_COLUMNS = new Set([
   'name',
@@ -156,19 +157,8 @@ export async function POST(request: NextRequest) {
     if (!user) return jsonError('未登入', 401);
     if (!await canManageParts()) return jsonError('沒有料件管理權限', 403);
 
-    const body = await request.json();
-    const normalized = validatePartPayload(body);
-
-    const { data, error } = await supabase
-      .from('ga_parts')
-      .insert(normalized)
-      .select('*')
-      .single();
-
-    if (error) throw error;
-
-    const warnings = await buildPartWarnings(supabase, data);
-    return NextResponse.json({ success: true, data, warnings }, { status: 201 });
+    // 整併第一批 A3：新增料件必須選品類、品號由系統依品類產生；舊版 API 無法取號，一律關閉，請改用新版。
+    return jsonError(PART_CREATE_CLOSED_MESSAGE, 400);
   } catch (error) {
     return jsonError(error);
   }

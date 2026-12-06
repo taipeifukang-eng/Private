@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
-import { IMPORT_COLUMNS, ImportFileError, MAX_IMPORT_ROWS, importDate, mapImportRow, parseImportWorkbook, type RawRow } from '@/lib/workspace/general-affairs/import-columns';
+import { EQUIPMENT_ROW_REJECTED, IMPORT_COLUMNS, ImportFileError, MAX_IMPORT_ROWS, importDate, mapImportRow, parseImportWorkbook, type RawRow } from '@/lib/workspace/general-affairs/import-columns';
 
 // Q29 Excel 匯入：欄位定義、Excel 讀取、中文值轉資料庫值（純函式）。
 const headers = IMPORT_COLUMNS.map((c) => c.header);
@@ -64,17 +64,29 @@ describe('parseImportWorkbook', () => {
 
 describe('mapImportRow', () => {
   const eq = { kind: '設備', store_code: 'ZT01', category_code: 'AB01', name: '冰箱' };
-  it('設備：中文狀態、重要程度、保固、日期、金額轉成資料庫值', () => {
-    const m = mapImportRow(raw({ ...eq, brand: 'B', status: '備品', criticality: '關鍵', has_warranty: '是', warranty_end_date: '2027-01-31', purchased_at: '2026-03-01', purchase_amount: '12,000', asset_code: 'X1' }));
+  const fac = { kind: '設施', store_code: 'ZT01', category_code: 'CD01', name: '招牌' };
+  it('整併第一批 A2：設備列（中文或英文代碼）一律在預檢擋下，不會有可寫入的資料列，只回報一則白話原因', () => {
+    for (const k of ['設備', 'EQUIPMENT', 'equipment']) {
+      const m = mapImportRow(raw({ ...eq, kind: k, brand: 'B', status: '備品', purchase_amount: '12,000' }));
+      expect(m.row).toBeNull();
+      expect(m.kind).toBe('EQUIPMENT');
+      expect(m.errors).toEqual(['設備請改用期初建檔匯入']);
+      expect(m.errors).toEqual([EQUIPMENT_ROW_REJECTED]);
+    }
+  });
+  it('設備列即使其他欄位也有錯，仍只回報「請改用期初建檔匯入」', () => {
+    expect(mapImportRow(raw({ ...eq, name: '', unit: '座', status: '亂填' })).errors).toEqual([EQUIPMENT_ROW_REJECTED]);
+  });
+  it('範本的「類型」欄位說明只收設施並指向期初建檔', () => {
+    expect(IMPORT_COLUMNS.find((c) => c.key === 'kind')!.hint).toMatch(/只填「設施」.*期初建檔/);
+  });
+  it('預設：設施狀態使用中、重要程度一般、無保固', () => {
+    expect(mapImportRow(raw(fac)).row).toMatchObject({ kind: 'FACILITY', status: 'ACTIVE', criticality: 'NORMAL', has_warranty: false, warranty_end_date: null });
+  });
+  it('設施：數量與單位一起填、設施狀態中文、保固、日期、金額轉成資料庫值', () => {
+    const m = mapImportRow(raw({ ...fac, status: '整修中', quantity: '2', unit: '座', facility_code: 'F-1', has_warranty: '是', warranty_end_date: '2027-01-31', purchased_at: '2026-03-01', purchase_amount: '12,000' }));
     expect(m.errors).toEqual([]);
-    expect(m.row).toMatchObject({ kind: 'EQUIPMENT', status: 'SPARE', criticality: 'CRITICAL', has_warranty: true, warranty_end_date: '2027-01-31', purchased_at: '2026-03-01', purchase_amount: 12000, asset_code: 'X1', brand: 'B' });
-  });
-  it('預設：狀態使用中、重要程度一般、無保固', () => {
-    expect(mapImportRow(raw(eq)).row).toMatchObject({ status: 'ACTIVE', criticality: 'NORMAL', has_warranty: false, warranty_end_date: null });
-  });
-  it('設施：數量與單位一起填、設施狀態中文', () => {
-    const m = mapImportRow(raw({ kind: '設施', store_code: 'ZT01', category_code: 'CD01', name: '招牌', status: '整修中', quantity: '2', unit: '座', facility_code: 'F-1' }));
-    expect(m.row).toMatchObject({ kind: 'FACILITY', status: 'UNDER_RENOVATION', quantity: 2, unit: '座', facility_code: 'F-1' });
+    expect(m.row).toMatchObject({ kind: 'FACILITY', status: 'UNDER_RENOVATION', quantity: 2, unit: '座', facility_code: 'F-1', has_warranty: true, warranty_end_date: '2027-01-31', purchased_at: '2026-03-01', purchase_amount: 12000 });
   });
   it('錯誤：用欄位名說明，可一次回報多個', () => {
     const m = mapImportRow(raw({ kind: '機器', store_code: '', category_code: 'X', name: '', status: '亂填', purchased_at: '2026-13-01', purchase_amount: '-5' }));
@@ -86,20 +98,18 @@ describe('mapImportRow', () => {
     expect(all).toMatch(/「購置日期」「2026-13-01」不是有效日期/);
     expect(all).toMatch(/「購置金額」/);
   });
-  it('設備不能填設施欄位、設施不能填設備欄位；設備狀態不接受設施狀態', () => {
-    expect(mapImportRow(raw({ ...eq, unit: '座' })).errors[0]).toMatch(/「單位」只有設施使用/);
-    expect(mapImportRow(raw({ kind: '設施', store_code: 'Z', category_code: 'C', name: 'n', brand: 'B' })).errors[0]).toMatch(/「品牌」只有設備使用/);
-    expect(mapImportRow(raw({ ...eq, status: '整修中' })).errors[0]).toMatch(/不是設備的狀態/);
+  it('設施不能填設備欄位', () => {
+    expect(mapImportRow(raw({ ...fac, brand: 'B' })).errors[0]).toMatch(/「品牌」只有設備使用/);
   });
   it('數量與單位要一起；保固日要搭配「是否保固」；是否保固只能是/否', () => {
-    expect(mapImportRow(raw({ kind: '設施', store_code: 'Z', category_code: 'C', name: 'n', quantity: '2' })).errors[0]).toMatch(/數量與單位要一起填/);
-    expect(mapImportRow(raw({ ...eq, warranty_end_date: '2027-01-01' })).errors[0]).toMatch(/「是否保固」要填「是」/);
-    expect(mapImportRow(raw({ ...eq, has_warranty: '也許' })).errors[0]).toMatch(/只能填「是」或「否」/);
+    expect(mapImportRow(raw({ ...fac, quantity: '2' })).errors[0]).toMatch(/數量與單位要一起填/);
+    expect(mapImportRow(raw({ ...fac, warranty_end_date: '2027-01-01' })).errors[0]).toMatch(/「是否保固」要填「是」/);
+    expect(mapImportRow(raw({ ...fac, has_warranty: '也許' })).errors[0]).toMatch(/只能填「是」或「否」/);
   });
   it('長度上限', () => {
-    expect(mapImportRow(raw({ ...eq, name: 'x'.repeat(201) })).errors[0]).toMatch(/最長 200 字/);
+    expect(mapImportRow(raw({ ...fac, name: 'x'.repeat(201) })).errors[0]).toMatch(/最長 200 字/);
   });
   it('資料庫值（英文代碼）也接受', () => {
-    expect(mapImportRow(raw({ kind: 'EQUIPMENT', store_code: 'Z', category_code: 'C', name: 'n', status: 'SPARE', criticality: 'HIGH' })).row).toMatchObject({ status: 'SPARE', criticality: 'HIGH' });
+    expect(mapImportRow(raw({ kind: 'FACILITY', store_code: 'Z', category_code: 'C', name: 'n', status: 'UNDER_RENOVATION', criticality: 'HIGH' })).row).toMatchObject({ status: 'UNDER_RENOVATION', criticality: 'HIGH' });
   });
 });

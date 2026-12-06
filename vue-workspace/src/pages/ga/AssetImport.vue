@@ -6,7 +6,7 @@ import Modal from "../../components/Modal.vue";
 import { openGaPage, useGaGuard } from "../../lib/ga";
 import { useSession, type WorkTab } from "../../stores";
 
-// Excel 匯入既有設備與設施（Q29，總務桌機）：下載範本 -> 選 Excel -> 逐列預檢（錯誤列標出原因）-> 確認後整批寫入（任何一列有錯整批都不寫入）。
+// Excel 匯入既有設施（Q29，總務桌機；整併第一批 A2：設備列一律擋下，設備改走期初建檔）：下載範本 -> 選 Excel -> 逐列預檢（錯誤列標出原因）-> 確認後整批寫入（任何一列有錯整批都不寫入）。
 // 匯入後每台設備與設施自動進入各店的貼標待辦（設施比照設備，解讀 (b)）。檔案由伺服端解析，限 2MB、500 列。
 const props = defineProps<{ tab: WorkTab }>();
 useGaGuard(props.tab); // 沒有權限時 App.vue 會顯示說明，頁面本身不會有任何請求（沒有自動載入）
@@ -113,7 +113,7 @@ async function downloadTemplate() {
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a");
     a.href = url;
-    a.download = "設備設施匯入範本.xlsx";
+    a.download = "設施匯入範本.xlsx";
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (e) {
@@ -130,12 +130,13 @@ function reset() { file.value = null; result.value = null; done.value = null; er
   <header class="page-heading">
     <div>
       <p class="eyebrow">總務服務中心 / 建檔貼標</p>
-      <h1>設備與設施 Excel 匯入</h1>
-      <p class="muted">把既有的設備與設施一次匯入：先下載範本填好，上傳後系統會逐列檢查；全部通過才一次寫入，只要有一列有錯就整批都不匯入。單次最多 {{ MAX_ROWS }} 列。</p>
+      <h1>設施 Excel 匯入（暫時）</h1>
+      <p class="muted">這是暫時保留的舊匯入，只收設施：先下載範本填好，上傳後系統會逐列檢查；全部通過才一次寫入，只要有一列有錯就整批都不匯入。單次最多 {{ MAX_ROWS }} 列。設施之後會併入商品主檔，屆時這個匯入會關閉。</p>
+      <p class="notice warn" role="note" data-testid="equipment-moved-notice">設備請改用「商品與財產 → 期初建檔」匯入，才會有品號與財產編號；這裡的設備列會被擋下。<button v-if="caps?.gaPropertyRegister" type="button" data-testid="go-opening" style="margin-left:8px" @click="openGaPage('ga-property-opening')">前往期初建檔</button></p>
     </div>
     <div class="actions"><button type="button" data-testid="download-template" @click="downloadTemplate">下載範本</button></div>
   </header>
-  <GaShell :tab="tab" :crumbs="['總務服務中心', '建檔貼標', 'Excel 匯入']">
+  <GaShell :tab="tab" :crumbs="['總務服務中心', '建檔貼標', '設施 Excel 匯入（暫時）']">
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
 
     <section v-if="done" class="done" role="status" data-testid="import-done">

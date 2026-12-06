@@ -67,7 +67,7 @@ test('調撥單頁版面：八張統計卡排列、無水平溢出、手機卡�
   const phone = (page.viewportSize()?.width || 1440) < 700;
   try {
     await openGaCenter(page);
-    await invNavTo(page, '調撥與收貨');
+    await invNavTo(page, '庫存調撥與收貨');
     await expect(page.getByTestId('tr-total').locator('visible=true')).toBeVisible();
     const cards = page.getByRole('list', { name: '調撥單統計' }).locator('visible=true').getByRole('listitem');
     await expect(cards).toHaveCount(8);

@@ -548,7 +548,7 @@ test('CSV 匯出（C5）：餘額與流水各一份，目前篩選條件下的�
   const text = await tx.text();
   expect(text.charCodeAt(0)).toBe(0xfeff);
   const lines = text.replace(/^﻿/, '').trim().split('\r\n');
-  expect(lines[0]).toBe('交易單號,發生時間,類型,位置,料件,料件代碼,輸入數量,輸入單位,異動數量（基本單位）,異動前,異動後,來源,原因,備註,記錄人');
+  expect(lines[0]).toBe('交易單號,發生時間,類型,位置,料件,品號,舊代碼,輸入數量,輸入單位,異動數量（基本單位）,異動前,異動後,來源,原因,備註,記錄人');
   expect(lines).toHaveLength(4);
   expect(text).toContain("'=cmd|calc");
   expect(lines[1]).toContain(gaName);
@@ -559,7 +559,7 @@ test('CSV 匯出（C5）：餘額與流水各一份，目前篩選條件下的�
   const bal = await apis.ga_works.get(`${BASE}/balances/export?locationId=${loc.id}&pageSize=1`);
   expect(bal.status()).toBe(200);
   const bl = (await bal.text()).replace(/^﻿/, '').trim().split('\r\n');
-  expect(bl[0]).toBe('位置,位置代碼,門市,料件,料件代碼,品牌,型號,規格,庫存（基本單位）,基本單位,安全庫存,補貨點,庫存狀態,使用中,閒置可調撥,待確認,最後異動時間');
+  expect(bl[0]).toBe('位置,位置代碼,門市,料件,品號,舊代碼,品牌,型號,規格,庫存（基本單位）,基本單位,安全庫存,補貨點,庫存狀態,使用中,閒置可調撥,待確認,最後異動時間');
   expect(bl).toHaveLength(2);
   expect(bl[1]).toContain(',6,個,');
   for (const k of ['denied', 'ga_inv_transfer_only']) {

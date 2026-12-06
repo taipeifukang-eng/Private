@@ -178,7 +178,7 @@ export const formatTaipei = taipeiText;
 
 export type BalanceCsvRow = {
   location?: { name?: string; code?: string | null } | null; store?: { store_code?: string; store_name?: string; short_name?: string | null } | null;
-  part?: { name?: string; part_code?: string | null; brand?: string | null; model?: string | null; specification?: string | null; base_unit?: string | null } | null;
+  part?: { name?: string; part_code?: string | null; legacy_part_code?: string | null; brand?: string | null; model?: string | null; specification?: string | null; base_unit?: string | null } | null;
   quantity_base: number | string; safety_stock_qty?: number | null; reorder_point_qty?: number | null; level?: "red" | "yellow" | null; last_transaction_at?: string | null;
   holding?: { in_use_quantity?: number; idle_quantity?: number; unclassified_quantity?: number } | null;
 };
@@ -187,7 +187,8 @@ export const BALANCE_CSV_COLUMNS: CsvColumn<BalanceCsvRow>[] = [
   { header: "位置代碼", value: (r) => r.location?.code },
   { header: "門市", value: (r) => (r.store ? `${r.store.store_code || ""} ${r.store.short_name || r.store.store_name || ""}`.trim() : "") },
   { header: "料件", value: (r) => r.part?.name },
-  { header: "料件代碼", value: (r) => r.part?.part_code },
+  { header: "品號", value: (r) => r.part?.part_code },
+  { header: "舊代碼", value: (r) => r.part?.legacy_part_code },
   { header: "品牌", value: (r) => r.part?.brand },
   { header: "型號", value: (r) => r.part?.model },
   { header: "規格", value: (r) => r.part?.specification },
@@ -204,7 +205,7 @@ export const BALANCE_CSV_COLUMNS: CsvColumn<BalanceCsvRow>[] = [
 
 export type TransactionCsvRow = {
   transaction_no: string; transaction_type: string; occurred_at: string;
-  location?: { name?: string; code?: string | null } | null; part?: { name?: string; part_code?: string | null; base_unit?: string | null } | null;
+  location?: { name?: string; code?: string | null } | null; part?: { name?: string; part_code?: string | null; legacy_part_code?: string | null; base_unit?: string | null } | null;
   quantity_input: number; input_unit_type: string; quantity_base: number; balance_before: number; balance_after: number;
   source_label?: string | null; reason?: string | null; notes?: string | null; creator_name?: string | null;
 };
@@ -214,7 +215,8 @@ export const TRANSACTION_CSV_COLUMNS: CsvColumn<TransactionCsvRow>[] = [
   { header: "類型", value: (r) => TRANSACTION_TYPE_LABEL[r.transaction_type] || r.transaction_type },
   { header: "位置", value: (r) => r.location?.name },
   { header: "料件", value: (r) => r.part?.name },
-  { header: "料件代碼", value: (r) => r.part?.part_code },
+  { header: "品號", value: (r) => r.part?.part_code },
+  { header: "舊代碼", value: (r) => r.part?.legacy_part_code },
   { header: "輸入數量", value: (r) => Number(r.quantity_input) },
   { header: "輸入單位", value: (r) => UNIT_TYPE_LABEL[r.input_unit_type] || r.input_unit_type },
   { header: "異動數量（基本單位）", value: (r) => Number(r.quantity_base) },

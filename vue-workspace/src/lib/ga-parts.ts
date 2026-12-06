@@ -37,7 +37,7 @@ export function partFromRow(row: Record<string, any>): PartFormValue {
 /** 表單 -> API 內容。canSeeNotes 為 false 時不送 notes（避免把看不到的備註清空）；locked 時不送單位欄位。 */
 export function partPayload(v: PartFormValue, opts: { canSeeNotes: boolean; unitLocked?: boolean; creating?: boolean }) {
   const out: Record<string, unknown> = {
-    category_id: v.category_id, name: v.name, part_code: v.part_code, barcode: v.barcode, brand: v.brand, model: v.model,
+    name: v.name, part_code: v.part_code, barcode: v.barcode, brand: v.brand, model: v.model,
     specification: v.specification, description: v.description, minimum_issue_qty: v.minimum_issue_qty,
     allow_fractional_issue: v.allow_fractional_issue, allow_unpacking: v.allow_unpacking,
     tags: v.tags.split(/[,，]/).map((t) => t.trim()).filter(Boolean), is_active: v.is_active,
@@ -62,7 +62,6 @@ export function partPayload(v: PartFormValue, opts: { canSeeNotes: boolean; unit
 export function validatePartForm(v: PartFormValue, opts: { creating?: boolean } = {}) {
   const errors: Record<string, string> = {};
   if (opts.creating && !v.item_category_id) errors.item_category_id = "請選擇品類（品號由品類自動產生）";
-  if (!v.category_id) errors.category_id = "請選擇料件分類";
   if (!v.name.trim()) errors.name = "請輸入料件名稱";
   if (!v.base_unit.trim()) errors.base_unit = "請輸入基本庫存單位";
   if (v.purchase_unit.trim() && v.purchase_unit.trim().toUpperCase() !== v.base_unit.trim().toUpperCase()) {

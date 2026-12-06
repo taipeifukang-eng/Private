@@ -194,7 +194,7 @@ function eventLabel(t: TransferDetail, type: string) {
     </div>
     <button v-if="perms.create" type="button" class="primary" @click="creating = true">發起轉移單</button>
   </header>
-  <GaShell :tab="tab" :crumbs="['總務服務中心', '設備與設施', '轉移單']">
+  <GaShell :tab="tab" :crumbs="['總務服務中心', '設備與設施', '設備轉移單']">
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <p v-if="notice" class="notice success" role="status">{{ notice }}</p>
     <div class="tabs" role="tablist" aria-label="轉移單分類">

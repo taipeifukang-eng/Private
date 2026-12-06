@@ -6,7 +6,7 @@ import { NextRequest } from "next/server";
 import { validateDeletionReason, validatePartPayload } from "../../general-affairs/parts/validation";
 import { adminClient } from "../server";
 import { dbCan, GA } from "./access";
-import { isNewPartCode } from "./item-master-rules";
+import { isNewPartCode, partCreateCategoryError } from "./item-master-rules";
 import {
   changedUnitFields, duplicateKey, FILTERS_BOOL, isUuid, orIlike, pagingMeta, parsePaging,
   partColumns, PART_SORT_COLUMNS, stripNotes, UNIT_LOCK_MESSAGE, partDeleteBlockText,
@@ -55,6 +55,18 @@ async function list(ctx: Context, url: URL) {
   if (categoryId) {
     if (!isUuid(categoryId)) throw new GaError(400, "分類 id 格式錯誤");
     query = query.eq("category_id", categoryId);
+  }
+  // 總務整併 A3：料件列表改用品類／管理分類篩選（舊料件分類 categoryId 參數仍相容）。
+  const itemCategoryId = url.searchParams.get("itemCategoryId") || "";
+  const mgmtCode = (url.searchParams.get("mgmtCode") || "").trim();
+  if (itemCategoryId) {
+    if (!isUuid(itemCategoryId)) throw new GaError(400, "品類 id 格式錯誤");
+    query = query.eq("item_category_id", itemCategoryId);
+  } else if (mgmtCode) {
+    if (!/^[0-9]{2}$/.test(mgmtCode)) throw new GaError(400, "管理分類碼格式錯誤");
+    const cats = (await must((adminClient() as any).from("ga_item_categories").select("id").eq("mgmt_code", mgmtCode))) as any[];
+    const ids = (cats || []).map((c) => c.id);
+    query = ids.length ? query.in("item_category_id", ids) : query.eq("item_category_id", "00000000-0000-0000-0000-000000000000");
   }
   const brand = (url.searchParams.get("brand") || "").trim();
   if (brand) query = query.ilike("brand", brand.replace(/[%_]/g, "\\$&"));
@@ -123,35 +135,31 @@ async function usableItemCategory(raw: unknown) {
   return cat as { id: string; code: string; name: string };
 }
 
-const NEW_CODE_MESSAGE = "新格式品號（例如 01MONI001）由系統依品類自動產生，不能手動輸入；請先選品類";
+const NEW_CODE_MESSAGE = "新格式品號（例如 01MONI001）由系統依品類自動產生，不能手動輸入；請用「指定品類並改成新品號」";
 
 async function create(ctx: Context, request: NextRequest) {
   if (!dbCan(ctx.permissions, GA.partManage)) throw new GaError(403, "沒有料件管理權限");
   const b = await body(request);
+  // 總務整併 A3：品類必選、品號由系統產生；不再接受手打代碼，也不要求舊「料件分類」。
+  const categoryError = partCreateCategoryError(b);
+  if (categoryError) throw new GaError(400, categoryError);
   const rawCategory = b.item_category_id;
-  const hasCategory = rawCategory !== undefined && rawCategory !== null && String(rawCategory).trim() !== "";
   const payload = validated(() => validatePartPayload(b)) as Record<string, any>;
-  if (hasCategory) {
-    await usableItemCategory(rawCategory);
-    delete payload.part_code; // 品號由資料庫依品類取號，不接受手動輸入
-  } else if (isNewPartCode(payload.part_code)) {
-    throw new GaError(400, NEW_CODE_MESSAGE);
-  }
+  await usableItemCategory(rawCategory);
+  delete payload.part_code; // 品號由資料庫依品類取號
   const duplicates = await duplicatesOf(ctx, payload);
   if (duplicates.length && b.confirm_duplicate !== true) {
     throw new GaError(409, "已有品牌、型號與規格相同的料件，請確認是否仍要新增", { code: "DUPLICATE", duplicates });
   }
   let row = (await must((ctx.auth as any).from("ga_parts").insert(payload).select("*").single()).catch(templateInvalid)) as any;
-  if (hasCategory) {
-    try {
-      await rpc(ctx, "ga_ws_assign_part_code", { p_part_id: row.id, p_item_category_id: String(rawCategory).trim() });
-    } catch (e) {
-      // 取號失敗（極少見：剛好被停用或流水用完）時，把剛建立、還沒被任何地方用到的料件移除，避免留下沒有品號的半成品。
-      await (adminClient() as any).from("ga_parts").delete().eq("id", row.id);
-      throw e;
-    }
-    row = await must((ctx.auth as any).from("ga_parts").select("*").eq("id", row.id).single());
+  try {
+    await rpc(ctx, "ga_ws_assign_part_code", { p_part_id: row.id, p_item_category_id: String(rawCategory).trim() });
+  } catch (e) {
+    // 取號失敗（極少見：剛好被停用或流水用完）時，把剛建立、還沒被任何地方用到的料件移除，避免留下沒有品號的半成品。
+    await (adminClient() as any).from("ga_parts").delete().eq("id", row.id);
+    throw e;
   }
+  row = await must((ctx.auth as any).from("ga_parts").select("*").eq("id", row.id).single());
   await attachItemCategories([row]);
   return respond({ data: row, duplicates }, 201);
 }

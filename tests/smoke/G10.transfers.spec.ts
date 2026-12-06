@@ -11,7 +11,7 @@ test('總務：側欄「轉移單」開新版頁籤；轉移單 API 200；有發
     await openGaCenter(page);
     const calls: string[] = [];
     page.on('response', (r) => r.url().includes('/api/workspace/general-affairs/transfers') && calls.push(String(r.status())));
-    await gaNavTo(page, '轉移單');
+    await gaNavTo(page, '設備轉移單');
     await expect(visibleHeading(page, '設備轉移單')).toBeVisible();
     await expect(page.getByRole('button', { name: '發起轉移單' }).locator('visible=true')).toBeVisible();
     await expect(page.getByRole('tab', { name: '進行中' }).locator('visible=true').first()).toHaveAttribute('aria-selected', 'true');
@@ -29,8 +29,8 @@ test('兩店店長都有轉移單入口與「待我處理」分頁、沒有發�
     const { ctx, page, errors } = await pageFor(browser, role, testInfo);
     try {
       await openGaCenter(page);
-      expect(await sideLabels(page), role).toContain('轉移單');
-      await gaNavTo(page, '轉移單');
+      expect(await sideLabels(page), role).toContain('設備轉移單');
+      await gaNavTo(page, '設備轉移單');
       await expect(visibleHeading(page, '設備轉移單')).toBeVisible();
       await expect(page.getByRole('tab', { name: /待我處理/ }).locator('visible=true').first()).toBeVisible();
       await expect(page.getByRole('button', { name: '發起轉移單' })).toHaveCount(0);
@@ -46,7 +46,7 @@ test('設備查看者、無權限者沒有轉移單入口；查看者 API 可讀
   const viewer = await pageFor(browser, 'ga_equipment_view', testInfo);
   try {
     await openGaCenter(viewer.page);
-    expect(await sideLabels(viewer.page)).not.toContain('轉移單');
+    expect(await sideLabels(viewer.page)).not.toContain('設備轉移單');
     const caps = await viewer.page.evaluate(async () => (await (await fetch('/api/workspace/session')).json()).capabilities);
     expect(caps.gaTransfers).toBe(false);
     expect(await viewer.page.evaluate(async () => (await fetch('/api/workspace/general-affairs/transfers')).status)).toBe(200);

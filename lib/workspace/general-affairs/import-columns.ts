@@ -8,11 +8,12 @@ export const IMPORT_SHEET_NAME = "匯入資料";
 
 export type ImportKind = "EQUIPMENT" | "FACILITY";
 
+export const EQUIPMENT_ROW_REJECTED = "設備請改用期初建檔匯入";
 export type ImportColumn = { key: string; header: string; required?: boolean; hint: string; text?: boolean };
 
 /** 欄位順序即範本順序；第一列表頭必須與 header 完全相同。 */
 export const IMPORT_COLUMNS: ImportColumn[] = [
-  { key: "kind", header: "類型", required: true, hint: "設備 或 設施" },
+  { key: "kind", header: "類型", required: true, hint: "只填「設施」（設備請改用「商品與財產 → 期初建檔」匯入，填設備的列會被擋下）" },
   { key: "store_code", header: "門市代碼", required: true, hint: "例如 ZT01（見「代碼對照」分頁）", text: true },
   { key: "category_code", header: "分類代碼", required: true, hint: "啟用中的設備或設施分類代碼（見「代碼對照」分頁）；設備要自動產生資產編號時，分類須是 4 碼代碼如 IC01", text: true },
   { key: "name", header: "名稱", required: true, hint: "最長 200 字" },
@@ -40,7 +41,6 @@ export const FACILITY_STATUS_BY_LABEL: Record<string, string> = { 使用中: "AC
 export const CRITICALITY_BY_LABEL: Record<string, string> = { 低: "LOW", 一般: "NORMAL", 高: "HIGH", 關鍵: "CRITICAL" };
 
 const EQUIPMENT_ONLY = ["brand", "model", "serial_number", "asset_code"] as const;
-const FACILITY_ONLY = ["facility_code", "quantity", "unit"] as const;
 const LABEL_OF = Object.fromEntries(IMPORT_COLUMNS.map((c) => [c.key, c.header])) as Record<string, string>;
 const MAX_LEN: Record<string, number> = { name: 200, brand: 100, model: 100, serial_number: 100, asset_code: 60, facility_code: 60, area: 100, location_detail: 200, unit: 20, notes: 1000 };
 
@@ -159,21 +159,19 @@ export function mapImportRow(raw: RawRow): MappedRow {
   const kindUpper = kindText.toUpperCase();
   const kind: ImportKind | null = kindText === "設備" || kindUpper === "EQUIPMENT" ? "EQUIPMENT" : kindText === "設施" || kindUpper === "FACILITY" ? "FACILITY" : null;
   if (!kind) err("kind", kindText ? "只能填「設備」或「設施」" : "必填");
+  // 整併第一批 A2：舊匯入只收設施，設備列在預檢就擋（資料庫函式也會擋，避免繞過畫面）。
+  if (kind === "EQUIPMENT") return { row_no: raw.row_no, kind, store_code: c.store_code, category_code: c.category_code, name: c.name, row: null, errors: [EQUIPMENT_ROW_REJECTED] };
   for (const col of IMPORT_COLUMNS) {
     if (col.required && col.key !== "kind" && !c[col.key]) err(col.key, "必填");
   }
   for (const [k, max] of Object.entries(MAX_LEN)) if (c[k] && c[k].length > max) err(k, `最長 ${max} 字`);
-  if (kind === "EQUIPMENT") for (const k of FACILITY_ONLY) if (c[k]) err(k, "只有設施使用，設備請留空");
   if (kind === "FACILITY") for (const k of EQUIPMENT_ONLY) if (c[k]) err(k, "只有設備使用，設施請留空");
 
   let status = "ACTIVE";
-  if (c.status && kind === "EQUIPMENT" && (c.status === "報廢" || c.status.toUpperCase() === "SCRAPPED")) {
-    // ga-s2 F4：設備不能用匯入直接報廢（資料庫守門觸發器也會擋），要開設備報廢單。
-    err("status", "報廢請改用設備報廢單，匯入不能直接建立報廢設備");
-  } else if (c.status) {
-    const map = kind === "FACILITY" ? FACILITY_STATUS_BY_LABEL : EQUIPMENT_STATUS_BY_LABEL;
-    const hit = map[c.status] || (Object.values(map).includes(c.status.toUpperCase()) ? c.status.toUpperCase() : "");
-    if (!hit) err("status", `「${c.status}」不是${kind === "FACILITY" ? "設施" : "設備"}的狀態（可填：${Object.keys(map).join("、")}）`);
+  // 設備列已在上面整列擋下（含「報廢請改用設備報廢單」的舊規則），這裡只處理設施狀態。
+  if (c.status) {
+    const hit = FACILITY_STATUS_BY_LABEL[c.status] || (Object.values(FACILITY_STATUS_BY_LABEL).includes(c.status.toUpperCase()) ? c.status.toUpperCase() : "");
+    if (!hit) err("status", `「${c.status}」不是設施的狀態（可填：${Object.keys(FACILITY_STATUS_BY_LABEL).join("、")}）`);
     else status = hit;
   }
   let criticality = "NORMAL";

@@ -115,7 +115,9 @@ export function validatePartPayload(input: any, options: { partial?: boolean } =
   const output: Record<string, unknown> = {};
 
   if (!options.partial || Object.prototype.hasOwnProperty.call(payload, 'category_id')) {
-    output.category_id = validateUuid(payload.category_id, '分類 id');
+    // 總務整併 A3：舊「料件分類」不再必填（品類才是唯一分類）；空值存成 null，有值仍要是 uuid。
+    const rawCategory = String(payload.category_id ?? '').trim();
+    output.category_id = rawCategory ? validateUuid(rawCategory, '分類 id') : null;
   }
 
   if (!options.partial || Object.prototype.hasOwnProperty.call(payload, 'name')) {

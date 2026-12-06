@@ -57,7 +57,7 @@ test('發起轉移：選設備後確認視窗告知「進行中的單會一起�
   const { ctx, page, errors } = await pageFor(browser, 'ga_works', testInfo);
   try {
     await openGaCenter(page);
-    await gaNavTo(page, '轉移單');
+    await gaNavTo(page, '設備轉移單');
     await page.getByRole('button', { name: '發起轉移單' }).click();
     await dialog(page).getByRole('searchbox', { name: '搜尋要轉移的資產' }).fill(eq.name);
     await dialog(page).getByRole('button', { name: `選擇 ${eq.name}` }).click();
@@ -97,7 +97,7 @@ test('已完成轉移單詳情：列出搬走的單，並單獨列出沒搬、�
   const { ctx, page, errors } = await pageFor(browser, 'ga_works', testInfo);
   try {
     await openGaCenter(page);
-    await gaNavTo(page, '轉移單');
+    await gaNavTo(page, '設備轉移單');
     await page.getByRole('tab', { name: '已完成' }).locator('visible=true').first().click();
     const row = page.locator('tr[data-testid="transfer-row"]:visible, li[data-testid="transfer-card"]:visible', { hasText: done!.eqName });
     await expect(row).toBeVisible();

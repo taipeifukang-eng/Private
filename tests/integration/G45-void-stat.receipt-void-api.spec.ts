@@ -353,7 +353,7 @@ test('庫存不足擋下（即使位置允許負庫存）：整筆沒有變動�
 
 test('驗入時直接建立設備的品項不能作廢（請走報廢）', async () => {
   const tpl = await seedEquipmentTemplate(eqCatId, 'VOID-T2', { default_warranty_months: 12 });
-  const po = await ordered([{ item_name: m7Name('直送印表機'), quantity: 2, unit_price: 800, unit: '台', fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tpl.id }]);
+  const po = await ordered([{ part_id: partP.id, item_name: m7Name('直送印表機'), quantity: 2, unit_price: 800, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tpl.id }]);
   const rc = await receive(po, 2);
   const r = await send('clerk', 'post', voidUrl(po.id, rc.id), voidBody(rc));
   expect(r.status).toBe(409);

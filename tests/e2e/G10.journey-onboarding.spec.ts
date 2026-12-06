@@ -1,12 +1,12 @@
 import { expect, type APIRequestContext, type Browser, type BrowserContext, type Page, test } from '@playwright/test';
-import { adminDb, assertGaBaseline, cleanupM7M8, seedCategory, seedEquipment } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, m7Name, seedCategory, seedEquipment } from '../support/m7m8-fixtures';
 import { apiAs, storageStateFor, TEST_ORIGIN } from '../support/auth';
 import { gaNavTo, noPageOverflow, openGaCenter, sideLabels } from '../support/g01-ui';
 import { buildImportXlsx, driveTo, importEquipmentLine, importFacilityLine, importFileName } from '../support/m7m8-import';
 import { makePng } from '../support/png';
 
 // Q26 角色接力劇本「上線貼標」（M7/M8 第 2 批）：
-//   總務（桌機 1440，ga_works）用 Excel 匯入設備與設施（ZT01 與 VW001 兩店）→ 依門市印標籤（測試浮水印、單次 300 張上限）
+//   總務（桌機 1440，ga_works）用 Excel 匯入設施（設備改為資料庫直接建好；ZT01 與 VW001 兩店）→ 依門市印標籤（測試浮水印、單次 300 張上限）
 //   → 店長（A 店 store_manager、B 店 ga_store_manager_b，手機 390）逐台上傳設備／設施照片與貼標位置照片（各看自己門市）
 //   → 總務複核（桌機），其中一台退回一次（填原因）→ A 店店長收到退回、兩項照片都要重傳 → 再複核通過 → 兩店完成率 100%，進度頁一致。
 //   另有「無權限者做不到」：店長與設備查看者不能匯入、不能複核；他店店長、設備查看者、無權限者不能替別店上傳；API 與介面兩種方式都驗。
@@ -78,25 +78,26 @@ test('劇本：上線貼標（總務 Excel 匯入 → 依門市印標籤 → 店
   const a = await open(browser, 'store_manager', 'phone');
   const b = await open(browser, 'ga_store_manager_b', 'phone');
   // 匯入內容：A 店（ZT01）設備 2、設施 2；B 店（VW001）設備 1、設施 1
+  // 整併第一批 A2：舊 Excel 匯入只收設施，設備改由資料庫直接建好（等同期初建檔後的設備卡，預設「待上傳照片」），設施仍走 Excel 匯入。
+  await seedEquipment('ZT01', eqCat.id, 'JO-冰箱A', { area: '調劑區', purchase_amount: 5000 });
+  await seedEquipment('ZT01', eqCat.id, 'JO-收銀機A');
+  await seedEquipment('VW001', eqCat.id, 'JO-冰箱B');
   const lines = {
-    eqA1: importEquipmentLine('JO-冰箱A', 'ZT01', eqCat.code, { 區域: '調劑區', 購置金額: '5,000' }),
-    eqA2: importEquipmentLine('JO-收銀機A', 'ZT01', eqCat.code),
     facA1: importFacilityLine('JO-招牌A', 'ZT01', facCat.code, { 數量: 1, 單位: '座' }),
     facA2: importFacilityLine('JO-貨架A', 'ZT01', facCat.code),
-    eqB1: importEquipmentLine('JO-冰箱B', 'VW001', eqCat.code),
     facB1: importFacilityLine('JO-招牌B', 'VW001', facCat.code),
   };
-  const N = Object.fromEntries(Object.entries(lines).map(([k, v]) => [k, v.名稱 as string])) as Record<keyof typeof lines, string>;
+  const N = { ...Object.fromEntries(Object.entries(lines).map(([k, v]) => [k, v.名稱 as string])), eqA1: m7Name('JO-冰箱A'), eqA2: m7Name('JO-收銀機A'), eqB1: m7Name('JO-冰箱B') } as Record<'eqA1' | 'eqA2' | 'eqB1' | keyof typeof lines, string>;
   try {
     // ---------------------------------------------------------------- 步驟 1：總務（桌機）Excel 匯入
     await openGaCenter(ga.page);
-    await gaNavTo(ga.page, 'Excel 匯入');
-    await expect(heading(ga.page, '設備與設施 Excel 匯入')).toBeVisible();
+    await gaNavTo(ga.page, '設施 Excel 匯入（暫時）');
+    await expect(heading(ga.page, '設施 Excel 匯入（暫時）')).toBeVisible();
     await ga.page.getByTestId('import-file').locator('visible=true').first().setInputFiles({ name: importFileName('journey'), mimeType: XLSX_TYPE, buffer: buildImportXlsx(Object.values(lines)) });
     const preview = ga.page.getByTestId('import-preview').locator('visible=true');
-    await expect(preview).toContainText('全部 6 列都通過檢查，可以匯入');
+    await expect(preview).toContainText('全部 3 列都通過檢查，可以匯入');
     await ga.page.getByTestId('commit-import').locator('visible=true').click();
-    await expect(ga.page.getByTestId('done-summary').locator('visible=true')).toContainText('共匯入 6 筆：設備 3 台、設施 3 項，涵蓋 2 間門市');
+    await expect(ga.page.getByTestId('done-summary').locator('visible=true')).toContainText('共匯入 3 筆：設備 0 台、設施 3 項，涵蓋 2 間門市');
     for (const [k, table] of [['eqA1', 'ga_equipment'], ['eqA2', 'ga_equipment'], ['eqB1', 'ga_equipment'], ['facA1', 'ga_facilities'], ['facA2', 'ga_facilities'], ['facB1', 'ga_facilities']] as const) {
       expect((await status(table, N[k])).onboarding_status, k).toBe('NEEDS_EQUIPMENT_PHOTO'); // 自動產生貼標待辦
     }
@@ -253,8 +254,10 @@ test('劇本：上線貼標（總務 Excel 匯入 → 依門市印標籤 → 店
       expect((await apis[k].post(`${BASE}/asset-import/check`, { multipart: { file: file(importFileName('np')) } })).status(), `${k} 匯入預檢`).toBe(403);
       expect((await apis[k].post(`${BASE}/asset-import/commit`, { multipart: { file: file(importFileName('np')), idempotencyKey: `np-${k}-${Date.now()}-aaaa` } })).status(), `${k} 匯入提交`).toBe(403);
     }
-    // 設施管理者不能匯入設備（資料庫判斷）
-    expect((await apis.ga_facility_edit.post(`${BASE}/asset-import/check`, { multipart: { file: file(importFileName('np')) } })).status()).toBe(403);
+    // 設備列誰都不能匯入（整併第一批 A2）：設施管理者預檢得到逐列錯誤、不能提交
+    const eqCheck = await apis.ga_facility_edit.post(`${BASE}/asset-import/check`, { multipart: { file: file(importFileName('np')) } });
+    expect(eqCheck.status()).toBe(200);
+    expect(await eqCheck.json()).toMatchObject({ canCommit: false, summary: { errorCount: 1 } });
     // 複核：店長（兩店）、設備查看者、無權限者都不能通過或退回；狀態不變
     for (const k of ['store_manager', 'ga_store_manager_b', 'ga_equipment_view', 'denied']) {
       for (const action of ['approve', 'reject'] as const) {
@@ -285,14 +288,14 @@ test('劇本：上線貼標（總務 Excel 匯入 → 依門市印標籤 → 店
     const labelsM = await sideLabels(m.page);
     expect(labelsM).toEqual(expect.arrayContaining(['貼標待辦', '上線貼標進度']));
     expect(labelsM).not.toContain('貼標複核');
-    expect(labelsM).not.toContain('Excel 匯入');
+    expect(labelsM).not.toContain('設施 Excel 匯入（暫時）');
     const capsM = await m.page.evaluate(async () => (await (await fetch('/api/workspace/session')).json()).capabilities);
     expect([capsM.gaOnboardingReview, capsM.gaAssetImport]).toEqual([false, false]);
     await openGaCenter(v.page);
     const labelsV = await sideLabels(v.page);
     expect(labelsV).toContain('上線貼標進度');
     expect(labelsV).not.toContain('貼標複核');
-    expect(labelsV).not.toContain('Excel 匯入');
+    expect(labelsV).not.toContain('設施 Excel 匯入（暫時）');
     for (const w of [m, v]) expect(w.errors).toEqual([]);
   } finally {
     for (const w of [m, v]) await w.ctx.close();

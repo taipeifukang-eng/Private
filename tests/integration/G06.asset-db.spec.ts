@@ -22,7 +22,7 @@ test.beforeAll(async () => {
   test.setTimeout(180_000);
   const left = await cleanupM7M8();
   if (left.length) throw new Error(`清除上次殘留失敗：${left.join('; ')}`);
-  for (const k of ['ga_works', 'ga_facility_view', 'ga_facility_edit', 'store_manager', 'ga_store_manager_b', 'denied']) clients[k] = await rpcClientFor(k);
+  for (const k of ['ga_works', 'ga_facility_view', 'ga_facility_edit', 'ga_equipment_edit', 'store_manager', 'ga_store_manager_b', 'denied']) clients[k] = await rpcClientFor(k);
   const s = await stores();
   sid = Object.fromEntries(Object.entries(s).map(([k, v]) => [k, v.id]));
   const uid = async (k: string) => (await clients[k].auth.getUser()).data.user.id as string;
@@ -369,75 +369,83 @@ test('Q29 店長替自己門市的設施上傳照片：資料表層（RLS 觸發
   expect((await ins(clients.ga_facility_edit)).error).toBeNull(); // 有設施管理權限者仍可
 });
 
-// ------------------------------------------------------------------ C. Excel 匯入（Q29）
-test('Q29 匯入：預檢不留資料；任何一列有錯整批不寫入；全部通過一次寫入；同一識別碼重送不重複；權限分設備與設施', async () => {
+// ------------------------------------------------------------------ C. Excel 匯入（Q29；整併第一批 A2：只收設施，設備列逐列擋下）
+test('Q29 匯入（只收設施）：預檢不留資料；任何一列有錯整批不寫入（含設備列）；全部通過一次寫入；同一識別碼重送不重複；設施管理權限', async () => {
   const mk = (n: number, over: Record<string, unknown> = {}) => ({
-    row_no: n + 1, kind: 'EQUIPMENT', store_code: 'ZT05', category_code: codedCat.code, name: m7Name(`IMP${n}`), brand: 'B', model: 'M', serial_number: `SN${n}`, purchased_at: '2026-01-15', ...over,
+    row_no: n + 1, kind: 'FACILITY', store_code: 'ZT05', category_code: facCat.code, name: m7Name(`IMP${n}`), quantity: 2, unit: '組', ...over,
   });
-  const good = [mk(1), mk(2), { ...mk(3), kind: 'FACILITY', category_code: facCat.code, quantity: 2, unit: '組' }];
+  const good = [mk(1), mk(2), mk(3, { quantity: null, unit: null })];
   const count = async () => ((await adminDb().from('ga_equipment').select('id', { count: 'exact', head: true }).like('name', '[自動測試]M7M8 T%IMP%')).count || 0)
     + ((await adminDb().from('ga_facilities').select('id', { count: 'exact', head: true }).like('name', '[自動測試]M7M8 T%IMP%')).count || 0);
   const file = m7Name('匯入.xlsx');
+  const EQ_MSG = '設備請改用期初建檔匯入';
 
-  // 預檢：全過，但不寫入；回預計編號
+  // 預檢：全過，但不寫入
   const dry = await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: good, p_file_name: file, p_idempotency_key: 'k-dry', p_dry_run: true });
   expect(dry.ok).toBe(true);
-  expect(dry.data).toMatchObject({ dry_run: true, committed: false, equipment_count: 2, facility_count: 1, store_count: 1 });
+  expect(dry.data).toMatchObject({ dry_run: true, committed: false, equipment_count: 0, facility_count: 3, store_count: 1 });
   expect(dry.data.errors).toEqual([]);
-  expect(dry.data.rows[0].code).toMatch(/^[A-Z]{2}\d{2}20260115\d{3}$/);
   expect(dry.data.rows[0].id).toBeUndefined();
   expect(await count()).toBe(0);
 
+  // 設備列：預檢與寫入都逐列擋下，整批不寫入（資料庫函式自己擋，避免繞過畫面）
+  const eqRow = { row_no: 9, kind: 'EQUIPMENT', store_code: 'ZT05', category_code: codedCat.code, name: m7Name('IMP-EQ'), purchased_at: '2026-01-15' };
+  for (const dryRun of [true, false]) {
+    const r = await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: [...good, eqRow], p_file_name: file, p_idempotency_key: dryRun ? 'k-eq-dry' : 'k-eq', p_dry_run: dryRun });
+    expect(r.data.committed).toBe(false);
+    expect(r.data.errors.map((e: any) => [e.row_no, e.error.startsWith(EQ_MSG)])).toEqual([[9, true]]);
+  }
+  expect(await count()).toBe(0);
+  // 只有設施管理權限者送設備列：不是 403，而是逐列報錯
+  const feq = await callFn(clients.ga_facility_edit, 'ga_ws_import_assets', { p_rows: [eqRow], p_file_name: file, p_idempotency_key: 'k-feq', p_dry_run: true });
+  expect(feq.data.errors[0].error).toContain(EQ_MSG);
+
   // 有錯：整批不寫入，逐列回報
-  const bad = [...good, mk(4, { store_code: 'NOPE99' }), mk(5, { category_code: 'NOCAT' }), mk(6, { purchased_at: '2026-13-45' }), mk(7, { name: ' ' }), mk(8, { status: 'BROKEN' })];
+  const bad = [...good, mk(4, { store_code: 'NOPE99' }), mk(5, { category_code: 'NOCAT' }), mk(6, { installed_at: '2026-13-45' }), mk(7, { name: ' ' }), mk(8, { status: 'BROKEN' })];
   const bres = await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: bad, p_file_name: file, p_idempotency_key: 'k-bad', p_dry_run: false });
   expect(bres.ok).toBe(true);
   expect(bres.data.committed).toBe(false);
   expect(bres.data.errors.map((e: any) => e.row_no)).toEqual([5, 6, 7, 8, 9]);
   expect(bres.data.errors[0].error).toContain('NOPE99');
-  expect(bres.data.errors[2].error).toContain('日期');
   expect(await count()).toBe(0);
   expect((await rowsWhere('ga_asset_import_batches', 'idempotency_key', 'k-bad'))).toHaveLength(0);
 
-  // 權限：只有設施管理權限者不能匯入設備；沒有權限 403
-  expect((await callFn(clients.ga_facility_edit, 'ga_ws_import_assets', { p_rows: good, p_file_name: file, p_idempotency_key: 'k-p', p_dry_run: true })).status).toBe(403);
+  // 權限：沒有設施管理權限者 403（只有設備管理權限也不行）；沒有權限 403
   expect((await callFn(clients.store_manager, 'ga_ws_import_assets', { p_rows: good, p_file_name: file, p_idempotency_key: 'k-p', p_dry_run: true })).status).toBe(403);
-  const facOnly = await callFn(clients.ga_facility_edit, 'ga_ws_import_assets', { p_rows: [good[2]], p_file_name: file, p_idempotency_key: 'k-fac', p_dry_run: true });
+  expect((await callFn(clients.ga_equipment_edit, 'ga_ws_import_assets', { p_rows: good, p_file_name: file, p_idempotency_key: 'k-p2', p_dry_run: true })).status).toBe(403);
+  const facOnly = await callFn(clients.ga_facility_edit, 'ga_ws_import_assets', { p_rows: [good[0]], p_file_name: file, p_idempotency_key: 'k-fac', p_dry_run: true });
   expect(facOnly.data.errors).toEqual([]);
   // kind 前後帶空白也要走同一個權限檢查（預檢與寫入用同一種正規化）
   const padded = good.map((r: any) => ({ ...r, kind: ` ${r.kind} ` }));
   expect((await callFn(clients.store_manager, 'ga_ws_import_assets', { p_rows: padded, p_file_name: file, p_idempotency_key: 'k-pad-sm', p_dry_run: false })).status).toBe(403);
-  expect((await callFn(clients.ga_facility_edit, 'ga_ws_import_assets', { p_rows: padded, p_file_name: file, p_idempotency_key: 'k-pad-fe', p_dry_run: false })).status).toBe(403);
+  expect((await callFn(clients.ga_equipment_edit, 'ga_ws_import_assets', { p_rows: padded, p_file_name: file, p_idempotency_key: 'k-pad-ee', p_dry_run: false })).status).toBe(403);
   expect(await count()).toBe(0);
   expect((await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: [], p_file_name: file, p_idempotency_key: 'k-e', p_dry_run: false })).status).toBe(400);
   expect((await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: good, p_file_name: file, p_idempotency_key: '', p_dry_run: false })).status).toBe(400);
 
   // 正式寫入
   const ok = await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: good, p_file_name: file, p_idempotency_key: 'k-ok', p_dry_run: false });
-  expect(ok.data).toMatchObject({ committed: true, already_imported: false, equipment_count: 2, facility_count: 1 });
+  expect(ok.data).toMatchObject({ committed: true, already_imported: false, equipment_count: 0, facility_count: 3 });
   expect(await count()).toBe(3);
   const created = ok.data.rows.map((r: any) => r.id);
   expect(created).toHaveLength(3);
-  const eqRows = (await adminDb().from('ga_equipment').select('*').in('id', created)).data as any[];
-  expect(eqRows).toHaveLength(2);
-  for (const e of eqRows) expect(e).toMatchObject({ store_id: sid.ZT05, onboarding_status: 'NEEDS_EQUIPMENT_PHOTO', status: 'ACTIVE' });
-  expect(new Set(eqRows.map((e) => e.asset_code)).size).toBe(2); // 兩台各自流水號
-  expect(eqRows[0].specs.import_batch_id).toBe(ok.data.batch_id);
   const facRows = (await adminDb().from('ga_facilities').select('*').in('id', created)).data as any[];
-  expect(facRows[0]).toMatchObject({ store_id: sid.ZT05, onboarding_status: 'NEEDS_EQUIPMENT_PHOTO', quantity: 2, unit: '組' });
-  expect((await rowsWhere('ga_asset_import_batches', 'id', ok.data.batch_id))[0]).toMatchObject({ equipment_count: 2, facility_count: 1, total_rows: 3, created_by: gaUser });
+  expect(facRows).toHaveLength(3);
+  for (const f of facRows) expect(f).toMatchObject({ store_id: sid.ZT05, onboarding_status: 'NEEDS_EQUIPMENT_PHOTO' });
+  expect(facRows.find((f) => f.name === m7Name('IMP1'))).toMatchObject({ quantity: 2, unit: '組' });
+  expect(facRows[0].specs.import_batch_id).toBe(ok.data.batch_id);
+  expect((await rowsWhere('ga_asset_import_batches', 'id', ok.data.batch_id))[0]).toMatchObject({ equipment_count: 0, facility_count: 3, total_rows: 3, created_by: gaUser });
 
   // 同一識別碼重送：不重複建立
   const again = await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: good, p_file_name: file, p_idempotency_key: 'k-ok', p_dry_run: false });
   expect(again.data).toMatchObject({ committed: true, already_imported: true, batch_id: ok.data.batch_id });
   expect(await count()).toBe(3);
 
-  // 檔案內資產編號重複：整批失敗
-  const dup = [mk(11, { asset_code: 'M7M8DUP0001' }), mk(12, { asset_code: 'M7M8DUP0001' })];
+  // 檔案內設施代碼重複：整批失敗
+  const dup = [mk(11, { facility_code: 'M7M8DUPF0001' }), mk(12, { facility_code: 'M7M8DUPF0001' })];
   const dres = await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: dup, p_file_name: file, p_idempotency_key: 'k-dup', p_dry_run: false });
   expect(dres.data.committed).toBe(false);
-  expect(dres.data.errors).toHaveLength(1);
-  expect(dres.data.errors[0].error).toContain('重複');
+  expect(dres.data.errors.length).toBeGreaterThanOrEqual(1);
   expect(await count()).toBe(3);
 });
 

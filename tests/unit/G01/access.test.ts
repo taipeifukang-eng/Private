@@ -85,7 +85,7 @@ describe('G01 側欄：沿用舊版分組與權限顯示', () => {
     const groups = nav(a);
     expect(groups.map((g) => g.id)).toEqual(expect.arrayContaining(['workspace', 'assets-inventory']));
     expect(kinds(a)).toEqual([
-      'ga-center', 'ga-equipment', 'ga-equipment-categories', 'ga-equipment-history', 'ga-equipment-labels', 'ga-equipment-scraps', 'ga-equipment-templates', 'ga-equipment-warranties', 'ga-facilities', 'ga-facility-categories', 'ga-facility-history', 'ga-facility-labels', 'ga-facility-templates', 'ga-facility-warranties', 'ga-onboarding-progress', 'ga-onboarding-tasks', 'ga-part-categories', 'ga-part-compat', 'ga-part-create', 'ga-parts',
+      'ga-center', 'ga-equipment', 'ga-equipment-categories', 'ga-equipment-history', 'ga-equipment-labels', 'ga-equipment-scraps', 'ga-equipment-templates', 'ga-equipment-warranties', 'ga-facilities', 'ga-facility-categories', 'ga-facility-history', 'ga-facility-labels', 'ga-facility-templates', 'ga-facility-warranties', 'ga-onboarding-progress', 'ga-onboarding-tasks', 'ga-part-compat', 'ga-part-create', 'ga-parts',
     ]);
     // 第 2 批：設備清冊已移植；尚未移植的項目仍在（用舊頁網址另開），例如保固管理
     expect(flatten(groups).find((i) => i.id === 'equipment-list')).toMatchObject({ href: '/general-affairs/equipment', kind: 'ga-equipment' });
@@ -104,10 +104,11 @@ describe('G01 側欄：沿用舊版分組與權限顯示', () => {
     expect(kinds(access([], { roleCode: 'store_manager' }))).toEqual([]);
     expect(kinds(access([], { roleCode: 'store_manager_role' }))).toEqual([]);
   });
-  it('「規劃中」的項目照舊顯示成不可點', () => {
+  it('「規劃中」的停用項目不再列在新版選單（整併第一批）', () => {
     const a = access(['general_affairs.inventory_balance.view']);
-    const item = flatten(nav(a)).find((i) => i.id === 'inventory-count');
-    expect(item?.disabled).toBeTruthy();
+    expect(flatten(nav(a)).find((i) => i.id === 'inventory-count')).toBeUndefined();
+    expect(flatten(nav(a)).find((i) => i.id === 'inventory-count-under-inventory')).toBeUndefined();
+    expect(flatten(nav(a)).filter((i) => i.disabled)).toEqual([]);
   });
   it('頁面對照表涵蓋第 1 批九個頁面與第 2 批設備清冊、新增設備', () => {
     expect(Object.keys(GA_PAGE_BY_HREF)).toHaveLength(38); // 第 4.5 批再加 2 個（進貨發票、請款單）；第 6 批 G22 再加 2 個（合作紀錄、採購分析）；第 6 批 G23 再加 2 個（水電網費帳單、費用報表）；第 6 批 G20／G21 再加 3 個（廠商資料、服務分類、服務區域）；第 5 批 G18 再加 1 個（工單中心）；第 4 批 G25 再加 2 個（採購單、待簽核採購單 ?view=approvals 完整 href）；第 4 批 G14 至 G17 再加 4 個（新增需求、我的追蹤、需求工作台、料件處理中心）；第 2 批 G08／G09 再加 6 個（設施清冊、新增設施、設備與設施保固頁、維修紀錄），G10 再加設備 QR 標籤列印，第 3 批 G11 加庫存位置、G12 加庫存總覽與庫存流水兩個 href，G13 加調撥與收貨

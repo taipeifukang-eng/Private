@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { api } from "../../api";
-import AssetCategoryPicker from "./AssetCategoryPicker.vue";
 import { isNewPartCode, type PartFormValue } from "../../lib/ga-parts";
 
 // G03 料件欄位表單（新增頁與列表的編輯視窗共用）。
@@ -83,10 +82,10 @@ const tplText = (t: { name: string; brand: string | null; model: string | null }
 
 <template>
   <div class="part-form">
-    <AssetCategoryPicker v-model="model.category_id" type="part" label="料件分類" required :disabled="disabled" :error="errors?.category_id" />
     <label><span>料件名稱<span class="required"> 必填</span></span><input v-model="model.name" maxlength="120" :disabled="disabled" autocomplete="off" /><span v-if="errors?.name" class="field-error">{{ errors.name }}</span></label>
     <fieldset class="item-cat" data-testid="part-item-category-box">
       <legend>品類與品號</legend>
+      <p v-if="!creating && !hasNewCode" class="notice" role="status" data-testid="part-need-category">請指定品類以取得新品號</p>
       <template v-if="hasNewCode">
         <p class="code-line" data-testid="part-code-final">品號 <strong>{{ model.part_code }}</strong>（品類：{{ currentCat?.name || "—" }}）<small v-if="model.legacy_part_code">　舊代碼 {{ model.legacy_part_code }}</small></p>
         <p class="hint">品號由系統依品類產生，之後不能修改，也不能改品類。</p>
@@ -94,7 +93,7 @@ const tplText = (t: { name: string; brand: string | null; model: string | null }
       <template v-else>
         <label><span>品類<span v-if="creating" class="required"> 必填</span></span>
           <select v-model="model.item_category_id" :disabled="disabled" data-testid="part-item-category">
-            <option value="">{{ creating ? "請選擇品類" : "尚未指定品類（沿用舊代碼）" }}</option>
+            <option value="">{{ creating ? "請選擇品類" : "尚未指定品類（請指定品類以取得新品號）" }}</option>
             <optgroup v-for="g in grouped" :key="g.code" :label="`${g.code} ${g.name}`">
               <option v-for="c in g.items" :key="c.id" :value="c.id">{{ c.name }}（{{ c.code }}）{{ c.is_active ? "" : "【已停用】" }}</option>
             </optgroup>
@@ -105,7 +104,7 @@ const tplText = (t: { name: string; brand: string | null; model: string | null }
         <p v-if="preview" class="code-line" data-testid="part-code-preview">預計品號 <strong>{{ preview }}</strong><small>　儲存時由系統取號，若同時有人新增，號碼可能不同</small></p>
         <p v-if="previewError" class="field-error" role="alert">{{ previewError }}</p>
         <template v-if="!creating">
-          <label>舊料件代碼<input v-model="model.part_code" maxlength="60" :disabled="disabled" autocomplete="off" /></label>
+          <label>舊代碼<input v-model="model.part_code" maxlength="60" :disabled="disabled" autocomplete="off" /></label>
           <p v-if="model.legacy_part_code" class="hint">舊代碼：{{ model.legacy_part_code }}</p>
           <div v-if="canAssign && partId" class="assign-row">
             <button type="button" data-testid="part-assign-code" :disabled="disabled || assigning || !model.item_category_id" @click="assignNow">{{ assigning ? "處理中…" : "指定品類並改成新品號" }}</button>

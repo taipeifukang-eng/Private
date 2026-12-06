@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { apiAs } from '../support/auth';
 import { assertGaBaseline, cleanupM7M8, m7Name, seedCategory, seedEquipment, seedFacility } from '../support/m7m8-fixtures';
-import { gaNavTo, openGaCenter, pageFor, visibleHeading } from '../support/g01-ui';
+import { gaNavTo, openGaCenter, pageFor, visibleHeading, openGaKind } from '../support/g01-ui';
 import { makePng } from '../support/png';
 
 // 第 2 批 G06 驗收截圖：只有設定 M7M8_SHOT_DIR（資料夾的絕對路徑）時才執行，平常整個略過。
@@ -58,7 +58,7 @@ test('驗收截圖：設備清冊、新增設備、貼標待辦、貼標複核�
     await expect(page.locator('dialog[open]').getByRole('heading', { name: m7Name('截圖冷氣') })).toBeVisible();
     await shot(page, `${tag}-equipment-detail.png`);
     await page.keyboard.press('Escape');
-    await gaNavTo(page, '新增設備', '設備管理');
+    await openGaKind(page, 'ga-equipment-create'); // 整併第一批：選單已拿掉入口，改用深連結
     await expect(visibleHeading(page, '新增設備')).toBeVisible();
     await shot(page, `${tag}-equipment-create.png`);
     await gaNavTo(page, '貼標複核');

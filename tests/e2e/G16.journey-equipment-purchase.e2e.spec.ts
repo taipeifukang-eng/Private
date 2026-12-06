@@ -24,6 +24,7 @@ let storeState: any;
 let vendor: any;
 let vendor2: any;
 let tpl: any;
+let part16: any;
 const states: Record<string, any> = {};
 const shared = { reqNo: '', reqId: '', poNo: '' };
 let sid: Record<string, string> = {};
@@ -52,6 +53,8 @@ test.beforeAll(async () => {
   const eqCat = await adminDb().from('ga_equipment_categories').select('id').eq('code', 'IC0201').is('deleted_at', null).single();
   if (!eqCat.data) throw new Error('DEV 沒有設備分類 IC0201（雷射印表機），無法測試到貨建立設備');
   tpl = await seedEquipmentTemplate(eqCat.data.id, 'G16J-T1', { default_warranty_months: 12, description: '劇本用雷射印表機' });
+  // 整併第一批 A4：到貨直接建設備的品項必須選商品主檔的品號，所以備一個綁了型號的料件。
+  part16 = await seedPart((await seedCategory('part', 'G16J')).id, 'G16J-P1', { equipment_template_id: tpl.id });
 });
 test.afterAll(async () => {
   expect(await cleanupM7M8(), '清除總務測試資料').toEqual([]);
@@ -294,6 +297,8 @@ test('採購、到貨、貼標：草稿改成直接建設備並下訂；D2 第�
     await dialog(staff.page).getByTestId('act-edit').click();
     await expect(heading(staff.page, '編輯採購單')).toBeVisible();
     const form = staff.page.getByTestId('po-form').locator('visible=true');
+    await form.getByTestId('pe-mode-part-0').locator('visible=true').check();
+    await pickIn(form, 'pe-part-0', part16.name);
     await form.getByTestId('pe-mode-0').selectOption('DIRECT_ASSET');
     await pickIn(form, 'pe-store-0', 'VW001');
     await pickIn(form, 'pe-template-0', tpl.name);
