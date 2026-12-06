@@ -10,6 +10,8 @@ import {
   STOCKTAKE_ACTIONS, type DiffTag, type StocktakeAction, type StocktakeItemKind,
 } from "./stocktake-rules";
 import { SCAN_MESSAGES } from "./scan";
+import * as XLSX from "xlsx";
+import { ALL_SHEET, DETAIL_COL_WIDTHS, DETAIL_HEADERS, DIFF_SHEET, EXPORT_FILE_PREFIX, SUMMARY_SHEET, applyPartCodes, buildReportSheets, canExportReport, readAllPages } from "./stocktake-export";
 import { GaError, body, must, respond, rpc, type Context } from "./server";
 
 const PLAN_SELECT =
@@ -41,6 +43,7 @@ export async function stocktakesApi(ctx: Context, request: NextRequest, rest: st
   if (a === "units" && b && c === "done" && m === "POST") return unitDone(ctx, request, b);
   if (a && !b && m === "GET") return one(ctx, a);
   if (a && b === "report" && !c && m === "GET") return report(ctx, a, new URL(request.url));
+  if (a && b === "report" && c === "export" && m === "GET") return exportReport(ctx, a);
   if (a && b === "items" && !c && m === "GET") return unitItems(ctx, a, new URL(request.url));
   if (a && b === "lookup" && !c && m === "GET") return lookup(ctx, a, new URL(request.url));
   if (a && b === "surplus" && !c && m === "POST") return addSurplus(ctx, request, a);
@@ -95,6 +98,25 @@ async function progressFor(planIds: string[]) {
   return { byUnit: out, byPlan };
 }
 
+/** 設備項目快照沒有品號時，批次（每 100 筆一次 in 查詢）由設備的品號主檔補上；不改資料庫。 */
+async function fillPartCodes(rows: Row[]): Promise<Row[]> {
+  const need = Array.from(new Set(rows.filter((r) => !r.part_code && r.equipment_id).map((r) => r.equipment_id as string)));
+  if (!need.length) return rows;
+  const admin = adminClient() as any;
+  const equipmentPart = new Map<string, string | null>();
+  for (let i = 0; i < need.length; i += 100) {
+    const eqs = ((await must(admin.from("ga_equipment").select("id,part_id").in("id", need.slice(i, i + 100)))) as Row[]) || [];
+    for (const e of eqs) equipmentPart.set(e.id as string, (e.part_id as string) || null);
+  }
+  const partIds = Array.from(new Set(Array.from(equipmentPart.values()).filter(Boolean) as string[]));
+  const partCode = new Map<string, string | null>();
+  for (let i = 0; i < partIds.length; i += 100) {
+    const ps = ((await must(admin.from("ga_parts").select("id,part_code").in("id", partIds.slice(i, i + 100)))) as Row[]) || [];
+    for (const p of ps) partCode.set(p.id as string, (p.part_code as string) || null);
+  }
+  return applyPartCodes(rows, equipmentPart, partCode);
+}
+
 /** 一次讀完某份計畫的項目（PostgREST 單次最多 1000 筆，分頁讀；上限 10000 筆）。 */
 async function loadItems(planId: string, filter?: (q: any) => any): Promise<Row[]> {
   const all: Row[] = [];
@@ -105,7 +127,7 @@ async function loadItems(planId: string, filter?: (q: any) => any): Promise<Row[
     all.push(...rows);
     if (rows.length < PAGE) break;
   }
-  return all;
+  return fillPartCodes(all);
 }
 
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
@@ -221,11 +243,12 @@ const cardTodoAbilities = (ctx: Context) => ({
 
 async function followUpsOf(planId: string) {
   const admin = adminClient() as any;
+  // 分頁讀完（不再只取前 500 筆）；讀到上限仍滿頁會標記 truncated，匯出時在摘要頁註明
   const [todos, scraps] = await Promise.all([
-    must(admin.from("ga_stocktake_card_todos").select(TODO_SELECT).eq("plan_id", planId).order("created_at").order("id").limit(500)),
-    must(admin.from("ga_equipment_scrap_orders").select("id,scrap_no,equipment_id,equipment_name,equipment_code,status,created_at").eq("source_type", "STOCKTAKE").eq("source_id", planId).order("created_at").order("id").limit(500)),
+    readAllPages<Row>(async (from, to) => ((await must(admin.from("ga_stocktake_card_todos").select(TODO_SELECT).eq("plan_id", planId).order("created_at").order("id").range(from, to))) as Row[]) || [], PAGE, ITEM_CAP),
+    readAllPages<Row>(async (from, to) => ((await must(admin.from("ga_equipment_scrap_orders").select("id,scrap_no,equipment_id,equipment_name,equipment_code,status,created_at").eq("source_type", "STOCKTAKE").eq("source_id", planId).order("created_at").order("id").range(from, to))) as Row[]) || [], PAGE, ITEM_CAP),
   ]);
-  return { card_todos: (todos as Row[]) || [], scrap_orders: (scraps as Row[]) || [] };
+  return { card_todos: todos.rows, scrap_orders: scraps.rows, truncated: todos.truncated || scraps.truncated };
 }
 
 /** 補建卡待辦清單（總務端）：可依狀態與計畫篩選；預設只看待處理。看得到的人：盤點查看／管理／核准或財產管理。 */
@@ -301,6 +324,35 @@ async function report(ctx: Context, rawId: string, url: URL) {
   });
 }
 
+/** 差異報告匯出 .xlsx：不受畫面篩選與分頁影響，輸出摘要／差異明細／全部盤點明細三個分頁。權限與差異報告相同。 */
+async function exportReport(ctx: Context, rawId: string) {
+  const acc = await access(ctx);
+  if (!canExportReport(acc)) throw new GaError(403, STOCKTAKE_MESSAGES.noView);
+  const plan = await loadPlan(rawId);
+  const [units, items, followUps] = await Promise.all([loadUnits([plan.id]), loadItems(plan.id), followUpsOf(plan.id)]);
+  const sheets = buildReportSheets({ plan, units, items, scraps: followUps.scrap_orders, todos: followUps.card_todos, truncated: items.length >= ITEM_CAP || followUps.truncated });
+  const wb = XLSX.utils.book_new();
+  const sum = XLSX.utils.aoa_to_sheet([["項目", "內容"], ...sheets.summary]);
+  sum["!cols"] = [{ wch: 34 }, { wch: 60 }];
+  XLSX.utils.book_append_sheet(wb, sum, SUMMARY_SHEET);
+  for (const [name, rows] of [[DIFF_SHEET, sheets.diff], [ALL_SHEET, sheets.all]] as const) {
+    const ws = XLSX.utils.json_to_sheet(rows, { header: [...DETAIL_HEADERS] });
+    ws["!cols"] = DETAIL_COL_WIDTHS.map((wch) => ({ wch }));
+    XLSX.utils.book_append_sheet(wb, ws, name);
+  }
+  const buffer: Buffer = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
+  const fileName = `${EXPORT_FILE_PREFIX}${plan.plan_no}.xlsx`;
+  return new Response(new Uint8Array(buffer), {
+    headers: {
+      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": `attachment; filename=stocktake-report.xlsx; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+      "Cache-Control": "no-store",
+      "X-Export-Rows": String(items.length),
+      ...(items.length >= ITEM_CAP || followUps.truncated ? { "X-Export-Truncated": "true" } : {}),
+    },
+  });
+}
+
 /** 掃到 QR（永久網址或 token）或輸入設備卡號：回這份清冊內對應的項目；清冊外回設備資料讓使用者決定記為盤盈。 */
 async function lookup(ctx: Context, rawId: string, url: URL) {
   const acc = await access(ctx);
@@ -316,7 +368,8 @@ async function lookup(ctx: Context, rawId: string, url: URL) {
   else eq = ((await must(admin.from("ga_equipment").select(EQ_SELECT).in("asset_code", [code, code.toUpperCase()]).limit(1))) as Row[])[0] || null;
   if (!eq || eq.deleted_at) throw new GaError(404, "找不到這個 QR Code 或設備卡號對應的設備");
   const units = await loadUnits([plan.id]);
-  const item = ((await must(admin.from("ga_stocktake_items").select(ITEM_SELECT).eq("plan_id", plan.id).eq("equipment_id", eq.id).maybeSingle())) as Row | null) || null;
+  const rawItem = ((await must(admin.from("ga_stocktake_items").select(ITEM_SELECT).eq("plan_id", plan.id).eq("equipment_id", eq.id).maybeSingle())) as Row | null) || null;
+  const item = rawItem ? (await fillPartCodes([rawItem]))[0] : null;
   if (item) {
     const unit = units.find((u) => u.id === item.unit_id)!;
     if (!acc.wide && !countableUnit(acc, unit)) throw new GaError(403, "這件設備在別的單位的清冊內，不是您的門市");

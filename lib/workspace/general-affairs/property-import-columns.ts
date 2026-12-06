@@ -1,13 +1,23 @@
 // 期初建檔 Excel 匯入（規格第 5 節）：欄位定義、Excel 讀取（伺服端用 xlsx）、中文值轉資料庫值。純函式，不碰資料庫。
 // 品號／品類／門市／單位／位置是否存在、金額與判斷規則、重複的舊財產編號等，由 ga_ws_property_opening_import 在預檢與正式寫入時一起檢查；這裡只做格式與對照。
 import * as XLSX from "xlsx";
-import { assertSafeZip, ImportFileError, importDate, MAX_IMPORT_BYTES, MAX_IMPORT_ROWS } from "./import-columns";
+import { assertSafeZip, ImportFileError, importDate } from "./import-columns";
 
-export { ImportFileError, MAX_IMPORT_BYTES, MAX_IMPORT_ROWS };
-export const OPENING_SHEET_NAME = "期初建檔";
-// 一次匯入的上限：資料庫函式在使用者身分下有 8 秒語句逾時，實測每件約 11 毫秒（預檢與寫入各跑一次），所以限 300 列、全部數量合計 300 件。
-export const MAX_OPENING_ROWS = 300;
-export const MAX_OPENING_QUANTITY = 300;
+export { ImportFileError };
+/** 範本裡給人填資料的工作表；舊檔案的「期初建檔」工作表名稱也收。 */
+export const OPENING_SHEET_NAME = "填寫";
+export const OPENING_LEGACY_SHEET_NAMES = ["期初建檔"];
+/** 範本第一頁（填寫說明），匯入時略過。 */
+export const OPENING_GUIDE_SHEET_NAME = "說明";
+/** 範例列：名稱以這個標記開頭的列，匯入時自動略過（可保留也可刪除）。 */
+export const OPENING_EXAMPLE_MARK = "【範例】";
+// 一次匯入的上限：資料庫函式（ga_ws_property_opening_import 107 版，整批集合運算）在使用者身分的 8 秒語句逾時內，
+// DEV 實測 2,000 件預檢與寫入約 3～5 秒。列數、全檔數量合計各 2,000；單列數量最多 999（財產子編碼只有 3 碼）。
+export const MAX_OPENING_ROWS = 2000;
+export const MAX_OPENING_QUANTITY = 2000;
+export const MAX_OPENING_ROW_QUANTITY = 999;
+// 檔案大小：2,000 列 × 23 欄的 .xlsx 約 0.2～0.5MB，上限抓 4MB（Vercel 函式請求本體上限 4.5MB，再大也送不上來）。
+export const MAX_OPENING_BYTES = 4 * 1024 * 1024;
 
 export type OpeningColumn = { key: string; header: string; required?: boolean; hint: string; text?: boolean; date?: boolean };
 
@@ -23,7 +33,7 @@ export const OPENING_COLUMNS: OpeningColumn[] = [
   { key: "acquired_at", header: "取得日期", required: true, hint: "YYYY-MM-DD 或 Excel 日期；系統用它產生設備卡號", date: true },
   { key: "amount_gross", header: "含稅金額", hint: "單件的含稅取得金額（列帳、列管判斷用），不是整列合計；數字，不可為負" },
   { key: "amount_net", header: "未稅金額", hint: "單件的未稅取得金額，可空；不可大於含稅金額" },
-  { key: "quantity", header: "數量", hint: "整數 1 到 300，留空視為 1。同一列的數量視為同一批：數量 2 以上時財產編號共用流水、加 3 碼子編碼" },
+  { key: "quantity", header: "數量", hint: `整數 1 到 ${MAX_OPENING_ROW_QUANTITY}，留空視為 1。同一列的數量視為同一批：數量 2 以上時財產編號共用流水、加 3 碼子編碼；全檔數量合計最多 ${MAX_OPENING_QUANTITY.toLocaleString("en-US")} 件` },
   { key: "asset_class_code", header: "資產分類碼", hint: "11 土地、21 房屋及建物、31 機器設備、41 運輸設備、51 生財器具、61 辦公設備、71 資訊設備、81 租賃資產、91 軟體及資訊系統；可空，預設帶品類的預設分類碼", text: true },
   { key: "useful_life_years", header: "耐用年數", hint: "數字（年），可空，預設帶品類的預設耐用年數；耐用年數不到 2 年的高價品只列管" },
   { key: "equipment_category_code", header: "設備分類代碼", hint: "既有設備分類的代碼（見「代碼對照」分頁），用來產生設備卡號；品號已綁定設備型號時可留空", text: true },
@@ -37,6 +47,23 @@ export const OPENING_COLUMNS: OpeningColumn[] = [
   { key: "part_category_code", header: "料件分類代碼", hint: "選填：系統為新品號建立料件時放的料件分類代碼；沒填就放「期初建檔設備」", text: true },
   { key: "notes", header: "備註", hint: "最長 1000 字" },
 ];
+
+/** 條件必填（二擇一／三選一）的欄位：範本表頭加「△」。 */
+export const OPENING_CONDITIONAL_KEYS = ["part_code", "item_category_code", "store_code", "department", "location"] as const;
+/** 範本表頭上的標示：必填加「*」、條件必填加「△」。 */
+export function openingHeaderLabel(col: OpeningColumn): string {
+  if (col.required) return `${col.header}*`;
+  if ((OPENING_CONDITIONAL_KEYS as readonly string[]).includes(col.key)) return `${col.header}△`;
+  return col.header;
+}
+/** 讀檔時還原表頭：拿掉尾端的「*」「△」等標示與空白。 */
+export function normalizeOpeningHeader(text: string): string {
+  return text.replace(/[\s*＊△▲※]+$/, "").trim();
+}
+export function isOpeningExampleName(name: string): boolean {
+  const t = name.trim();
+  return t.startsWith(OPENING_EXAMPLE_MARK) || t.startsWith("[範例]") || t.startsWith("［範例］");
+}
 
 export const OPENING_STATUS_BY_LABEL: Record<string, string> = { 使用中: "ACTIVE", 暫停使用: "TEMPORARILY_STOPPED", 備品: "SPARE", 退役: "RETIRED" };
 
@@ -62,21 +89,39 @@ export function parseDecimal(text: string): number | null {
   return Number(t);
 }
 
+/** 讀取列數上限（含表頭）。資料列最多 MAX_OPENING_ROWS，其餘留給空白列與範例列；超過就明確拒收，不會無聲截斷。 */
+export const OPENING_SHEET_READ_ROWS = MAX_OPENING_ROWS * 2 + 2;
+
 /** 讀 Excel 第一個工作表：第一列為表頭，空白列略過。檔案層級的問題丟 ImportFileError。 */
 export function parseOpeningWorkbook(buffer: Buffer): OpeningRawRow[] {
+  return parseOpeningWorkbookDetailed(buffer).rows;
+}
+
+/** 同 parseOpeningWorkbook，另外回報略過了幾列範例（名稱開頭是「【範例】」的列），讓預檢摘要告訴使用者。 */
+export function parseOpeningWorkbookDetailed(buffer: Buffer): { rows: OpeningRawRow[]; skippedExamples: number } {
   if (buffer.length < 4 || buffer[0] !== 0x50 || buffer[1] !== 0x4b) throw new ImportFileError("檔案不是 Excel（.xlsx）格式，請下載範本後填寫");
   assertSafeZip(buffer);
   let book: XLSX.WorkBook;
   try {
-    book = XLSX.read(buffer, { type: "buffer", cellDates: false, sheetRows: MAX_IMPORT_ROWS * 2 + 2 });
+    book = XLSX.read(buffer, { type: "buffer", cellDates: false, sheetRows: OPENING_SHEET_READ_ROWS });
   } catch {
     throw new ImportFileError("無法讀取這個 Excel 檔，請確認檔案沒有損毀，或重新下載範本");
   }
-  const sheet = book.Sheets[book.SheetNames[0]];
+  const sheetName = [OPENING_SHEET_NAME, ...OPENING_LEGACY_SHEET_NAMES].find((n) => book.SheetNames.includes(n))
+    ?? book.SheetNames.find((n) => n !== OPENING_GUIDE_SHEET_NAME) ?? book.SheetNames[0];
+  const sheet = sheetName ? book.Sheets[sheetName] : undefined;
   if (!sheet) throw new ImportFileError("檔案中沒有工作表");
+  // sheetRows 會把超出的列直接丟掉；讀完要檢查工作表實際範圍（!fullref），超過讀取上限就拒收，免得後面的資料被無聲略過
+  const fullRef = (sheet as XLSX.WorkSheet)["!fullref"];
+  if (typeof fullRef === "string") {
+    const actualRows = XLSX.utils.decode_range(fullRef).e.r + 1;
+    if (actualRows > OPENING_SHEET_READ_ROWS) {
+      throw new ImportFileError(`檔案的工作表有 ${actualRows} 列，超過可讀取的 ${OPENING_SHEET_READ_ROWS} 列（資料單次最多 ${MAX_OPENING_ROWS} 列）。請刪除多餘的空白列或分成多個檔案後再上傳`);
+    }
+  }
   const date1904 = !!book.Workbook?.WBProps?.date1904;
   const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: "", blankrows: true, raw: true });
-  const headers = (matrix[0] || []).map(cellText);
+  const headers = (matrix[0] || []).map((h) => normalizeOpeningHeader(cellText(h)));
   const missing = OPENING_COLUMNS.filter((c) => c.required).map((c) => c.header).filter((h) => !headers.includes(h));
   if (missing.length) throw new ImportFileError(`第一列必須是欄位標題，缺少：${missing.join("、")}。請使用下載的範本`);
   const dup = OPENING_COLUMNS.map((c) => c.header).filter((h) => headers.filter((x) => x === h).length > 1);
@@ -87,6 +132,7 @@ export function parseOpeningWorkbook(buffer: Buffer): OpeningRawRow[] {
     if (i >= 0) index.set(c.key, i);
   }
   const out: OpeningRawRow[] = [];
+  let skippedExamples = 0;
   for (let r = 1; r < matrix.length; r++) {
     const cells: Record<string, string> = {};
     let any = false;
@@ -97,11 +143,12 @@ export function parseOpeningWorkbook(buffer: Buffer): OpeningRawRow[] {
       cells[c.key] = text;
       if (text) any = true;
     }
-    if (any) out.push({ row_no: r + 1, cells });
+    if (any && isOpeningExampleName(cells.name || "")) skippedExamples++;
+    else if (any) out.push({ row_no: r + 1, cells });
   }
-  if (!out.length) throw new ImportFileError("檔案裡沒有任何資料列（第二列起填入設備）");
-  if (out.length > MAX_OPENING_ROWS) throw new ImportFileError(`單次最多匯入 ${MAX_OPENING_ROWS} 列，這個檔案有 ${out.length} 列，請分成多個檔案`);
-  return out;
+  if (!out.length) throw new ImportFileError(`檔案裡沒有任何資料列（「${OPENING_SHEET_NAME}」工作表第二列起填入設備；名稱開頭是「${OPENING_EXAMPLE_MARK}」的範例列會略過）`);
+  if (out.length > MAX_OPENING_ROWS) throw new ImportFileError(`單次最多匯入 ${MAX_OPENING_ROWS} 列，這個檔案有 ${out.length} 列，請分成多個檔案（每個檔案最多 ${MAX_OPENING_ROWS} 列）`);
+  return { rows: out, skippedExamples };
 }
 
 /** 單列：中文值轉資料庫值並檢查格式。errors 為空才會有 row。 */
@@ -135,7 +182,7 @@ export function mapOpeningRow(raw: OpeningRawRow): OpeningMapped {
   let quantity = 1;
   if (c.quantity) {
     const q = parseDecimal(c.quantity);
-    if (q === null || !Number.isInteger(q) || q < 1 || q > MAX_OPENING_QUANTITY) err("quantity", `「${c.quantity}」不是有效的數量（整數 1 到 ${MAX_OPENING_QUANTITY}）`);
+    if (q === null || !Number.isInteger(q) || q < 1 || q > MAX_OPENING_ROW_QUANTITY) err("quantity", `「${c.quantity}」不是有效的數量（整數 1 到 ${MAX_OPENING_ROW_QUANTITY}）`);
     else quantity = q;
   }
   if (quantity > 1 && c.serial_number) err("serial_number", "數量大於 1 時請留空（序號每件不同，請分列填寫）");
@@ -166,7 +213,18 @@ export function mapOpeningRow(raw: OpeningRawRow): OpeningMapped {
 }
 
 export function mapOpeningRows(rows: OpeningRawRow[]): OpeningMapped[] {
-  return rows.map(mapOpeningRow);
+  const mapped = rows.map(mapOpeningRow);
+  // 全檔數量合計上限：依列序累加，超過的那一列起不能匯入（資料庫函式會用同一條規則再檢查一次）
+  let total = 0;
+  for (const m of mapped) {
+    if (!m.row) continue;
+    total += m.quantity;
+    if (total > MAX_OPENING_QUANTITY) {
+      m.errors.push(`全部列的數量合計超過 ${MAX_OPENING_QUANTITY.toLocaleString("en-US")} 件，請分檔匯入`);
+      m.row = null;
+    }
+  }
+  return mapped;
 }
 
 /** 單筆新增表單：欄位就是 Excel 的同一組（key 同上），沿用同一套格式檢查。 */

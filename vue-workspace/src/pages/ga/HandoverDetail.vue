@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import { api } from "../../api";
 import GaShell from "../../components/ga/GaShell.vue";
 import HandoverStatusBadge from "../../components/ga/HandoverStatusBadge.vue";
+import HandoverPrintSheet from "../../components/ga/HandoverPrintSheet.vue";
 import Modal from "../../components/Modal.vue";
 import { openGaPage, useGaGuard, useRefreshOnActivate } from "../../lib/ga";
 import { formatDateTime } from "../../lib/ga-transfers";
@@ -99,6 +100,7 @@ async function copyLink() {
             <button v-if="d.canSign" type="button" class="primary" data-testid="handover-go-sign" @click="openGaPage('ga-handover-sign', d.id)">點收並簽名（{{ d.party === "OUT" ? "交出店長" : "接收店長" }}）</button>
             <button v-if="d.canClose" type="button" class="primary" data-testid="handover-close" @click="startMode('close')">總務結案</button>
             <button v-if="d.canCancel" type="button" data-testid="handover-cancel" @click="startMode('cancel')">取消交接單</button>
+            <HandoverPrintSheet :d="d" />
           </div>
           <p v-if="d.status === 'WAITING_CLOSE'" class="notice" role="note">雙方店長都已簽名，等總務確認結案。<template v-if="diffCount"> 有 {{ diffCount }} 項設備被註記差異，請先看下方清單再結案。</template></p>
         </section>

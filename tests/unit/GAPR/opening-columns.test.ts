@@ -43,7 +43,8 @@ describe('期初建檔 Excel 欄位與格式檢查', () => {
     expect(mapOpeningRow(raw({ ...ok, amount_gross: '100', amount_net: '200' })).errors.join()).toContain('不可大於含稅金額');
     expect(mapOpeningRow(raw({ ...ok, quantity: '0' })).errors.join()).toContain('數量');
     expect(mapOpeningRow(raw({ ...ok, quantity: '1.5' })).errors.join()).toContain('數量');
-    expect(mapOpeningRow(raw({ ...ok, quantity: '501' })).errors.join()).toContain('數量');
+    expect(mapOpeningRow(raw({ ...ok, quantity: '1000' })).errors.join()).toContain('數量');
+    expect(mapOpeningRow(raw({ ...ok, quantity: '999' })).errors).toEqual([]);
     expect(mapOpeningRow(raw({ ...ok, useful_life_years: '100' })).errors.join()).toContain('年數');
   });
   it('數量大於 1 時序號與舊財產編號要分列填寫', () => {
@@ -85,9 +86,9 @@ describe('期初建檔 Excel 檔案讀取', () => {
     expect(() => parseOpeningWorkbook(workbook(H(['name', 'acquired_at']), []))).toThrow(ImportFileError);
     expect(() => parseOpeningWorkbook(Buffer.from('hello world'))).toThrow(/不是 Excel/);
   });
-  it('超過 300 列拒收', () => {
-    const many = Array.from({ length: 501 }, (_, i) => [`n${i}`, '2026-01-01']);
-    expect(() => parseOpeningWorkbook(workbook(H(['name', 'acquired_at']), many))).toThrow(/最多匯入 300/);
+  it('超過 2,000 列拒收（2026-12 由 300 列提高）', () => {
+    const many = Array.from({ length: 2001 }, (_, i) => [`n${i}`, '2026-01-01']);
+    expect(() => parseOpeningWorkbook(workbook(H(['name', 'acquired_at']), many))).toThrow(/最多匯入 2000/);
   });
 });
 

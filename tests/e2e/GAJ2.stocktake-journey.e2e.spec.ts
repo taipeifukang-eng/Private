@@ -212,6 +212,29 @@ test('主管核准：盤點結案，毀損設備改為暫停使用、地點不�
   expect(plan.status).toBe('CLOSED');
   const ev = (await db().from('ga_stocktake_events').select('event_type').eq('plan_id', S.plan.id)).data || [];
   expect(ev.map((e: any) => e.event_type)).toEqual(expect.arrayContaining(['APPROVED', 'ITEM_APPLIED']));
+  // 差異報告匯出 Excel：主管（核准＋查看）可下載，店長（只有初盤）不行；讀回驗證分頁、核准人、差異筆數與處理結果
+  const exportUrl = `/api/workspace/general-affairs/stocktakes/${S.plan.id}/report/export`;
+  expect((await sm.api.fetch(exportUrl)).status(), '只有初盤權限的店長不能匯出').toBe(403);
+  const xr = await boss.api.fetch(exportUrl);
+  expect(xr.status()).toBe(200);
+  expect(xr.headers()['content-type']).toContain('spreadsheetml');
+  const XLSX = await import('xlsx');
+  const wb = XLSX.read(await xr.body(), { type: 'buffer' });
+  expect(wb.SheetNames).toEqual(['摘要', '差異明細', '全部盤點明細']);
+  const sumMap = new Map((XLSX.utils.sheet_to_json(wb.Sheets['摘要'], { header: 1 }) as any[][]).map((r) => [r[0], r[1]]));
+  expect(sumMap.get('計畫號')).toBe(S.plan.plan_no);
+  expect(sumMap.get('狀態')).toBe('已結案');
+  expect(sumMap.get('核准人')).toBe('GAJ2 主管');
+  expect(sumMap.get('核准意見')).toBe('核准結案');
+  expect(String(sumMap.get('核准時間'))).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  const diffRows = XLSX.utils.sheet_to_json(wb.Sheets['差異明細']) as any[];
+  const allRows = XLSX.utils.sheet_to_json(wb.Sheets['全部盤點明細']) as any[];
+  expect(allRows.length).toBeGreaterThan(diffRows.length);
+  expect(diffRows.filter((r) => r['差異類型'].includes('盤虧'))).toHaveLength(2);
+  expect(diffRows.filter((r) => r['差異類型'].includes('盤盈'))).toHaveLength(3);
+  expect(diffRows.some((r) => r['差異類型'].includes('資料不符') && r['差異類型'].includes('毀損'))).toBe(true);
+  expect(diffRows.find((r) => String(r['處理結果']).includes(S.scrap.scrap_no))?.['處理結果']).toContain(`報廢單 ${S.scrap.scrap_no}（草稿）`);
+  expect(diffRows.filter((r) => String(r['處理結果']).includes('補建卡待辦（待處理）'))).toHaveLength(2);
   // 結案後不能再改
   expect((await callApi(ga, 'POST', `stocktakes/${S.plan.id}/actions`, { action: 'cancel', note: '想取消' })).status).toBeGreaterThanOrEqual(400);
 

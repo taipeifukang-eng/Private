@@ -110,7 +110,7 @@ const surplusKind = ref<"equipment" | "free" | null>(null);
 const surplusBusy = ref(false);
 const surplusError = ref("");
 
-async function lookup(raw: string) {
+async function lookup(raw: string, fromScan = false) {
   const u = current.value;
   const c = raw.trim();
   if (!u || !c) return;
@@ -121,7 +121,7 @@ async function lookup(raw: string) {
     const res = await api<{ data: { item: StocktakeItem | null; equipment: { id: string; name: string; asset_code: string | null } } }>(`general-affairs/stocktakes/${u.plan_id}/lookup?code=${encodeURIComponent(c)}`);
     code.value = "";
     if (res.data.item) {
-      if (res.data.item.unit_id !== u.id) { error.value = "這件設備在這份盤點的別的單位清冊內，請回到該單位標記。"; return; }
+      if (res.data.item.unit_id !== u.id) { error.value = `${res.data.item.item_name}在這份盤點的別的單位清冊內，不是這個單位的設備，請回到該單位標記。`; return; }
       if (!canEdit.value) { error.value = "這個單位已回報初盤完成或已不在初盤階段，不能再標記。"; return; }
       marking.value = res.data.item;
     } else {
@@ -131,14 +131,16 @@ async function lookup(raw: string) {
       surplusError.value = "";
     }
   } catch (e) {
-    error.value = (e as Error).message;
+    const msg = (e as Error).message;
+    // 掃到別的 QR（不是本系統設備標籤、已作廢、不在這份盤點範圍）時，帶上掃到的內容方便判斷
+    error.value = fromScan ? `掃到的 QR（${raw.trim().slice(0, 60)}）：${msg}` : msg;
   } finally {
     looking.value = false;
   }
 }
 function scanned(value: string) {
   scanning.value = false;
-  lookup(value);
+  lookup(value, true);
 }
 function openFree() {
   surplusKind.value = "free";

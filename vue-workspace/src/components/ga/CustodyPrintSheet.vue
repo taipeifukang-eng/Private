@@ -42,7 +42,8 @@ h1 { font-size: 18pt; margin: 0 0 2px; text-align: center; }
 table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
 th, td { border: 1px solid #555; padding: 4px 6px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
 th { background: #eee; white-space: nowrap; }
-.items th:first-child, .items td:first-child { width: 28px; text-align: center; }
+.items th:first-child, .items td:first-child { width: 32px; text-align: center; white-space: nowrap; }
+tbody tr:last-child th, tbody tr:last-child td { border-bottom: 1px solid #555; }
 tr { break-inside: avoid; }
 thead { display: table-header-group; }
 .decl { margin: 12px 0; }

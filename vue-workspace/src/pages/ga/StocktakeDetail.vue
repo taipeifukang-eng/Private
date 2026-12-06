@@ -5,6 +5,7 @@ import GaShell from "../../components/ga/GaShell.vue";
 import Modal from "../../components/Modal.vue";
 import StocktakeReviewDialog from "../../components/ga/StocktakeReviewDialog.vue";
 import StocktakeCardTodos from "../../components/ga/StocktakeCardTodos.vue";
+import StocktakePrintSheet from "../../components/ga/StocktakePrintSheet.vue";
 import EquipmentScrapDetailDialog from "../../components/ga/EquipmentScrapDetailDialog.vue";
 import ScrapStatusBadge from "../../components/ga/ScrapStatusBadge.vue";
 import { openGaPage, useDebounced, useGaGuard, useLatest, useRefreshOnActivate } from "../../lib/ga";
@@ -12,7 +13,6 @@ import {
   DIFF_TAGS, DIFF_TAG_LABEL, EVENT_LABEL, STOCKTAKE_ACTION_LABEL, STOCKTAKE_DISPOSITION_LABEL, STOCKTAKE_ITEM_KIND_LABEL, STOCKTAKE_STATUS_LABEL, STOCKTAKE_TRANSITIONS, STOCKTAKE_TYPE_LABEL, STOCKTAKE_UNIT_KIND_LABEL,
   flagsText, quantityDiff, resultText, statusClass, type DiffTag, type PlanDetail, type StocktakeAction, type StocktakeItem, type Summary,
 } from "../../lib/ga-stocktakes";
-import { downloadXlsx } from "../../lib/xlsx";
 import { formatDateTime } from "../../lib/ga-transfers";
 import { useSession, type WorkTab } from "../../stores";
 
@@ -166,28 +166,29 @@ const diffText = (i: StocktakeItem) => {
   return d === null ? "" : d > 0 ? `+${d}` : String(d);
 };
 
+const exporting = ref(false);
+/** 匯出 Excel：呼叫伺服端匯出（完整三個分頁，不受畫面篩選與分頁影響）。 */
 async function exportXlsx() {
-  const rows = items.value.map((i) => ({
-    單位: i.unit_label || "",
-    種類: STOCKTAKE_ITEM_KIND_LABEL[i.item_kind],
-    名稱: i.item_name,
-    設備卡號: i.asset_code || "",
-    財產編號: i.property_no || "",
-    品號: i.part_code || "",
-    清冊位置: i.snap_location || "",
-    清冊保管: i.snap_custodian || "",
-    帳面數量: i.system_qty ?? "",
-    盤點結果: resultText(i),
-    差異數量: diffText(i),
-    差異類型: i.tags.map((t) => DIFF_TAG_LABEL[t]).join("、"),
-    狀況與註記: [flagsText(i), i.count_note, i.recount_note].filter(Boolean).join("；"),
-    初盤人: i.counted_by_name || "",
-    複盤人: i.recounted_by_name || "",
-    處理方式: STOCKTAKE_DISPOSITION_LABEL[i.effective_disposition],
-    處理說明: i.review_note || "",
-  }));
-  if (!rows.length) { error.value = "目前沒有可匯出的項目"; return; }
-  await downloadXlsx(rows, `盤點差異報告_${plan.value?.plan_no || ""}`, "差異報告");
+  if (exporting.value || !plan.value) return;
+  exporting.value = true;
+  error.value = "";
+  try {
+    const res = await fetch(`/api/workspace/general-affairs/stocktakes/${plan.value.id}/report/export`, { credentials: "same-origin" });
+    if (!res.ok) throw new ApiError(res.status, ((await res.json().catch(() => ({}))) as { error?: string }).error || "匯出失敗，請稍後重試");
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `盤點差異報告_${plan.value.plan_no || ""}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    notice.value = res.headers.get("X-Export-Truncated") === "true" ? "項目很多，只匯出前 10,000 筆。" : "已匯出完整差異報告（摘要、差異明細、全部盤點明細）。";
+  } catch (e) {
+    error.value = (e as Error).message;
+  } finally {
+    exporting.value = false;
+  }
 }
 
 // ----- 盤虧自動建立的報廢單草稿：點開看詳情（確認後才送出，由報廢單流程處理）
@@ -238,6 +239,7 @@ function eventText(e: PlanDetail["events"][number]) {
         <div class="actions" data-testid="stocktake-actions">
           <button v-for="a in visibleActions" :key="a.action" type="button" :class="{ primary: a.primary, danger: a.danger }" :data-testid="`stocktake-act-${a.action}`" @click="startAct(a.action)">{{ STOCKTAKE_ACTION_LABEL[a.action] }}</button>
           <button v-if="plan.can_count" type="button" data-testid="stocktake-go-count" @click="openGaPage('ga-stocktake-count', plan.id)">進入初盤</button>
+          <StocktakePrintSheet v-if="plan.permissions.view" :plan="plan" />
         </div>
 
         <section class="block">
@@ -267,7 +269,7 @@ function eventText(e: PlanDetail["events"][number]) {
             <label class="grow">搜尋<input v-model="search" type="search" placeholder="名稱、設備卡號、財產編號、位置" aria-label="搜尋盤點項目" /></label>
             <label>單位<select v-model="unitFilter" aria-label="單位篩選"><option value="">全部</option><option v-for="u in plan.units" :key="u.id" :value="u.id">{{ u.label }}</option></select></label>
             <label class="check"><input v-model="diffOnly" type="checkbox" :disabled="!!tag" /> 只看有差異</label>
-            <button type="button" data-testid="stocktake-export" @click="exportXlsx">匯出 Excel</button>
+            <button type="button" data-testid="stocktake-export" :disabled="exporting" @click="exportXlsx">匯出 Excel</button>
           </div>
           <div class="list-meta"><span>共 {{ items.length }} 項</span><span v-if="reportLoading" role="status">載入中…</span></div>
           <ul class="items" aria-label="盤點差異項目">

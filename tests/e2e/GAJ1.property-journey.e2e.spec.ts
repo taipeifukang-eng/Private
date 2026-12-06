@@ -269,3 +269,32 @@ test('採購驗收建卡：到貨直接建設備 2 台，同批子編碼 001、0
   expect(cat.body.rows.map((r: any) => r.propertyNo).sort()).toEqual(eq.map((e) => e.property_no).sort());
   S.poEq = eq;
 });
+
+test('Excel 範本：下載的範本說明頁在前、填寫頁有範例與下拉；填資料後預檢通過（範例列自動略過、不寫入）', async () => {
+  test.setTimeout(120_000);
+  const r = await ga.api.fetch('/api/workspace/general-affairs/property/opening/template');
+  expect(r.status()).toBe(200);
+  expect(r.headers()['content-type']).toContain('spreadsheetml');
+  const tpl = await r.body();
+  const book = XLSX.read(tpl);
+  expect(book.SheetNames).toEqual(['說明', '填寫', '代碼對照', '清單']);
+  expect(book.Workbook?.Sheets?.[3]?.Hidden).toBe(1);
+  const grid = XLSX.utils.sheet_to_json<unknown[]>(book.Sheets['填寫'], { header: 1, defval: '' });
+  expect(grid[0]).toContain('名稱*');
+  expect(grid).toHaveLength(3); // 表頭＋兩列範例
+  // 原封不動上傳：只有範例列 -> 沒有資料列（不是欄位標題錯誤）
+  const empty = await callApi(ga, 'POST', 'property/opening/check', undefined, { multipart: upload(Buffer.from(tpl), '範本原樣') });
+  expect(empty.status).toBe(400);
+  expect(JSON.stringify(empty.body)).toContain('沒有任何資料列');
+  // 在第 4 列填資料後預檢
+  const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+  const row = OPENING_COLUMNS.map((c) => ({ item_category_code: 'GJQA', name: m7Name('GJ1 範本預檢'), acquired_at: today, amount_gross: 31500, quantity: 2, equipment_category_code: 'IC0201', store_code: 'VW001' } as Record<string, string | number>)[c.key] ?? '');
+  XLSX.utils.sheet_add_aoa(book.Sheets['填寫'], [row], { origin: 'A4' });
+  const filled = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  const chk = await callApi(ga, 'POST', 'property/opening/check', undefined, { multipart: upload(filled, '範本預檢') });
+  expect(chk.status, JSON.stringify(chk.body)).toBe(200);
+  expect(chk.body.canCommit, JSON.stringify(chk.body.rows)).toBe(true);
+  expect(chk.body.summary).toMatchObject({ total: 1, okCount: 1, errorCount: 0, equipmentCount: 2 });
+  expect(chk.body.rows[0].rowNo).toBe(4);
+  expect(chk.body.rows[0].propertyType).toBe('CONTROL');
+});

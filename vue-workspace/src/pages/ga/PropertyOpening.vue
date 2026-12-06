@@ -29,7 +29,7 @@ type Row = {
   rowNo: number; name: string; quantity: number; ok: boolean; errors: string[]; partCode: string | null; partCreated: boolean; propertyType: string | null;
   firstPropertyNo: string | null; lastPropertyNo: string | null; firstAssetCode: string | null; lastAssetCode: string | null; holderKind: string | null;
 };
-type Summary = { total: number; okCount: number; errorCount: number; equipmentCount: number };
+type Summary = { total: number; okCount: number; errorCount: number; equipmentCount: number; skippedExamples?: number };
 type Result = { dryRun: boolean; committed: boolean; alreadyImported: boolean; batchId: string | null; fileName: string; canCommit: boolean; summary: Summary; rows: Row[]; todoLink?: { linked: boolean; error?: string } };
 // 從盤點「補建卡待辦」開啟時帶來的資料（單筆新增建好後待辦自動結案）
 type StocktakeTodo = { id: string; name: string; place: string; plan_no: string; brand_model: string; serial_number: string; note: string };
@@ -38,7 +38,9 @@ const mode = ref<"excel" | "single">("excel");
 const ref0 = ref<Ref | null>(null);
 const error = ref("");
 const busy = ref(false);
-const MAX_BYTES = 2 * 1024 * 1024;
+// 與伺服端 MAX_OPENING_BYTES 一致（2,000 列的檔案約 0.2～0.5MB；Vercel 請求本體上限 4.5MB，所以抓 4MB）
+const MAX_BYTES = 4 * 1024 * 1024;
+const MAX_ROWS = 2000;
 
 onMounted(async () => {
   applyTodo(props.tab.payload);
@@ -72,7 +74,7 @@ async function pick(event: Event) {
   error.value = "";
   if (!f) return;
   if (!/\.xlsx$/i.test(f.name)) { file.value = null; error.value = "只收 Excel（.xlsx）檔，請使用下載的範本"; return; }
-  if (f.size > MAX_BYTES) { file.value = null; error.value = "檔案太大，上限 2MB"; return; }
+  if (f.size > MAX_BYTES) { file.value = null; error.value = "檔案太大，上限 4MB"; return; }
   file.value = f;
   key.value = await keyOf(f);
   void check();
@@ -116,7 +118,7 @@ async function downloadTemplate() {
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a");
     a.href = url;
-    a.download = "期初建檔匯入範本.xlsx";
+    a.download = "期初建檔填寫範本.xlsx";
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (e) {
@@ -244,8 +246,8 @@ const previewRow = computed(() => preview.value?.rows[0] || null);
         <template v-else>
           <section class="steps" aria-label="匯入步驟">
             <ol>
-              <li><strong>1. 下載範本</strong><span class="muted">第一個工作表是填寫資料處，「填寫說明」與「代碼對照」分頁可查欄位、品類、分類碼、門市、單位與庫存位置代碼。</span></li>
-              <li><strong>2. 填好後上傳</strong><span class="muted">只收 .xlsx，2MB 以內、300 列以內、全部數量合計 300 件以內（超過請分檔）；上傳後會立刻預檢，還不會寫入。</span></li>
+              <li><strong>1. 下載範本</strong><span class="muted">第一頁「說明」是白話填寫說明，第二頁「填寫」才是填資料的地方（名稱後有「*」一定要填、「△」是二擇一或三選一；前兩列是範例，匯入時自動略過）；「代碼對照」可查品類、分類碼、門市、單位與庫存位置代碼，常用欄位有下拉選單。</span></li>
+              <li><strong>2. 填好後上傳</strong><span class="muted">只收 .xlsx，4MB 以內、{{ MAX_ROWS.toLocaleString() }} 列以內、全部數量合計 {{ MAX_ROWS.toLocaleString() }} 件以內（超過請分檔）；上傳後會立刻預檢，還不會寫入。</span></li>
               <li><strong>3. 確認預檢結果，再按「確認匯入」</strong><span class="muted">有錯誤的列會標出原因，改好 Excel 重新上傳即可；任何一列有錯整批都不會匯入。</span></li>
             </ol>
             <div class="pick">
@@ -253,6 +255,7 @@ const previewRow = computed(() => preview.value?.rows[0] || null);
               <button type="button" class="primary" :disabled="busy" @click="input?.click()">{{ file ? "重新選擇檔案" : "選擇 Excel 檔" }}</button>
               <span v-if="file" class="muted" data-testid="import-file-name">{{ file.name }}</span>
               <span v-if="busy" role="status" class="muted">處理中…</span>
+              <button v-if="file && !result && !busy" type="button" data-testid="recheck-import" @click="check">重新預檢</button>
             </div>
           </section>
 
@@ -265,6 +268,7 @@ const previewRow = computed(() => preview.value?.rows[0] || null);
               <div><span class="muted">不編財產編號</span><strong>{{ countBy("NONE") }}</strong></div>
               <div :class="{ bad: result.summary.errorCount > 0 }"><span class="muted">有問題的列</span><strong data-testid="error-count">{{ result.summary.errorCount }}</strong></div>
             </div>
+            <p v-if="result.summary.skippedExamples" class="muted" role="status" data-testid="skipped-examples">已略過 {{ result.summary.skippedExamples }} 列範例（名稱開頭是「【範例】」的列不會匯入）。</p>
             <p v-if="result.alreadyImported" class="notice" role="status" data-testid="already-imported">這個檔案內容已經匯入過了（{{ result.summary.total }} 列、{{ result.summary.equipmentCount }} 件），不會重複新增。如果匯入的設備後來被刪除想重匯，請先修改檔案內容（例如備註）再上傳。</p>
             <p v-else-if="result.summary.errorCount" class="notice error" role="alert">有 {{ result.summary.errorCount }} 列沒有通過檢查，整批都不會匯入。請依下方原因修改 Excel 後重新上傳。</p>
             <p v-else class="notice success" role="status">全部 {{ result.summary.total }} 列都通過檢查，可以匯入。下方的財產編號是預計值，正式寫入時以系統當下取號為準。</p>
