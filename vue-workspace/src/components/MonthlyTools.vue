@@ -212,6 +212,8 @@ async function activity(r:any){const sequence=++openSequence;dialogLoading.value
        <tr v-if="!entries.length"><td :colspan="fields[mode].length+2">尚無紀錄。</td></tr>
       </tbody></table></div>
       <p v-if="mode==='transport'" class="muted">只列出本月有交通費的人員；按「新增一列」從本月名冊挑人。移除的人員存檔後交通費歸零。</p>
+      <p v-if="mode==='transport'&&!transportRoster.length" class="notice" data-testid="transport-empty-roster">本月名冊還沒有人員，無法新增交通費。請先關閉視窗，在人員狀態頁「初始化本月人員」或「手動新增員工」後再登記。</p>
+      <p v-else-if="mode==='transport'&&!transportChoices('').length" class="muted" data-testid="transport-all-listed">本月名冊的人員都已列出，直接修改上方金額即可。</p>
       <button type="button" :disabled="mode==='transport'&&!transportChoices('').length" @click="add">{{mode==='transport'?'新增一列':'新增一筆'}}</button>
      </template>
      <div v-else-if="mode==='stats'||mode==='supportHours'" class="monthly-form-grid"><label v-for="[key,label] in mode==='stats'?statsFields:supportFields">{{label}}<input type="number" min="0" step="any" v-model.number="form[key]" required /></label></div>
