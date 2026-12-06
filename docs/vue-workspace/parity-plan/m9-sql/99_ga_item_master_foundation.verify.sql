@@ -1,0 +1,24 @@
+-- 唯讀驗證 99_ga_item_master_foundation.sql（只有 SELECT）。每列 ok 應為 true。
+SELECT '管理分類 6 筆' AS item, (SELECT count(*) = 6 FROM public.ga_item_mgmt_categories) AS ok
+UNION ALL SELECT '資產分類碼 9 筆', (SELECT count(*) = 9 FROM public.ga_asset_classes)
+UNION ALL SELECT '品類種子 40 筆（含自訂則 >= 40）', (SELECT count(*) >= 40 FROM public.ga_item_categories)
+UNION ALL SELECT '品類英文碼唯一索引', to_regclass('public.uq_ga_item_categories_code') IS NOT NULL
+UNION ALL SELECT 'ga_parts 新欄位 item_category_id／legacy_part_code', (SELECT count(*) = 3 FROM information_schema.columns WHERE table_schema='public' AND table_name='ga_parts' AND column_name IN ('item_category_id','legacy_part_code','part_code_assigned_at'))
+UNION ALL SELECT 'ga_equipment 新欄位 17 個', (SELECT count(*) = 17 FROM information_schema.columns WHERE table_schema='public' AND table_name='ga_equipment' AND column_name IN ('part_id','property_type','property_no','asset_class_code','property_serial','property_sub','property_batch_id','acquisition_amount_gross','acquisition_amount_net','useful_life_years','legacy_property_no','registration_status','registration_confirmed_at','registration_confirmed_by','use_department_id','custodian_employee_id','inventory_location_id') ) 
+UNION ALL SELECT 'ga_equipment.installed_in_equipment_id 存在', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='ga_equipment' AND column_name='installed_in_equipment_id')
+UNION ALL SELECT 'ga_equipment.store_id 已可空', (SELECT is_nullable = 'YES' FROM information_schema.columns WHERE table_schema='public' AND table_name='ga_equipment' AND column_name='store_id')
+UNION ALL SELECT '放在哪裡 CHECK 存在', EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ga_equipment_placement_check')
+UNION ALL SELECT '財產編號部分唯一索引', to_regclass('public.uq_ga_equipment_property_no_active') IS NOT NULL
+UNION ALL SELECT 'ga_validate_equipment 已含 store_id 空值分支', position('IF NEW.store_id IS NOT NULL AND NOT ga_is_store_active(NEW.store_id) THEN' IN pg_get_functiondef('public.ga_validate_equipment()'::regprocedure)) > 0
+UNION ALL SELECT 'ga_validate_equipment 取號呼叫仍在（沒被改壞）', position('ga_next_equipment_asset_code(NEW.category_id, NEW.purchased_at)' IN pg_get_functiondef('public.ga_validate_equipment()'::regprocedure)) > 0
+UNION ALL SELECT '料件更新白名單含 item_category_id', position('''item_category_id''' IN pg_get_functiondef('public.ga_ws_update_part_guarded(uuid,jsonb,timestamptz)'::regprocedure)) > 0
+UNION ALL SELECT '財產欄位守衛觸發器', EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_ga_equipment_property_guard' AND NOT tgisinternal)
+UNION ALL SELECT '三個門檻設定', (SELECT count(*) = 3 FROM public.ga_workflow_settings WHERE key IN ('property_ledger_threshold','property_control_threshold','property_ledger_min_life_years'))
+UNION ALL SELECT '判斷函式邊界 19999→NONE／20000→CONTROL／79999→CONTROL／80000→LEDGER', public.ga_property_judge(19999,3,false)='NONE' AND public.ga_property_judge(20000,3,false)='CONTROL' AND public.ga_property_judge(79999,3,false)='CONTROL' AND public.ga_property_judge(80000,3,false)='LEDGER'
+UNION ALL SELECT '判斷函式 80000 耐用1年→CONTROL、低價資訊儲存→CONTROL', public.ga_property_judge(80000,1,false)='CONTROL' AND public.ga_property_judge(100,1,true)='CONTROL'
+UNION ALL SELECT '財產編號組字 11 碼／14 碼', public.ga_property_no_format('LEDGER','71',123,NULL)='FKR17100123' AND public.ga_property_no_format('CONTROL','51',7,2)='FKR85100007002'
+UNION ALL SELECT '權限碼 11 個', (SELECT count(*) = 11 FROM public.permissions WHERE code IN ('general_affairs.item_master.view','general_affairs.item_master.manage','general_affairs.property.view','general_affairs.property.manage','general_affairs.stocktake.view','general_affairs.stocktake.manage','general_affairs.stocktake.count','general_affairs.stocktake.approve','general_affairs.handover.manage','general_affairs.handover.sign','general_affairs.custody.view') AND is_active)
+UNION ALL SELECT '管理員角色已授權 11 個新碼', (SELECT count(*) = 11 FROM public.role_permissions rp JOIN public.roles r ON r.id = rp.role_id JOIN public.permissions p ON p.id = rp.permission_id WHERE r.code = 'admin' AND rp.is_allowed AND p.code ~ '^general_affairs\.(item_master|property|stocktake|handover|custody)\.')
+UNION ALL SELECT '內部函式只有 service_role 可執行', NOT has_function_privilege('authenticated','public.ga_next_property_no(text,uuid,text,text,integer)','EXECUTE') AND has_function_privilege('service_role','public.ga_next_property_no(text,uuid,text,text,integer)','EXECUTE')
+UNION ALL SELECT '新表都開了 RLS', (SELECT bool_and(relrowsecurity) FROM pg_class WHERE relname IN ('ga_item_mgmt_categories','ga_item_categories','ga_asset_classes','ga_item_part_seq','ga_property_serials','ga_property_batches','ga_property_events'))
+UNION ALL SELECT '既有 asset_code 取號函式仍在', to_regprocedure('public.ga_next_equipment_asset_code(uuid,date)') IS NOT NULL AND to_regclass('public.ga_asset_code_sequences') IS NOT NULL;

@@ -12,8 +12,8 @@ import { hasGaCenterSwitch } from "./members";
 
 const BUCKET = "general-affairs-attachments";
 const SELECT =
-  "id,scrap_no,equipment_id,equipment_name,equipment_code,store_id,status,reason,disposal_method,replacement_equipment_id,request_id,created_by,created_by_name,submitted_by,submitted_at,approved_by_name,approved_at,approved_note,last_reject_by_name,last_reject_at,last_reject_reason,disposed_by_name,disposed_at,disposed_note,disposed_by_proxy,closed_at,canceled_by_name,canceled_at,canceled_reason,created_at,updated_at";
-type Row = Record<string, any> & { status: string; store_id: string };
+  "id,scrap_no,equipment_id,equipment_name,equipment_code,store_id,place_label,source_type,source_id,status,reason,disposal_method,replacement_equipment_id,request_id,created_by,created_by_name,submitted_by,submitted_at,approved_by_name,approved_at,approved_note,last_reject_by_name,last_reject_at,last_reject_reason,disposed_by_name,disposed_at,disposed_note,disposed_by_proxy,closed_at,canceled_by_name,canceled_at,canceled_reason,created_at,updated_at";
+type Row = Record<string, any> & { status: string; store_id: string | null };
 
 export async function equipmentScrapsApi(ctx: Context, request: NextRequest, rest: string[]) {
   const [id, action, sub] = rest;
@@ -49,14 +49,15 @@ async function readScope(ctx: Context) {
 }
 
 function whoFor(ctx: Context, mine: string[], order: Row): ScrapWho {
-  return { userId: ctx.user.id, manage: canManage(ctx), approve: canApprove(ctx), storeMember: mine.includes(order.store_id) };
+  return { userId: ctx.user.id, manage: canManage(ctx), approve: canApprove(ctx), storeMember: !!order.store_id && mine.includes(order.store_id) };
 }
 
 async function decorate(ctx: Context, rows: Row[], mine: string[]) {
   const ids = Array.from(new Set(rows.map((r) => r.store_id).filter(Boolean)));
   const stores = ids.length ? (((await must((adminClient() as any).from("stores").select("id,store_code,store_name,short_name").in("id", ids))) as any[]) || []) : [];
   const name = new Map(stores.map((s) => [s.id, `${s.store_code} ${s.short_name || s.store_name}`]));
-  return rows.map((r) => ({ ...r, store_name: name.get(r.store_id) || null, disposal_method_label: (DISPOSAL_METHOD_LABEL as Record<string, string>)[r.disposal_method] || r.disposal_method, ...scrapAbilities(r, whoFor(ctx, mine, r)) }));
+  // 總部與倉庫設備沒有門市（store_id 為空）：畫面上的「門市」欄改顯示建單當時的放置處文字（place_label）。
+  return rows.map((r) => ({ ...r, store_name: name.get(r.store_id) || r.place_label || null, disposal_method_label: (DISPOSAL_METHOD_LABEL as Record<string, string>)[r.disposal_method] || r.disposal_method, ...scrapAbilities(r, whoFor(ctx, mine, r)) }));
 }
 
 async function list(ctx: Context, url: URL) {
@@ -130,11 +131,18 @@ async function one(ctx: Context, rawId: string) {
     wide && t.replacement_equipment_id ? admin.from("ga_equipment").select("id,name,asset_code").eq("id", t.replacement_equipment_id).maybeSingle() : Promise.resolve({ data: null }),
     wide && t.request_id ? admin.from("ga_service_requests").select("id,title").eq("id", t.request_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
-  // 沒有任何門市名單成員的門市（例如總部）：只能由總務代報，畫面據此說明。
-  const mgr = await admin.from("store_managers").select("id", { count: "exact", head: true }).eq("store_id", t.store_id);
+  // 沒有任何門市名單成員的門市（例如總部）：只能由總務代報，畫面據此說明。總部與倉庫設備沒有門市，一律由總務回報。
+  const mgr = t.store_id ? await admin.from("store_managers").select("id", { count: "exact", head: true }).eq("store_id", t.store_id) : { count: 0 };
+  // 來源是盤點（盤虧自動建的草稿）：帶出盤點計畫號與名稱，畫面顯示來源並可連到盤點計畫（連結只給有盤點檢視權限者）
+  let source: { type: string; plan_id: string; plan_no: string; plan_name: string; can_open: boolean } | null = null;
+  if (t.source_type === "STOCKTAKE" && isUuid(t.source_id)) {
+    const pl = (await must(admin.from("ga_stocktake_plans").select("id,plan_no,name").eq("id", t.source_id).maybeSingle())) as Row | null;
+    if (pl) source = { type: "STOCKTAKE", plan_id: pl.id, plan_no: pl.plan_no, plan_name: pl.name, can_open: dbCan(ctx.permissions, GA.stocktakeView) || dbCan(ctx.permissions, GA.stocktakeManage) || dbCan(ctx.permissions, GA.stocktakeApprove) };
+  }
   return respond({
     data: {
       ...row,
+      source,
       equipment: eqRes.data || null,
       replacement: replRes.data || null,
       request: reqRes.data || null,

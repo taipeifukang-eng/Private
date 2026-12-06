@@ -218,6 +218,16 @@ export function gaNavigation(input: GaNavInput): GaNavGroup[] {
   if (flags.gaOnboardingReview) extra.push({ id: "onboarding-review", label: "貼標複核", kind: "ga-onboarding-review" });
   if (flags.gaOnboardingProgress) extra.push({ id: "onboarding-progress", label: "上線貼標進度", kind: "ga-onboarding-progress" });
   if (flags.gaAssetImport) extra.push({ id: "asset-import", label: "Excel 匯入", kind: "ga-asset-import" });
+  // 2026-12-04 商品主檔與財產編號（舊版沒有；各頁入口條件與 API 相同，資料庫語意）：商品與財產、盤點作業、交接作業三個新群組。
+  if (flags.gaItemMaster) ensure("item-property", "商品與財產", { id: "item-master", label: "商品主檔設定", kind: "ga-item-master" });
+  if (flags.gaPropertyRegister) ensure("item-property", "商品與財產", { id: "property-opening", label: "期初建檔", kind: "ga-property-opening" });
+  if (flags.gaPropertyRegister) ensure("item-property", "商品與財產", { id: "property-confirm", label: "建檔確認", kind: "ga-property-confirm" });
+  if (flags.gaPropertyCatalog) ensure("item-property", "商品與財產", { id: "property-catalog", label: "財產目錄", kind: "ga-property-catalog" });
+  if (flags.gaStocktake) ensure("stocktake", "盤點作業", { id: "stocktake-plans", label: "盤點計畫", kind: "ga-stocktake-plans" });
+  if (flags.gaStocktakeCount) ensure("stocktake", "盤點作業", { id: "stocktake-count", label: "掃描初盤", kind: "ga-stocktake-count" });
+  if (flags.gaHandover) ensure("handover", "交接作業", { id: "handovers", label: "店長交接單", kind: "ga-handovers" });
+  if (flags.gaHandoverRead) ensure("handover", "交接作業", { id: "custody-handovers", label: "人員設備交接單", kind: "ga-custody-handovers" });
+  if (flags.gaHandoverRead) ensure("handover", "交接作業", { id: "custody-holding", label: "總務暫管清單", kind: "ga-custody-holding" });
   if (extra.length) {
     const target = out.find((g) => g.id === "assets-inventory");
     if (target) target.items.push(...extra);

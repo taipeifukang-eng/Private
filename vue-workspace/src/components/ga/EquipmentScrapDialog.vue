@@ -37,6 +37,8 @@ const busy = ref(false);
 const cur = { id: props.draft?.id || "", updated: props.draft?.updated_at || "", no: props.draft?.scrap_no || "" };
 const existingPhotos = ref(props.draft?.photos.filter((p) => p.step === "PROPOSE") || []);
 
+// 總部與倉庫設備沒有門市：place 是資料庫組好的放置處文字（門市代碼與名稱、總部單位與保管人、倉庫）。
+const candidatePlace = (r: ScrapCandidate) => r.place || `${r.store_code || ""} ${r.store_name || ""}`.trim() || "—";
 if (props.draft) pickedLabel.value = `${props.draft.equipment_name}（${props.draft.equipment_code || "尚無編號"}）· ${props.draft.store_name || ""}`;
 
 async function find() {
@@ -75,7 +77,7 @@ watch(reqDebounced, async () => {
 
 function pick(r: ScrapCandidate) {
   picked.value = r;
-  pickedLabel.value = `${r.name}（${r.asset_code || "尚無編號"}）· ${r.store_code} ${r.store_name}`;
+  pickedLabel.value = `${r.name}（${r.asset_code || "尚無編號"}）· ${candidatePlace(r)}`;
   error.value = "";
 }
 function unpick() {
@@ -153,7 +155,7 @@ async function save(submit: boolean) {
         <label>搜尋設備<input v-model="search" type="search" placeholder="名稱或編號" aria-label="搜尋要報廢的設備" data-testid="scrap-equipment-search" /></label>
         <ul class="results" aria-label="可報廢的設備">
           <li v-for="r in results" :key="r.id" data-testid="scrap-equipment-option">
-            <div><strong>{{ r.name }}</strong><small>{{ r.asset_code || "尚無編號" }} · {{ r.store_code }} {{ r.store_name }}</small></div>
+            <div><strong>{{ r.name }}</strong><small>{{ r.asset_code || "尚無編號" }} · {{ candidatePlace(r) }}</small></div>
             <button type="button" :aria-label="`選擇 ${r.name}`" @click="pick(r)">選這台</button>
           </li>
           <li v-if="!results.length && !searching" class="muted">沒有符合的設備（只列「使用中」，且沒有進行中的報廢單或轉移單）</li>

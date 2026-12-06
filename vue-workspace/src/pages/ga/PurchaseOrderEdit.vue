@@ -6,6 +6,8 @@ import PoPicker from "../../components/ga/PoPicker.vue";
 import { openGaPage, useGaGuard } from "../../lib/ga";
 import { FULFIL_TEXT, dateText, money, newKey, num, type PoDetail } from "../../lib/ga-purchase";
 import { ADJ_KIND_LABELS, ADJ_KINDS, EQUIPMENT_PURCHASE_HINT, MAX_ADJUSTMENTS, PRICE_MODE_LABELS, computeTotalsV2, needsApproval, validateHeader, validateItems, type AdjKind, type PriceMode } from "../../../../lib/workspace/general-affairs/purchase-order-rules";
+import { directAssetNeedsCategoryMessage, grossBaseFromInput, noStockBlockMessage, previewCardForItem, type CardCategory, type CardPreview } from "../../../../lib/workspace/general-affairs/po-card-rules";
+import { DEFAULT_PROPERTY_THRESHOLDS, type PropertyThresholds } from "../../../../lib/workspace/general-affairs/property-rules";
 import { selectableCompanies, type BuyerCompany } from "../../../../lib/workspace/general-affairs/buyer-company-rules";
 import { useSession, useWorkspace, type WorkTab } from "../../stores";
 
@@ -19,14 +21,17 @@ type Item = {
   key: string; mode: "part" | "free"; part: any | null; part_id: string; item_name: string; spec: string; unit: string; quantity: string; unit_price: string;
   fulfil_mode: "STOCK" | "DIRECT_ASSET" | "NO_STOCK"; target_store_id: string; store: any | null; equipment_template_id: string; template: any | null;
   over_request_reason: string; notes: string; request_id: string; request_no: string; history: any[] | null;
+  /** 商品主檔：料件的單位與品類資訊（預計建卡提示用；自由品名或沒指定品類為 null）。 */
+  info: PartInfoLite | null;
 };
+type PartInfoLite = { base_unit: string; purchase_unit: string | null; purchase_to_base_rate: number | null; category: CardCategory | null };
 // ga-improve-b1 G3：調整列。折扣、折價券、點數折抵在畫面輸入正數，送出前轉成負數；其他調整可輸入負數。
 type Adj = { key: string; kind: AdjKind; label: string; amount: string; original_price: string; campaign_name: string; note: string; receipt_no: string };
 const blankAdj = (kind: AdjKind = "FREIGHT"): Adj => ({ key: newKey(), kind, label: "", amount: "", original_price: "", campaign_name: "", note: "", receipt_no: "" });
 const NEGATIVE_KINDS: readonly AdjKind[] = ["DISCOUNT", "COUPON", "POINTS"];
 const blank = (): Item => ({
   key: newKey(), mode: "part", part: null, part_id: "", item_name: "", spec: "", unit: "", quantity: "1", unit_price: "", fulfil_mode: "STOCK", target_store_id: "", store: null,
-  equipment_template_id: "", template: null, over_request_reason: "", notes: "", request_id: "", request_no: "", history: null,
+  equipment_template_id: "", template: null, over_request_reason: "", notes: "", request_id: "", request_no: "", history: null, info: null,
 });
 const poId = computed(() => props.tab.recordId || "");
 // F2：品項入庫方式為「不入庫」且採購單連結了需求單（採購單或品項任一）時提醒可能要改成到貨直接建立設備；只提醒，不擋儲存。
@@ -43,6 +48,8 @@ const companyOptions = computed(() => selectableCompanies(companies.value, buyer
 const defaultCompany = computed(() => companies.value.find((c) => c.is_default && c.is_active) || null);
 const priceLabel = computed(() => (priceMode.value === "INCL" ? "單價（含稅）" : "單價（未稅）"));
 const settings = reactive({ tax_rate: 0.05, approval_threshold: 5000, approval_enabled: true });
+const thresholds = ref<PropertyThresholds>({ ...DEFAULT_PROPERTY_THRESHOLDS });
+const cardParts = ref<Record<string, PartInfoLite>>({});
 // 一開始就是載入中：資料（設定與既有採購單）載完才顯示表單，避免使用者在載入前填的內容被載入結果蓋掉。
 const loading = ref(true);
 const saving = ref(false);
@@ -62,9 +69,12 @@ onMounted(async () => {
     settings.tax_rate = Number(st.data.tax_rate);
     settings.approval_threshold = Number(st.data.approval_threshold);
     settings.approval_enabled = !!st.data.approval_enabled;
+    const ps = await api<{ data: { thresholds: PropertyThresholds } }>("general-affairs/purchase-orders/options?type=property-settings").catch(() => null);
+    if (ps?.data?.thresholds) thresholds.value = ps.data.thresholds;
     companies.value = (await api<{ data: BuyerCompany[] }>("general-affairs/buyer-companies").catch(() => ({ data: [] as BuyerCompany[] }))).data;
     if (poId.value) {
-      const res = await api<{ data: PoDetail }>(`general-affairs/purchase-orders/${poId.value}`);
+      const res = await api<{ data: PoDetail; card_parts?: Record<string, PartInfoLite> }>(`general-affairs/purchase-orders/${poId.value}`);
+      cardParts.value = res.card_parts || {};
       fill(res.data);
     } else {
       const loc = await api<{ data: any[] }>("general-affairs/purchase-orders/options?type=location&pageSize=5").catch(() => ({ data: [] as any[] }));
@@ -97,7 +107,7 @@ function fill(d: PoDetail) {
         quantity: String(i.quantity), unit_price: String(d.price_mode === "INCL" && i.unit_price_gross != null ? i.unit_price_gross : i.unit_price), fulfil_mode: i.fulfil_mode, target_store_id: i.target_store_id || "",
         store: i.target_store_id ? { id: i.target_store_id, store_name: i.target_store_name || "（門市）", store_code: "" } : null, equipment_template_id: i.equipment_template_id || "",
         template: i.equipment_template_id ? { id: i.equipment_template_id, name: "（已選型號）" } : null, over_request_reason: i.over_request_reason || "", notes: i.notes || "",
-        request_id: i.request_id || "", request_no: i.request_no || "", history: null,
+        request_id: i.request_id || "", request_no: i.request_no || "", history: null, info: i.part_id ? cardParts.value[i.part_id] ?? null : null,
       }))
     : [blank()];
   props.tab.title = `採購單 ${d.po_no}`;
@@ -106,6 +116,7 @@ function fill(d: PoDetail) {
 async function onPart(it: Item, p: any | null) {
   it.part = p;
   it.history = null;
+  it.info = p ? partInfoOf(p) : null;
   if (!p) return;
   if (!it.item_name) it.item_name = p.name;
   it.unit = p.purchase_unit || p.base_unit || it.unit;
@@ -117,6 +128,38 @@ async function onPart(it: Item, p: any | null) {
     it.history = [];
   }
   props.tab.dirty = true;
+}
+function partInfoOf(p: any): PartInfoLite {
+  const c = p.item_category;
+  return {
+    base_unit: String(p.base_unit || ""), purchase_unit: p.purchase_unit || null, purchase_to_base_rate: p.purchase_to_base_rate == null ? null : Number(p.purchase_to_base_rate),
+    category: c ? { mgmt_code: c.mgmt_code, name: c.name, is_info_storage: !!c.is_info_storage, default_asset_class_code: c.default_asset_class_code || null, default_useful_life_years: c.default_useful_life_years == null ? null : Number(c.default_useful_life_years) } : null,
+  };
+}
+/** 預計建卡提示：用目前填的單價、單位與計價方式即時算（每基本單位含稅單價）。自由品名或讀不到料件資訊時不顯示。 */
+function hint(it: Item): CardPreview | null {
+  if (it.mode !== "part" || !it.part_id || !it.info) return null;
+  const unit = it.unit.trim() || it.info.base_unit;
+  const price = Number(String(it.unit_price || "0").replace(/,/g, ""));
+  if (!Number.isFinite(price)) return null;
+  const gross = grossBaseFromInput(price, priceMode.value, settings.tax_rate, !!unit && unit !== it.info.base_unit, it.info.purchase_to_base_rate);
+  return previewCardForItem(it.info.category, gross, thresholds.value);
+}
+/** 規格第 1 節：要建卡的品項不可選「只登錄到貨」。 */
+function blockMsg(it: Item, idx: number): string {
+  const h = hint(it);
+  return h ? noStockBlockMessage(idx + 1, it.item_name || it.part?.name || "", it.fulfil_mode, h) || "" : "";
+}
+/** 到貨直接建設備、單價達列管門檻，但沒有料件或料件沒有品類：到貨會因拿不到資產分類碼而失敗（送核准、下訂也會被擋）。 */
+function classBlockMsg(it: Item, idx: number): string {
+  if (it.fulfil_mode !== "DIRECT_ASSET") return "";
+  if (it.mode === "part" && (!it.part_id || !it.info)) return "";
+  const price = Number(String(it.unit_price || "0").replace(/,/g, ""));
+  if (!Number.isFinite(price)) return "";
+  const info = it.mode === "part" ? it.info : null;
+  const unit = it.unit.trim() || info?.base_unit || "";
+  const gross = grossBaseFromInput(price, priceMode.value, settings.tax_rate, !!info && !!unit && unit !== info.base_unit, info?.purchase_to_base_rate ?? null);
+  return directAssetNeedsCategoryMessage(idx + 1, it.item_name || it.part?.name || "", it.fulfil_mode, it.mode === "part", info?.category ?? null, gross, thresholds.value) || "";
 }
 function setMode(it: Item, mode: "part" | "free") {
   it.mode = mode;
@@ -169,6 +212,10 @@ async function save() {
   error.value = "";
   saved.value = null;
   if (poId.value && !detail.value) { error.value = "採購單還沒有載入完成，請按「重新載入」"; return; }
+  if (!notesOnly.value) {
+    const blocked = items.value.map((it, idx) => blockMsg(it, idx)).filter(Boolean);
+    if (blocked.length) { error.value = blocked.join("\n"); return; }
+  }
   try {
     if (notesOnly.value) validateHeader({ notes: form.notes, expected_delivery_date: form.expected_delivery_date });
     else { validateHeader(headerPayload()); validateItems(itemsPayload()); }
@@ -286,6 +333,9 @@ const overRequired = (i: Item) => !!i.request_id;
                 <option value="NO_STOCK">{{ FULFIL_TEXT.NO_STOCK }}（不入庫、不建設備）</option>
               </select>
             </label>
+            <p v-if="hint(it)" class="pe-card-hint" :class="{ unknown: !hint(it)!.known && !classBlockMsg(it, idx) }" role="note" :data-testid="'pe-card-hint-' + idx">{{ hint(it)!.text }}</p>
+            <p v-if="classBlockMsg(it, idx)" class="notice error" role="alert" :data-testid="'pe-class-block-' + idx">{{ classBlockMsg(it, idx) }}</p>
+            <p v-if="blockMsg(it, idx)" class="notice error" role="alert" :data-testid="'pe-card-block-' + idx">{{ blockMsg(it, idx) }}</p>
             <p v-if="showEquipmentHint(it)" class="notice warn" role="note" :data-testid="'pe-equipment-hint-' + idx">{{ equipmentHint }}</p>
             <template v-if="it.fulfil_mode === 'DIRECT_ASSET'">
               <PoPicker v-model="it.target_store_id" kind="store" label="送往門市" required :testid="'pe-store-' + idx" :disabled="readOnlyBody" :initial="it.store" @pick="dirty" />
@@ -343,6 +393,8 @@ const overRequired = (i: Item) => !!i.request_id;
 </template>
 
 <style scoped>
+.pe-card-hint { margin: 0; font-size: 13px; color: var(--ink); background: var(--surface-2, rgba(127, 127, 127, 0.08)); border-left: 3px solid var(--line); padding: 6px 10px; border-radius: 4px; }
+.pe-card-hint.unknown { color: var(--muted); }
 .pe { display: grid; gap: 14px; min-width: 0; }
 .pe-box { border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: grid; gap: 10px; background: var(--surface); min-width: 0; }
 .pe-box h2 { margin: 0; font-size: 16px; }

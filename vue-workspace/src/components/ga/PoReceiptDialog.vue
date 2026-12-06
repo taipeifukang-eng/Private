@@ -4,11 +4,12 @@ import { api } from "../../api";
 import Modal from "../Modal.vue";
 import PoPicker from "./PoPicker.vue";
 import { FULFIL_TEXT, newKey, num, orderedDay, taipeiToday, type PoDetail, type Receiving } from "../../lib/ga-purchase";
+import type { CardPreview } from "../../../../lib/workspace/general-affairs/po-card-rules";
 import { receiptLineProblem } from "../../../../lib/workspace/general-affairs/purchase-receipt-rules";
 
 // 登錄到貨（D12 到貨與驗入合併一步）：登錄的同時驗入，入庫存的品項立刻增加總部倉庫存，直接建設備的品項直接建立設備送門市。
 // 到貨量不得超過剩餘可收量（D13）；破損或拒收要填原因（分批到貨不用）；改收貨位置或改收替代料要填變更原因（D3）。送出時帶固定識別，重送不會重複入帳。
-const props = defineProps<{ order: PoDetail; receiving: Receiving }>();
+const props = defineProps<{ order: PoDetail; receiving: Receiving; cardPreview?: Record<string, CardPreview> }>();
 const emit = defineEmits<{ close: []; done: [{ order: PoDetail; receiving: Receiving; replay: boolean }] }>();
 type Line = { po_item_id: string; on: boolean; delivered: string; accepted: string; reason: string; change: boolean; location_id: string; part_id: string; change_reason: string };
 const rowsInfo = computed(() => props.receiving.items.filter((i) => i.remaining_qty > 0));
@@ -87,6 +88,7 @@ async function submit() {
         <li v-for="(l, idx) in lines" :key="l.po_item_id" class="rc-line" :class="{ off: !l.on }" data-testid="rc-line">
           <label class="rc-pick"><input v-model="l.on" type="checkbox" :data-testid="'rc-on-' + idx" /> <strong>{{ info(l.po_item_id).item_name }}</strong></label>
           <p class="muted">{{ FULFIL_TEXT[info(l.po_item_id).fulfil_mode] }}；訂購 {{ num(info(l.po_item_id).quantity) }} {{ info(l.po_item_id).unit }}，已驗入 {{ num(info(l.po_item_id).received_qty) }}，剩餘可收 <strong data-testid="rc-remaining">{{ num(info(l.po_item_id).remaining_qty) }}</strong></p>
+          <p v-if="cardPreview?.[l.po_item_id] && info(l.po_item_id).fulfil_mode !== 'NO_STOCK'" class="muted" :data-testid="'rc-card-hint-' + idx">{{ cardPreview[l.po_item_id].text }}</p>
           <template v-if="l.on">
             <div class="rc-nums">
               <label>到貨量<input v-model="l.delivered" inputmode="decimal" :data-testid="'rc-delivered-' + idx" @input="onDelivered(l)" /></label>

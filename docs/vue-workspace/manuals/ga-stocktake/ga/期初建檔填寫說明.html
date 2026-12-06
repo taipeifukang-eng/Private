@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>期初建檔填寫說明</title>
+<style>
+:root { --ink:#1f2933; --muted:#5d6b78; --line:#d5dde5; --accent:#1f4e79; --bg:#ffffff; --soft:#f3f6f9; --warn:#fff6d6; }
+* { box-sizing: border-box; }
+body { margin:0; font:16px/1.7 "Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif; color:var(--ink); background:var(--bg); }
+main { max-width: 980px; margin: 0 auto; padding: 24px 16px 56px; }
+h1 { font-size: 26px; margin: 0 0 6px; color: var(--accent); }
+h2 { font-size: 19px; margin: 32px 0 10px; padding: 6px 10px; background: var(--soft); border-left: 4px solid var(--accent); }
+p, li { margin: 6px 0; }
+ul { padding-left: 1.2em; }
+.lead { color: var(--muted); margin: 0 0 14px; }
+.notice { background: var(--warn); border: 1px solid #ecd98a; border-radius: 6px; padding: 10px 14px; margin: 12px 0; }
+.tw { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; }
+th, td { border: 1px solid var(--line); padding: 7px 9px; text-align: left; vertical-align: top; }
+thead th { background: var(--soft); white-space: nowrap; }
+tbody th { background: #fafcfd; white-space: nowrap; font-weight: 600; }
+td:first-child { font-weight: 600; }
+.ex td:first-child { font-weight: 400; }
+footer { margin-top: 36px; color: var(--muted); font-size: 14px; }
+@media (max-width: 640px) {
+  body { font-size: 15px; }
+  table, thead, tbody, tr, th, td { display: block; }
+  thead { position: absolute; left: -9999px; }
+  tr { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 10px; padding: 4px 0; }
+  td, tbody th { border: 0; padding: 4px 10px; }
+  td::before { content: attr(data-label) "："; color: var(--muted); font-weight: 400; }
+  td:first-child::before { content: ""; }
+}
+@media print {
+  main { max-width: none; padding: 0; }
+  h2 { break-after: avoid; }
+  tr { break-inside: avoid; }
+  .tw { overflow: visible; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>期初建檔 Excel 填寫說明</h1>
+<p class="lead">適用：總務／財產管理人員把既有設備一次建進系統。請先下載「期初建檔填寫範本.xlsx」，依本說明填寫後，到系統「期初建檔」頁上傳。</p>
+<div class="notice">任何一列有錯，整批都不會匯入；系統會先預檢（還不會寫入），修正後再確認匯入。單次最多 2,000 列、全檔數量合計 2,000 件、單列數量最多 999 件。</div>
+<section><h2>先看這 6 步</h2>
+<ul><li>1. 到「填寫」分頁填資料。第一列是欄位名稱，請不要改名、不要刪欄或換欄位順序（名稱後面的「*」「△」符號可以留著）。</li><li>2. 第 2、3 列是範例，名稱開頭有「【範例】」，匯入時會自動略過，可以保留也可以刪掉。你的資料從第 4 列開始，一列填一件設備，或一批同款設備（用「數量」欄）。</li><li>3. 欄位名稱後面有「*」的一定要填；有「△」的是「二擇一」或「三選一」，規則在下面「怎麼填才對」。</li><li>4. 有下拉選單的欄位（品類代碼、資產分類碼、設備分類代碼、門市代碼、使用單位、庫存位置、狀態、料件分類代碼）可以直接選；選單裡沒有的，請到「代碼對照」分頁確認，或請系統管理員先建立。</li><li>5. 存成 .xlsx，回到系統的「期初建檔」頁上傳。系統會先「預檢」（還不會寫入），只要有一列有錯，整批都不會匯入，請依錯誤訊息修正後重傳；全部通過再按「確認匯入」。</li><li>6. 匯入後的設備是「草稿」，請到「建檔確認」檢查沒問題再確認；確認後就鎖定，之後只能走異動流程修改。</li></ul>
+</section>
+<section><h2>一次能匯入多少</h2>
+<div class="tw"><table><thead><tr><th>項目</th><th>上限</th><th>說明</th></tr></thead><tbody><tr><td data-label="項目">列數</td><td data-label="上限">2,000 列</td><td data-label="說明">單次最多這麼多列資料（範例列不算）；超過請分成多個檔案。</td></tr><tr><td data-label="項目">全檔數量合計</td><td data-label="上限">2,000 件</td><td data-label="說明">所有列的「數量」加總不能超過這個數字。</td></tr><tr><td data-label="項目">單列數量</td><td data-label="上限">999 件</td><td data-label="說明">單一列的數量最多 999 件（財產子編碼只有 3 碼），超過請分成多列；整份檔案合計仍可到 2,000 件。例如要匯入 1,500 件同款，填兩列：999 ＋ 501。</td></tr><tr><td data-label="項目">檔案大小</td><td data-label="上限">4MB</td><td data-label="說明">一般 2,000 列的檔案不到 1MB。</td></tr><tr><td data-label="項目">設備卡號</td><td data-label="上限">同分類同日 999 件</td><td data-label="說明">設備卡號由「設備分類（第二層）＋取得日期＋當天流水 3 碼」組成，同一個設備分類、同一個取得日期一天最多 999 件；同一天取得很多件時請分批或分日期。</td></tr><tr><td data-label="項目">新品號</td><td data-label="上限">每個品類 999 個</td><td data-label="說明">品號 ＝ 管理分類 2 碼＋品類 4 碼＋流水 3 碼，每個品類最多 999 個新品號；同品類、同名稱、同規格、同廠牌型號的列會共用同一個品號，不會重複建立。</td></tr></tbody></table></div>
+</section>
+<section><h2>怎麼填才對</h2>
+<ul><li>【品號與品類代碼：二擇一】已經有品號（新品號或舊料號都可以）就填「品號」；沒有品號就填「品類代碼」（4 碼英文，例如 MONI），系統會自動建立新品號。品號還沒有指定品類時，要同時填「品類代碼」，系統會一併改成新品號；品號與品類代碼不一致會報錯。</li><li>【放在哪裡：三選一】門市設備填「門市代碼」（保管人由系統帶現任店長，不用填）；總部設備填「使用單位」，可再填「保管人」（員工編號或姓名）；還沒發放、放在倉庫的設備填「庫存位置」（保管人顯示為總務）。三種只能填一種；填了門市代碼就不要再填其他兩種。</li><li>【日期】「取得日期」填 YYYY-MM-DD（例如 2025-03-15），或用 Excel 日期格式都可以；系統用它產生設備卡號。</li><li>【數量】留空視為 1。同一列填數量 2 以上＝同一批：財產編號共用同一個流水號、每件加 3 碼子編碼（001、002…），並且每件各自建一張設備卡。數量大於 1 時，「序號」與「舊財產編號」要留空（每件不同，請分列填寫）。單一列的數量最多 999 件，超過請分成多列；整份檔案合計仍可到 2,000 件。</li><li>【金額：單件、含稅】「含稅金額」填一件的含稅取得金額，不是整列合計；系統用它判斷要列帳、列管或不編號（目前設定：單件含稅 80,000 以上且耐用 2 年以上列帳；20,000 以上列管；資訊儲存設備至少列管；其餘不編財產編號）。「未稅金額」可以空白，填的話不可大於含稅金額。金額不要加幣別符號，千分位逗號可以。</li><li>【低價品類】管理分類 03、04、05 的品項，單件含稅未達 20,000 又不是資訊儲存設備，只做數量管理、不需要設備卡，放進這份檔案會報錯，請不要放。管理分類 01、02、06 每件都要建卡。</li><li>【資產分類碼與耐用年數】可以留空，系統會帶品類的預設值；需要編財產編號但品類沒有預設資產分類碼時，一定要自己填（11 土地、21 房屋及建物、31 機器設備、41 運輸設備、51 生財器具、61 辦公設備、71 資訊設備、81 租賃資產、91 軟體及資訊系統）。</li><li>【設備分類代碼】用來產生設備卡號，要選到「第二層」或其下層的設備分類（例如 IC01）；品號已經綁定設備型號時可以留空。</li><li>【舊財產編號】舊紙本的編號，全公司不可重複，同一份檔案內也不能重複；只屬於一件設備。</li><li>【狀態】只能填：使用中、暫停使用、備品、退役；留空視為使用中。報廢的設備請不要匯入。</li><li>【空白列】整列沒填的列會被略過；列號對得上 Excel 的列號，錯誤訊息會告訴你是第幾列。</li></ul>
+</section>
+<section><h2>欄位說明</h2>
+<div class="tw"><table><thead><tr><th>欄位</th><th>必填規則</th><th>怎麼填</th><th>範例</th></tr></thead><tbody><tr><td data-label="欄位">品號△</td><td data-label="必填規則">二擇一（與品類代碼）</td><td data-label="怎麼填">已有的品號（例如 01MONI001），舊料號也可以；沒有品號請留空並填「品類代碼」，系統會建立新品號</td><td data-label="範例">01MONI001</td></tr><tr><td data-label="欄位">品類代碼△</td><td data-label="必填規則">二擇一（沒填品號時必填）</td><td data-label="怎麼填">4 碼英文（例如 MONI 螢幕，見「代碼對照」分頁）。沒填品號時必填；同品類、同名稱、同規格、同品牌型號會共用同一個品號</td><td data-label="範例">MONI</td></tr><tr><td data-label="欄位">名稱*</td><td data-label="必填規則">必填</td><td data-label="怎麼填">最長 200 字</td><td data-label="範例">27 吋螢幕</td></tr><tr><td data-label="欄位">規格</td><td data-label="必填規則">選填</td><td data-label="怎麼填">例如 27 吋、i5/16G/512G；最長 200 字</td><td data-label="範例">27 吋 FHD</td></tr><tr><td data-label="欄位">廠牌</td><td data-label="必填規則">選填</td><td data-label="怎麼填">最長 100 字</td><td data-label="範例">華碩</td></tr><tr><td data-label="欄位">型號</td><td data-label="必填規則">選填</td><td data-label="怎麼填">最長 100 字</td><td data-label="範例">VA27EHE</td></tr><tr><td data-label="欄位">序號</td><td data-label="必填規則">選填</td><td data-label="怎麼填">每件不同；數量大於 1 時請留空並分列填寫</td><td data-label="範例">SN123456（數量 1 才填）</td></tr><tr><td data-label="欄位">取得日期*</td><td data-label="必填規則">必填</td><td data-label="怎麼填">YYYY-MM-DD 或 Excel 日期；系統用它產生設備卡號</td><td data-label="範例">2025-03-15</td></tr><tr><td data-label="欄位">含稅金額</td><td data-label="必填規則">選填</td><td data-label="怎麼填">單件的含稅取得金額（列帳、列管判斷用），不是整列合計；數字，不可為負</td><td data-label="範例">25000</td></tr><tr><td data-label="欄位">未稅金額</td><td data-label="必填規則">選填</td><td data-label="怎麼填">單件的未稅取得金額，可空；不可大於含稅金額</td><td data-label="範例">23810</td></tr><tr><td data-label="欄位">數量</td><td data-label="必填規則">選填</td><td data-label="怎麼填">整數 1 到 999，留空視為 1。同一列的數量視為同一批：數量 2 以上時財產編號共用流水、加 3 碼子編碼；全檔數量合計最多 2,000 件</td><td data-label="範例">2</td></tr><tr><td data-label="欄位">資產分類碼</td><td data-label="必填規則">選填</td><td data-label="怎麼填">11 土地、21 房屋及建物、31 機器設備、41 運輸設備、51 生財器具、61 辦公設備、71 資訊設備、81 租賃資產、91 軟體及資訊系統；可空，預設帶品類的預設分類碼</td><td data-label="範例">71</td></tr><tr><td data-label="欄位">耐用年數</td><td data-label="必填規則">選填</td><td data-label="怎麼填">數字（年），可空，預設帶品類的預設耐用年數；耐用年數不到 2 年的高價品只列管</td><td data-label="範例">5</td></tr><tr><td data-label="欄位">設備分類代碼</td><td data-label="必填規則">選填</td><td data-label="怎麼填">既有設備分類的代碼（見「代碼對照」分頁），用來產生設備卡號；品號已綁定設備型號時可留空</td><td data-label="範例">IC01</td></tr><tr><td data-label="欄位">門市代碼△</td><td data-label="必填規則">三選一（門市設備）</td><td data-label="怎麼填">門市設備填這欄（保管人由系統即時帶現任店長，不用填）；與「使用單位」「庫存位置」三選一</td><td data-label="範例">ZT01</td></tr><tr><td data-label="欄位">使用單位△</td><td data-label="必填規則">三選一（總部設備）</td><td data-label="怎麼填">總部設備填組織單位的代碼或名稱；與「門市代碼」「庫存位置」三選一</td><td data-label="範例">財務部</td></tr><tr><td data-label="欄位">保管人</td><td data-label="必填規則">選填（要搭配使用單位）</td><td data-label="怎麼填">總部設備可填保管人的員工編號或姓名，要搭配「使用單位」</td><td data-label="範例">A0123 或 王小明</td></tr><tr><td data-label="欄位">庫存位置△</td><td data-label="必填規則">三選一（倉庫設備）</td><td data-label="怎麼填">尚未配發、放在倉庫的設備填庫存位置的代碼或名稱（保管人顯示為總務）</td><td data-label="範例">WH01</td></tr><tr><td data-label="欄位">位置說明</td><td data-label="必填規則">選填</td><td data-label="怎麼填">例如 3 樓財務部靠窗座位；最長 200 字</td><td data-label="範例">收銀台旁</td></tr><tr><td data-label="欄位">舊財產編號</td><td data-label="必填規則">選填</td><td data-label="怎麼填">舊紙本編號；只屬於一件設備（數量大於 1 時請分列）；全公司不可重複</td><td data-label="範例">A-0123</td></tr><tr><td data-label="欄位">狀態</td><td data-label="必填規則">選填</td><td data-label="怎麼填">使用中、暫停使用、備品、退役；留空視為使用中</td><td data-label="範例">使用中</td></tr><tr><td data-label="欄位">料件分類代碼</td><td data-label="必填規則">選填</td><td data-label="怎麼填">選填：系統為新品號建立料件時放的料件分類代碼；沒填就放「期初建檔設備」</td><td data-label="範例">（通常留空）</td></tr><tr><td data-label="欄位">備註</td><td data-label="必填規則">選填</td><td data-label="怎麼填">最長 1000 字</td><td data-label="範例">舊帳號 12 號</td></tr></tbody></table></div>
+</section>
+<section><h2>常見錯誤與處理</h2>
+<div class="tw"><table><thead><tr><th>看到的訊息</th><th>怎麼處理</th></tr></thead><tbody><tr><td data-label="看到的訊息">「名稱」必填／請填取得日期</td><td data-label="怎麼處理">名稱與取得日期每一列都要填。</td></tr><tr><td data-label="看到的訊息">「品號」與「品類代碼」至少要填一個</td><td data-label="怎麼處理">沒有品號就填品類代碼，系統會建立新品號。</td></tr><tr><td data-label="看到的訊息">找不到品類代碼／找不到品號</td><td data-label="怎麼處理">到「代碼對照」確認代碼（品類代碼是 4 碼英文）；舊料號也可以填在「品號」。</td></tr><tr><td data-label="看到的訊息">請填門市代碼、使用單位或庫存位置其中一種</td><td data-label="怎麼處理">三種放置處要填一種，而且只能填一種。</td></tr><tr><td data-label="看到的訊息">找不到門市代碼，或該門市已停用／找不到使用單位／找不到庫存位置／找不到保管人</td><td data-label="怎麼處理">從下拉選單選，或到「代碼對照」確認；使用單位、庫存位置可以填代碼或名稱，但名稱要剛好符合一個。</td></tr><tr><td data-label="看到的訊息">請填設備分類代碼</td><td data-label="怎麼處理">品號沒有綁定設備型號時，要填「設備分類代碼」（用來產生設備卡號）。</td></tr><tr><td data-label="看到的訊息">需要財產編號但沒有資產分類碼</td><td data-label="怎麼處理">這個品類沒有預設資產分類碼，請在「資產分類碼」欄填 11～91 其中一個。</td></tr><tr><td data-label="看到的訊息">單價未達列管門檻、也不是資訊儲存設備，只做數量管理，不需要建設備卡</td><td data-label="怎麼處理">這個品項不用建設備卡，請從檔案中拿掉；若金額填錯請更正含稅金額。</td></tr><tr><td data-label="看到的訊息">數量大於 1 時序號請留空／舊財產編號只屬於一件設備</td><td data-label="怎麼處理">序號與舊財產編號每件不同，數量大於 1 時請改成一件一列。</td></tr><tr><td data-label="看到的訊息">舊財產編號已有設備使用（或同一份檔案重複）</td><td data-label="怎麼處理">舊編號全公司不可重複，請確認是否已匯入過，或檔案內有重複。</td></tr><tr><td data-label="看到的訊息">日期格式錯誤</td><td data-label="怎麼處理">取得日期請用 YYYY-MM-DD，並確認日期存在（例如沒有 2 月 30 日）。</td></tr><tr><td data-label="看到的訊息">資產編號流水已達上限 999</td><td data-label="怎麼處理">同一個設備分類、同一個取得日期一天最多 999 件，請分批或分日期。</td></tr><tr><td data-label="看到的訊息">單一列的數量最多 999 件，超過了</td><td data-label="怎麼處理">同款數量超過 999 時，請分成多列填寫（例如 1,500 件填 999 ＋ 501 兩列）；整份檔案合計仍可到 2,000 件。</td></tr><tr><td data-label="看到的訊息">全部列的數量合計超過上限／單次最多匯入 2,000 列</td><td data-label="怎麼處理">請分成多個檔案匯入。</td></tr><tr><td data-label="看到的訊息">這個檔案已匯入過</td><td data-label="怎麼處理">同一個檔案重複上傳不會再寫入第二次；要再匯入請改檔案內容。</td></tr></tbody></table></div>
+</section>
+<section><h2>範例（範本「填寫」分頁第 2、3 列）</h2><p>範例列的名稱開頭有「【範例】」，匯入時會自動略過。範例一是門市設備（同款 2 台，財產編號共用流水加 3 碼子編碼），範例二是倉庫設備（單件、列帳、有序號與舊財產編號）。</p><div class="tw"><table class="ex"><thead><tr><th>欄位</th><th>範例 1</th><th>範例 2</th></tr></thead><tbody><tr><th scope="row">品號△</th><td data-label="範例 1"></td><td data-label="範例 2"></td></tr><tr><th scope="row">品類代碼△</th><td data-label="範例 1">MONI</td><td data-label="範例 2">COMP</td></tr><tr><th scope="row">名稱*</th><td data-label="範例 1">【範例】27 吋螢幕（門市設備、同款 2 台）</td><td data-label="範例 2">【範例】伺服器（倉庫設備、單件列帳）</td></tr><tr><th scope="row">規格</th><td data-label="範例 1">27 吋 FHD</td><td data-label="範例 2">2U 機架式</td></tr><tr><th scope="row">廠牌</th><td data-label="範例 1">華碩</td><td data-label="範例 2">Dell</td></tr><tr><th scope="row">型號</th><td data-label="範例 1">VA27EHE</td><td data-label="範例 2">R750</td></tr><tr><th scope="row">序號</th><td data-label="範例 1"></td><td data-label="範例 2">SN-EXAMPLE-01</td></tr><tr><th scope="row">取得日期*</th><td data-label="範例 1">2025-03-15</td><td data-label="範例 2">2024-11-02</td></tr><tr><th scope="row">含稅金額</th><td data-label="範例 1">25000</td><td data-label="範例 2">95000</td></tr><tr><th scope="row">未稅金額</th><td data-label="範例 1">23810</td><td data-label="範例 2">90476</td></tr><tr><th scope="row">數量</th><td data-label="範例 1">2</td><td data-label="範例 2">1</td></tr><tr><th scope="row">資產分類碼</th><td data-label="範例 1">71</td><td data-label="範例 2">71</td></tr><tr><th scope="row">耐用年數</th><td data-label="範例 1">3</td><td data-label="範例 2">3</td></tr><tr><th scope="row">設備分類代碼</th><td data-label="範例 1">AC01</td><td data-label="範例 2">AC01</td></tr><tr><th scope="row">門市代碼△</th><td data-label="範例 1">0002</td><td data-label="範例 2"></td></tr><tr><th scope="row">使用單位△</th><td data-label="範例 1"></td><td data-label="範例 2"></td></tr><tr><th scope="row">保管人</th><td data-label="範例 1"></td><td data-label="範例 2"></td></tr><tr><th scope="row">庫存位置△</th><td data-label="範例 1"></td><td data-label="範例 2">ZTJ-HQ-WH</td></tr><tr><th scope="row">位置說明</th><td data-label="範例 1">收銀台旁</td><td data-label="範例 2">A 區 3 號櫃</td></tr><tr><th scope="row">舊財產編號</th><td data-label="範例 1"></td><td data-label="範例 2">A-0123</td></tr><tr><th scope="row">狀態</th><td data-label="範例 1">使用中</td><td data-label="範例 2">使用中</td></tr><tr><th scope="row">料件分類代碼</th><td data-label="範例 1"></td><td data-label="範例 2"></td></tr><tr><th scope="row">備註</th><td data-label="範例 1">範例列，匯入時自動略過</td><td data-label="範例 2">範例列，匯入時自動略過</td></tr></tbody></table></div></section>
+<footer>範本的「代碼對照」「清單」兩頁是下載當下系統裡啟用中的代碼；系統新增或停用代碼後，請重新下載範本。</footer>
+</main>
+</body>
+</html>

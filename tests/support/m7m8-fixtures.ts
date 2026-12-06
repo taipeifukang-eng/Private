@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { adminDb, apiForUser, runIdOrThrow, stores } from './m5-fixtures';
+import { sweepGajPost, sweepGajPre } from './gaj-sweep';
 
 /**
  * M7/M8 第 1 批（G01-G05）測試共用工具。
@@ -421,6 +422,13 @@ export async function cleanupM7M8(): Promise<string[]> {
   await del(db, 'ga_service_requests', 'id', reqIds, log);
   await del(db, 'maintenance_requests', 'id', woIds, log);
   await del(db, 'maintenance_categories', 'id', await ids(db, 'maintenance_categories', 'name', MARK_LIKE), log);
+  // 第一批（交接、盤點、期初建檔）：引用設備的交接單、暫管清單、盤點計畫與保管事件先清（事件表有不可改刪觸發器，service_role 可刪）。
+  await sweepGajPre(db, log, eqIds, MARK_LIKE);
+  // 商品主檔：財產事件表有不可改刪觸發器且指向設備，先用 DEV 專用函式清掉這些測試設備的財產事件（函式還沒套用時略過）。
+  if (eqIds.length) {
+    const sweptEv = await db.rpc('ga_dev_cleanup_property_events', { p_equipment_ids: eqIds });
+    if (sweptEv.error && sweptEv.error.code !== 'PGRST202') log.push(`ga_dev_cleanup_property_events: ${sweptEv.error.message}`);
+  }
   await del(db, 'ga_equipment', 'id', eqIds, log);
   await del(db, 'ga_facilities', 'id', facIds, log);
   // ga-s2 F3：型號貼標位置範例圖（先刪圖紀錄與實體檔，型號才刪得掉）
@@ -493,6 +501,7 @@ export async function cleanupM7M8(): Promise<string[]> {
       }
     }
   }
+  await sweepGajPost(db, log, MARK_LIKE);
   for (const [table, col, like] of [
     ['ga_utility_bills', 'provider_name', `${GA6_PREFIX}%`], ['ga_vendors', 'name', `${GA6_PREFIX}%`], ['ga_service_categories', 'code', `${GA6_PREFIX}%`], ['ga_service_regions', 'code', `${GA6_PREFIX}%`],
     ['ga_parts', 'name', MARK_LIKE], ['ga_equipment_templates', 'name', MARK_LIKE], ['ga_facility_templates', 'name', MARK_LIKE],

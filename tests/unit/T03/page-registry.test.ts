@@ -37,6 +37,19 @@ const GA_CAPABILITY: Record<string, string> = {
   'ga-report-create': 'gaReportCreate', 'ga-my-reports': 'gaMyReports', 'ga-requests': 'gaRequests', 'ga-part-fulfillments': 'gaPartFulfillments', // 第 4 批 G14 至 G17
   'ga-purchase-orders': 'gaPurchaseOrders', 'ga-purchase-order-edit': 'gaPurchaseOrders', 'ga-purchase-approvals': 'gaPurchaseApprovals', // 第 4 批 G25
   'ga-work-orders': 'gaWorkOrders', // 第 5 批 G18
+  // 2026-12-04 商品主檔與財產編號（骨架；多個 capability 的頁面只列第一個，OR 規則另見 meta）
+  'ga-item-master': 'gaItemMaster',
+  'ga-property-opening': 'gaPropertyRegister',
+  'ga-property-confirm': 'gaPropertyRegister',
+  'ga-property-catalog': 'gaPropertyCatalog',
+  'ga-stocktake-plans': 'gaStocktake',
+  'ga-stocktake-detail': 'gaStocktake',
+  'ga-stocktake-count': 'gaStocktakeCount',
+  'ga-handovers': 'gaHandover',
+  'ga-handover-detail': 'gaHandover',
+  'ga-handover-sign': 'gaHandoverSign',
+  'ga-custody-handovers': 'gaHandoverRead',
+  'ga-custody-holding': 'gaHandoverRead',
   'ga-vendors': 'gaVendors', 'ga-vendor-categories': 'gaVendorCategories', 'ga-vendor-regions': 'gaVendorRegions', // 第 6 批 G20／G21
   'ga-vendor-stats': 'gaVendorStats', 'ga-purchase-analysis': 'gaPurchaseAnalysis', // 第 6 批 G22
   'ga-utility-bills': 'gaUtilityBills', 'ga-utility-bills-report': 'gaUtilityBills', // 第 6 批 G23
@@ -117,6 +130,18 @@ const LEGACY_TITLES: Record<string, string> = {
   'ga-report-create': '新增需求', 'ga-my-reports': '我的追蹤', 'ga-requests': '總務需求工作台', 'ga-part-fulfillments': '料件處理中心', // 第 4 批 G14 至 G17
   'ga-purchase-orders': '採購單', 'ga-purchase-order-edit': '採購單編輯', 'ga-purchase-approvals': '待簽核採購單', // 第 4 批 G25
   'ga-work-orders': '工單中心', 'cross-dept-maintenance': '總務組維修', // 第 5 批 G18、G19
+  'ga-item-master': '商品主檔設定',
+  'ga-property-opening': '期初建檔',
+  'ga-property-confirm': '建檔確認',
+  'ga-property-catalog': '財產目錄',
+  'ga-stocktake-plans': '盤點計畫',
+  'ga-stocktake-detail': '盤點計畫內容',
+  'ga-stocktake-count': '掃描初盤',
+  'ga-handovers': '店長交接單',
+  'ga-handover-detail': '交接單內容',
+  'ga-handover-sign': '點收簽名',
+  'ga-custody-handovers': '人員設備交接單',
+  'ga-custody-holding': '總務暫管清單',
   'ga-vendors': '廠商資料', 'ga-vendor-categories': '服務分類', 'ga-vendor-regions': '服務區域', // 第 6 批 G20／G21
   'ga-vendor-stats': '合作紀錄', 'ga-purchase-analysis': '採購分析', // 第 6 批 G22
   'ga-utility-bills': '水電電話網路費', 'ga-utility-bills-report': '費用報表', // 第 6 批 G23

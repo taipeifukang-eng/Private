@@ -6,6 +6,7 @@ import UploadPicker from "../UploadPicker.vue";
 import ScrapStatusBadge from "./ScrapStatusBadge.vue";
 import { SCRAP_EVENT_LABEL, type ScrapDetail } from "../../lib/ga-scraps";
 import { formatDateTime } from "../../lib/ga-transfers";
+import { openGaPage } from "../../lib/ga";
 import { checkTotalSize, type PreparedFile } from "../../lib/upload";
 
 // 設備報廢單詳情與動作（總務、主管、店長共用）：每個人只看到自己能做的按鈕（abilities 由伺服端算好，與資料庫規則一致）。
@@ -104,6 +105,7 @@ async function dispose() {
         <div><dt>處置方式</dt><dd>{{ d.disposal_method_label }}</dd></div>
         <div><dt>建立</dt><dd>{{ d.created_by_name || "—" }} · {{ formatDateTime(d.created_at) }}</dd></div>
         <div class="wide"><dt>報廢原因</dt><dd class="pre">{{ d.reason }}</dd></div>
+        <div v-if="d.source" class="wide" data-testid="scrap-source"><dt>來源</dt><dd>盤點計畫 {{ d.source.plan_no }}（{{ d.source.plan_name }}）盤點後自動建立的草稿，請確認後再送出<template v-if="d.source.can_open"> <button type="button" class="link" data-testid="scrap-source-open" @click="emit('close'); openGaPage('ga-stocktake-detail', d.source.plan_id)">查看盤點計畫</button></template></dd></div>
         <div v-if="d.replacement" class="wide"><dt>取代它的新設備</dt><dd>{{ d.replacement.name }}（{{ d.replacement.asset_code || "尚無編號" }}）</dd></div>
         <div v-if="d.request" class="wide"><dt>相關需求單</dt><dd>{{ d.request.title }}</dd></div>
       </dl>
@@ -187,6 +189,7 @@ async function dispose() {
 .info dt { font-size: 12px; color: var(--muted); }
 .info dd { margin: 0; overflow-wrap: anywhere; }
 .pre { white-space: pre-wrap; }
+.link { background: none; border: 0; padding: 0 4px; color: #1d4ed8; text-decoration: underline; cursor: pointer; font: inherit; }
 .timeline ol { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 6px; font-size: 14px; }
 .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
 .shots figure { margin: 0; }
