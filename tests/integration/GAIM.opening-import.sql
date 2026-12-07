@@ -1,4 +1,4 @@
--- 期初建檔匯入（ga_ws_property_opening_import，107 集合運算版）的 DEV 整合驗證：全程在同一個交易內，最後用例外把結果帶出，所以一定整筆回滾，不留任何資料。
+-- 期初建檔匯入（ga_ws_property_opening_import，第二批 M4＝補丁 115 的 v3：卡號用品類碼、不再有設備分類與料件分類、允許 07 與庫存中 IN_STOCK）的 DEV 整合驗證：全程在同一個交易內，最後用例外把結果帶出，所以一定整筆回滾，不留任何資料。
 -- 執行：node scripts/check-ga-opening-import-dev.cjs（有環境守衛，只連 DEV）。
 -- 以「使用者身分」執行：呼叫前 SET LOCAL ROLE authenticated，並用 request.jwt.claims 模擬登入；財產管理權限用交易內臨時角色授予。
 -- 注意：DEV/正式區對 authenticator 載入了 safeupdate（UPDATE/DELETE 沒有 WHERE 會報錯），一般連線不允許 LOAD，所以這裡用「靜態檢查函式本文每個 UPDATE/DELETE 都有 WHERE」代替。
@@ -21,7 +21,7 @@ END $$;
 DO $$
 DECLARE
   u_prop uuid; u_none uuid; role_prop uuid; perm_pm uuid;
-  v_store text; v_cat text; v_cat2 text; v_eq text; v_pcat uuid; v_part_legacy uuid;
+  v_store text; v_cat text; v_cat2 text; v_loc text; v_part_legacy uuid; v_c3 uuid;
   base jsonb; r jsonb; rows jsonb; v_fp0 text; v_fp1 text; n0 integer; n1 integer; codes text[]; v_key text := 'gaim-' || md5(random()::text);
   v_src text; v_bad integer; v_cat_id uuid; v_serials integer; v_subs integer[]; v_ids integer;
 BEGIN
@@ -30,11 +30,10 @@ BEGIN
   SELECT store_code INTO v_store FROM stores WHERE is_active AND store_code IS NOT NULL ORDER BY store_code LIMIT 1;
   SELECT code INTO v_cat FROM ga_item_categories WHERE is_active AND mgmt_code IN ('01', '02', '06') ORDER BY code LIMIT 1;
   SELECT code INTO v_cat2 FROM ga_item_categories WHERE is_active AND mgmt_code IN ('01', '02', '06') AND code <> v_cat ORDER BY code LIMIT 1;
-  SELECT code INTO v_eq FROM ga_equipment_categories
-   WHERE deleted_at IS NULL AND is_active AND NOT requires_brand AND NOT requires_model AND NOT requires_serial_number AND ga_category_has_active_path('equipment', id) ORDER BY id LIMIT 1;
-  SELECT id INTO v_pcat FROM ga_part_categories WHERE deleted_at IS NULL AND is_active ORDER BY created_at LIMIT 1;
-  IF u_prop IS NULL OR u_none IS NULL OR v_store IS NULL OR v_cat IS NULL OR v_cat2 IS NULL OR v_eq IS NULL OR v_pcat IS NULL THEN
-    PERFORM pg_temp.chk('準備：DEV 有足夠的帳號、門市、品類、設備分類', false, format('prop=%s none=%s store=%s cat=%s cat2=%s eq=%s pcat=%s', u_prop, u_none, v_store, v_cat, v_cat2, v_eq, v_pcat));
+  SELECT code INTO v_loc FROM ga_inventory_locations WHERE deleted_at IS NULL AND is_active ORDER BY code LIMIT 1;
+  UPDATE ga_item_categories SET requires_brand = false, requires_model = false, requires_serial_number = false WHERE code IN (v_cat, v_cat2);
+  IF u_prop IS NULL OR u_none IS NULL OR v_store IS NULL OR v_cat IS NULL OR v_cat2 IS NULL OR v_loc IS NULL THEN
+    PERFORM pg_temp.chk('準備：DEV 有足夠的帳號、門市、品類、庫存位置', false, format('prop=%s none=%s store=%s cat=%s cat2=%s loc=%s', u_prop, u_none, v_store, v_cat, v_cat2, v_loc));
     RAISE EXCEPTION 'GAIM_RESULT:%', (SELECT jsonb_agg(jsonb_build_object('item', item, 'ok', ok, 'detail', CASE WHEN ok THEN NULL ELSE left(detail, 300) END) ORDER BY n) FROM t_res);
   END IF;
   SELECT id INTO perm_pm FROM permissions WHERE code = 'general_affairs.property.manage';
@@ -51,7 +50,7 @@ BEGIN
   PERFORM pg_temp.chk('暫存表都用 pg_temp. 明確 schema', v_src !~* '(TABLE|FROM|JOIN|UPDATE|INTO)\s+_ga_oi', NULL);
 
   base := jsonb_build_object('item_category_code', v_cat, 'asset_class_code', '71', 'acquired_at', '2025-03-04', 'amount_gross', 90000, 'amount_net', 80000,
-                             'useful_life_years', 5, 'equipment_category_code', v_eq, 'store_code', v_store, 'brand', 'GAIM', 'model', 'G1');
+                             'useful_life_years', 5, 'store_code', v_store, 'brand', 'GAIM', 'model', 'G1');
 
   -- ---------------------------------------------------------------- 權限不足 403
   r := pg_temp.imp(u_none, jsonb_build_array(base || '{"row_no":2,"name":"[GAIM]無權限"}'), NULL, true);
@@ -62,7 +61,7 @@ BEGIN
   -- ---------------------------------------------------------------- 預檢不留資料（含兩次預檢，驗證暫存表不會 already exists）
   SELECT md5((SELECT COALESCE(string_agg(concat_ws('|', item_category_id, last_value), ',' ORDER BY item_category_id), '') FROM ga_item_part_seq)
           || (SELECT COALESCE(string_agg(concat_ws('|', property_type, asset_class_code, last_value), ',' ORDER BY property_type, asset_class_code), '') FROM ga_property_serials)
-          || (SELECT COALESCE(string_agg(concat_ws('|', level2_category_code, purchase_date, last_value), ',' ORDER BY level2_category_code, purchase_date), '') FROM ga_asset_code_sequences)) INTO v_fp0;
+          || (SELECT COALESCE(string_agg(concat_ws('|', item_category_id, acquired_on, last_value), ',' ORDER BY item_category_id, acquired_on), '') FROM ga_card_no_seq)) INTO v_fp0;
   SELECT count(*) INTO n0 FROM ga_equipment WHERE name LIKE '[GAIM]%';
   rows := jsonb_build_array(base || '{"row_no":2,"name":"[GAIM]預檢A"}', base || '{"row_no":3,"name":"[GAIM]預檢B","quantity":3}');
   r := pg_temp.imp(u_prop, rows, NULL, true);
@@ -71,9 +70,9 @@ BEGIN
   PERFORM pg_temp.chk('同一交易內第二次預檢不報 already exists', (r->>'ok')::boolean AND (r#>>'{data,equipment_count}') = '4', r::text);
   SELECT md5((SELECT COALESCE(string_agg(concat_ws('|', item_category_id, last_value), ',' ORDER BY item_category_id), '') FROM ga_item_part_seq)
           || (SELECT COALESCE(string_agg(concat_ws('|', property_type, asset_class_code, last_value), ',' ORDER BY property_type, asset_class_code), '') FROM ga_property_serials)
-          || (SELECT COALESCE(string_agg(concat_ws('|', level2_category_code, purchase_date, last_value), ',' ORDER BY level2_category_code, purchase_date), '') FROM ga_asset_code_sequences)) INTO v_fp1;
+          || (SELECT COALESCE(string_agg(concat_ws('|', item_category_id, acquired_on, last_value), ',' ORDER BY item_category_id, acquired_on), '') FROM ga_card_no_seq)) INTO v_fp1;
   SELECT count(*) INTO n1 FROM ga_equipment WHERE name LIKE '[GAIM]%';
-  PERFORM pg_temp.chk('預檢後設備與三個序號表都沒變', n0 = n1 AND v_fp0 = v_fp1, format('設備 %s→%s 指紋 %s→%s', n0, n1, v_fp0, v_fp1));
+  PERFORM pg_temp.chk('預檢後設備與三個序號表（品號、財產、卡號流水）都沒變', n0 = n1 AND v_fp0 = v_fp1, format('設備 %s→%s 指紋 %s→%s', n0, n1, v_fp0, v_fp1));
   PERFORM pg_temp.chk('預檢後沒有留下新品號', NOT EXISTS (SELECT 1 FROM ga_parts WHERE name LIKE '[GAIM]%'), NULL);
 
   -- ---------------------------------------------------------------- 有錯整批不寫入（正式寫入模式也一樣）
@@ -83,8 +82,8 @@ BEGIN
     AND NOT EXISTS (SELECT 1 FROM ga_equipment WHERE name LIKE '[GAIM]%') AND NOT EXISTS (SELECT 1 FROM ga_parts WHERE name LIKE '[GAIM]%'), r::text);
 
   -- ---------------------------------------------------------------- 混合檔：舊品號沒品類＋填品類代碼，同時有同品類新品號（修正前會撞號 23505）
-  INSERT INTO ga_parts (category_id, name, part_code, base_unit) VALUES (v_pcat, '[GAIM]舊料件', 'GAIMLEGACY1', '台') RETURNING id INTO v_part_legacy;
-  INSERT INTO ga_parts (category_id, name, part_code, base_unit) VALUES (v_pcat, '[GAIM]舊料件2', 'GAIMLEGACY2', '台');
+  INSERT INTO ga_parts (name, part_code, base_unit) VALUES ('[GAIM]舊料件', 'GAIMLEGACY1', '台') RETURNING id INTO v_part_legacy;
+  INSERT INTO ga_parts (name, part_code, base_unit) VALUES ('[GAIM]舊料件2', 'GAIMLEGACY2', '台');
   rows := jsonb_build_array(
     base || '{"row_no":2,"name":"[GAIM]舊料件","part_code":"GAIMLEGACY1"}',
     base || '{"row_no":3,"name":"[GAIM]新品B","legacy_property_no":"GAIM-LEG-1"}',
@@ -109,6 +108,9 @@ BEGIN
   PERFORM pg_temp.chk('數量 1 的一列沒有子編碼，且流水與數量 3 那一批不同', (SELECT count(*) FROM ga_equipment WHERE name = '[GAIM]新品B' AND property_sub IS NULL AND property_no IS NOT NULL) = 1
     AND (SELECT count(DISTINCT property_serial) FROM ga_equipment WHERE name = '[GAIM]新品B' AND property_no IS NOT NULL) = 2, NULL);
   PERFORM pg_temp.chk('設備卡號 8 件都不重複', (SELECT count(DISTINCT asset_code) FROM ga_equipment WHERE name LIKE '[GAIM]%') = 8, NULL);
+  PERFORM pg_temp.chk('卡號格式：品類碼 4 碼＋取得日期 20250304＋流水 3 碼', (SELECT count(*) = 8 FROM ga_equipment WHERE name LIKE '[GAIM]%' AND asset_code ~ '^[A-Z]{4}20250304[0-9]{3}$'), (SELECT string_agg(asset_code, ',') FROM ga_equipment WHERE name LIKE '[GAIM]%'));
+  PERFORM pg_temp.chk('舊設備分類欄位（category_id）寫空、新品號的舊料件分類寫空（M8 之後欄位已刪，用 to_jsonb 讀取，兩種狀態都能跑）', NOT EXISTS (SELECT 1 FROM ga_equipment e WHERE e.name LIKE '[GAIM]%' AND to_jsonb(e)->>'category_id' IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM ga_parts p WHERE p.name LIKE '[GAIM]新品%' AND to_jsonb(p)->>'category_id' IS NOT NULL), NULL);
+  PERFORM pg_temp.chk('卡號流水表同步前進（同品類同日最後一號＝該日最大流水）', (SELECT count(*) = count(*) FILTER (WHERE s.last_value >= m.mx) FROM ga_card_no_seq s JOIN (SELECT left(asset_code, 4) AS cc, max(right(asset_code, 3)::int) AS mx FROM ga_equipment WHERE name LIKE '[GAIM]%' GROUP BY 1) m ON s.acquired_on = DATE '2025-03-04' AND s.item_category_id = (SELECT id FROM ga_item_categories WHERE code = m.cc)), NULL);
   PERFORM pg_temp.chk('舊財產編號寫入', EXISTS (SELECT 1 FROM ga_equipment WHERE legacy_property_no = 'GAIM-LEG-1'), NULL);
   PERFORM pg_temp.chk('寫入了匯入批次紀錄', EXISTS (SELECT 1 FROM ga_property_import_batches WHERE idempotency_key = v_key AND equipment_count = 8), NULL);
 
@@ -135,6 +137,37 @@ BEGIN
   PERFORM pg_temp.chk('空陣列回 400', (r->>'status') = '400', r::text);
   r := pg_temp.imp(u_prop, jsonb_build_array(base || '{"row_no":2,"name":"[GAIM]K"}'), NULL, false);
   PERFORM pg_temp.chk('正式匯入沒有識別碼回 400', (r->>'status') = '400', r::text);
+
+  -- ---------------------------------------------------------------- 第二批 M4：舊欄位忽略、07 設施、庫存中、品類旗標、999 上限、舊 Excel 匯入停用
+  r := pg_temp.imp(u_prop, jsonb_build_array(base || '{"row_no":2,"name":"[GAIM]舊欄位","equipment_category_code":"NOPE","part_category_code":"NOPE"}'), NULL, true);
+  PERFORM pg_temp.chk('舊欄位 equipment_category_code／part_category_code 有填也忽略、不報錯', (r->>'ok')::boolean AND jsonb_array_length(r#>'{data,errors}') = 0, r::text);
+  r := pg_temp.imp(u_prop, jsonb_build_array((base - 'store_code') || jsonb_build_object('row_no', 2, 'name', '[GAIM]庫存位置沒填狀態', 'location', v_loc)), 'gaim-wh-' || md5(random()::text), false);
+  PERFORM pg_temp.chk('庫存位置的卡沒填狀態：預設庫存中（IN_STOCK）', (r->>'ok')::boolean AND (r#>>'{data,committed}')::boolean AND EXISTS (SELECT 1 FROM ga_equipment WHERE name = '[GAIM]庫存位置沒填狀態' AND status = 'IN_STOCK' AND inventory_location_id IS NOT NULL), r::text);
+  r := pg_temp.imp(u_prop, jsonb_build_array((base - 'store_code') || jsonb_build_object('row_no', 2, 'name', '[GAIM]庫存位置填使用中', 'location', v_loc, 'status', 'ACTIVE')), 'gaim-wh2-' || md5(random()::text), false);
+  PERFORM pg_temp.chk('庫存位置的卡明確填使用中：照填', (r->>'ok')::boolean AND EXISTS (SELECT 1 FROM ga_equipment WHERE name = '[GAIM]庫存位置填使用中' AND status = 'ACTIVE'), r::text);
+  r := pg_temp.imp(u_prop, jsonb_build_array(base || '{"row_no":2,"name":"[GAIM]門市填庫存中","status":"IN_STOCK"}'), NULL, true);
+  PERFORM pg_temp.chk('放在門市卻填庫存中：回報錯誤', (r#>>'{data,errors,0,error}') LIKE '%庫存中%庫存位置%', r::text);
+  r := pg_temp.imp(u_prop, jsonb_build_array(base || '{"row_no":2,"name":"[GAIM]狀態亂填","status":"WHATEVER"}'), NULL, true);
+  PERFORM pg_temp.chk('狀態不在允許清單：回報錯誤（含庫存中）', (r#>>'{data,errors,0,error}') LIKE '%庫存中%', r::text);
+  r := pg_temp.imp(u_prop, jsonb_build_array((base || jsonb_build_object('item_category_code', 'SIGN', 'row_no', 2, 'name', '[GAIM]招牌'))), 'gaim-sign-' || md5(random()::text), false);
+  PERFORM pg_temp.chk('07 設施品類（SIGN）一律建卡，卡號 SIGN 開頭、財產編號用品類預設資產分類碼', (r->>'ok')::boolean AND (r#>>'{data,committed}')::boolean AND EXISTS (SELECT 1 FROM ga_equipment WHERE name = '[GAIM]招牌' AND asset_code ~ '^SIGN20250304[0-9]{3}$' AND property_no IS NOT NULL), r::text);
+  UPDATE ga_item_categories SET requires_serial_number = true, requires_brand = true WHERE code = v_cat2;
+  r := pg_temp.imp(u_prop, jsonb_build_array(((base || jsonb_build_object('item_category_code', v_cat2, 'row_no', 2, 'name', '[GAIM]要序號')) - 'brand')), NULL, true);
+  PERFORM pg_temp.chk('品類要品牌：本列沒填、品號也沒有就被擋', (r#>>'{data,errors,0,error}') LIKE '%品牌%', r::text);
+  r := pg_temp.imp(u_prop, jsonb_build_array((base || jsonb_build_object('item_category_code', v_cat2, 'row_no', 2, 'name', '[GAIM]要序號'))), NULL, true);
+  PERFORM pg_temp.chk('品類要序號：門市的卡沒填序號被擋', (r#>>'{data,errors,0,error}') LIKE '%序號%', r::text);
+  r := pg_temp.imp(u_prop, jsonb_build_array((base - 'store_code') || jsonb_build_object('item_category_code', v_cat2, 'row_no', 2, 'name', '[GAIM]要序號倉庫', 'location', v_loc)), NULL, true);
+  PERFORM pg_temp.chk('品類要序號：庫存中的卡可以先不填', jsonb_array_length(r#>'{data,errors}') = 0, r::text);
+  UPDATE ga_item_categories SET requires_serial_number = false, requires_brand = false WHERE code = v_cat2;
+  r := pg_temp.imp(u_prop, jsonb_build_array(base || jsonb_build_object('item_category_code', v_cat2, 'acquired_at', '2031-01-01', 'row_no', 2, 'name', '[GAIM]滿 999', 'quantity', 999), base || jsonb_build_object('item_category_code', v_cat2, 'acquired_at', '2031-01-01', 'row_no', 3, 'name', '[GAIM]滿 999 再一張')), NULL, true);
+  PERFORM pg_temp.chk('同品類同日第 1000 張：回報卡號流水已達上限 999（第 3 列）', jsonb_array_length(r#>'{data,errors}') = 1 AND (r#>>'{data,errors,0,row_no}') = '3' AND (r#>>'{data,errors,0,error}') LIKE '%999%', r#>>'{data,errors}');
+  INSERT INTO ga_equipment (store_id, name, asset_code) SELECT id, '[GAIM]手動卡號', 'MONI20310202007' FROM stores WHERE is_active LIMIT 1;
+  r := pg_temp.imp(u_prop, jsonb_build_array(base || jsonb_build_object('item_category_code', (SELECT code FROM ga_item_categories WHERE code = 'MONI'), 'acquired_at', '2031-02-02', 'row_no', 2, 'name', '[GAIM]接號')), 'gaim-mx-' || md5(random()::text), false);
+  PERFORM pg_temp.chk('現有最大流水 007 之後接 008（流水表沒有也一樣）', (r->>'ok')::boolean AND EXISTS (SELECT 1 FROM ga_equipment WHERE name = '[GAIM]接號' AND asset_code = 'MONI20310202008'), r::text);
+  PERFORM set_config('request.jwt.claim.sub', u_prop::text, true);
+  r := public.ga_ws_import_assets(jsonb_build_array('{"kind":"EQUIPMENT","row_no":2,"name":"[GAIM]舊匯入"}'::jsonb, '{"kind":"FACILITY","row_no":3,"name":"[GAIM]舊匯入設施"}'::jsonb), 'x.xlsx', 'gaim-old-' || md5(random()::text), false);
+  PERFORM pg_temp.chk('舊 Excel 匯入全部拒收：每列回「已停用」、不寫入', (r->>'ok')::boolean AND NOT (r#>>'{data,committed}')::boolean AND jsonb_array_length(r#>'{data,errors}') = 2 AND (r#>>'{data,errors,0,error}') LIKE '%已停用%'
+    AND NOT EXISTS (SELECT 1 FROM ga_equipment WHERE name LIKE '[GAIM]舊匯入%') AND NOT EXISTS (SELECT 1 FROM ga_facilities WHERE name LIKE '[GAIM]舊匯入%'), r::text);
 
   RAISE EXCEPTION 'GAIM_RESULT:%', (SELECT jsonb_agg(jsonb_build_object('item', item, 'ok', ok, 'detail', CASE WHEN ok THEN NULL ELSE left(detail, 400) END) ORDER BY n) FROM t_res);
 END $$;

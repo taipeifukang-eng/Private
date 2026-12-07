@@ -22,10 +22,10 @@ describe('期初建檔 Excel 欄位與格式檢查', () => {
     expect(new Set(headers).size).toBe(headers.length);
     expect(OPENING_COLUMNS.filter((c) => c.required).map((c) => c.key)).toEqual(['name', 'acquired_at']);
   });
-  it('最簡單的一列轉成資料庫列：數量預設 1、狀態預設使用中', () => {
+  it('最簡單的一列轉成資料庫列：數量預設 1、狀態留空（由資料庫依放置處決定）', () => {
     const m = mapOpeningRow(raw(ok));
     expect(m.errors).toEqual([]);
-    expect(m.row).toMatchObject({ name: '螢幕', item_category_code: 'MONI', acquired_at: '2026-11-01', amount_gross: 25000, quantity: 1, status: 'ACTIVE', store_code: 'ZT01', part_code: null });
+    expect(m.row).toMatchObject({ name: '螢幕', item_category_code: 'MONI', acquired_at: '2026-11-01', amount_gross: 25000, quantity: 1, status: null, store_code: 'ZT01', part_code: null });
   });
   it('品號與品類至少填一個；放置處三選一', () => {
     expect(mapOpeningRow(raw({ ...ok, item_category_code: '' })).errors.join()).toContain('至少要填一個');
@@ -53,7 +53,22 @@ describe('期初建檔 Excel 欄位與格式檢查', () => {
     expect(mapOpeningRow(raw({ ...ok, quantity: '1', serial_number: 'SN1', legacy_property_no: 'A-1' })).errors).toEqual([]);
     expect(mapOpeningRow(raw({ ...ok, quantity: '3' })).row?.quantity).toBe(3);
   });
-  it('狀態只收四種中文或代碼，報廢不收', () => {
+  it('不再有設備分類與料件分類欄；舊欄位有填也忽略', () => {
+    const keys = OPENING_COLUMNS.map((c) => c.key);
+    expect(keys).not.toContain('equipment_category_code');
+    expect(keys).not.toContain('part_category_code');
+    const m = mapOpeningRow(raw({ ...ok, equipment_category_code: 'IC01', part_category_code: 'X' }));
+    expect(m.errors).toEqual([]);
+    expect(m.row).not.toHaveProperty('equipment_category_code');
+    expect(m.row).not.toHaveProperty('part_category_code');
+  });
+  it('庫存中：只能放庫存位置，放門市或使用單位會擋', () => {
+    expect(mapOpeningRow(raw({ ...ok, store_code: '', location: 'WH1', status: '庫存中' })).row?.status).toBe('IN_STOCK');
+    expect(mapOpeningRow(raw({ ...ok, store_code: '', location: 'WH1', status: 'in_stock' })).row?.status).toBe('IN_STOCK');
+    expect(mapOpeningRow(raw({ ...ok, status: '庫存中' })).errors.join()).toContain('庫存中');
+    expect(mapOpeningRow(raw({ ...ok, store_code: '', department: '財務部', status: 'IN_STOCK' })).errors.join()).toContain('庫存位置');
+  });
+  it('狀態收五種中文或代碼，報廢不收', () => {
     expect(mapOpeningRow(raw({ ...ok, status: '備品' })).row?.status).toBe('SPARE');
     expect(mapOpeningRow(raw({ ...ok, status: 'RETIRED' })).row?.status).toBe('RETIRED');
     expect(mapOpeningRow(raw({ ...ok, status: '報廢' })).errors.join()).toContain('不是有效的狀態');
@@ -102,7 +117,7 @@ describe('預檢結果合併', () => {
     const db = {
       committed: false,
       errors: [{ row_no: 4, error: '找不到門市代碼「ZT01」' }],
-      rows: [{ row_no: 2, name: '螢幕', quantity: 1, part_code: '01MONI001', part_created: true, part_changed: false, property_type: 'CONTROL', first_property_no: 'FKR87100001', last_property_no: 'FKR87100001', first_asset_code: 'IC0120261101001', last_asset_code: 'IC0120261101001', holder_kind: 'STORE' }],
+      rows: [{ row_no: 2, name: '螢幕', quantity: 1, part_code: '01MONI001', part_created: true, part_changed: false, property_type: 'CONTROL', first_property_no: 'FKR87100001', last_property_no: 'FKR87100001', first_asset_code: 'MONI20261101001', last_asset_code: 'MONI20261101001', holder_kind: 'STORE' }],
     };
     const m = mergeOpeningResult(mapped, db);
     expect(m.summary).toEqual({ total: 3, okCount: 1, errorCount: 2, equipmentCount: 1 });

@@ -5,11 +5,11 @@ import {
 import { emptyEquipmentForm, equipmentCreatePayload, equipmentFormFromRow, equipmentPatch, validateEquipmentForm } from '../../../vue-workspace/src/lib/ga-assets';
 
 const equipment = {
-  id: 'e1', store_id: 's1', category_id: 'c1', template_id: 't1', name: '冷氣', asset_code: 'IC01202611100001', barcode: 'B1', brand: 'Daikin', model: 'X1', serial_number: 'SN-1',
+  id: 'e1', store_id: 's1', name: '冷氣', asset_code: 'IC01202611100001', barcode: 'B1', brand: 'Daikin', model: 'X1', serial_number: 'SN-1',
   status: 'ACTIVE', criticality: 'HIGH', area: '賣場', location_detail: '收銀台旁', purpose: '降溫', installed_at: '2026-01-01', purchased_at: '2026-01-01', activated_at: null,
   purchase_amount: 12345, specs: { purchase_source_supplier: '某供應商', warranty_claim_method: 'ONLINE_REGISTRATION' }, tags: ['a'], notes: '內部備註', has_warranty: true,
   warranty_end_date: '2027-01-01', qr_token: 'abcdefghijklmnopqrstuvwx', onboarding_status: 'COMPLETED', updated_at: '2026-11-10T00:00:00+00:00',
-  store: { id: 's1', store_code: 'VW001', store_name: '測試店' }, category: { id: 'c1', name: '空調', code: 'IC' }, template: { id: 't1', name: 'T' },
+  store: { id: 's1', store_code: 'VW001', store_name: '測試店' }, item_category: { id: 'c1', name: '空調', code: 'AIRC', mgmt_code: '07' },
 };
 
 describe('Q5 欄位挑選：店長只看基本欄位', () => {
@@ -26,19 +26,18 @@ describe('Q5 欄位挑選：店長只看基本欄位', () => {
     expect(out.warranty.state).toBeTruthy();
     expect(out.qr_scan_path).toBe('/general-affairs/assets/scan/abcdefghijklmnopqrstuvwx');
   });
-  it('設施 basic：保固從 specs 取出，其餘 specs 內容（保固申請方式等）不外露', () => {
-    const fac = { id: 'f1', store_id: 's1', name: '貨架', facility_code: 'F1', status: 'ACTIVE', area: 'A', location_detail: 'B', specs: { facility_has_warranty: true, facility_warranty_end_date: '2027-05-05', facility_warranty_claim_method: 'OTHER', secret: 'x' }, purchase_amount: 999, notes: 'n', onboarding_status: 'NEEDS_EQUIPMENT_PHOTO', updated_at: 'u' };
-    const out = pickAssetFields('facilities', fac, 'basic');
-    expect(out).toMatchObject({ has_warranty: true, warranty_end_date: '2027-05-05' });
+  it('設施（管理分類 07）也是設備卡：basic 帶品類名稱（來自品號），其餘內容不外露', () => {
+    const card = { ...equipment, part_id: 'p1', item_category: { id: 'ic1', code: 'SIGN', name: '招牌', mgmt_code: '07' }, specs: { secret: 'x' }, purchase_amount: 999 };
+    const out = pickAssetFields('equipment', card, 'basic');
+    expect(out.item_category).toMatchObject({ code: 'SIGN', mgmt_code: '07' });
     expect(out).not.toHaveProperty('specs');
-    expect(JSON.stringify(out)).not.toMatch(/999|secret|claim/);
-    for (const k of FULL_ONLY_KEYS.facilities) expect(out, k).not.toHaveProperty(k);
+    expect(out.part_id).toBe('p1');
+    expect(JSON.stringify(out)).not.toMatch(/999|secret/);
   });
   it('基本欄位清單不含任何完整層級專屬欄位', () => {
-    for (const kind of ['equipment', 'facilities'] as const) {
-      const bad = BASIC_COLUMNS[kind].filter((c) => (FULL_ONLY_KEYS[kind] as readonly string[]).includes(c) && c !== 'specs');
-      expect(bad).toEqual([]);
-    }
+    const bad = BASIC_COLUMNS.equipment.filter((c) => (FULL_ONLY_KEYS.equipment as readonly string[]).includes(c) && c !== 'specs');
+    expect(bad).toEqual([]);
+    expect(BASIC_COLUMNS.equipment).not.toContain('category_id');
   });
 });
 
@@ -65,7 +64,7 @@ describe('保固：台北時間，到期日當天結束才過期', () => {
   it('日期加減與篩選區間', () => {
     expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
     expect(warrantyRanges(at('2026-11-10T04:00:00Z'))).toEqual({ today: '2026-11-10', expiringEnd: '2026-12-10' });
-    expect(warrantyInput('facilities', { specs: { facility_has_warranty: true, facility_warranty_end_date: '2027-01-01' } })).toEqual({ has_warranty: true, end_date: '2027-01-01' });
+    expect(warrantyInput('equipment', { has_warranty: true, warranty_end_date: '2027-01-01' })).toEqual({ has_warranty: true, end_date: '2027-01-01' });
   });
 });
 
@@ -103,8 +102,9 @@ describe('編輯只更新有改的欄位（修正清空供應商與保固申請�
 describe('新增設備表單驗證與內容', () => {
   it('必填、數量 1 到 100、多台不可指定同一個資產編號', () => {
     const f = emptyEquipmentForm();
-    expect(validateEquipmentForm(f, { needStore: true, storeId: '', quantity: 1 })).toMatchObject({ store_id: expect.any(String), category_id: expect.any(String), name: expect.any(String) });
-    const ok = { ...f, category_id: 'c', name: 'n' };
+    expect(validateEquipmentForm(f, { needStore: true, storeId: '', quantity: 1 })).toMatchObject({ store_id: expect.any(String), name: expect.any(String) });
+    expect(validateEquipmentForm(f, {})).not.toHaveProperty('category_id');
+    const ok = { ...f, name: 'n' };
     expect(validateEquipmentForm(ok, { needStore: true, storeId: 's', quantity: 1 })).toEqual({});
     expect(validateEquipmentForm(ok, { needStore: true, storeId: 's', quantity: 0 }).quantity).toBeTruthy();
     expect(validateEquipmentForm(ok, { needStore: true, storeId: 's', quantity: 101 }).quantity).toBeTruthy();
@@ -113,7 +113,7 @@ describe('新增設備表單驗證與內容', () => {
     expect(validateEquipmentForm({ ...ok, has_warranty: true, purchased_at: '2026-02-01', warranty_end_date: '2026-01-01' }, {}).warranty_end_date).toBeTruthy();
   });
   it('建立內容：無保固時不送到期日；specs 帶供應商與保固申請方式', () => {
-    const f = { ...emptyEquipmentForm(), category_id: 'c', name: ' 冷氣 ', has_warranty: false, warranty_end_date: '2027-01-01', purchase_source_supplier: '原廠', warranty_claim_method: 'OTHER', warranty_claim_notes: '電話' };
+    const f = { ...emptyEquipmentForm(), name: ' 冷氣 ', has_warranty: false, warranty_end_date: '2027-01-01', purchase_source_supplier: '原廠', warranty_claim_method: 'OTHER', warranty_claim_notes: '電話' };
     const p = equipmentCreatePayload(f, 's1', 3, 'NEW_PURCHASE');
     expect(p).toMatchObject({ store_id: 's1', quantity: 3, name: '冷氣', has_warranty: false, warranty_end_date: null });
     expect(p.specs).toEqual({ entry_mode: 'NEW_PURCHASE', purchase_source_supplier: '原廠', warranty_claim_method: 'OTHER', warranty_claim_notes: '電話' });

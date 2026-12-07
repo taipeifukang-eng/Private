@@ -291,16 +291,18 @@ describe('輸入驗證：品項', () => {
   it('自由品名：預設 NO_STOCK；要入庫必須有料件', () => {
     expect(validateItems([{ item_name: '辦公桌', quantity: 1, unit_price: 3000 }])[0]).toMatchObject({ part_id: null, fulfil_mode: 'NO_STOCK' });
     expect(() => validateItems([{ item_name: '辦公桌', quantity: 1, fulfil_mode: 'STOCK' }])).toThrow('必須選擇商品主檔的品號');
-    expect(() => validateItems([{ item_name: '運費', quantity: 1, fulfil_mode: 'DIRECT_ASSET', target_store_id: S }])).toThrow('第 1 項要到貨直接建設備，必須選擇商品主檔的品號');
+    expect(() => validateItems([{ item_name: '運費', quantity: 1, fulfil_mode: 'DIRECT_ASSET', target_store_id: S }])).toThrow('第 1 項要到貨直送門市，必須選擇商品主檔的品號');
     expect(validateItems([{ item_name: '運費', quantity: 1, unit_price: 100, fulfil_mode: 'NO_STOCK' }])[0]).toMatchObject({ part_id: null, fulfil_mode: 'NO_STOCK' });
   });
-  it('直接建設備：要門市；型號只在直接建設備保留', () => {
+  it('到貨直送門市：要門市；型號欄位已移除（送 equipment_template_id 會被擋）', () => {
     expect(() => validateItems([{ part_id: P, quantity: 1, fulfil_mode: 'DIRECT_ASSET' }])).toThrow('送往的門市');
     expect(() => validateItems([{ part_id: P, quantity: 1.5, fulfil_mode: 'DIRECT_ASSET', target_store_id: S }])).not.toThrow();
-    const [d] = validateItems([{ part_id: P, item_name: '電視', quantity: 2, fulfil_mode: 'DIRECT_ASSET', target_store_id: S, equipment_template_id: V }]);
-    expect(d).toMatchObject({ target_store_id: S, equipment_template_id: V });
-    const [s] = validateItems([{ ...item, target_store_id: S, equipment_template_id: V }]);
-    expect(s).toMatchObject({ target_store_id: null, equipment_template_id: null });
+    const [d] = validateItems([{ part_id: P, item_name: '電視', quantity: 2, fulfil_mode: 'DIRECT_ASSET', target_store_id: S }]);
+    expect(d).toMatchObject({ target_store_id: S });
+    expect('equipment_template_id' in d).toBe(false); // m8-ok：刻意驗證舊欄位已被擋
+    const [s] = validateItems([{ ...item, target_store_id: S }]);
+    expect(s).toMatchObject({ target_store_id: null });
+    expect(() => validateItems([{ part_id: P, quantity: 1, fulfil_mode: 'DIRECT_ASSET', target_store_id: S, equipment_template_id: V }])).toThrow('不支援的欄位：equipment_template_id'); // m8-ok：刻意驗證舊欄位已被擋
   });
   it('錯誤：空清單、太多品項、格式、沒有料件也沒有品名、數量與單價、白名單外欄位', () => {
     expect(() => validateItems(null)).toThrow('品項必須是清單');

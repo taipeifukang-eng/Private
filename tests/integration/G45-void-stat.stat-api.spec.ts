@@ -65,6 +65,7 @@ async function dbAmounts(tol = 5) {
   const live = new Set(rc.filter((r) => !r.voided_at).map((r) => r.id));
   const rcPo = new Map(rc.map((r) => [r.id, r.po_id]));
   const out = new Map<string, { received: number; claimed: number; paid: number; unclaimed: boolean; po: any }>();
+  const foreign = new Set<string>((((await db().rpc('ga_pay_unclaimed_po_ids', { p_tol: tol })).data || []) as any[]).map((x) => x.po_id));
   for (const p of poRows) {
     let u = 0;
     for (const it of items) if (live.has(it.receipt_id) && rcPo.get(it.receipt_id) === p.id) u += Number(it.amount_untaxed);
@@ -76,7 +77,9 @@ async function dbAmounts(tol = 5) {
       if (st !== 'VOID') claimed += Number(l.claim_total);
       if (st === 'PAID') paid += Number(l.claim_total);
     }
-    out.set(p.id, { received, claimed, paid, unclaimed: received - claimed > tol, po: p });
+    // 本測試造的四張單用獨立的 JS 口徑；DEV 示範資料另有稅額調整、預付款沖抵（GAIB1）的採購單，這些單不在本測試的獨立算法範圍內，改用資料庫述詞判斷
+    const own = Object.values(pos).some((x: any) => x.id === p.id);
+    out.set(p.id, { received, claimed, paid, unclaimed: own ? received - claimed > tol : foreign.has(p.id), po: p });
   }
   return out;
 }

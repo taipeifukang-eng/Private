@@ -14,7 +14,7 @@ END $$;
 DO $$
 DECLARE
   u_ga uuid; u_appr uuid; u_m1 uuid; u_m2 uuid; u_none uuid;
-  s1 uuid; s2 uuid; d1 uuid; l1 uuid; l2 uuid; e1 uuid; cat uuid;
+  s1 uuid; s2 uuid; d1 uuid; l1 uuid; l2 uuid; e1 uuid;
   perm_manage uuid; perm_appr uuid; perm_fac uuid; role_ga uuid; role_appr uuid;
   eq_store uuid; eq_hq uuid; eq_a uuid; eq_b uuid; eq_c uuid; eq_d uuid;
   r jsonb; r2 jsonb; t_id uuid; o_id uuid; ev record; q record; v_n integer;
@@ -31,10 +31,8 @@ BEGIN
   SELECT id INTO l1 FROM ga_inventory_locations WHERE deleted_at IS NULL AND is_active ORDER BY code LIMIT 1;
   SELECT id INTO l2 FROM ga_inventory_locations WHERE deleted_at IS NULL AND is_active AND id <> l1 ORDER BY code LIMIT 1;
   SELECT id INTO e1 FROM store_employees WHERE is_active ORDER BY id LIMIT 1;
-  SELECT id INTO cat FROM ga_equipment_categories
-   WHERE deleted_at IS NULL AND is_active AND NOT requires_brand AND NOT requires_model AND NOT requires_serial_number AND ga_category_has_active_path('equipment', id) ORDER BY id LIMIT 1;
-  IF u_ga IS NULL OR u_appr IS NULL OR u_m1 IS NULL OR u_m2 IS NULL OR u_none IS NULL OR s1 IS NULL OR s2 IS NULL OR l1 IS NULL OR l2 IS NULL OR e1 IS NULL OR cat IS NULL THEN
-    PERFORM pg_temp.chk('準備：DEV 有足夠的帳號、門市、庫存位置、員工與分類', false, format('u_ga=%s appr=%s m1=%s m2=%s none=%s s1=%s s2=%s l1=%s l2=%s e1=%s cat=%s', u_ga, u_appr, u_m1, u_m2, u_none, s1, s2, l1, l2, e1, cat));
+  IF u_ga IS NULL OR u_appr IS NULL OR u_m1 IS NULL OR u_m2 IS NULL OR u_none IS NULL OR s1 IS NULL OR s2 IS NULL OR l1 IS NULL OR l2 IS NULL OR e1 IS NULL THEN
+    PERFORM pg_temp.chk('準備：DEV 有足夠的帳號、門市、庫存位置、員工', false, format('u_ga=%s appr=%s m1=%s m2=%s none=%s s1=%s s2=%s l1=%s l2=%s e1=%s', u_ga, u_appr, u_m1, u_m2, u_none, s1, s2, l1, l2, e1));
     RAISE EXCEPTION 'GAHQT_RESULT:%', (SELECT jsonb_agg(jsonb_build_object('item', item, 'ok', ok, 'detail', CASE WHEN ok THEN NULL ELSE left(detail, 300) END) ORDER BY n) FROM t_res);
   END IF;
   INSERT INTO organization_units (code, name, type, status) VALUES ('GAHQT-D1', '[GAHQT]測試部', 'department', 'active') RETURNING id INTO d1;
@@ -51,8 +49,8 @@ BEGIN
   INSERT INTO store_managers (user_id, store_id, role_type, is_primary) VALUES (u_m1, s1, 'store_manager', true), (u_m2, s2, 'store_manager', true);
   PERFORM pg_temp.chk('準備：測試帳號、角色、店長名單與測試單位已建立（交易內，回滾）', true, NULL);
 
-  INSERT INTO ga_equipment (store_id, category_id, name, brand, model) VALUES (s1, cat, '[GAHQT]門市設備', 'B', 'M') RETURNING id INTO eq_store;
-  INSERT INTO ga_equipment (store_id, use_department_id, custodian_employee_id, category_id, name, brand, model) VALUES (NULL, d1, e1, cat, '[GAHQT]總部設備', 'B', 'M') RETURNING id INTO eq_hq;
+  INSERT INTO ga_equipment (store_id, name, brand, model) VALUES (s1, '[GAHQT]門市設備', 'B', 'M') RETURNING id INTO eq_store;
+  INSERT INTO ga_equipment (store_id, use_department_id, custodian_employee_id, name, brand, model) VALUES (NULL, d1, e1, '[GAHQT]總部設備', 'B', 'M') RETURNING id INTO eq_hq;
   PERFORM pg_temp.chk('總部設備可建立（store_id 空、有使用單位與保管人，符合 placement 檢查）', (SELECT store_id IS NULL AND use_department_id = d1 AND custodian_employee_id = e1 FROM ga_equipment WHERE id = eq_hq), NULL);
 
   -- ---------------------------------------------------------------- 一、門市 → 總部（使用單位＋保管員工）
@@ -184,10 +182,10 @@ BEGIN
 
   -- ---------------------------------------------------------------- 五、ga_scrap_create_draft（內部函式，盤點後續會呼叫）
   PERFORM pg_temp.as_user(NULL);
-  INSERT INTO ga_equipment (store_id, category_id, name, brand, model) VALUES (s1, cat, '[GAHQT]草稿A', 'B', 'M') RETURNING id INTO eq_a;
-  INSERT INTO ga_equipment (store_id, use_department_id, category_id, name, brand, model) VALUES (NULL, d1, cat, '[GAHQT]草稿B', 'B', 'M') RETURNING id INTO eq_b;
-  INSERT INTO ga_equipment (store_id, inventory_location_id, category_id, name, brand, model) VALUES (NULL, l1, cat, '[GAHQT]草稿C', 'B', 'M') RETURNING id INTO eq_c;
-  INSERT INTO ga_equipment (store_id, category_id, name, brand, model, status) VALUES (s1, cat, '[GAHQT]備品D', 'B', 'M', 'SPARE') RETURNING id INTO eq_d;
+  INSERT INTO ga_equipment (store_id, name, brand, model) VALUES (s1, '[GAHQT]草稿A', 'B', 'M') RETURNING id INTO eq_a;
+  INSERT INTO ga_equipment (store_id, use_department_id, name, brand, model) VALUES (NULL, d1, '[GAHQT]草稿B', 'B', 'M') RETURNING id INTO eq_b;
+  INSERT INTO ga_equipment (store_id, inventory_location_id, name, brand, model) VALUES (NULL, l1, '[GAHQT]草稿C', 'B', 'M') RETURNING id INTO eq_c;
+  INSERT INTO ga_equipment (store_id, name, brand, model, status) VALUES (s1, '[GAHQT]備品D', 'B', 'M', 'SPARE') RETURNING id INTO eq_d;
   r := ga_scrap_create_draft(ARRAY[eq_a, eq_b, eq_c, eq_d, eq_a, gen_random_uuid()], '盤點盤虧（計畫 PLAN-1）', u_ga, 'STOCKTAKE', '11111111-1111-4111-8111-111111111111', 'DISCARD');
   PERFORM pg_temp.chk('ga_scrap_create_draft：三台使用中的設備各建一張草稿（重複去重）', jsonb_array_length(r->'created') = 3, r::text);
   PERFORM pg_temp.chk('ga_scrap_create_draft：備品與不存在的設備被略過並說明原因（代碼 EQUIPMENT_NOT_ELIGIBLE／NOT_FOUND）',
@@ -213,7 +211,7 @@ BEGIN
 
   -- ---------------------------------------------------------------- 六、舊流程不壞：門市 ↔ 門市
   PERFORM pg_temp.as_user(u_ga);
-  INSERT INTO ga_equipment (store_id, category_id, name, brand, model) VALUES (s1, cat, '[GAHQT]門市互轉', 'B', 'M') RETURNING id INTO eq_d;
+  INSERT INTO ga_equipment (store_id, name, brand, model) VALUES (s1, '[GAHQT]門市互轉', 'B', 'M') RETURNING id INTO eq_d;
   r := ga_ws_transfer_create('EQUIPMENT', eq_d, s2, '換店', NULL);
   t_id := (r->'data'->>'id')::uuid;
   PERFORM pg_temp.as_user(u_m1);

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, seedCategory, seedLocation, seedLocationPart, seedPart, seedEquipmentTemplate, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, seedCategory, seedLocation, seedLocationPart, seedPart, stores } from '../support/m7m8-fixtures';
 import { seedVendor, setupPoUsers, type PoUser } from '../support/m7m8-po-fixtures';
 import { buildImportXlsx, importEquipmentLine, importFacilityLine, importFileName } from '../support/m7m8-import';
 import { callApi, disposePersonas, mkPersona, type Persona } from '../support/gaj-fixtures';
@@ -66,8 +66,7 @@ test('舊「新增設備」頁：只剩說明，按鈕帶到期初建檔的單�
   expect(mk.status, JSON.stringify(mk.body)).toBe(201);
   S.catId = mk.body.data.id;
 
-  const eqCat = await seedCategory('equipment', 'GC');
-  const api = await callApi(ga, 'POST', 'equipment', { name: m7Name('GC 舊新增'), category_id: eqCat.id, store_id: sid.VW001 });
+  const api = await callApi(ga, 'POST', 'equipment', { name: m7Name('GC 舊新增'), store_id: sid.VW001 });
   expect(api.status, JSON.stringify(api.body)).toBe(400);
   expect(JSON.stringify(api.body)).toContain('期初建檔');
   const none = await db().from('ga_equipment').select('id').eq('name', m7Name('GC 舊新增'));
@@ -93,7 +92,7 @@ test('舊「新增設備」頁：只剩說明，按鈕帶到期初建檔的單�
 test('期初建檔單筆新增：建出有品號、設備卡號與財產編號的設備', async () => {
   test.setTimeout(120_000);
   S.singleName = m7Name('GC 單筆新增');
-  const row = { item_category_code: 'GCQA', name: S.singleName, acquired_at: today(), amount_gross: '31500', quantity: '1', equipment_category_code: 'IC0201', store_code: 'VW001' };
+  const row = { item_category_code: 'GCQA', name: S.singleName, acquired_at: today(), amount_gross: '31500', quantity: '1', store_code: 'VW001' };
   const prev = await callApi(ga, 'POST', 'property/opening/single', { row, dryRun: true, idempotencyKey: key() });
   expect(prev.status, JSON.stringify(prev.body)).toBe(200);
   const r = await callApi(ga, 'POST', 'property/opening/single', { row, dryRun: false, idempotencyKey: key() });
@@ -111,28 +110,23 @@ test('期初建檔單筆新增：建出有品號、設備卡號與財產編號�
   S.singleEq = eq;
 });
 
-test('舊 Excel 匯入：含設備列被擋、什麼都不建；只有設施列不受影響', async () => {
+test('舊 Excel 匯入：整個停用（410），預檢與寫入都不建任何設備或設施卡', async () => {
   test.setTimeout(120_000);
-  const eqCat = (await db().from('ga_equipment_categories').select('id,code').eq('code', 'IC0201').is('deleted_at', null).single()).data as any;
-  const facCat = await seedCategory('facility', 'GCF');
-  const eqLine = importEquipmentLine('GC 匯入設備', 'VW001', eqCat.code);
-  const facLine = importFacilityLine('GC 匯入設施', 'VW001', facCat.code);
+  // 整併第二批：設備與設施（管理分類 07）都只能走期初建檔，舊 Excel 匯入 API 對有權限的人回 410 白話說明。
+  const eqLine = importEquipmentLine('GC 匯入設備', 'VW001', 'IC0201');
+  const facLine = importFacilityLine('GC 匯入設施', 'VW001', 'IC0201');
   const upload = (buf: Buffer, tag: string) => ({ file: { name: importFileName(tag), mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: buf }, idempotencyKey: key() });
 
-  const chk = await callApi(ga, 'POST', 'asset-import/check', undefined, { multipart: upload(buildImportXlsx([eqLine, facLine]), 'GC 含設備') });
-  expect(JSON.stringify(chk.body), '預檢要講白話原因').toContain('設備請改用期初建檔匯入');
-  expect(chk.body.canCommit ?? false, JSON.stringify(chk.body)).toBe(false);
-  const done = await callApi(ga, 'POST', 'asset-import/commit', undefined, { multipart: upload(buildImportXlsx([eqLine, facLine]), 'GC 含設備寫入') });
-  expect(done.body?.committed ?? false, JSON.stringify(done.body)).toBeFalsy();
-  const eqs = (await db().from('ga_equipment').select('id').eq('name', eqLine['名稱'] as string)).data || [];
-  expect(eqs, '設備沒被建立').toHaveLength(0);
-  const facs = (await db().from('ga_facilities').select('id').eq('name', facLine['名稱'] as string)).data || [];
-  expect(facs, '整批不寫').toHaveLength(0);
-
-  const okChk = await callApi(ga, 'POST', 'asset-import/check', undefined, { multipart: upload(buildImportXlsx([facLine]), 'GC 只有設施') });
-  expect(okChk.status, JSON.stringify(okChk.body)).toBe(200);
-  expect(JSON.stringify(okChk.body)).not.toContain('設備請改用期初建檔匯入');
-  expect(okChk.body.canCommit, JSON.stringify(okChk.body)).toBe(true);
+  for (const [path, tag] of [['asset-import/check', 'GC 預檢'], ['asset-import/commit', 'GC 寫入']] as const) {
+    for (const lines of [[eqLine, facLine], [facLine]]) {
+      const res = await callApi(ga, 'POST', path, undefined, { multipart: upload(buildImportXlsx(lines), `${tag}${lines.length}`) });
+      expect(res.status, `${path}: ${JSON.stringify(res.body)}`).toBe(410);
+      expect(JSON.stringify(res.body), '要講白話原因與新入口').toContain('期初建檔');
+    }
+  }
+  const names = [eqLine['名稱'] as string, facLine['名稱'] as string];
+  const made = (await db().from('ga_equipment').select('id').in('name', names)).data || [];
+  expect(made, '設備與設施卡都沒被建立').toHaveLength(0);
 });
 
 test('新增料件：不選品類被擋、不能手打品號；選品類後自動取得品號', async () => {
@@ -157,9 +151,7 @@ test('新增料件：不選品類被擋、不能手打品號；選品類後自�
 test('採購單：直建設備只打自由品名被擋；只登錄到貨的運費可以只打自由品名並走到到貨', async () => {
   test.setTimeout(240_000);
   const partCat = await seedCategory('part', 'GCPO');
-  const eqCat = (await db().from('ga_equipment_categories').select('id').eq('code', 'IC0201').is('deleted_at', null).single()).data as any;
-  const tpl = await seedEquipmentTemplate(eqCat.id, 'GC-T1', { default_warranty_months: 12 });
-  const part = await seedPart(partCat.id, 'GC-PO-P1', { equipment_template_id: tpl.id, item_category_id: S.catId });
+  const part = await seedPart(partCat.id, 'GC-PO-P1', { item_category_id: S.catId });
   const loc = await seedLocation(null, 'GC-W');
   await seedLocationPart(loc.id, part.id);
   const vendor = await seedVendor('GC-A');
@@ -188,7 +180,7 @@ test('採購單：直建設備只打自由品名被擋；只登錄到貨的運�
   const made = await fn('purchaser', 'ga_ws_po_create', {
     p_header: header('GC PO 正常'),
     p_items: [
-      { part_id: part.id, quantity: 1, unit_price: 30000, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.VW001, equipment_template_id: tpl.id },
+      { part_id: part.id, quantity: 1, unit_price: 30000, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.VW001 },
       { item_name: m7Name('GC 運費'), quantity: 1, unit_price: 500, fulfil_mode: 'NO_STOCK' },
     ],
     p_create_key: key(),
@@ -239,6 +231,8 @@ test('選單：看不到新增設備與規劃中的項目，看得到「設備�
     expect(text).not.toContain('規劃中');
     expect(text).not.toContain('未開放');
     expect(text).not.toMatch(/(^|[^備])轉移單/); // 舊名稱「轉移單」已改成「設備轉移單」
+    // 整併第二批：設備分類、公司設備型號、設施分類與架型、料件分類、相容性等頁已退場，選單不再列出；設施只剩「設施清冊」一個入口
+    for (const gone of ['設備分類', '公司設備型號', '設施分類', '設施架型', '設施型號', '料件分類', '相容性', '新增設施', '設施保固', '設施維修紀錄']) expect(text, `選單不該再有「${gone}」`).not.toContain(gone);
     const labels = (await aside.getByRole('button').allTextContents()).map((s) => s.trim());
     expect(labels.filter((l) => l === '庫存調撥與收貨').length, '調撥與收貨入口不重複').toBe(1);
     expect(await noPageOverflow(page)).toBe(true);

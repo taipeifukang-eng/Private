@@ -109,35 +109,23 @@ test('設備保固頁：同一個登入者，設備 id、保固欄位、保固�
   assertNoUnlistedDiffs(record({ entry: e.id, mechanism: 'api-read', title: '設備保固頁', legacy: { endpoint: `GET ${L}/equipment（保固頁）` }, native: { endpoint: `GET ${N}/equipment?withWarrantyDocs=1`, status: 200 }, compared: { rows: compared }, diffs }));
 });
 
-test('設施保固頁：設施 specs 內的保固與新版保固狀態相同', async () => {
+test('設施保固頁：整併第二批設施併入設備清冊，舊版與新版的設施 API 都停用（410 FACILITY_RETIRED）；設施卡的保固改在設備保固頁看', async () => {
   const e = entry('facility-warranty-read');
   const today = taipeiToday();
-  const mk = (suffix: string, specs: Record<string, unknown>) => seedFacility('VW002', facCat.id, `GF-${suffix}`, { specs });
-  await mk('exp', { facility_has_warranty: true, facility_warranty_end_date: addDays(today, -40) });
-  await mk('soon', { facility_has_warranty: true, facility_warranty_end_date: addDays(today, 12), facility_warranty_claim_method: 'OTHER', facility_warranty_claim_notes: '洽供應商' });
-  await mk('ok', { facility_has_warranty: true, facility_warranty_end_date: addDays(today, 300) });
-  await mk('missing', { facility_has_warranty: true });
-  await mk('none', { facility_has_warranty: false });
+  // 設施卡現在是 07 設備卡：保固直接用設備卡欄位，設備保固頁會列出（逾期那張用來確認）
+  const card = await seedFacility('VW002', facCat.id, 'GF-exp', { has_warranty: true, warranty_end_date: addDays(today, -40) });
   const diffs: Diff[] = [];
   let compared = 0;
-  const q = `search=${encodeURIComponent('[自動測試]M7M8')}&pageSize=100&sortBy=name&sortOrder=asc`;
-  const lr = await apis.ga_works.get(`${L}/facilities?${q}`);
-  const nr = await apis.ga_works.get(`${N}/facilities?${q}&withWarrantyDocs=1`);
-  const legacy = ((await body(lr)).data as any[]).filter((r) => String(r.name).includes('GF-'));
-  const native = new Map((((await body(nr)).data) as any[]).filter((r) => String(r.name).includes('GF-')).map((r) => [r.id, r]));
-  if (legacy.length !== native.size) diffs.push({ kind: 'count', key: 'rows', legacy: legacy.length, native: native.size });
-  for (const l of legacy) {
+  for (const base of [L, N]) {
+    const r = await apis.ga_works.get(`${base}/facilities?pageSize=5`);
     compared += 1;
-    const n = native.get(l.id);
-    if (!n) continue;
-    const lb = legacyBucket(l.specs?.facility_has_warranty === true, typeof l.specs?.facility_warranty_end_date === 'string' ? l.specs.facility_warranty_end_date : null, Date.now());
-    if (lb !== n.warranty.state) diffs.push({ kind: 'changed', key: `${l.id}#warranty-state`, legacy: lb, native: n.warranty.state });
-    if ((l.specs?.facility_warranty_claim_notes ?? null) !== (n.specs?.facility_warranty_claim_notes ?? null)) diffs.push({ kind: 'changed', key: `${l.id}#claim-notes`, legacy: l.specs?.facility_warranty_claim_notes, native: n.specs?.facility_warranty_claim_notes });
+    expect(r.status(), `${base}/facilities`).toBe(410);
+    expect(((await body(r)) as { code?: string }).code).toBe('FACILITY_RETIRED');
   }
-  // 設施保固頁新版可直接依保固狀態篩選與依到期日排序（舊版一律載入前 100 筆再在瀏覽器過濾）
-  const f = await body(await apis.ga_works.get(`${N}/facilities?${q}&warranty=expired`));
-  expect(f.data.filter((r: any) => String(r.name).includes('GF-')).map((r: any) => r.warranty.state)).toEqual(['expired']);
-  assertNoUnlistedDiffs(record({ entry: e.id, mechanism: 'api-read', title: '設施保固頁', legacy: { endpoint: `GET ${L}/facilities（保固頁）` }, native: { endpoint: `GET ${N}/facilities?withWarrantyDocs=1`, status: 200 }, compared: { rows: compared }, diffs }));
+  const eq = await body(await apis.ga_works.get(`${N}/equipment?search=${encodeURIComponent('GF-exp')}&pageSize=5&warranty=expired`));
+  compared += 1;
+  expect((eq.data as any[]).map((r) => r.id)).toContain(card.id);
+  assertNoUnlistedDiffs(record({ entry: e.id, mechanism: 'api-read', title: '設施保固頁', legacy: { endpoint: `GET ${L}/facilities（保固頁）` }, native: { endpoint: `GET ${N}/facilities（已停用）`, status: 410 }, compared: { rows: compared }, diffs }));
 });
 
 test('維修紀錄：舊頁讀 maintenance-requests 並過濾 equipment_id／facility_id（資料表沒有這兩欄，實際沒有資料）；新版讀報修需求單與其工單，完整分頁；店長舊版全域查詢 403、新版只看自己門市（列入白名單）', async () => {
@@ -145,7 +133,7 @@ test('維修紀錄：舊頁讀 maintenance-requests 並過濾 equipment_id／fac
   const eq = await seedEquipment('ZT01', eqCat.id, 'GH-EQ');
   const fac = await seedFacility('ZT01', facCat.id, 'GH-FAC');
   const r1 = await seedRepairRequest('ZT01', { equipmentId: eq.id }, 'GH-r1', 'IN_PROGRESS', managerA);
-  await seedRepairRequest('ZT01', { facilityId: fac.id }, 'GH-r2', 'COMPLETED', managerA);
+  const r2 = await seedRepairRequest('ZT01', { facilityId: fac.id }, 'GH-r2', 'COMPLETED', managerA);
   const diffs: Diff[] = [];
   let compared = 0;
   const lr = await apis.ga_works.get(`${L.replace('/general-affairs', '')}/maintenance-requests?source=general_affairs&pageSize=100`);
@@ -156,8 +144,9 @@ test('維修紀錄：舊頁讀 maintenance-requests 並過濾 equipment_id／fac
   const ne = await body(await apis.ga_works.get(`${N}/asset-maintenance/history?type=equipment&${q}`));
   const nf = await body(await apis.ga_works.get(`${N}/asset-maintenance/history?type=facility&${q}`));
   compared += 2;
-  expect(ne.data.map((r: any) => r.id)).toEqual([r1.id]);
-  expect(nf.data).toHaveLength(1);
+  // 整併第二批：設施併入設備卡，type=facility 與 type=equipment 一律當設備，兩種查法都看得到這兩張單
+  expect(ne.data.map((r: any) => r.id).sort()).toEqual([r1.id, r2.id].sort());
+  expect(nf.data).toHaveLength(2);
   if (linkedEquipment !== ne.total) diffs.push({ kind: 'count', key: 'maintenance-history-linked-equipment-rows', legacy: linkedEquipment, native: ne.total });
   if (linkedFacility !== nf.total) diffs.push({ kind: 'count', key: 'maintenance-history-linked-facility-rows', legacy: linkedFacility, native: nf.total });
   // 店長：舊版沒有帶門市的全域查詢要 view_all 權限（403）；新版直接只看自己有名單身分的門市

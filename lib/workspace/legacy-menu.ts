@@ -39,6 +39,7 @@ export const LEGACY_HREF_KIND: Readonly<Record<string, WorkspaceNavKind>> = {
   "/admin/inspection-templates": "inspection-settings",
   "/supervisor-management-log": "supervisor-log",
   "/general-affairs": "ga-center",
+  "/general-affairs/inventory": "ga-inventory",
   "/cross-dept/merchandise": "merchandise",
   "/cross-dept/maintenance": "cross-dept-maintenance",
   "/admin/users": "users",

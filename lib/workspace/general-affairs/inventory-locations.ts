@@ -42,7 +42,7 @@ export async function locationScope(ctx: Context) {
 
 const LOCATION_COLUMNS = "id,code,name,location_type,store_id,is_active,allow_negative_stock,is_default,created_at,updated_at";
 const locationSelect = (internal: boolean) => (internal ? LOCATION_COLUMNS + ",description" : LOCATION_COLUMNS);
-const PART_COLUMNS = "id,category_id,name,part_code,barcode,brand,model,specification,base_unit,purchase_unit,purchase_to_base_rate,is_active,category:ga_part_categories(id,name,code)";
+const PART_COLUMNS = "id,item_category_id,name,part_code,barcode,brand,model,specification,base_unit,purchase_unit,purchase_to_base_rate,is_active,category:ga_item_categories(id,name,code)";
 const SETTING_COLUMNS = "id,location_id,part_id,is_active,safety_stock_qty,reorder_point_qty,maximum_stock_qty,preferred_issue_unit_type,notes,created_at,updated_at";
 
 export async function locationsApi(ctx: Context, request: NextRequest, rest: string[]) {

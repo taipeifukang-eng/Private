@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import { adminDb, assertGaBaseline, cleanupM7M8, m7Name, seedEquipment, seedLocation, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, m7Name, seedEquipment, seedLocation, seedPartWithCategory, stores } from '../support/m7m8-fixtures';
 import { callApi, disposePersonas, mkPersona, type Persona } from '../support/gaj-fixtures';
 import { pageForUser } from '../support/g01-ui';
 import { makePng } from '../support/png';
@@ -19,7 +19,7 @@ let oldSm: Persona;
 let newSm: Persona;
 let hr: Persona;
 let sid: Record<string, string> = {};
-let eqCat: any;
+let eqPart: any;
 const S = { order: null as any, eqs: [] as any[], leaver: null as any, newHire: null as any, hq: [] as any[], ch: null as any, holding: null as any, code: '' };
 
 test.beforeAll(async () => {
@@ -32,7 +32,8 @@ test.beforeAll(async () => {
   oldSm = await mkPersona('j3_old', ['general_affairs.handover.sign'], { storeCode: 'VW001', fullName: 'GAJ3 舊店長' });
   newSm = await mkPersona('j3_new', ['general_affairs.handover.sign'], { fullName: 'GAJ3 新店長' });
   hr = await mkPersona('j3_hr', ['employee.promotion.batch', 'general_affairs.custody.view'], { fullName: 'GAJ3 人資' });
-  eqCat = (await db().from('ga_equipment_categories').select('id').eq('code', 'IC0201').is('deleted_at', null).single()).data;
+  // 第二批：設備分類已退役，設備卡由品號（品類 MONI 螢幕）建立，卡號由資料庫依品類＋取得日期產生或沿用測試指定值
+  eqPart = await seedPartWithCategory('MONI', 'GJ3-P');
 });
 test.afterAll(async () => {
   expect(await cleanupM7M8(), '清除總務測試資料').toEqual([]);
@@ -58,7 +59,7 @@ async function drawSign(page: Page) {
 const signUrl = () => `/workspace/index.html#/open/ga-handover-sign/${S.order.id}`;
 
 test('店長交接單：總務建單帶出設備快照；同門市不能再開第二張；總務不能代簽', async () => {
-  for (const k of ['A', 'B']) S.eqs.push(await seedEquipment('VW001', eqCat.id, `GJ3-${k}`));
+  for (const k of ['A', 'B']) S.eqs.push(await seedEquipment('VW001', { partId: eqPart.id }, `GJ3-${k}`));
   const r = await callApi(ga, 'POST', 'handovers', { store_id: sid.VW001, out_user_id: oldSm.id, in_user_id: newSm.id, note: m7Name('GJ3 店長交接') });
   expect(r.status, JSON.stringify(r.body)).toBe(201);
   expect(r.body.data.item_count).toBeGreaterThanOrEqual(2);
@@ -162,7 +163,7 @@ test('總部人員離職：人資在異動畫面看到保管設備提醒；總�
   expect(nh.error, JSON.stringify(nh.error)).toBeNull();
   S.newHire = nh.data;
   for (const k of ['A', 'B']) {
-    const e = await db().from('ga_equipment').insert({ store_id: null, inventory_location_id: loc.id, custodian_employee_id: S.leaver.id, category_id: eqCat.id, name: m7Name(`GJ3 總部設備${k}`), brand: 'GJ3', model: `M${k}` }).select('*').single();
+    const e = await db().from('ga_equipment').insert({ store_id: null, inventory_location_id: loc.id, custodian_employee_id: S.leaver.id, part_id: eqPart.id, status: 'ACTIVE', name: m7Name(`GJ3 總部設備${k}`), brand: 'GJ3', model: `M${k}` }).select('*').single();
     expect(e.error, JSON.stringify(e.error)).toBeNull();
     S.hq.push(e.data);
   }

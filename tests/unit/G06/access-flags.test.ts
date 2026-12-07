@@ -22,9 +22,9 @@ describe('第 2 批旗標：設備清冊、新增設備、貼標待辦、貼標�
     const f = gaFlags(access(['general_affairs.equipment.manage']).has, false);
     expect(f).toMatchObject({ gaEquipment: true, gaEquipmentCreate: true, gaOnboardingTasks: true, gaOnboardingReview: true });
   });
-  it('設施管理也能進貼標待辦與複核（設施比照設備），但不能進設備清冊', () => {
+  it('設施管理只管 07 設施卡（D11 審查修正）：不放行整份貼標待辦與複核，也不能進設備清冊', () => {
     const f = gaFlags(access(['general_affairs.facility.manage']).has, false);
-    expect(f).toMatchObject({ gaEquipment: false, gaEquipmentCreate: false, gaOnboardingTasks: true, gaOnboardingReview: true });
+    expect(f).toMatchObject({ gaEquipment: false, gaEquipmentCreate: false, gaOnboardingTasks: false, gaOnboardingReview: false, gaFacilities: true });
   });
   it('店長身分：設備清冊與貼標待辦，不能新增或複核', () => {
     const f = gaFlags(access([SC]).has, true);

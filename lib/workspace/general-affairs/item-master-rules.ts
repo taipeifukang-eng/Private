@@ -8,13 +8,15 @@ export const LABEL_SPEC_LABELS: Record<LabelSpec, string> = {
   NONE: "不貼標（貼在存放處）",
 };
 
-/** 管理分類（固定 6 筆，總務可改名稱，不可改碼）。名稱只是預設值，實際名稱以資料庫 ga_item_mgmt_categories 為準。 */
+/** 管理分類（固定 7 筆，07 設施為第二批新增，總務可改名稱，不可改碼）。名稱只是預設值，實際名稱以資料庫 ga_item_mgmt_categories 為準。 */
 export const MGMT_CATEGORIES: ReadonlyArray<{ code: string; name: string }> = [
   { code: "01", name: "列管設備" }, { code: "02", name: "耐用器具" }, { code: "03", name: "一般用品" },
-  { code: "04", name: "配件材料" }, { code: "05", name: "活動物資" }, { code: "06", name: "權限與印信" },
+  { code: "04", name: "配件材料" }, { code: "05", name: "活動物資" }, { code: "06", name: "權限與印信" }, { code: "07", name: "設施" },
 ];
 /** 每一件都建設備卡的管理分類。 */
-export const ALWAYS_CARD_MGMT_CODES: readonly string[] = ["01", "02", "06"];
+export const ALWAYS_CARD_MGMT_CODES: readonly string[] = ["01", "02", "06", "07"];
+/** 設施（管理分類 07）：設備卡的設備轉移單目的地只能是門市（D10）。 */
+export const FACILITY_MGMT_CODE = "07";
 /** 達門檻或資訊儲存才建設備卡的管理分類（其餘做數量管理）。 */
 export const THRESHOLD_CARD_MGMT_CODES: readonly string[] = ["03", "04", "05"];
 
@@ -55,3 +57,40 @@ export function partCreateCategoryError(input: { item_category_id?: unknown; par
   if (String(input.part_code ?? "").trim()) return PART_CREATE_NO_MANUAL_CODE_MESSAGE;
   return null;
 }
+
+// ---- 第二批（總務整併）：品類必填旗標、品號預設保固月數、貼標說明
+/** 品類的 4 個必填旗標（建卡、期初建檔、品號儲存時依品類檢查）。 */
+export const CATEGORY_REQUIRE_FLAGS = [
+  { key: "requires_brand", label: "品牌必填" },
+  { key: "requires_model", label: "型號必填" },
+  { key: "requires_serial_number", label: "序號必填" },
+  { key: "requires_warranty", label: "保固必填" },
+] as const;
+export type CategoryRequireFlag = (typeof CATEGORY_REQUIRE_FLAGS)[number]["key"];
+
+/** 預設保固月數上限（與資料庫 0～120 一致）。 */
+export const WARRANTY_MONTHS_MAX = 120;
+export const WARRANTY_REQUIRED_MESSAGE = "這個品類要求填寫保固月數，請先填「預設保固月數」";
+
+/** 整理保固月數：空白回 null；必須是 0 到 120 的整數，否則丟白話錯誤。 */
+export function normalizeWarrantyMonths(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const text = String(value).trim();
+  if (!text) return null;
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 0 || n > WARRANTY_MONTHS_MAX) throw new Error(`預設保固月數請填 0 到 ${WARRANTY_MONTHS_MAX} 的整數`);
+  return n;
+}
+
+/** 品類勾「保固必填」時，品號必須有保固月數（0 也算有填）。沒有問題回 null。 */
+export function partWarrantyError(requiresWarranty: boolean | null | undefined, months: number | null | undefined): string | null {
+  return requiresWarranty && (months === null || months === undefined) ? WARRANTY_REQUIRED_MESSAGE : null;
+}
+
+/** 把資料庫（觸發器）的保固必填錯誤轉成白話；不是這類錯誤回 null。 */
+export function warrantyDbMessage(message: string | null | undefined): string | null {
+  return /WARRANTY_REQUIRED/.test(String(message ?? "")) ? WARRANTY_REQUIRED_MESSAGE : null;
+}
+
+/** 設施（管理分類 07）設備轉移單目的地只能是門市時的白話訊息（G2 轉移視窗與 DB 錯誤碼 FACILITY_STORE_ONLY 共用）。 */
+export const FACILITY_STORE_ONLY_MESSAGE = "設施只能轉到門市";

@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import AssetCategoryPicker from "./AssetCategoryPicker.vue";
 import { CRITICALITY_LABEL, EQUIPMENT_STATUS_LABEL, WARRANTY_CLAIM_METHODS, type EquipmentForm } from "../../lib/ga-assets";
 
-// 設備欄位表單（新增頁與清冊編輯視窗共用）。所屬門市不在這裡：新增時由頁面選擇，編輯時不能改（改走轉移單或「更正所屬門市」）。
+// 設備欄位表單（新增頁與清冊編輯視窗共用）。所屬門市不在這裡：新增時由頁面選擇，編輯時不能改（改走設備轉移單或「更正所屬門市」）。
 const model = defineModel<EquipmentForm>({ required: true });
 defineProps<{ mode: "create" | "edit"; disabled?: boolean; errors?: Record<string, string>; codeHint?: string; openTransferNo?: string | null }>();
 </script>
@@ -11,7 +10,7 @@ defineProps<{ mode: "create" | "edit"; disabled?: boolean; errors?: Record<strin
   <div class="equip-form">
     <fieldset>
       <legend>基本資料</legend>
-      <AssetCategoryPicker v-model="model.category_id" type="equipment" label="設備分類" required :disabled="disabled" :error="errors?.category_id" />
+      <p class="muted" data-testid="equip-category-note">品類來自品號，要換品類請到商品主檔改品號；這裡不再有「設備分類」。</p>
       <label><span>設備名稱<span class="required"> 必填</span></span><input v-model="model.name" maxlength="120" :disabled="disabled" autocomplete="off" /><span v-if="errors?.name" class="field-error">{{ errors.name }}</span></label>
       <div class="grid3">
         <label>品牌<input v-model="model.brand" maxlength="60" :disabled="disabled" /></label>
@@ -19,7 +18,7 @@ defineProps<{ mode: "create" | "edit"; disabled?: boolean; errors?: Record<strin
         <label>序號<input v-model="model.serial_number" maxlength="80" :disabled="disabled" /></label>
       </div>
       <div class="grid3">
-        <label>狀態<select v-model="model.status" :disabled="disabled" aria-label="狀態"><template v-for="(label, value) in EQUIPMENT_STATUS_LABEL" :key="value"><option v-if="value !== 'SCRAPPED' || model.status === 'SCRAPPED'" :value="value" :disabled="value === 'SCRAPPED' || (!!openTransferNo && value === 'RETIRED' && model.status !== value)">{{ label }}</option></template></select><small v-if="openTransferNo" class="muted" data-testid="status-locked-hint">有進行中的轉移單 {{ openTransferNo }}，要退役請先<a href="#/open/ga-transfers">到轉移單取消</a>。</small><small class="muted" data-testid="status-scrap-hint">設備要報廢，請到「設備報廢」開報廢單，不能在這裡直接改。</small></label>
+        <label>狀態<select v-model="model.status" :disabled="disabled" aria-label="狀態"><template v-for="(label, value) in EQUIPMENT_STATUS_LABEL" :key="value"><option v-if="value !== 'SCRAPPED' || model.status === 'SCRAPPED'" :value="value" :disabled="value === 'SCRAPPED' || (!!openTransferNo && value === 'RETIRED' && model.status !== value)">{{ label }}</option></template></select><small v-if="openTransferNo" class="muted" data-testid="status-locked-hint">有進行中的設備轉移單 {{ openTransferNo }}，要退役請先<a href="#/open/ga-transfers">到設備轉移單取消</a>。</small><small class="muted" data-testid="status-scrap-hint">設備要報廢，請到「設備報廢」開報廢單，不能在這裡直接改。</small></label>
         <label>重要程度<select v-model="model.criticality" :disabled="disabled"><option v-for="(label, value) in CRITICALITY_LABEL" :key="value" :value="value">{{ label }}</option></select></label>
         <label>條碼<input v-model="model.barcode" maxlength="60" :disabled="disabled" /></label>
       </div>
@@ -53,7 +52,7 @@ defineProps<{ mode: "create" | "edit"; disabled?: boolean; errors?: Record<strin
     </fieldset>
     <fieldset>
       <legend>其他</legend>
-      <label>資產編號<input v-model="model.asset_code" maxlength="60" :disabled="disabled" autocomplete="off" aria-describedby="code-hint" /><small id="code-hint" class="muted">{{ codeHint || (mode === 'create' ? '留空：有填購買日期時由系統自動產生' : '可修改；修改後已印出的 QR 標籤編號要重新列印') }}</small><span v-if="errors?.asset_code" class="field-error">{{ errors.asset_code }}</span></label>
+      <label>設備卡號<input v-model="model.asset_code" maxlength="60" :disabled="disabled" autocomplete="off" aria-describedby="code-hint" /><small id="code-hint" class="muted">{{ codeHint || (mode === 'create' ? '留空：由系統依品類、取得日期與流水自動產生（例如 MONI20261206001）' : '卡號由系統依品類、取得日期產生，一般不要改；修改後已印出的 QR 標籤編號要重新列印') }}</small><span v-if="errors?.asset_code" class="field-error">{{ errors.asset_code }}</span></label>
       <label>標籤（以逗號分隔）<input v-model="model.tags" :disabled="disabled" /></label>
       <label>備註<textarea v-model="model.notes" rows="3" maxlength="1000" :disabled="disabled" /></label>
     </fieldset>

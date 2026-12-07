@@ -7,7 +7,7 @@ import type { OpeningMapped } from "./property-import-columns";
 export const CATALOG_PAGE_SIZE = 50;
 export const CATALOG_EXPORT_LIMIT = 5000;
 
-export const EQUIPMENT_STATUS_LABELS: Record<string, string> = { ACTIVE: "使用中", TEMPORARILY_STOPPED: "暫停使用", SPARE: "備品", RETIRED: "退役", SCRAPPED: "已報廢" };
+export const EQUIPMENT_STATUS_LABELS: Record<string, string> = { ACTIVE: "使用中", TEMPORARILY_STOPPED: "暫停使用", SPARE: "備品", RETIRED: "退役", SCRAPPED: "已報廢", IN_STOCK: "庫存中" };
 export const REGISTRATION_LABELS: Record<string, string> = { DRAFT: "草稿（待確認）", CONFIRMED: "已確認" };
 export const HOLDER_LABELS: Record<string, string> = { STORE: "門市", DEPARTMENT: "總部單位", WAREHOUSE: "庫存位置（倉庫）" };
 
@@ -217,7 +217,7 @@ export function countLabelGroups(items: Array<{ labelSpec?: string | null }>): A
 /** 小標把設備卡號拆成「分類碼4＋日期8＋流水3」三行，窄標籤才放得下；格式不符就原樣一行。 */
 export function splitAssetCode(code: string | null | undefined): string[] {
   const c = (code || "").trim();
-  const m = /^([A-Z]{2}[0-9]{2})([0-9]{8})([0-9]{3})$/.exec(c);
+  const m = /^([A-Z]{4})([0-9]{8})([0-9]{3})$/.exec(c);
   return m ? [m[1], m[2], m[3]] : c ? [c] : [];
 }
 

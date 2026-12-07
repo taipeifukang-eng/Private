@@ -11,8 +11,6 @@ const EQUIPMENT_SORT_COLUMNS = new Set(['name', 'asset_code', 'status', 'updated
 const EQUIPMENT_LIST_SELECT: string = `
   id,
   store_id,
-  category_id,
-  template_id,
   name,
   asset_code,
   barcode,
@@ -41,8 +39,7 @@ const EQUIPMENT_LIST_SELECT: string = `
   created_at,
   updated_at,
   store:stores(id, store_code, store_name, short_name),
-  category:ga_equipment_categories(id, name, code),
-  template:ga_equipment_templates(id, name, brand, model)
+  part:ga_parts(id, name, part_code, item_category:ga_item_categories(id, name, code, mgmt_code))
 `;
 
 const EQUIPMENT_QR_SELECT: string = `
@@ -135,8 +132,6 @@ export async function GET(request: NextRequest) {
 
     const search = searchParams.get('search')?.trim();
     const storeId = searchParams.get('storeId')?.trim();
-    const templateId = searchParams.get('templateId')?.trim();
-    const categoryId = searchParams.get('categoryId')?.trim();
     const status = searchParams.get('status')?.trim();
     const onboardingStatus = searchParams.get('onboardingStatus')?.trim();
 
@@ -150,9 +145,6 @@ export async function GET(request: NextRequest) {
         query = query.or(`name.ilike.%${search}%,asset_code.ilike.%${search}%,barcode.ilike.%${search}%,brand.ilike.%${search}%,model.ilike.%${search}%,serial_number.ilike.%${search}%`);
       }
       if (storeId) query = query.eq('store_id', storeId);
-      if (templateId) query = query.eq('template_id', templateId);
-      if (searchParams.get('templateStatus') === 'unlinked') query = query.is('template_id', null);
-      if (categoryId) query = query.eq('category_id', categoryId);
       if (status) query = query.eq('status', status);
       if (onboardingStatus) query = query.eq('onboarding_status', onboardingStatus);
 

@@ -74,15 +74,15 @@ test('劇本：設備轉移（總務發起 → A 店店長手機交出 → B 店
     await openGaCenter(ga.page);
     await gaNavTo(ga.page, '設備轉移單');
     await expect(heading(ga.page, '設備轉移單')).toBeVisible();
-    await ga.page.getByRole('button', { name: '發起轉移單' }).click();
+    await ga.page.getByRole('button', { name: '發起設備轉移單' }).click();
     await dialog(ga.page).getByRole('searchbox', { name: '搜尋要轉移的資產' }).fill(eq.name);
     await dialog(ga.page).getByRole('button', { name: `選擇 ${eq.name}` }).click();
     await pickStore(dialog(ga.page), '轉入門市', 'VW001');
     await expect(dialog(ga.page).getByTestId('move-follow-notice')).toContainText('進行中的單會一起轉到新門市');
     await expect(dialog(ga.page).getByTestId('move-follow-notice')).toContainText('會一起轉走 1 張進行中的維修單');
     await dialog(ga.page).getByLabel('轉移原因').fill('B 店新開，調撥冰箱');
-    await dialog(ga.page).getByRole('button', { name: '送出轉移單' }).click();
-    await expect(notice(ga.page, /已發起轉移單 AT\d{8}-\d{4}/)).toBeVisible();
+    await dialog(ga.page).getByRole('button', { name: '送出設備轉移單' }).click();
+    await expect(notice(ga.page, /已發起設備轉移單 AT\d{8}-\d{4}/)).toBeVisible();
     const t = (await rowsWhere('ga_asset_transfers', 'asset_id', eq.id))[0];
     transferId = t.id;
     expect(t).toMatchObject({ status: 'PENDING_HANDOVER', from_store_id: s.ZT01.id, to_store_id: s.VW001.id, open_request_count: 1 });
@@ -157,7 +157,7 @@ test('劇本：設備轉移（總務發起 → A 店店長手機交出 → B 店
     await eqCardB.getByRole('button', { name: /查看/ }).click();
     await expect(dialog(b.page)).toContainText('VW001');
     await expect(dialog(b.page).getByRole('button', { name: '編輯' })).toHaveCount(0);
-    await expect(dialog(b.page).getByRole('button', { name: '發起轉移' })).toHaveCount(0);
+    await expect(dialog(b.page).getByRole('button', { name: '發起設備轉移單' })).toHaveCount(0);
     await dialog(b.page).getByRole('button', { name: '關閉' }).click();
     await gaNavTo(a.page, '設備清冊', '設備管理');
     await searchBox(a.page).fill(eq.name);
@@ -191,7 +191,7 @@ test('劇本：設備轉移（總務發起 → A 店店長手機交出 → B 店
     await transferRow(ga.page, eq.name).getByRole('button', { name: /查看/ }).click();
     const events = dialog(ga.page).getByTestId('transfer-event');
     await expect(events).toHaveCount(3);
-    await expect(events.nth(0)).toContainText('總務發起轉移');
+    await expect(events.nth(0)).toContainText('總務發起設備轉移單');
     await expect(events.nth(1)).toContainText('轉出門市確認交出');
     await expect(events.nth(2)).toContainText('轉入門市確認收到');
     await expect(dialog(ga.page).getByRole('heading', { name: '交出時的照片' })).toBeVisible();
@@ -280,7 +280,7 @@ test('劇本：設備轉移（總務發起 → A 店店長手機交出 → B 店
     await openGaCenter(m.page);
     await gaNavTo(m.page, '設備轉移單');
     await expect(heading(m.page, '設備轉移單')).toBeVisible();
-    await expect(m.page.getByRole('button', { name: '發起轉移單' })).toHaveCount(0);
+    await expect(m.page.getByRole('button', { name: '發起設備轉移單' })).toHaveCount(0);
     await tab(m.page, '進行中').click();
     const cardM = transferRow(m.page, second.name);
     await expect(cardM).toBeVisible();

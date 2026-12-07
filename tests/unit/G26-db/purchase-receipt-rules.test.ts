@@ -1,20 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
-  acceptedBase, allocateFifo, baseRatio, dispatchableTotal, duplicateSerials, isSerialSame, isValidDate, isWholeUnits, MAX_DISPATCH_QTY, normalizeEquipmentTemplateId, normalizeSerials,
-  receiptLineProblem, remainingReceivable, resolveTemplate, serialChangeProblem, statusAfterReceipt, unitPricePerBase, validateDispatchPayload, validateReceiptPayload,
+  acceptedBase, baseRatio, duplicateSerials, isSerialSame, isValidDate, isWholeUnits, MAX_CARDS_PER_RECEIPT, normalizeSerials,
+  receiptLineProblem, receiptVoidBlock, remainingReceivable, serialChangeProblem, statusAfterReceipt, unitPricePerBase, validateReceiptPayload,
   validateSerialPayload, warrantyEnd, warrantyFor, type ReceiptLineContext, type ReceiptLineInput,
 } from '@/lib/workspace/general-affairs/purchase-receipt-rules';
-import { validatePartPayload } from '@/lib/general-affairs/parts/validation';
 
-// G26 到貨驗入與配發轉設備（D12、D13、D14、D15、D16、D3）：伺服端、頁面與資料庫函式共用同一套語意。
+// G26 到貨驗入（D12、D13、D3；整併第二批：配發轉設備與型號對應已退場，改入庫即建卡）：伺服端、頁面與資料庫函式共用同一套語意。
 const ITEM = '33333333-3333-4333-8333-333333333333';
 const LOC = '44444444-4444-4444-8444-444444444444';
 const LOC2 = '55555555-5555-4555-8555-555555555555';
 const PART = '66666666-6666-4666-8666-666666666666';
 const PART2 = '77777777-7777-4777-8777-777777777777';
 const STORE = '88888888-8888-4888-8888-888888888888';
-const TPL = '99999999-9999-4999-8999-999999999999';
-const TPL2 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
 const ctx = (over: Partial<ReceiptLineContext> = {}): ReceiptLineContext => ({ item_name: '雷射印表機', ordered_qty: 5, received_qty: 0, fulfil_mode: 'STOCK', po_location_id: LOC, po_part_id: PART, ...over });
 const line = (over: Partial<ReceiptLineInput> = {}): ReceiptLineInput => ({ po_item_id: ITEM, delivered_qty: 5, accepted_qty: 5, reason: null, location_id: null, received_part_id: null, change_reason: null, ...over });
@@ -71,7 +68,7 @@ describe('到貨明細規則（D12、D13）', () => {
     expect(receiptLineProblem(line({ received_part_id: PART2 }), ctx())?.code).toBe('CHANGE_REASON_REQUIRED');
     expect(receiptLineProblem(line({ received_part_id: PART2, change_reason: '廠商缺貨改出替代型號' }), ctx())).toBeNull();
   });
-  it('不入庫存的品項（直接建設備、只登錄）不能指定位置或料件', () => {
+  it('不入庫存的品項（到貨直送門市、只登錄）不能指定位置或料件', () => {
     expect(receiptLineProblem(line({ location_id: LOC2, change_reason: 'x' }), ctx({ fulfil_mode: 'DIRECT_ASSET' }))?.code).toBe('LINE_INVALID');
     expect(receiptLineProblem(line({ received_part_id: PART2, change_reason: 'x' }), ctx({ fulfil_mode: 'NO_STOCK' }))?.code).toBe('LINE_INVALID');
     expect(receiptLineProblem(line(), ctx({ fulfil_mode: 'NO_STOCK' }))).toBeNull();
@@ -103,32 +100,6 @@ describe('單位換算', () => {
   });
 });
 
-describe('先進先出分配（D15）', () => {
-  const c = (id: string, date: string, available: number, created = `${date}T09:00:00Z`) => ({ id, received_date: date, created_at: created, available });
-  it('由舊到新分配，一次可跨多個進貨明細', () => {
-    const out = allocateFifo([c('b', '2038-02-01', 5), c('a', '2038-01-01', 2)], 4);
-    expect(out).toEqual([{ id: 'a', received_date: '2038-01-01', quantity: 2 }, { id: 'b', received_date: '2038-02-01', quantity: 2 }]);
-  });
-  it('同一天依登錄時間，再依 id', () => {
-    const out = allocateFifo([c('z', '2038-01-01', 1, '2038-01-01T10:00:00Z'), c('y', '2038-01-01', 1, '2038-01-01T09:00:00Z')], 2);
-    expect(out?.map((x) => x.id)).toEqual(['y', 'z']);
-    const same = allocateFifo([c('b', '2038-01-01', 1), c('a', '2038-01-01', 1)], 2);
-    expect(same?.map((x) => x.id)).toEqual(['a', 'b']);
-  });
-  it('可配發量不足整筆回 null；沒有可配發的明細也是 null；已配發完的略過', () => {
-    expect(allocateFifo([c('a', '2038-01-01', 2)], 3)).toBeNull();
-    expect(allocateFifo([], 1)).toBeNull();
-    expect(allocateFifo([c('a', '2038-01-01', 0), c('b', '2038-01-02', 3)], 3)).toEqual([{ id: 'b', received_date: '2038-01-02', quantity: 3 }]);
-  });
-  it('數量必須是正整數', () => {
-    expect(allocateFifo([c('a', '2038-01-01', 5)], 0)).toBeNull();
-    expect(allocateFifo([c('a', '2038-01-01', 5)], 1.5)).toBeNull();
-  });
-  it('可配發量加總', () => {
-    expect(dispatchableTotal([{ available: 2 }, { available: 3 }, { available: -1 }])).toBe(5);
-  });
-});
-
 describe('保固起算與到期日', () => {
   it('到期日 = 起算日加預設月數；月底取當月最後一天', () => {
     expect(warrantyEnd('2038-01-15', 12)).toBe('2039-01-15');
@@ -146,32 +117,19 @@ describe('保固起算與到期日', () => {
   it('起算日格式錯誤丟錯', () => {
     expect(() => warrantyEnd('2038/01/15', 12)).toThrow();
   });
-  it('每台設備帶自己那批的保固起算日：跨進貨明細配發', () => {
-    const out = allocateFifo([{ id: 'a', received_date: '2038-01-10', created_at: '1', available: 1 }, { id: 'b', received_date: '2038-03-10', created_at: '2', available: 1 }], 2)!;
-    const ends = out.map((o) => warrantyEnd(o.received_date, 12));
-    expect(ends).toEqual(['2039-01-10', '2039-03-10']);
-  });
 });
 
-describe('序號與型號', () => {
+describe('序號', () => {
   it('序號清單正規化：去空白、空字串與 null = 先不填、補滿 N 個位置', () => {
     expect(normalizeSerials([' SN1 ', '', null], 4)).toEqual(['SN1', null, null, null]);
     expect(normalizeSerials(undefined, 2)).toEqual([null, null]);
-    expect(() => normalizeSerials(['a', 'b', 'c'], 2)).toThrow('不可超過配發數量');
+    expect(() => normalizeSerials(['a', 'b', 'c'], 2)).toThrow('不可超過建卡張數');
     expect(() => normalizeSerials('x', 2)).toThrow();
     expect(() => normalizeSerials(['x'.repeat(101)], 2)).toThrow('100');
   });
   it('清單內重複（不分大小寫）', () => {
     expect(duplicateSerials(['sn1', 'SN1', null, 'sn2'])).toEqual(['SN1']);
     expect(duplicateSerials([null, null, 'a'])).toEqual([]);
-  });
-  it('型號決定：有手選就用手選，與料件對應不同要原因；沒手選用對應；都沒有要手選', () => {
-    expect(resolveTemplate(TPL, null, null)).toEqual({ template_id: TPL, error: null });
-    expect(resolveTemplate(TPL, TPL, null).error).toBeNull();
-    expect(resolveTemplate(TPL, TPL2, null).error?.code).toBe('TEMPLATE_REASON_REQUIRED');
-    expect(resolveTemplate(TPL, TPL2, '改買別款').error).toBeNull();
-    expect(resolveTemplate(null, TPL2, null)).toEqual({ template_id: TPL2, error: null });
-    expect(resolveTemplate(null, null, null).error?.code).toBe('TEMPLATE_REQUIRED');
   });
   it('序號補填：已有序號要改須原因；相同內容不算變更；空白不行', () => {
     expect(serialChangeProblem(null, 'SN1', null)).toBeNull();
@@ -215,26 +173,7 @@ describe('輸入驗證：登錄到貨', () => {
   });
 });
 
-describe('輸入驗證：配發與序號', () => {
-  const ok = { idempotency_key: 'k1', po_item_id: ITEM, store_id: STORE, quantity: 3 };
-  it('數量必須是 1 至 200 的整數；序號依數量補滿', () => {
-    expect(validateDispatchPayload({ ...ok, serials: ['A', ''] }).serials).toEqual(['A', null, null]);
-    expect(() => validateDispatchPayload({ ...ok, quantity: 0 })).toThrow('整數');
-    expect(() => validateDispatchPayload({ ...ok, quantity: 1.5 })).toThrow('整數');
-    expect(() => validateDispatchPayload({ ...ok, quantity: MAX_DISPATCH_QTY + 1 })).toThrow('整數');
-    expect(() => validateDispatchPayload({ ...ok, serials: ['a', 'b', 'c', 'd'] })).toThrow('不可超過');
-  });
-  it('缺識別、缺門市、缺品項、未知欄位', () => {
-    expect(() => validateDispatchPayload({ ...ok, idempotency_key: undefined })).toThrow('識別碼');
-    expect(() => validateDispatchPayload({ ...ok, store_id: '' })).toThrow('門市');
-    expect(() => validateDispatchPayload({ ...ok, po_item_id: '' })).toThrow('品項');
-    expect(() => validateDispatchPayload({ ...ok, evil: 1 })).toThrow('不支援');
-  });
-  it('型號與原因、來源位置可選', () => {
-    const p = validateDispatchPayload({ ...ok, equipment_template_id: TPL, template_change_reason: ' 改款 ', source_location_id: LOC });
-    expect(p).toMatchObject({ equipment_template_id: TPL, template_change_reason: '改款', source_location_id: LOC });
-    expect(() => validateDispatchPayload({ ...ok, equipment_template_id: 'bad' })).toThrow('格式錯誤');
-  });
+describe('輸入驗證：序號補填', () => {
   it('序號補填內容', () => {
     expect(validateSerialPayload({ serial: ' SN1 ', reason: ' 貼錯 ' })).toEqual({ serial: 'SN1', reason: '貼錯' });
     expect(() => validateSerialPayload({ serial: '' })).toThrow('請輸入序號');
@@ -242,20 +181,27 @@ describe('輸入驗證：配發與序號', () => {
   });
 });
 
-describe('料件對應設備型號（D14）的欄位驗證，可清空', () => {
-  it('空白 = 清空；有值必須是 uuid', () => {
-    expect(normalizeEquipmentTemplateId('')).toBeNull();
-    expect(normalizeEquipmentTemplateId(null)).toBeNull();
-    expect(normalizeEquipmentTemplateId(TPL)).toBe(TPL);
-    expect(() => normalizeEquipmentTemplateId('abc')).toThrow('格式錯誤');
+describe('入庫即建卡（整併第二批）', () => {
+  const ok = { idempotency_key: 'k1', header: { received_date: '2038-05-01' }, lines: [{ po_item_id: ITEM, delivered_qty: '2' }] };
+  it('到貨列可帶序號清單：去空白、略過空白項、不可重複；沒帶序號就不出現 serials 鍵', () => {
+    expect(validateReceiptPayload({ ...ok, lines: [{ po_item_id: ITEM, delivered_qty: 2, serials: [' SN1 ', '', 'SN2'] }] }).lines[0].serials).toEqual(['SN1', 'SN2']);
+    expect('serials' in validateReceiptPayload(ok).lines[0]).toBe(false);
+    expect('serials' in validateReceiptPayload({ ...ok, lines: [{ po_item_id: ITEM, delivered_qty: 2, serials: ['', ' '] }] }).lines[0]).toBe(false);
+    expect('serials' in validateReceiptPayload({ ...ok, lines: [{ po_item_id: ITEM, delivered_qty: 2, serials: null }] }).lines[0]).toBe(false);
+    expect(() => validateReceiptPayload({ ...ok, lines: [{ po_item_id: ITEM, delivered_qty: 2, serials: ['a', 'A'] }] })).toThrow('序號重複');
+    expect(() => validateReceiptPayload({ ...ok, lines: [{ po_item_id: ITEM, delivered_qty: 2, serials: 'x' }] })).toThrow('格式錯誤');
+    expect(() => validateReceiptPayload({ ...ok, lines: [{ po_item_id: ITEM, delivered_qty: 2, serials: ['x'.repeat(101)] }] })).toThrow('100');
   });
-  it('料件表單驗證：新增與修改都接受 equipment_template_id；空白轉 null；格式錯誤擋；沒帶就不出現', () => {
-    const base = { category_id: PART, name: 'x', base_unit: '個' };
-    expect((validatePartPayload({ ...base, equipment_template_id: TPL }) as any).equipment_template_id).toBe(TPL);
-    expect((validatePartPayload({ ...base, equipment_template_id: '' }) as any).equipment_template_id).toBeNull();
-    expect((validatePartPayload({ equipment_template_id: null }, { partial: true }) as any).equipment_template_id).toBeNull();
-    expect(() => validatePartPayload({ ...base, equipment_template_id: 'zzz' })).toThrow('格式錯誤');
-    expect('equipment_template_id' in (validatePartPayload(base) as any)).toBe(false);
-    expect('equipment_template_id' in (validatePartPayload({ name: 'y' }, { partial: true }) as any)).toBe(false);
+  it('單次最多 200 張卡', () => {
+    expect(MAX_CARDS_PER_RECEIPT).toBe(200);
+  });
+  it('作廢進貨預判：已建設備卡的進貨不能作廢；舊的配發單仍擋', () => {
+    expect(receiptVoidBlock({ poStatus: 'RECEIVED', voided: false, cardCount: 2 })).toContain('已建立 2 張設備卡');
+    expect(receiptVoidBlock({ poStatus: 'RECEIVED', voided: false, cardCount: 0 })).toBe('');
+    expect(receiptVoidBlock({ poStatus: 'RECEIVED', voided: false, dispatchedQty: 1 })).toContain('配發');
+  });
+  it('配發為設備與型號相關的函式已移除', async () => {
+    const m: any = await import('@/lib/workspace/general-affairs/purchase-receipt-rules');
+    for (const k of ['allocateFifo', 'dispatchableTotal', 'resolveTemplate', 'validateDispatchPayload', 'normalizeEquipmentTemplateId', 'MAX_DISPATCH_QTY']) expect(m[k], k).toBeUndefined();
   });
 });

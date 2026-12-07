@@ -109,7 +109,7 @@ test('劇本：總務發起轉移（告知單子一起轉）→ A 店交出 → 
     // ---------------------------------------------------------------- 步驟 1：總務（桌機）發起，畫面告知單子一起轉
     await openGaCenter(ga.page);
     await gaNavTo(ga.page, '設備轉移單');
-    await ga.page.getByRole('button', { name: '發起轉移單' }).click();
+    await ga.page.getByRole('button', { name: '發起設備轉移單' }).click();
     await dialog(ga.page).getByRole('searchbox', { name: '搜尋要轉移的資產' }).fill(eq.name);
     await dialog(ga.page).getByRole('button', { name: `選擇 ${eq.name}` }).click();
     await pickStore(dialog(ga.page), '轉入門市', 'VW001');
@@ -120,8 +120,8 @@ test('劇本：總務發起轉移（告知單子一起轉）→ A 店交出 → 
     await expect(warn).toContainText('舊式工單');
     await expect(warn).toContainText(R.req.request_no);
     await dialog(ga.page).getByLabel('轉移原因').fill('B 店新開，調撥冷凍櫃');
-    await dialog(ga.page).getByRole('button', { name: '送出轉移單' }).click();
-    await expect(notice(ga.page, /已發起轉移單 AT\d{8}-\d{4}/)).toBeVisible();
+    await dialog(ga.page).getByRole('button', { name: '送出設備轉移單' }).click();
+    await expect(notice(ga.page, /已發起設備轉移單 AT\d{8}-\d{4}/)).toBeVisible();
     const t = ((await db().from('ga_asset_transfers').select('*').eq('asset_id', eq.id)).data as any[])[0];
     transferId = t.id;
     // 發起不搬

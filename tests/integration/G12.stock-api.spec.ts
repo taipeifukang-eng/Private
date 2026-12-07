@@ -4,7 +4,7 @@ import { expect, test, request as pwRequest, type APIRequestContext } from '@pla
 import { apiAs, storageStateFor, TEST_ORIGIN } from '../support/auth';
 import { apiForUser } from '../support/cv01-fixtures';
 import {
-  adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, row, rpcClientFor, seedBalance, seedCategory, seedLocation, seedLocationPart, seedPart,
+  adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, row, rpcClientFor, seedBalance, seedCategory, seedLocation, seedLocationPart, seedPart, seedPartWithCategory,
   setupM7Users, stores, type M7User,
 } from '../support/m7m8-fixtures';
 
@@ -79,9 +79,11 @@ test('權限矩陣：未登入 401；沒有庫存權限也不在門市名單的�
   for (const k of ['denied', 'ga_inv_transfer_only', 'ga_inv_location_view', 'ga_equipment_view']) {
     for (const p of ['/access', '/balances', '/transactions', '/holding', '/options']) expect((await get(k, p)).status, `${k} ${p}`).toBe(403);
   }
-  for (const k of ['ga_works', 'navigation', 'ga_inv_txn_only', 'store_manager', 'ga_store_manager_b', 'supervisor', 'roster_supervisor', 'roster_area_manager']) {
+  for (const k of ['ga_works', 'navigation', 'ga_inv_txn_only', 'store_manager', 'ga_store_manager_b', 'roster_supervisor', 'roster_area_manager']) {
     for (const p of ['/access', '/balances', '/transactions', '/holding']) expect((await get(k, p)).status, `${k} ${p}`).toBe(200);
   }
+  // 督導名單身分（共用測試帳號 supervisor）沒勾「進入總務服務中心」總開關：名單身分不再自動放行，一律 403（與 roster_supervisor 掛總開關後可唯讀看自己門市對照）
+  for (const p of ['/access', '/balances', '/transactions', '/holding']) expect((await get('supervisor', p)).status, `supervisor ${p}`).toBe(403);
   expect((await get('ga_works', '/access')).body).toMatchObject({ balances: true, transactions: true, canPost: true, canPartView: true, internal: true, postProblem: '' });
   expect((await get('navigation', '/access')).body).toMatchObject({ canPost: false, internal: true });
   expect((await get('navigation', '/access')).body.postProblem).toContain('庫存交易管理');
@@ -598,6 +600,15 @@ test('選項：位置搜尋分頁；過帳用的位置料件（含目前庫存�
   const parts = await get('ga_works', `/options?type=parts&search=${encodeURIComponent(m7Name('OPT-A'))}`);
   expect(ids(parts)).toContain(a.part.id);
   expect(ids(parts)).not.toContain(b.part.id);
+  // 第二批：選項帶 needs_card（管理分類 01、02、06、07 的卡品號為 true），過帳視窗選到時事先擋入庫與調增
+  expect(lp.body.data[0].part).toMatchObject({ needs_card: false, mgmt_code: '03' });
+  expect((parts.body.data as any[]).find((x) => x.id === a.part.id)).toMatchObject({ needs_card: false });
+  const cardPart = await seedPartWithCategory('MONI', 'OPT-CARD');
+  await seedLocationPart(b.loc.id, cardPart.id);
+  const lpCard = await get('ga_works', `/options?type=location-parts&locationId=${b.loc.id}`);
+  expect((lpCard.body.data as any[]).find((x) => x.part_id === cardPart.id).part).toMatchObject({ needs_card: true, mgmt_code: '01' });
+  const partsCard = await get('ga_works', `/options?type=parts&search=${encodeURIComponent(m7Name('OPT-CARD'))}`);
+  expect((partsCard.body.data as any[]).find((x) => x.id === cardPart.id)).toMatchObject({ needs_card: true, mgmt_code: '01' });
   // 只有交易管理（沒有料件查看）：位置可選，料件目錄回說明
   const txn = await get('ga_inv_txn_only', `/options?type=location-parts&locationId=${a.loc.id}`);
   expect(txn.status).toBe(200);
@@ -638,7 +649,7 @@ test('C12：店長、督導、區經理唯讀、只看自己門市的餘額與�
   const bal = await dbBal(mine.loc.id, mine.part.id);
   expect((await send('ga_works', 'patch', `/holding/${bal.id}`, { in_use_quantity: 1, idle_quantity: 1, reason: '內部調整原因', expected_updated_at: null })).status).toBe(200);
   const term = encodeURIComponent(m7Name('C12-'));
-  for (const k of ['store_manager', 'supervisor', 'roster_supervisor', 'roster_area_manager']) {
+  for (const k of ['store_manager', 'roster_supervisor', 'roster_area_manager']) {
     const b = await get(k, `/balances?search=${term}`);
     expect(ids(b), `${k} 餘額`).toEqual([bal.id]);
     expect(b.body.permissions, k).toMatchObject({ internal: false, readOnly: true, canPost: false });

@@ -68,15 +68,10 @@ import TaskRunner from "./pages/TaskRunner.vue";
 import TaskTemplateEditor from "./pages/TaskTemplateEditor.vue";
 import Transfers from "./pages/Transfers.vue";
 import GaCenter from "./pages/ga/GaCenter.vue";
-import AssetCategories from "./pages/ga/AssetCategories.vue";
-import AssetTemplates from "./pages/ga/AssetTemplates.vue";
-import PartCompatibilities from "./pages/ga/PartCompatibilities.vue";
 import PartCreate from "./pages/ga/PartCreate.vue";
 import Parts from "./pages/ga/Parts.vue";
 import Equipment from "./pages/ga/Equipment.vue";
 import EquipmentCreate from "./pages/ga/EquipmentCreate.vue";
-import Facilities from "./pages/ga/Facilities.vue";
-import FacilityCreate from "./pages/ga/FacilityCreate.vue";
 import AssetWarranties from "./pages/ga/AssetWarranties.vue";
 import AssetMaintenanceHistory from "./pages/ga/AssetMaintenanceHistory.vue";
 import OnboardingTasks from "./pages/ga/OnboardingTasks.vue";
@@ -215,23 +210,17 @@ const components: Record<WorkTabKind, Component> = {
   "clinic-selfpay": ClinicSelfpay,
   roles: RoleManagement,
   "ga-center": GaCenter,
-  "ga-equipment-categories": AssetCategories,
-  "ga-facility-categories": AssetCategories,
-  "ga-part-categories": AssetCategories,
   "ga-parts": Parts,
   "ga-part-create": PartCreate,
   "ga-equipment": Equipment,
   "ga-equipment-create": EquipmentCreate,
-  "ga-facilities": Facilities,
-  "ga-facility-create": FacilityCreate,
+  // 設施併入設備清冊：同一頁，預帶管理分類 07（由設備清冊依 kind 判斷）。
+  "ga-facilities": Equipment,
   "ga-equipment-warranties": AssetWarranties,
-  "ga-facility-warranties": AssetWarranties,
   "ga-equipment-history": AssetMaintenanceHistory,
-  "ga-facility-history": AssetMaintenanceHistory,
   "ga-onboarding-tasks": OnboardingTasks,
   "ga-onboarding-review": OnboardingReview,
   "ga-equipment-labels": AssetLabels,
-  "ga-facility-labels": AssetLabels,
   "ga-asset-scan": AssetScan,
   "ga-transfers": AssetTransfers,
   "ga-equipment-scraps": EquipmentScraps,
@@ -273,9 +262,6 @@ const components: Record<WorkTabKind, Component> = {
   "ga-payment-request-edit": PaymentRequestEdit,
   "ga-payment-request-print": PaymentRequestPrint,
   "cross-dept-maintenance": CrossDeptMaintenance,
-  "ga-part-compat": PartCompatibilities,
-  "ga-equipment-templates": AssetTemplates,
-  "ga-facility-templates": AssetTemplates,
   users: UserManagement,
   "page-fallbacks": PageFallbacks,
 };

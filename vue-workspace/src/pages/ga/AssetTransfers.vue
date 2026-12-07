@@ -12,7 +12,7 @@ import { useDebounced, useGaGuard, useLatest } from "../../lib/ga";
 import { checkTotalSize, type PreparedFile } from "../../lib/upload";
 import type { WorkTab } from "../../stores";
 
-// Q28 設備／設施轉移單：總務發起 → 轉出門市店長確認交出 → 轉入門市店長確認收到（可拍照）才正式換店；QR 標籤沿用。
+// Q28 設備轉移單（設施＝管理分類 07 的設備卡，目的地只能是門市）：總務發起 → 轉出門市店長確認交出 → 轉入門市店長確認收到（可拍照）才正式換店；QR 標籤沿用。
 // 總部與倉庫的設備也能轉移：轉出或轉入端是總部單位或倉庫時，沒有店長，由有設備管理權限的總務確認；轉到門市會清空使用單位、庫存位置與保管人。
 // 店長在手機看到「待我處理」一張一卡、大按鈕；總務在桌機看表格、可發起與取消。全程寫入異動紀錄，這裡的時間軸就是該單的歷程。
 const props = defineProps<{ tab: WorkTab }>();
@@ -31,7 +31,6 @@ const total = ref(0);
 const todoCount = ref(0);
 const perms = ref({ create: false, createEquipment: false, createFacility: false, isStoreManager: false, canHandleHq: false });
 const view = ref<TabKey>(String(props.tab.payload?.view || "") as TabKey || "open");
-const type = ref("");
 const search = ref("");
 const debounced = useDebounced(search, 300);
 const page = ref(1);
@@ -52,7 +51,6 @@ async function load() {
   error.value = "";
   try {
     const q = new URLSearchParams({ page: String(page.value), pageSize: String(pageSize), ...TABS.find((t) => t.key === view.value)!.query });
-    if (type.value) q.set("assetType", type.value);
     if (debounced.value.trim()) q.set("q", debounced.value.trim());
     const res = await api<{ data: TransferRow[]; total: number; todoCount: number; permissions: typeof perms.value }>("general-affairs/transfers?" + q);
     if (!latest.isLatest(n)) return;
@@ -74,7 +72,7 @@ async function load() {
     if (latest.isLatest(n)) loading.value = false;
   }
 }
-watch([view, type, debounced], () => { page.value = 1; load(); });
+watch([view, debounced], () => { page.value = 1; load(); });
 watch(page, load);
 onMounted(load);
 
@@ -82,7 +80,7 @@ onMounted(load);
 const creating = ref(false);
 function created(info: { transfer_no: string; open_count: number; from_store?: boolean }) {
   creating.value = false;
-  notice.value = `已發起轉移單 ${info.transfer_no}，${handoverWaitText(info.from_store !== false)}` + (info.open_count ? `（還有 ${info.open_count} 張未結案單；維修類進行中的單會在轉入門市確認收到時一起轉過去）` : "");
+  notice.value = `已發起設備轉移單 ${info.transfer_no}，${handoverWaitText(info.from_store !== false)}` + (info.open_count ? `（還有 ${info.open_count} 張未結案單；維修類進行中的單會在轉入門市確認收到時一起轉過去）` : "");
   view.value = "open";
   load();
 }
@@ -160,7 +158,7 @@ async function confirmCancel() {
   detailError.value = "";
   try {
     await api(`general-affairs/transfers/${t.id}/cancel`, { method: "POST", body: JSON.stringify({ reason: reason.value.trim() }) });
-    notice.value = `已取消轉移單 ${t.transfer_no}，${assetNoun(t.asset_type)}仍${isStoreKind(t.from_kind) ? "屬於" : "在"} ${transferFromText(t)}`;
+    notice.value = `已取消設備轉移單 ${t.transfer_no}，${assetNoun(t.asset_type)}仍${isStoreKind(t.from_kind) ? "屬於" : "在"} ${transferFromText(t)}`;
     openSeq++;
     current.value = null;
     await load();
@@ -171,7 +169,7 @@ async function confirmCancel() {
     actionBusy.value = false;
   }
 }
-const emptyText = computed(() => (error.value ? "資料載入失敗" : view.value === "todo" ? "目前沒有需要你處理的轉移單" : "沒有符合的轉移單"));
+const emptyText = computed(() => (error.value ? "資料載入失敗" : view.value === "todo" ? "目前沒有需要你處理的設備轉移單" : "沒有符合的設備轉移單"));
 const route = (t: TransferRow) => `${transferFromText(t)} → ${transferToText(t)}`;
 const isStoreKind = (k?: string | null) => !k || k === "STORE";
 /** 這張單的維修單會不會跟著搬：只有門市對門市才會（總部與倉庫沒有門市可以接手）。 */
@@ -190,28 +188,27 @@ function eventLabel(t: TransferDetail, type: string) {
     <div>
       <p class="eyebrow">總務服務中心 / 設備與設施</p>
       <h1>設備轉移單</h1>
-      <p class="muted">設備或設施要換門市，請走轉移單：總務發起 → 轉出門市店長確認交出 → 轉入門市店長確認收到（可拍照）後才正式換店，QR 標籤沿用，全程留紀錄。總部與倉庫的設備也可以在門市、總部單位、倉庫之間轉移，總部或倉庫那一端由總務確認。</p>
+      <p class="muted">設備（含設施）要換門市，請走設備轉移單：總務發起 → 轉出門市店長確認交出 → 轉入門市店長確認收到（可拍照）後才正式換店，QR 標籤沿用，全程留紀錄。總部與倉庫的設備也可以在門市、總部單位、倉庫之間轉移，總部或倉庫那一端由總務確認；設施（招牌、空調、貨櫃、裝修）只能轉到門市。</p>
     </div>
-    <button v-if="perms.create" type="button" class="primary" @click="creating = true">發起轉移單</button>
+    <button v-if="perms.create" type="button" class="primary" @click="creating = true">發起設備轉移單</button>
   </header>
   <GaShell :tab="tab" :crumbs="['總務服務中心', '設備與設施', '設備轉移單']">
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <p v-if="notice" class="notice success" role="status">{{ notice }}</p>
-    <div class="tabs" role="tablist" aria-label="轉移單分類">
+    <div class="tabs" role="tablist" aria-label="設備轉移單分類">
       <button v-for="t in tabs" :key="t.key" type="button" role="tab" :aria-selected="view === t.key" :class="{ on: view === t.key }" @click="view = t.key">
         {{ t.label }}<span v-if="t.key === 'todo' && todoCount" class="count" data-testid="todo-count">{{ todoCount }}</span>
       </button>
     </div>
     <div class="filter-bar">
-      <label class="grow">搜尋<input v-model="search" type="search" placeholder="轉移單號、名稱或編號" aria-label="搜尋轉移單" /></label>
-      <label>類型<select v-model="type" aria-label="資產類型"><option value="">設備與設施</option><option value="EQUIPMENT">只看設備</option><option value="FACILITY">只看設施</option></select></label>
+      <label class="grow">搜尋<input v-model="search" type="search" placeholder="設備轉移單號、名稱或編號" aria-label="搜尋設備轉移單" /></label>
     </div>
     <div class="list-meta"><span>共 {{ total }} 張</span><span v-if="loading" role="status">載入中…</span></div>
 
     <div class="table-wrap transfer-table">
       <table class="grid-table">
-        <caption class="sr-only">轉移單清單</caption>
-        <thead><tr><th>轉移單號</th><th>資產</th><th>轉出 → 轉入</th><th>狀態</th><th>發起</th><th>操作</th></tr></thead>
+        <caption class="sr-only">設備轉移單清單</caption>
+        <thead><tr><th>設備轉移單號</th><th>資產</th><th>轉出 → 轉入</th><th>狀態</th><th>發起</th><th>操作</th></tr></thead>
         <tbody>
           <tr v-for="t in rows" :key="t.id" data-testid="transfer-row">
             <td>{{ t.transfer_no }}</td>
@@ -230,7 +227,7 @@ function eventLabel(t: TransferDetail, type: string) {
         </tbody>
       </table>
     </div>
-    <ul class="transfer-cards" aria-label="轉移單清單（卡片）">
+    <ul class="transfer-cards" aria-label="設備轉移單清單（卡片）">
       <li v-for="t in rows" :key="t.id" class="transfer-card" data-testid="transfer-card">
         <div class="card-head"><strong>{{ t.asset_name }}</strong><span class="badge">{{ assetNoun(t.asset_type) }}</span></div>
         <p class="line muted">{{ t.transfer_no }} · {{ t.asset_code || "尚無編號" }}</p>
@@ -240,7 +237,7 @@ function eventLabel(t: TransferDetail, type: string) {
         <button v-if="t.canHandover" type="button" class="primary big" @click="open(t, 'handover')">確認交出</button>
         <button v-if="t.canReceive" type="button" class="primary big" @click="open(t, 'receive')">確認收到</button>
         <button type="button" class="big" @click="open(t)">查看詳情</button>
-        <button v-if="t.canCancel" type="button" class="big danger" @click="open(t, 'cancel')">取消轉移單</button>
+        <button v-if="t.canCancel" type="button" class="big danger" @click="open(t, 'cancel')">取消設備轉移單</button>
       </li>
       <li v-if="!rows.length && !loading" class="empty">{{ emptyText }}</li>
     </ul>
@@ -250,13 +247,13 @@ function eventLabel(t: TransferDetail, type: string) {
       <button :disabled="page >= pages || loading" @click="page++">下一頁</button>
     </footer>
 
-    <TransferCreateDialog v-if="creating" :can-equipment="perms.createEquipment" :can-facility="perms.createFacility" @close="creating = false" @created="created" />
+    <TransferCreateDialog v-if="creating" @close="creating = false" @created="created" />
 
-    <Modal v-if="current" :title="mode === 'handover' ? '確認交出' : mode === 'receive' ? '確認收到' : mode === 'cancel' ? '取消轉移單' : '轉移單詳情'" :busy="actionBusy" @cancel="close">
+    <Modal v-if="current" :title="mode === 'handover' ? '確認交出' : mode === 'receive' ? '確認收到' : mode === 'cancel' ? '取消設備轉移單' : '設備轉移單詳情'" :busy="actionBusy" @cancel="close">
       <p v-if="detailBusy" class="muted" role="status">載入中…</p>
       <p v-if="detailError" class="notice error" role="alert">{{ detailError }}</p>
       <dl class="info">
-        <div><dt>轉移單號</dt><dd>{{ current.transfer_no }}</dd></div>
+        <div><dt>設備轉移單號</dt><dd>{{ current.transfer_no }}</dd></div>
         <div><dt>狀態</dt><dd>{{ statusText(current) }}</dd></div>
         <div><dt>{{ assetNoun(current.asset_type) }}</dt><dd>{{ current.asset_name }}（{{ current.asset_code || "尚無編號" }}）</dd></div>
         <div><dt>轉出 → 轉入</dt><dd>{{ route(current) }}</dd></div>
@@ -279,7 +276,7 @@ function eventLabel(t: TransferDetail, type: string) {
         <label>取消原因（必填）<input v-model="reason" maxlength="200" aria-label="取消原因" /></label>
         <div class="dialog-actions">
           <button type="button" :disabled="actionBusy" @click="close">返回</button>
-          <button type="button" class="danger" :disabled="actionBusy" @click="confirmCancel">{{ actionBusy ? "處理中…" : "確認取消轉移單" }}</button>
+          <button type="button" class="danger" :disabled="actionBusy" @click="confirmCancel">{{ actionBusy ? "處理中…" : "確認取消設備轉移單" }}</button>
         </div>
       </template>
       <template v-else>
@@ -304,7 +301,7 @@ function eventLabel(t: TransferDetail, type: string) {
           </template>
         </section>
         <div class="dialog-actions">
-          <button v-if="current.canCancel" type="button" class="danger" @click="mode = 'cancel'">取消轉移單</button>
+          <button v-if="current.canCancel" type="button" class="danger" @click="mode = 'cancel'">取消設備轉移單</button>
           <button v-if="current.canHandover" type="button" class="primary" @click="mode = 'handover'">確認交出</button>
           <button v-if="current.canReceive" type="button" class="primary" @click="mode = 'receive'">確認收到</button>
           <button type="button" @click="close">關閉</button>

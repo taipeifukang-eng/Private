@@ -39,8 +39,8 @@ export async function oracle(storeIds: string[] = [], transferDays = 3): Promise
   out.po_overdue = await count(head('ga_purchase_orders').in('status', [...ATTENTION.poOverdueStatuses]).not('expected_delivery_date', 'is', null).lt('expected_delivery_date', today));
   out.wo_store_rejected = await count(head('maintenance_requests').neq('status', 'COMPLETED').eq('progress_stage', 'REOPENED'));
   const eq = await count(head('ga_equipment').is('deleted_at', null).neq('status', 'SCRAPPED').eq('onboarding_status', 'PENDING_GA_REVIEW'));
-  const fac = await count(head('ga_facilities').is('deleted_at', null).neq('status', 'RETIRED').eq('onboarding_status', 'PENDING_GA_REVIEW'));
-  out.onboarding_review = eq + fac;
+  // 設施已併入設備卡（管理分類 07，補丁 116），貼標待複核只數設備卡
+  out.onboarding_review = eq;
   return out as Counts;
 }
 

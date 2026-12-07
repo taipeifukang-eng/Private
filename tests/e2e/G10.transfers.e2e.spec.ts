@@ -52,25 +52,25 @@ test('總務：轉移單頁發起（必填檢查、搜尋選設備、選轉入�
     await openGaCenter(page);
     await gaNavTo(page, '設備轉移單');
     await expect(heading(page, '設備轉移單')).toBeVisible();
-    await page.getByRole('button', { name: '發起轉移單' }).click();
+    await page.getByRole('button', { name: '發起設備轉移單' }).click();
     await dialog(page).getByRole('searchbox', { name: '搜尋要轉移的資產' }).fill(eq.name);
     await dialog(page).getByRole('button', { name: `選擇 ${eq.name}` }).click();
     await expect(dialog(page).getByTestId('transfer-picked')).toContainText(eq.name);
     // 必填檢查
-    await dialog(page).getByRole('button', { name: '送出轉移單' }).click();
+    await dialog(page).getByRole('button', { name: '送出設備轉移單' }).click();
     await expect(dialog(page).getByText('請選擇轉入門市')).toBeVisible();
     await pickStore(dialog(page), '轉入門市', 'VW001');
-    await dialog(page).getByRole('button', { name: '送出轉移單' }).click();
+    await dialog(page).getByRole('button', { name: '送出設備轉移單' }).click();
     await expect(dialog(page).getByText('請輸入轉移原因')).toBeVisible();
     // 同店
     await pickStore(dialog(page), '轉入門市', 'ZT01');
     await dialog(page).getByLabel('轉移原因').fill('E2E 調撥');
-    await dialog(page).getByRole('button', { name: '送出轉移單' }).click();
+    await dialog(page).getByRole('button', { name: '送出設備轉移單' }).click();
     await expect(dialog(page).getByText('轉入門市與目前所屬門市相同')).toBeVisible();
     await dialog(page).getByRole('combobox', { name: /轉入門市/ }).fill('VW001');
     await dialog(page).getByRole('option').filter({ hasText: 'VW001' }).first().getByRole('button').click();
-    await dialog(page).getByRole('button', { name: '送出轉移單' }).click();
-    await expect(notice(page, '已發起轉移單')).toBeVisible();
+    await dialog(page).getByRole('button', { name: '送出設備轉移單' }).click();
+    await expect(notice(page, '已發起設備轉移單')).toBeVisible();
     await expect(page.locator('dialog[open]')).toHaveCount(0);
 
     // 列表：待交出；設備還在 ZT01
@@ -84,15 +84,15 @@ test('總務：轉移單頁發起（必填檢查、搜尋選設備、選轉入�
     await r.getByRole('button', { name: /查看/ }).click();
     await expect(dialog(page)).toContainText('轉移單詳情');
     await expect(dialog(page).getByTestId('transfer-event')).toHaveCount(1);
-    await expect(dialog(page).getByTestId('transfer-event').first()).toContainText('總務發起轉移');
+    await expect(dialog(page).getByTestId('transfer-event').first()).toContainText('總務發起設備轉移單');
     await expect(dialog(page).getByTestId('transfer-event').first()).toContainText('E2E 調撥');
     // 取消：原因必填
-    await dialog(page).getByRole('button', { name: '取消轉移單' }).click();
-    await dialog(page).getByRole('button', { name: '確認取消轉移單' }).click();
+    await dialog(page).getByRole('button', { name: '取消設備轉移單' }).click();
+    await dialog(page).getByRole('button', { name: '確認取消設備轉移單' }).click();
     await expect(dialog(page).getByText('請輸入取消原因')).toBeVisible();
     await dialog(page).getByLabel('取消原因').fill('E2E 不調了');
-    await dialog(page).getByRole('button', { name: '確認取消轉移單' }).click();
-    await expect(notice(page, '已取消轉移單')).toBeVisible();
+    await dialog(page).getByRole('button', { name: '確認取消設備轉移單' }).click();
+    await expect(notice(page, '已取消設備轉移單')).toBeVisible();
     expect((await row('ga_equipment', eq.id)).store_id).toBe((await stores()).ZT01.id);
     await tab(page, '已取消').click();
     await expect(transferRow(page, eq.name)).toContainText('已取消');
@@ -112,18 +112,18 @@ test('總務：從設備詳情發起轉移（已帶入設備，只填轉入門�
     await page.getByRole('searchbox', { name: /搜尋/ }).locator('visible=true').first().fill(eq.name);
     await page.locator('tr:visible, li.asset-card:visible', { hasText: eq.name }).getByRole('button', { name: /查看/ }).click();
     await expect(dialog(page).getByRole('heading', { name: eq.name })).toBeVisible();
-    await dialog(page).getByRole('button', { name: '發起轉移' }).click();
+    await dialog(page).getByRole('button', { name: '發起設備轉移單' }).click();
     const d = dialog(page);
     await expect(d.getByTestId('transfer-picked')).toContainText(eq.name);
     await pickStore(d, '轉入門市', 'VW002');
     await d.getByLabel('轉移原因').fill('E2E 詳情發起');
-    await d.getByRole('button', { name: '送出轉移單' }).click();
+    await d.getByRole('button', { name: '送出設備轉移單' }).click();
     // 回到詳情，顯示進行中轉移單，且沒有「發起轉移」
-    await expect(dialog(page).getByText(/進行中的轉移單 AT\d{8}-\d{4}/)).toBeVisible();
-    await expect(dialog(page).getByRole('button', { name: '發起轉移' })).toHaveCount(0);
+    await expect(dialog(page).getByText(/進行中的設備轉移單 AT\d{8}-\d{4}/)).toBeVisible();
+    await expect(dialog(page).getByRole('button', { name: '發起設備轉移單' })).toHaveCount(0);
     // 編輯畫面提示改走轉移單、不能改所屬門市
     await dialog(page).getByRole('button', { name: '編輯' }).click();
-    await expect(dialog(page)).toContainText('平常換店請發起「轉移單」');
+    await expect(dialog(page)).toContainText('平常換店請發起「設備轉移單」');
     await dialog(page).getByRole('button', { name: '取消' }).click();
     expect(errors).toEqual([]);
   } finally {
@@ -140,7 +140,7 @@ test('店長（ZT01 帳號）：待我處理 → 確認交出（附照片）→ 
   const s = await stores();
   const mk = async (type: string, id: string) => (await (await api.post('/api/workspace/general-affairs/transfers', { data: { assetType: type, assetId: id, toStoreId: s.VW001.id, reason: 'E2E 店長接力' } })).json()).data;
   const t1 = await mk('EQUIPMENT', eq.id);
-  const t2 = await mk('FACILITY', fac.id);
+  const t2 = await mk('EQUIPMENT', fac.id);
   await api.dispose();
   const a = await pageFor(browser, 'store_manager', testInfo);
   const b = await pageFor(browser, 'ga_store_manager_b', testInfo);
@@ -151,7 +151,7 @@ test('店長（ZT01 帳號）：待我處理 → 確認交出（附照片）→ 
     // A 店長：有待我處理角標，預設就在「待我處理」，沒有發起按鈕
     await expect(tab(a.page, /待我處理/)).toHaveAttribute('aria-selected', 'true');
     await expect(a.page.getByTestId('todo-count').locator('visible=true')).toBeVisible();
-    await expect(a.page.getByRole('button', { name: '發起轉移單' })).toHaveCount(0);
+    await expect(a.page.getByRole('button', { name: '發起設備轉移單' })).toHaveCount(0);
     const ra = transferRow(a.page, eq.name);
     await expect(ra).toBeVisible();
     await expect(transferRow(a.page, fac.name)).toContainText('設施');

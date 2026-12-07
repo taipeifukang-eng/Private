@@ -89,7 +89,7 @@ export async function GET(request: NextRequest) {
       .from('ga_parts')
       .select(`
         id,
-        category_id,
+        item_category_id,
         name,
         part_code,
         barcode,
@@ -110,7 +110,7 @@ export async function GET(request: NextRequest) {
         notes,
         created_at,
         updated_at,
-        category:ga_part_categories(id, name, code)
+        category:ga_item_categories(id, name, code)
       `, { count: 'exact' })
       .is('deleted_at', null);
 
@@ -120,7 +120,7 @@ export async function GET(request: NextRequest) {
     }
 
     const categoryId = searchParams.get('categoryId')?.trim();
-    if (categoryId) query = query.eq('category_id', categoryId);
+    if (categoryId) query = query.eq('item_category_id', categoryId);
 
     const brand = searchParams.get('brand')?.trim();
     if (brand) query = query.ilike('brand', brand);

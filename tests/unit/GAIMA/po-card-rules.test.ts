@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { directAssetNeedsCategoryMessage, grossBaseFromInput, noStockBlockMessage, previewCardForItem, type CardCategory } from '@/lib/workspace/general-affairs/po-card-rules';
+import { directAssetNotCardMessage, grossBaseFromInput, noStockBlockMessage, previewCardForItem, type CardCategory } from '@/lib/workspace/general-affairs/po-card-rules';
 import { categoryPayload } from '@/lib/workspace/general-affairs/item-categories';
 
 const cat = (over: Partial<CardCategory> = {}): CardCategory => ({ mgmt_code: '01', name: '印表機', is_info_storage: false, default_asset_class_code: '71', default_useful_life_years: 3, ...over });
@@ -77,13 +77,20 @@ describe('品類欄位整理', () => {
   });
 });
 
-describe('到貨直接建設備但沒有品類（審查補強）', () => {
-  it('沒有料件或料件沒品類、含稅單價達列管門檻 → 擋下並寫出第幾項；低於門檻、有品類、其他處理方式放行', () => {
-    expect(directAssetNeedsCategoryMessage(1, '展示櫃', 'DIRECT_ASSET', false, null, 20_000)).toContain('改選已指定品類的料件');
-    expect(directAssetNeedsCategoryMessage(3, 'POS 主機', 'DIRECT_ASSET', true, null, 25_000)).toContain('第 3 項');
-    expect(directAssetNeedsCategoryMessage(1, 'x', 'DIRECT_ASSET', false, null, 19_999)).toBeNull();
-    expect(directAssetNeedsCategoryMessage(1, 'x', 'DIRECT_ASSET', true, cat(), 50_000)).toBeNull();
-    expect(directAssetNeedsCategoryMessage(1, 'x', 'STOCK', true, null, 50_000)).toBeNull();
-    expect(directAssetNeedsCategoryMessage(1, 'x', 'NO_STOCK', false, null, 50_000)).toBeNull();
+describe('到貨直送門市只給卡品項（整併第二批，與資料庫 DIRECT_NOT_CARD 相同）', () => {
+  it('料件沒品類或不需建卡 → 擋下並寫出第幾項；要建卡的品項、其他處理方式放行', () => {
+    expect(directAssetNotCardMessage(3, 'POS 主機', 'DIRECT_ASSET', previewCardForItem(null, 25_000))).toContain('第 3 項');
+    expect(directAssetNotCardMessage(3, 'POS 主機', 'DIRECT_ASSET', previewCardForItem(null, 25_000))).toContain('還沒有指定品類');
+    expect(directAssetNotCardMessage(1, '紙', 'DIRECT_ASSET', previewCardForItem(cat({ mgmt_code: '03' }), 500))).toContain('不需要建設備卡');
+    expect(directAssetNotCardMessage(1, '印表機', 'DIRECT_ASSET', previewCardForItem(cat(), 500))).toBeNull();
+    expect(directAssetNotCardMessage(1, '展示架', 'DIRECT_ASSET', previewCardForItem(cat({ mgmt_code: '07', name: '招牌' }), 100))).toBeNull();
+    expect(directAssetNotCardMessage(1, 'x', 'STOCK', previewCardForItem(null, 50_000))).toBeNull();
+    expect(directAssetNotCardMessage(1, 'x', 'NO_STOCK', previewCardForItem(null, 50_000))).toBeNull();
+  });
+  it('只登錄到貨的擋訊息改指向入總部庫存或到貨直送門市', () => {
+    const msg = noStockBlockMessage(2, '印表機', 'NO_STOCK', previewCardForItem(cat(), 500));
+    expect(msg).toContain('入總部庫存');
+    expect(msg).toContain('到貨直送門市');
+    expect(msg).not.toContain('到貨直接建設備');
   });
 });

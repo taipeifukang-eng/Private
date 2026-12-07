@@ -6,17 +6,29 @@ import { NextRequest } from "next/server";
 import { validateDeletionReason, validatePartPayload } from "../../general-affairs/parts/validation";
 import { adminClient } from "../server";
 import { dbCan, GA } from "./access";
-import { isNewPartCode, partCreateCategoryError } from "./item-master-rules";
+import { isNewPartCode, partCreateCategoryError, partWarrantyError, warrantyDbMessage } from "./item-master-rules";
+import { compatGet, compatPut, labelImageClear, labelImageSet, labelNoteSet } from "./part-compat";
+import { partLabelImages } from "./label-hints";
 import {
   changedUnitFields, duplicateKey, FILTERS_BOOL, isUuid, orIlike, pagingMeta, parsePaging,
   partColumns, PART_SORT_COLUMNS, stripNotes, UNIT_LOCK_MESSAGE, partDeleteBlockText,
 } from "./rules";
 import { GaError, body, dbError, must, respond, rpc, validated, type Context } from "./server";
 
-/** D14：設備型號對應被資料庫拒絕（不存在、已停用、已刪除）時回 422 與代碼，與修改單位欄位的路徑（資料庫函式）一致。 */
-function templateInvalid(e: unknown): never {
-  if (e instanceof GaError && e.status === 400 && /設備型號/.test(e.message)) throw new GaError(422, e.message, { code: "TEMPLATE_INVALID" });
+/** 品類勾「保固必填」但品號沒填保固月數時，資料庫觸發器會擋；轉成 422 與代碼，與修改單位欄位的路徑（ga_ws_update_part_guarded）一致。 */
+function warrantyInvalid(e: unknown): never {
+  const msg = e instanceof GaError ? warrantyDbMessage(e.message) : null;
+  if (e instanceof GaError && (msg || /保固月數/.test(e.message))) throw new GaError(422, msg || e.message, { code: "WARRANTY_REQUIRED" });
   throw e;
+}
+
+/** 依品類檢查保固必填（儲存前先擋，回 422 WARRANTY_REQUIRED；資料庫觸發器是最後防線）。 */
+async function assertWarranty(itemCategoryId: unknown, months: unknown) {
+  const id = String(itemCategoryId ?? "").trim();
+  if (!isUuid(id)) return;
+  const cat = (await must((adminClient() as any).from("ga_item_categories").select("requires_warranty").eq("id", id).maybeSingle())) as any;
+  const err = partWarrantyError(cat?.requires_warranty === true, months === undefined ? null : (months as number | null));
+  if (err) throw new GaError(422, err, { code: "WARRANTY_REQUIRED" });
 }
 
 async function catalogAccess(ctx: Context) {
@@ -34,6 +46,13 @@ export async function partsApi(ctx: Context, request: NextRequest, rest: string[
   if (method === "GET" && !id) return list(ctx, new URL(request.url));
   if (method === "GET" && id && !action) return one(ctx, id);
   if (method === "GET" && id && action === "usage") return usage(ctx, id);
+  // 適用料件（相容性）與貼標位置說明、範例圖（第二批：放在品號）
+  if (id && !isUuid(id) && ["compat", "label-hint", "label-image"].includes(action || "")) throw new GaError(400, "料件 id 格式錯誤");
+  if (method === "GET" && id && action === "compat") return compatGet(ctx, id);
+  if (method === "PUT" && id && action === "compat") return compatPut(ctx, request, id);
+  if (method === "PUT" && id && action === "label-hint") return labelNoteSet(ctx, request, id);
+  if (method === "POST" && id && action === "label-image") return labelImageSet(ctx, request, id);
+  if (method === "DELETE" && id && action === "label-image") return labelImageClear(ctx, id);
   if (method === "POST" && !id) return create(ctx, request);
   if (method === "POST" && id && action === "assign-category") return assignCategory(ctx, request, id);
   if (method === "PATCH" && id && !action) return update(ctx, request, id);
@@ -41,22 +60,15 @@ export async function partsApi(ctx: Context, request: NextRequest, rest: string[
   throw new GaError(404, "找不到這個功能");
 }
 
-const SELECT_CATEGORY = ",category:ga_part_categories(id,name,code)";
-
 async function list(ctx: Context, url: URL) {
   const access = await catalogAccess(ctx);
   const { page, pageSize, from, to } = parsePaging(url.searchParams);
   const sortBy = PART_SORT_COLUMNS.has(url.searchParams.get("sortBy") || "") ? url.searchParams.get("sortBy")! : "updated_at";
   const ascending = url.searchParams.get("sortOrder") === "asc";
-  let query = (ctx.auth as any).from("ga_parts").select(partColumns(access.canSeeNotes) + SELECT_CATEGORY, { count: "exact" }).is("deleted_at", null);
+  let query = (ctx.auth as any).from("ga_parts").select(partColumns(access.canSeeNotes), { count: "exact" }).is("deleted_at", null);
   const search = (url.searchParams.get("search") || "").trim();
   if (search) query = query.or(orIlike(["name", "part_code", "legacy_part_code", "barcode", "brand", "model", "specification"], search));
-  const categoryId = url.searchParams.get("categoryId") || "";
-  if (categoryId) {
-    if (!isUuid(categoryId)) throw new GaError(400, "分類 id 格式錯誤");
-    query = query.eq("category_id", categoryId);
-  }
-  // 總務整併 A3：料件列表改用品類／管理分類篩選（舊料件分類 categoryId 參數仍相容）。
+  // 總務整併 A3：料件列表改用品類／管理分類篩選。
   const itemCategoryId = url.searchParams.get("itemCategoryId") || "";
   const mgmtCode = (url.searchParams.get("mgmtCode") || "").trim();
   if (itemCategoryId) {
@@ -100,10 +112,11 @@ async function duplicatesOf(ctx: Context, part: Record<string, any>, excludeId?:
 async function one(ctx: Context, rawId: string) {
   const access = await catalogAccess(ctx);
   if (!isUuid(rawId)) throw new GaError(400, "料件 id 格式錯誤");
-  const row = (await must((ctx.auth as any).from("ga_parts").select(partColumns(access.canSeeNotes) + SELECT_CATEGORY).eq("id", rawId).is("deleted_at", null).maybeSingle())) as any;
+  const row = (await must((ctx.auth as any).from("ga_parts").select(partColumns(access.canSeeNotes)).eq("id", rawId).is("deleted_at", null).maybeSingle())) as any;
   if (!row) throw new GaError(404, "找不到料件");
   const warnings = access.manage ? await duplicatesOf(ctx, row, row.id) : [];
   await attachItemCategories([row]);
+  row.label_image = (await partLabelImages([row.id])).get(row.id) ?? null;
   return respond({ data: stripNotes(row, access.canSeeNotes), duplicates: warnings, permissions: { manage: access.manage, seeNotes: access.canSeeNotes } });
 }
 
@@ -120,7 +133,7 @@ async function attachItemCategories(rows: any[]) {
   const ids = Array.from(new Set(rows.map((r) => r?.item_category_id).filter(Boolean)));
   for (const r of rows) r.item_category = null;
   if (!ids.length) return;
-  const cats = (await must((adminClient() as any).from("ga_item_categories").select("id,mgmt_code,code,name,is_active").in("id", ids))) as any[];
+  const cats = (await must((adminClient() as any).from("ga_item_categories").select("id,mgmt_code,code,name,is_active,requires_brand,requires_model,requires_serial_number,requires_warranty").in("id", ids))) as any[];
   const byId = new Map((cats || []).map((c) => [c.id, c]));
   for (const r of rows) r.item_category = byId.get(r.item_category_id) || null;
 }
@@ -146,12 +159,13 @@ async function create(ctx: Context, request: NextRequest) {
   const rawCategory = b.item_category_id;
   const payload = validated(() => validatePartPayload(b)) as Record<string, any>;
   await usableItemCategory(rawCategory);
+  await assertWarranty(rawCategory, payload.default_warranty_months);
   delete payload.part_code; // 品號由資料庫依品類取號
   const duplicates = await duplicatesOf(ctx, payload);
   if (duplicates.length && b.confirm_duplicate !== true) {
     throw new GaError(409, "已有品牌、型號與規格相同的料件，請確認是否仍要新增", { code: "DUPLICATE", duplicates });
   }
-  let row = (await must((ctx.auth as any).from("ga_parts").insert(payload).select("*").single()).catch(templateInvalid)) as any;
+  let row = (await must((ctx.auth as any).from("ga_parts").insert(payload).select("*").single()).catch(warrantyInvalid)) as any;
   try {
     await rpc(ctx, "ga_ws_assign_part_code", { p_part_id: row.id, p_item_category_id: String(rawCategory).trim() });
   } catch (e) {
@@ -170,7 +184,10 @@ async function assignCategory(ctx: Context, request: NextRequest, rawId: string)
   if (!isUuid(rawId)) throw new GaError(400, "料件 id 格式錯誤");
   const b = await body(request);
   const cat = await usableItemCategory(b.item_category_id);
-  const r = await rpc(ctx, "ga_ws_assign_part_code", { p_part_id: rawId, p_item_category_id: cat.id });
+  const cur = (await must((ctx.auth as any).from("ga_parts").select("default_warranty_months").eq("id", rawId).is("deleted_at", null).maybeSingle())) as any;
+  if (!cur) throw new GaError(404, "找不到料件");
+  await assertWarranty(cat.id, cur.default_warranty_months);
+  const r = await rpc(ctx, "ga_ws_assign_part_code", { p_part_id: rawId, p_item_category_id: cat.id }).catch(warrantyInvalid);
   const row = r.data?.part ? { ...r.data.part } : null;
   if (row) await attachItemCategories([row]);
   return respond({ data: row, part_code: r.data?.part_code });
@@ -188,6 +205,8 @@ async function update(ctx: Context, request: NextRequest, rawId: string) {
     if (isNewPartCode(current.part_code) && patch.part_code !== current.part_code) throw new GaError(400, "品號由系統產生，不能修改");
     if (!isNewPartCode(current.part_code) && isNewPartCode(patch.part_code)) throw new GaError(400, NEW_CODE_MESSAGE);
   }
+  // 保固必填：品類勾必填時，改後的保固月數不能是空的（沒帶就看現有值）。
+  if ("default_warranty_months" in patch) await assertWarranty(current.item_category_id, patch.default_warranty_months);
   const unitChanges = changedUnitFields(current, patch);
   if (unitChanges.length) {
     // 單位欄位：鎖列、檢查庫存與交易、更新在同一個資料庫交易內完成（不可拆成兩步）。
@@ -202,7 +221,7 @@ async function update(ctx: Context, request: NextRequest, rawId: string) {
   }
   let query = (ctx.auth as any).from("ga_parts").update(patch).eq("id", rawId).is("deleted_at", null);
   if (typeof b.expected_updated_at === "string") query = query.eq("updated_at", b.expected_updated_at);
-  const row = (await must(query.select("*").maybeSingle()).catch(templateInvalid)) as any;
+  const row = (await must(query.select("*").maybeSingle()).catch(warrantyInvalid)) as any;
   if (!row) throw new GaError(409, "這個料件已被其他人修改，請重新載入後再儲存", { code: "STALE" });
   return respond({ data: row, duplicates: await duplicatesOf(ctx, row, rawId) });
 }

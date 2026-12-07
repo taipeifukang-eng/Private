@@ -22,7 +22,7 @@ const search = ref("");
 const debounced = useDebounced(search, 300);
 const mgmtCode = ref("");
 const itemCategoryId = ref("");
-type ItemCat = { id: string; mgmt_code: string; code: string; name: string; is_active: boolean };
+type ItemCat = { id: string; mgmt_code: string; code: string; name: string; is_active: boolean; requires_warranty?: boolean };
 const itemCats = ref<ItemCat[]>([]);
 const mgmts = ref<{ code: string; name: string }[]>([]);
 const catsInMgmt = computed(() => itemCats.value.filter((c) => !mgmtCode.value || c.mgmt_code === mgmtCode.value));
@@ -71,7 +71,8 @@ async function load() {
 }
 watch([debounced, mgmtCode, itemCategoryId, activeFilter], () => { page.value = 1; load(); });
 watch(page, load);
-onMounted(() => { void loadFilters(); void load(); });
+// 店長身分只看基本資料，讀不到品類篩選清單（403 會在主控台出現紅字）；所以列表回來、確認有看備註或管理權限才載入篩選。
+onMounted(() => { void load().then(() => { if (seeNotes.value || canManage.value) void loadFilters(); }); });
 
 // ---- 編輯
 const editing = ref<Part | null>(null);
@@ -100,7 +101,7 @@ async function openEdit(p: Part) {
 }
 async function save() {
   if (!editing.value || saving.value) return;
-  formErrors.value = validatePartForm(form.value);
+  formErrors.value = validatePartForm(form.value, { requiresWarranty: itemCats.value.find((c) => c.id === form.value.item_category_id)?.requires_warranty === true });
   if (unitLocked.value) { delete formErrors.value.base_unit; delete formErrors.value.purchase_to_base_rate; }
   if (Object.keys(formErrors.value).length) return;
   saving.value = true;

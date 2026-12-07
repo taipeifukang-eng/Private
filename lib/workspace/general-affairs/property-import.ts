@@ -37,25 +37,21 @@ export async function openingApi(ctx: Context, request: NextRequest, rest: strin
 /** 下拉選單與代碼對照用的參考資料（啟用中的）。同時給編輯建檔用的 id 版本（門市、單位、位置）。 */
 export async function loadReference() {
   const admin: any = adminClient();
-  const [stores, eq, items, locations, departments, classes, mgmt, partCats] = await Promise.all([
+  const [stores, items, locations, departments, classes, mgmt] = await Promise.all([
     must(admin.from("stores").select("id,store_code,store_name,short_name").eq("is_active", true).order("store_code").limit(2000)),
-    must(admin.from("ga_equipment_categories").select("code,name").is("deleted_at", null).eq("is_active", true).order("code").limit(3000)),
-    must(admin.from("ga_item_categories").select("id,code,name,mgmt_code,default_asset_class_code,default_useful_life_years,is_info_storage,label_spec").eq("is_active", true).order("mgmt_code").order("code").limit(500)),
+    must(admin.from("ga_item_categories").select("id,code,name,mgmt_code,default_asset_class_code,default_useful_life_years,is_info_storage,label_spec,requires_brand,requires_model,requires_serial_number").eq("is_active", true).order("mgmt_code").order("code").limit(500)),
     must(admin.from("ga_inventory_locations").select("id,code,name,location_type").is("deleted_at", null).eq("is_active", true).order("name").limit(2000)),
     must(admin.from("organization_units").select("id,code,name,type").eq("status", "active").order("sort_order").limit(2000)),
     must(admin.from("ga_asset_classes").select("code,name").eq("is_active", true).order("code").limit(50)),
     must(admin.from("ga_item_mgmt_categories").select("code,name").order("code").limit(20)),
-    must(admin.from("ga_part_categories").select("code,name").is("deleted_at", null).eq("is_active", true).not("code", "is", null).order("code").limit(500)),
   ]);
   return {
     stores: (stores as any[]) || [],
-    equipmentCategories: (eq as any[]) || [],
     itemCategories: (items as any[]) || [],
     locations: (locations as any[]) || [],
     departments: (departments as any[]) || [],
     assetClasses: ((classes as any[]) || []).length ? (classes as any[]) : ASSET_CLASSES,
     mgmtCategories: (mgmt as any[]) || [],
-    partCategories: (partCats as any[]) || [],
   };
 }
 

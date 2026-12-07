@@ -17,8 +17,6 @@ const api = read('app/api/maintenance-requests/route.ts');
 const summaryApi = read('app/api/maintenance-requests/summary/route.ts');
 const generalAffairsConsumers = [
   'components/general-affairs/service-center/GeneralAffairsServiceCenterClient.tsx',
-  'components/general-affairs/equipment/EquipmentManagementClient.tsx',
-  'components/general-affairs/facilities/FacilitiesClient.tsx',
   'components/general-affairs/assets/AssetMaintenanceHistoryClient.tsx',
 ];
 

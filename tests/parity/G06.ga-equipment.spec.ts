@@ -148,21 +148,24 @@ test('設備寫入：新增（1 台與 3 台）、編輯、刪除回讀相同；
   const b = await apis.ga_works.post(`${N}/equipment`, { data: input('PW-NA') });
   expect(b.status()).toBe(400);
   expect(((await b.json()) as { code?: string }).code).toBe('USE_PROPERTY_OPENING');
-  expect(a.status()).toBeLessThan(300);
-  const ra = (await rowsWhere('ga_equipment', 'name', m7Name('PW-LA')))[0];
+  // 整併第二批：舊版 Next 的單筆新增也一併關閉（同一個 USE_PROPERTY_OPENING 規則），兩邊都用 seedEquipment 種同樣內容再比編輯、刪除
+  expect(a.status()).toBe(400);
+  expect(await rowsWhere('ga_equipment', 'name', m7Name('PW-LA'))).toEqual([]);
+  const seedSpecs = { entry_mode: 'NEW_PURCHASE', purchase_source_supplier: '供應商', warranty_claim_method: 'ONLINE_REGISTRATION' };
+  const ra = await seedEquipment('VW002', eqCat.id, 'PW-LA', { brand: 'PB', model: 'PM', serial_number: 'SN-PW-LA', has_warranty: true, warranty_end_date: '2031-03-03', purchase_amount: 321, area: '賣場', location_detail: '收銀台', tags: ['x'], notes: '備註', specs: seedSpecs });
   expect(await rowsWhere('ga_equipment', 'name', m7Name('PW-NA'))).toEqual([]);
-  const rb = await seedEquipment('VW002', eqCat.id, 'PW-NA', { brand: 'PB', model: 'PM', serial_number: 'SN-PW-NA', has_warranty: true, warranty_end_date: '2031-03-03', purchase_amount: 321, area: '賣場', location_detail: '收銀台', tags: ['x'], notes: '備註', specs: ra.specs });
+  const rb = await seedEquipment('VW002', eqCat.id, 'PW-NA', { brand: 'PB', model: 'PM', serial_number: 'SN-PW-NA', has_warranty: true, warranty_end_date: '2031-03-03', purchase_amount: 321, area: '賣場', location_detail: '收銀台', tags: ['x'], notes: '備註', specs: seedSpecs });
   const a3 = await apis.ga_works.post(`${L}/equipment`, { data: input('PW-L3', { quantity: 3 }) });
   const b3 = await apis.ga_works.post(`${N}/equipment`, { data: input('PW-N3', { quantity: 3 }) });
   expect(b3.status()).toBe(400);
-  expect(a3.status()).toBeLessThan(300);
+  expect(a3.status()).toBe(400);
   // 編輯：一般欄位（位置、保固）
   const patch = { location_detail: '新位置', has_warranty: false, area: '倉庫' };
   const la = await apis.ga_works.patch(`${L}/equipment/${ra.id}`, { data: patch });
   const na = await apis.ga_works.patch(`${N}/equipment/${rb.id}`, { data: { ...patch, expected_updated_at: rb.updated_at } });
   if (la.status() !== na.status()) diffs.push({ kind: 'status', key: 'edit:status', legacy: la.status(), native: na.status() });
   const ea = await row('ga_equipment', ra.id), eb = await row('ga_equipment', rb.id);
-  diffRows(diffs, 'edit', ea, eb, eqCols(ea).filter((c) => c !== 'serial_number'));
+  diffRows(diffs, 'edit', ea, eb, eqCols(ea).filter((c) => !['serial_number', 'asset_code', 'part_id'].includes(c)));
   // 編輯 specs：舊版整包取代（其他鍵被清掉），新版合併
   const sa = await apis.ga_works.patch(`${L}/equipment/${ra.id}`, { data: { specs: { purchase_source_supplier: '新供應商' } } });
   const sb = await apis.ga_works.patch(`${N}/equipment/${rb.id}`, { data: { specs: { purchase_source_supplier: '新供應商' }, expected_updated_at: (await row('ga_equipment', rb.id)).updated_at } });

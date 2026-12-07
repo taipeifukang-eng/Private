@@ -44,7 +44,6 @@ describe('legacy-routes 完整性', () => {
       'ga-custody-handovers',
       'ga-custody-holding',
       'ga-equipment-scraps',
-      'ga-facility-labels',
       'ga-handover-detail',
       'ga-handover-sign',
       'ga-handovers',
@@ -144,6 +143,22 @@ describe('前端純函式（回舊版連結、備援判斷）', () => {
     expect(legacyUrlForKind('ga-payment-requests', true)).toBeNull();
     expect(legacyUrlForKind('page-fallbacks', true)).toBeNull();
     expect(legacyUrlForKind('nope', true)).toBeNull();
+  });
+  it('整併第二批：庫存管理是導覽 kind（ga-inventory）、有舊版路由、預設不鎖定，可單頁切回舊版；全域選單項目帶 kind', () => {
+    expect((WORKSPACE_NAV_KINDS as readonly string[]).includes('ga-inventory')).toBe(true);
+    expect((WORKSPACE_DETAIL_KINDS as readonly string[]).includes('ga-inventory')).toBe(false);
+    expect(LEGACY_ROUTE_MAP['ga-inventory']).toBe('/general-affairs/inventory');
+    expect((FALLBACK_LOCKED_KINDS as readonly string[]).includes('ga-inventory')).toBe(false);
+    expect(isFallbackSwitchable('ga-inventory')).toBe(true);
+    const item = allowAll().flatMap((g: any) => g.items).find((i: any) => i.href === '/general-affairs/inventory');
+    expect(item).toMatchObject({ kind: 'ga-inventory' });
+  });
+  it('整併第二批：分類、型號範本、適用料件、設施專用頁的 kind 已退場，不在任何清單與對照表', () => {
+    for (const k of ['ga-equipment-categories', 'ga-facility-categories', 'ga-part-categories', 'ga-part-compat', 'ga-equipment-templates', 'ga-facility-templates', 'ga-facility-create', 'ga-facility-warranties', 'ga-facility-history', 'ga-facility-labels']) {
+      expect((WORKSPACE_TAB_KINDS as readonly string[]).includes(k), k).toBe(false);
+      expect(Object.keys(LEGACY_ROUTE_MAP), k).not.toContain(k);
+    }
+    expect((WORKSPACE_TAB_KINDS as readonly string[]).includes('ga-facilities')).toBe(true); // 設施清冊保留（開設備清冊預帶 07）
   });
   it('fallbackFor：只有清單內的 kind 回傳舊版網址與原因', () => {
     const list = [{ kind: 'merchandise', reason: '載入很慢', updatedAt: null }];

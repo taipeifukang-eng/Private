@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import * as XLSX from 'xlsx';
 import { OPENING_COLUMNS } from '../../lib/workspace/general-affairs/property-import-columns';
 import { expect, type Page, test } from '@playwright/test';
-import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, seedCategory, seedEquipmentTemplate, seedLocation, seedLocationPart, seedPart, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, seedLocation, seedLocationPart, seedPartWithCategory, stores } from '../support/m7m8-fixtures';
 import { seedVendor, setupPoUsers, type PoUser } from '../support/m7m8-po-fixtures';
 import { callApi, disposePersonas, mkPersona, type Persona } from '../support/gaj-fixtures';
 import { noPageOverflow, openGaCenter, openGaSide, pageForUser, shell } from '../support/g01-ui';
@@ -77,10 +77,9 @@ test('總務建品類與品號：新增三個品類（一般、無預設分類�
   await mk('GJQC', { default_asset_class_code: '71', default_useful_life_years: 3, is_info_storage: true });
   const dup = await callApi(ga, 'POST', 'item-categories', { mgmt_code: '01', code: 'gjqa', name: m7Name('GJ 重複') });
   expect(dup.status).toBeGreaterThanOrEqual(400);
-  const partCat = await seedCategory('part', 'GJ1');
   const cats = (await callApi(ga, 'GET', 'item-categories?search=GJQA')).body.data;
   const catA = cats.find((c: any) => c.code === 'GJQA');
-  const r = await callApi(ga, 'POST', 'parts', { name: m7Name('GJ1 品號料件'), category_id: partCat.id, base_unit: '台', item_category_id: catA.id });
+  const r = await callApi(ga, 'POST', 'parts', { name: m7Name('GJ1 品號料件'), base_unit: '台', item_category_id: catA.id });
   expect(r.status, JSON.stringify(r.body)).toBe(201);
   expect(r.body.data.part_code).toMatch(/^01GJQA\d{3}$/);
   S.partId = r.body.data.id;
@@ -94,7 +93,8 @@ test('期初匯入：缺分類碼的一列使預檢報錯、整批不寫；拿�
   test.setTimeout(240_000);
   const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
   const n = (t: string) => (S.names[t] = m7Name(`GJ1 ${t}`));
-  const base = { 取得日期: today, 門市代碼: 'VW001', 設備分類代碼: 'IC0201' };
+  // 第二批：期初範本已沒有「設備分類代碼」欄，品類由「品號」或「品類代碼」決定
+  const base = { 取得日期: today, 門市代碼: 'VW001' };
   const good = [
     { ...base, 品號: S.partCode, 名稱: n('列帳'), 含稅金額: 105000, 數量: 1 },
     { ...base, 品類代碼: 'GJQA', 名稱: n('列管'), 含稅金額: 31500, 未稅金額: 30000, 數量: 3 },
@@ -148,7 +148,7 @@ test('期初匯入：缺分類碼的一列使預檢報錯、整批不寫；拿�
   const [none1] = of('不編號');
   expect(none1.property_type).toBe('NONE');
   expect(none1.property_no).toBeNull();
-  expect(none1.asset_code, '設備卡號沿用原規則').toBeTruthy();
+  expect(none1.asset_code, '設備卡號：品類 4 碼 + 取得日期 8 碼 + 流水 3 碼').toMatch(/^GJQA\d{11}$/);
   const [info] = of('資訊儲存');
   expect(info.property_type, '資訊儲存設備至少列管').toBe('CONTROL');
   expect(info.property_no).toMatch(/^FKR871\d{5}$/);
@@ -226,18 +226,16 @@ test('會計只開財產目錄：看到正確的財產編號、可匯出 Excel�
 
 test('採購驗收建卡：到貨直接建設備 2 台，同批子編碼 001、002，總務確認後會計在目錄看得到', async () => {
   test.setTimeout(240_000);
-  const partCat = await seedCategory('part', 'GJ1P');
-  const eqCat = (await db().from('ga_equipment_categories').select('id').eq('code', 'IC0201').is('deleted_at', null).single()).data;
-  const tpl = await seedEquipmentTemplate(eqCat.id, 'GJ1-T1', { default_warranty_months: 12 });
+  // 第二批：型號範本與設備分類已退役，驗收建卡由品號（品類 GJQA）帶出卡號、品牌型號與保固月數
   const catA = (await db().from('ga_item_categories').select('id').eq('code', 'GJQA').single()).data;
-  const part = await seedPart(partCat.id, 'GJ1-P1', { equipment_template_id: tpl.id, item_category_id: catA.id });
+  const part = await seedPartWithCategory(catA.id, 'GJ1-P1', { default_warranty_months: 12 });
   const loc = await seedLocation(null, 'GJ1-W');
   await seedLocationPart(loc.id, part.id);
   const vendor = await seedVendor('GJ1-A');
   const fn = (who: 'purchaser' | 'approver', name: string, args: Record<string, unknown>) => callFn(po[who].client, name, args);
   const made = await fn('purchaser', 'ga_ws_po_create', {
     p_header: { notes: m7Name('GJ1 PO'), vendor_id: vendor.id, receiving_location_id: loc.id },
-    p_items: [{ part_id: part.id, quantity: 2, unit_price: 30000, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.VW001, equipment_template_id: tpl.id }],
+    p_items: [{ part_id: part.id, quantity: 2, unit_price: 30000, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.VW001 }],
     p_create_key: key(),
   });
   expect(made.ok, JSON.stringify(made)).toBe(true);
@@ -261,6 +259,8 @@ test('採購驗收建卡：到貨直接建設備 2 台，同批子編碼 001、0
     expect(e.registration_status).toBe('DRAFT');
     expect(Number(e.acquisition_amount_gross)).toBe(31500);
     expect(e.part_id).toBe(part.id);
+    expect(e.asset_code, '卡號 = 品類 4 碼 + 取得日期 + 流水 3 碼').toMatch(/^GJQA\d{8}\d{3}$/);
+    expect(e.status, '直接送門市的卡是使用中').toBe('ACTIVE');
   }
   // 總務建檔確認 → 會計在目錄看到
   const c = await callApi(ga, 'POST', 'property/confirm/confirm', { ids: eq.map((e) => e.id) });
@@ -288,7 +288,7 @@ test('Excel 範本：下載的範本說明頁在前、填寫頁有範例與下�
   expect(JSON.stringify(empty.body)).toContain('沒有任何資料列');
   // 在第 4 列填資料後預檢
   const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-  const row = OPENING_COLUMNS.map((c) => ({ item_category_code: 'GJQA', name: m7Name('GJ1 範本預檢'), acquired_at: today, amount_gross: 31500, quantity: 2, equipment_category_code: 'IC0201', store_code: 'VW001' } as Record<string, string | number>)[c.key] ?? '');
+  const row = OPENING_COLUMNS.map((c) => ({ item_category_code: 'GJQA', name: m7Name('GJ1 範本預檢'), acquired_at: today, amount_gross: 31500, quantity: 2, store_code: 'VW001' } as Record<string, string | number>)[c.key] ?? '');
   XLSX.utils.sheet_add_aoa(book.Sheets['填寫'], [row], { origin: 'A4' });
   const filled = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
   const chk = await callApi(ga, 'POST', 'property/opening/check', undefined, { multipart: upload(filled, '範本預檢') });

@@ -35,7 +35,7 @@ export const HOME_ITEMS: Record<HomeItemKey, HomeItemDef> = {
   po_pending: { label: "待核准採購單", menu: "purchase_approvals", perms: [GA + "purchase_order.approve"], kind: "ga-purchase-approvals" },
   po_overdue: { label: "逾期未到貨採購單", menu: "purchase_orders", perms: [GA + "purchase_review.view", GA + "purchase_review.manage", GA + "purchase_order.approve"], kind: "ga-purchase-orders", payload: { overdue: true } },
   wo_store_rejected: { label: "門市退回的工單", menu: "work_orders", perms: [GA + "work_order.update", GA + "work_order.manage"], kind: "ga-work-orders", payload: { attention: "store_rejected" } },
-  onboarding_review: { label: "貼標待複核", menu: "onboarding", perms: [GA + "equipment.manage", GA + "facility.manage"], kind: "ga-onboarding-review" },
+  onboarding_review: { label: "貼標待複核", menu: "onboarding", perms: [GA + "equipment.manage"], kind: "ga-onboarding-review" },
   // 第 4.5 批：待請款採購單（驗入含稅額減有效請款累計大於尾差）與待付款請款單（SUBMITTED）；需請款檢視或管理（待請款另需能看採購單，由資料庫判斷）。
   pay_unclaimed: { label: "待請款採購單", menu: "purchase_orders", perms: [GA + "purchase_payment.view", GA + "purchase_payment.manage"], kind: "ga-purchase-orders", payload: { payUnclaimed: "1" } },
   pay_submitted: { label: "待付款請款單", menu: "payment_requests", perms: [GA + "purchase_payment.view", GA + "purchase_payment.manage"], kind: "ga-payment-requests", payload: { status: "SUBMITTED" } },

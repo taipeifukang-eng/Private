@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext } from '@playwright/test';
 import { apiAs } from '../support/auth';
 import { assertNoUnlistedDiffs, loadMap, ParityRecorder, type Diff } from '../support/parity';
 import {
-  adminDb, apiForUser, assertGaBaseline, cleanupM7M8, m7Code, m7Name, rowsWhere, seedBalance, seedCategory, seedEquipmentTemplate, seedLocation, seedPart,
+  adminDb, apiForUser, assertGaBaseline, cleanupM7M8, m7Code, m7Name, rowsWhere, seedBalance, seedLocation, seedPartWithCategory,
   setupM7Users, M7_FILE_PREFIX, type M7User,
 } from '../support/m7m8-fixtures';
 import { makePng } from '../support/png';
@@ -21,7 +21,7 @@ const N = '/api/workspace/general-affairs';
 const apis: Record<string, APIRequestContext> = {};
 let users: Record<string, M7User> = {};
 let teardownUsers: () => Promise<string[]> = async () => [];
-let ctx: { partCat: any; eqCat: any; facCat: any; itemCat: any };
+let ctx: { itemCat: any };
 const dropItemCat = async () => {
   const cats = (await adminDb().from('ga_item_categories').select('id').eq('code', 'GPQA')).data || [];
   if (!cats.length) return;
@@ -43,7 +43,7 @@ test.beforeAll(async () => {
   await dropItemCat();
   const itemCat = await adminDb().from('ga_item_categories').insert({ mgmt_code: '01', code: 'GPQA', name: '[自動測試]M7M8 GP 品類', default_asset_class_code: null, default_useful_life_years: 3, label_spec: 'BIG' }).select('*').single();
   if (itemCat.error) throw new Error(`建立測試品類失敗：${itemCat.error.message}`);
-  ctx = { partCat: await seedCategory('part', 'PC'), eqCat: await seedCategory('equipment', 'EC'), facCat: await seedCategory('facility', 'FC'), itemCat: itemCat.data };
+  ctx = { itemCat: itemCat.data };
 });
 test.afterAll(async () => {
   for (const c of Object.values(apis)) await c.dispose();
@@ -66,7 +66,12 @@ function diffKeys(diffs: Diff[], label: string, legacy: any, native: any) {
   for (const k of Object.keys(native || {})) if (!(k in (legacy || {}))) diffs.push({ kind: 'only-native', key: `${label}#${k}` });
   for (const k of Object.keys(legacy || {})) if (!(k in (native || {}))) diffs.push({ kind: 'only-legacy', key: `${label}#${k}` });
 }
-const SYS = new Set(['specification', 'brand', 'id', 'created_at', 'updated_at', 'created_by', 'updated_by', 'deleted_at', 'deleted_by', 'name', 'code', 'part_code', 'item_category_id', 'legacy_part_code', 'model', 'storage_path', 'uploaded_at', 'uploaded_by', 'file_name']);
+const SYS = new Set(['part_code_assigned_at', 'specification', 'brand', 'id', 'created_at', 'updated_at', 'created_by', 'updated_by', 'deleted_at', 'deleted_by', 'name', 'code', 'part_code', 'item_category_id', 'legacy_part_code', 'model', 'storage_path', 'uploaded_at', 'uploaded_by', 'file_name']);
+// 整併第二批（使用者定稿，計畫第 7 節）：料件分類改為品類與品號。舊版回的 category（料件分類）已退場；新版多回品號相關欄位與 item_category。
+// 這兩類欄位是設計上的結構變更，不列為對等差異；其餘欄位仍逐欄比對。
+const B2_RETIRED_LEGACY = ['category'];
+const B2_NEW_NATIVE = ['legacy_part_code', 'part_code_assigned_at', 'default_warranty_months', 'label_position_note', 'item_category'];
+const without = (r: any, keys: string[]) => Object.fromEntries(Object.entries(r || {}).filter(([k]) => !keys.includes(k)));
 const dbCols = (r: any) => Object.keys(r || {}).filter((k) => !SYS.has(k));
 const form = (files: { name: string; mimeType: string; buffer: Buffer }[], fields: Record<string, string>) => {
   const fd = new FormData();
@@ -75,37 +80,10 @@ const form = (files: { name: string; mimeType: string; buffer: Buffer }[], field
   return fd;
 };
 
-test('分類清單：舊版全部一次回 vs 新版最大頁，三種分類的 id 與欄位相同、筆數相同', async () => {
-  const e = entry('categories-read');
-  const diffs: Diff[] = [];
-  let compared = 0;
-  for (const type of ['part', 'equipment', 'facility']) {
-    for (const role of ['ga_staff', 'ga_category_view']) {
-      const legacy = (await body(await apis[role].get(`${L}/categories?type=${type}`))).data as any[];
-      const nativeRes = await body(await apis[role].get(`${N}/categories?type=${type}&all=1&pageSize=500&search=`));
-      // search 為空時只列最上層；改用 all=1 才跨層，所以這裡取 all
-      const native = (await body(await apis[role].get(`${N}/categories?type=${type}&all=1&pageSize=500`))).data as any[];
-      expect(nativeRes.meta ?? {}).toBeDefined();
-      const total = (await body(await apis[role].get(`${N}/categories?type=${type}&all=1&pageSize=500`))).meta.total;
-      if (total !== legacy.length) diffs.push({ kind: 'count', key: `${role}:${type}`, legacy: legacy.length, native: total });
-      const nm = new Map(native.map((r) => [r.id, r]));
-      for (const l of legacy) {
-        const n = nm.get(l.id);
-        compared += 1;
-        if (!n) { diffs.push({ kind: 'only-legacy', key: `${role}:${type}:${l.id}` }); continue; }
-        diffRows(diffs, `${role}:${type}:${l.code}`, l, n, Object.keys(l));
-      }
-      const first = native[0];
-      if (first) for (const k of Object.keys(first)) if (!(k in legacy[0])) diffs.push({ kind: 'only-native', key: `${role}:${type}#${k}` });
-    }
-  }
-  assertNoUnlistedDiffs(record({ entry: e.id, mechanism: 'api-read', title: '分類清單', legacy: { endpoint: `GET ${L}/categories` }, native: { endpoint: `GET ${N}/categories`, status: 200 }, compared: { rows: compared }, diffs }));
-});
-
 test('料件清單：同一個搜尋、同一個登入者，料件 id 與欄位相同；店長看不到備註；搜尋含逗號括號時舊版壞掉、新版正常', async () => {
   const e = entry('parts-read');
-  for (let i = 0; i < 4; i += 1) await seedPart(ctx.partCat.id, `PR${i}`, { brand: `PB${i}`, notes: `備註 ${i}` });
-  await seedPart(ctx.partCat.id, 'PR-off', { is_active: false });
+  for (let i = 0; i < 4; i += 1) await seedPartWithCategory(ctx.itemCat.id, `PR${i}`, { brand: `PB${i}`, notes: `備註 ${i}` });
+  await seedPartWithCategory(ctx.itemCat.id, 'PR-off', { is_active: false });
   const diffs: Diff[] = [];
   let compared = 0;
   for (const role of ['ga_staff', 'ga_part_view', 'ga_part_edit', 'real_store_manager']) {
@@ -117,8 +95,10 @@ test('料件清單：同一個搜尋、同一個登入者，料件 id 與欄位�
     expect(legacy.data?.length, role).toBeGreaterThan(3);
     if (legacy.meta.total !== native.meta.total) diffs.push({ kind: 'count', key: `${role}:total`, legacy: legacy.meta.total, native: native.meta.total });
     const nm = new Map((native.data as any[]).map((r) => [r.id, r]));
-    for (const l of legacy.data as any[]) {
-      const n = nm.get(l.id);
+    for (const l0 of legacy.data as any[]) {
+      const n0 = nm.get(l0.id);
+      const l: any = without(l0, B2_RETIRED_LEGACY);
+      const n: any = n0 && without(n0, B2_NEW_NATIVE.concat(B2_RETIRED_LEGACY));
       compared += 1;
       if (!n) { diffs.push({ kind: 'only-legacy', key: `${role}:${l.id}` }); continue; }
       const q5 = role === 'real_store_manager';
@@ -142,57 +122,9 @@ test('料件清單：同一個搜尋、同一個登入者，料件 id 與欄位�
   assertNoUnlistedDiffs(record({ entry: e.id, mechanism: 'api-read', title: '料件清單', legacy: { endpoint: `GET ${L}/parts` }, native: { endpoint: `GET ${N}/parts`, status: 200 }, compared: { rows: compared }, diffs }));
 });
 
-test('型號與架型清單：id、欄位與使用筆數相同', async () => {
-  const e = entry('templates-read');
-  const t1 = await seedEquipmentTemplate(ctx.eqCat.id, 'TR1');
-  await seedEquipmentTemplate(ctx.eqCat.id, 'TR2', { is_active: false });
-  const f = (await (await apis.ga_staff.post(`${N}/templates/facility`, { data: { code: m7Code('TRF'), name: m7Name('TRF'), category_id: ctx.facCat.id } })).json()).data;
-  const eq = await adminDb().from('ga_equipment').insert({ store_id: (await adminDb().from('stores').select('id').eq('store_code', 'VW001').single()).data.id, category_id: ctx.eqCat.id, name: m7Name('TR-eq'), template_id: t1.id }).select('id').single();
-  expect(eq.error).toBeNull();
-  const diffs: Diff[] = [];
-  let compared = 0;
-  for (const role of ['ga_staff', 'ga_template_view']) {
-    const mark = encodeURIComponent('[自動測試]M7M8');
-    const lr = await apis[role].get(`${L}/equipment/templates?search=${mark}&pageSize=100&sortBy=name&sortDir=asc`);
-    const nr = await apis[role].get(`${N}/templates/equipment?search=${mark}&pageSize=100&sortBy=name&sortDir=asc`);
-    if (lr.status() !== nr.status()) diffs.push({ kind: 'status', key: `${role}:eq:status`, legacy: lr.status(), native: nr.status() });
-    const legacy = await body(lr), native = await body(nr);
-    const nm = new Map((native.data as any[]).map((r) => [r.id, r]));
-    for (const l of legacy.data as any[]) {
-      compared += 1;
-      const n = nm.get(l.id);
-      if (!n) { diffs.push({ kind: 'only-legacy', key: `${role}:eq:${l.id}` }); continue; }
-      diffRows(diffs, `${role}:eq:${l.id}`, l, n, Object.keys(l));
-    }
-    if (legacy.meta.total !== native.meta.total) diffs.push({ kind: 'count', key: `${role}:eq:total`, legacy: legacy.meta.total, native: native.meta.total });
-    diffKeys(diffs, `${role}:eq:top`, legacy, native);
-  }
-  for (const role of ['ga_staff', 'ga_facility_view']) {
-    const lr = await apis[role].get(`${L}/facility-templates`);
-    const nr = await apis[role].get(`${N}/templates/facility?search=${encodeURIComponent(m7Code('TRF'))}`);
-    const legacy = ((await body(lr)).data as any[]).find((r) => r.id === f.id);
-    const native = ((await body(nr)).data as any[]).find((r) => r.id === f.id);
-    compared += 1;
-    expect(legacy && native, role).toBeTruthy();
-    diffRows(diffs, `${role}:fac:${f.id}`, legacy, native, Object.keys(legacy));
-  }
-  assertNoUnlistedDiffs(record({ entry: e.id, mechanism: 'api-read', title: '型號與架型清單', legacy: { endpoint: `GET ${L}/equipment/templates` }, native: { endpoint: `GET ${N}/templates/equipment`, status: 200 }, compared: { rows: compared }, diffs }));
-});
-
-test('適用料件與附件讀取：料件 id 集合相同；附件 id、檔名、格式、大小相同，簽名網址由 24 小時改 10 分鐘且不回儲存路徑', async () => {
-  const eCompat = entry('compat-read');
+test('附件讀取：附件 id、檔名、格式、大小相同，簽名網址由 24 小時改 10 分鐘且不回儲存路徑', async () => {
   const eAtt = entry('attachments-read');
-  const tpl = await seedEquipmentTemplate(ctx.eqCat.id, 'CR');
-  const p1 = await seedPart(ctx.partCat.id, 'CR1');
-  const p2 = await seedPart(ctx.partCat.id, 'CR2');
-  expect((await apis.ga_staff.post(`${L}/parts/target-compatibilities`, { data: { targetType: 'EQUIPMENT_TEMPLATE', targetId: tpl.id, partIds: [p1.id, p2.id] } })).status()).toBe(200);
-  const diffs: Diff[] = [];
-  const legacy = (await body(await apis.ga_staff.get(`${L}/parts/target-compatibilities?targetType=EQUIPMENT_TEMPLATE&targetId=${tpl.id}`))).data as any[];
-  const native = (await body(await apis.ga_staff.get(`${N}/compat?targetType=EQUIPMENT_TEMPLATE&targetId=${tpl.id}`))).data;
-  if (JSON.stringify(legacy.map((r) => r.part_id).sort()) !== JSON.stringify(native.parts.map((r: any) => r.part_id).sort())) diffs.push({ kind: 'changed', key: 'compat:part_ids', legacy: legacy.map((r) => r.part_id), native: native.parts.map((r: any) => r.part_id) });
-  for (const l of legacy) diffRows(diffs, `compat:${l.part_id}`, l, native.parts.find((r: any) => r.part_id === l.part_id), ['id', 'target_type', 'target_id', 'part_id', 'notes']);
-  diffs.push(...(native.version ? [{ kind: 'only-native', key: 'compat#version' }] : []));
-  assertNoUnlistedDiffs(record({ entry: eCompat.id, mechanism: 'api-read', title: '適用料件讀取', legacy: { endpoint: `GET ${L}/parts/target-compatibilities` }, native: { endpoint: `GET ${N}/compat`, status: 200 }, compared: { rows: legacy.length }, diffs }));
+  const p1 = await seedPartWithCategory(ctx.itemCat.id, 'CR1');
 
   const png = makePng({ width: 32, height: 32, inkPixels: 6 });
   const up = await apis.ga_staff.post(`${N}/attachments`, { multipart: form([{ name: `${M7_FILE_PREFIX}p.png`, mimeType: 'image/png', buffer: png }, { name: `${M7_FILE_PREFIX}p.pdf`, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') }], { resource_type: 'PART', resource_id: p1.id, purpose: 'GENERAL' }) });
@@ -212,50 +144,6 @@ test('適用料件與附件讀取：料件 id 集合相同；附件 id、檔名�
   assertNoUnlistedDiffs(record({ entry: eAtt.id, mechanism: 'api-read', title: '附件列表', legacy: { endpoint: `GET ${L}/attachments` }, native: { endpoint: `GET ${N}/attachments`, status: 200 }, compared: { rows: 2 }, diffs: ad }));
 });
 
-test('分類寫入：同一份輸入新增與編輯回讀相同；Q4 底下有啟用項目時停用、底下有項目時刪除，舊版放行、新版擋下', async () => {
-  const e = entry('category-write');
-  const diffs: Diff[] = [];
-  const input = (suffix: string) => ({ type: 'part', name: m7Name(suffix), code: m7Code(suffix), description: '對等', sort_order: 7, spec_schema: [], default_base_unit: '個', is_recyclable_default: true });
-  const a = await apis.ga_staff.post(`${L}/categories`, { data: input('PWA') });
-  const b = await apis.ga_staff.post(`${N}/categories`, { data: input('PWB') });
-  if (a.status() !== b.status()) diffs.push({ kind: 'status', key: 'create:status', legacy: a.status(), native: b.status() });
-  const ra = (await rowsWhere('ga_part_categories', 'code', m7Code('PWA')))[0];
-  const rb = (await rowsWhere('ga_part_categories', 'code', m7Code('PWB')))[0];
-  diffRows(diffs, 'create', ra, rb, dbCols(ra));
-  expect(ra.created_by).toBe(rb.created_by);
-  // 編輯
-  const pa = await apis.ga_staff.patch(`${L}/categories/${ra.id}`, { data: { type: 'part', description: '改過', sort_order: 9 } });
-  const pb = await apis.ga_staff.patch(`${N}/categories/${rb.id}`, { data: { type: 'part', description: '改過', sort_order: 9 } });
-  if (pa.status() !== pb.status()) diffs.push({ kind: 'status', key: 'edit:status', legacy: pa.status(), native: pb.status() });
-  diffRows(diffs, 'edit', (await rowsWhere('ga_part_categories', 'id', ra.id))[0], (await rowsWhere('ga_part_categories', 'id', rb.id))[0], ['description', 'sort_order', 'is_active']);
-  // 重複代碼與缺欄位：兩邊錯誤狀態相同
-  for (const [label, data] of [['dup-code', input('PWA')], ['no-name', { ...input('PWX'), name: '' }], ['bad-type', { ...input('PWY'), type: 'vendor' }]] as const) {
-    const x = await apis.ga_staff.post(`${L}/categories`, { data });
-    const y = await apis.ga_staff.post(`${N}/categories`, { data });
-    // 舊版把欄位錯誤與代碼重複都回 500、新版回 400／409：兩邊都拒絕且沒有建立資料就視為相同行為
-    if ((x.status() < 300) !== (y.status() < 300)) diffs.push({ kind: 'status', key: `create-error:${label}`, legacy: x.status(), native: y.status() });
-  }
-  // Q4：底下有啟用中的子分類／項目時停用
-  const mk = async (api: string, suffix: string, parent: string | null) => (await (await apis.ga_staff.post(`${api}/categories`, { data: { ...input(suffix), parent_id: parent } })).json()).data;
-  const lp = await mk(L, 'QL', null); const lk = await mk(L, 'QLK', lp.id);
-  const np = await mk(N, 'QN', null); const nk = await mk(N, 'QNK', np.id);
-  await seedPart(lk.id, 'QLP'); await seedPart(nk.id, 'QNP');
-  const dl = await apis.ga_staff.patch(`${L}/categories/${lp.id}`, { data: { type: 'part', is_active: false } });
-  const dn = await apis.ga_staff.post(`${N}/categories/${np.id}/active`, { data: { type: 'part', active: false } });
-  if (dl.status() !== dn.status()) diffs.push({ kind: 'status', key: 'category-deactivate-in-use', legacy: dl.status(), native: dn.status() });
-  // Q4：底下有項目時刪除
-  const xl = await apis.ga_staff.delete(`${L}/categories/${lk.id}?type=part`);
-  const xn = await apis.ga_staff.delete(`${N}/categories/${nk.id}?type=part`);
-  if (xl.status() !== xn.status()) diffs.push({ kind: 'status', key: 'category-delete-with-items', legacy: xl.status(), native: xn.status() });
-  // 權限：唯讀、沒權限
-  for (const role of ['ga_category_view', 'ga_part_view', 'denied']) {
-    const x = await apis[role].post(`${L}/categories`, { data: input('PWZ') });
-    const y = await apis[role].post(`${N}/categories`, { data: input('PWZ') });
-    if (x.status() !== y.status()) diffs.push({ kind: 'status', key: `create-permission:${role}`, legacy: x.status(), native: y.status() });
-  }
-  assertNoUnlistedDiffs(record({ entry: e.id, mechanism: 'write-readback', title: '分類寫入', legacy: { endpoint: `POST/PATCH/DELETE ${L}/categories` }, native: { endpoint: `POST/PATCH/DELETE ${N}/categories`, status: 201 }, compared: { steps: 8 }, diffs }));
-});
-
 test('料件寫入：新增只剩新版（舊版已關閉回 400）；編輯回讀相同；Q6 重複、有庫存改單位、有庫存刪除，舊版放行、新版擋下；缺欄位與權限錯誤相同', async () => {
   const e = entry('part-write');
   const diffs: Diff[] = [];
@@ -263,8 +151,8 @@ test('料件寫入：新增只剩新版（舊版已關閉回 400）；編輯回�
   // 新版：品類必選、品號由系統產生
   const input = (suffix: string, over: Record<string, unknown> = {}) => ({ item_category_id: ctx.itemCat.id, ...fields(suffix), ...over });
   // 舊版新增已關閉（無法取品號），舊版這邊的對照列改由資料庫直接建立，欄位與新版相同
-  const legacyPart = (suffix: string, over: Record<string, unknown> = {}) => seedPart(null as any, suffix, { part_code: m7Code(suffix), ...fields(suffix), ...over });
-  const closed = await apis.ga_staff.post(`${L}/parts`, { data: { category_id: ctx.partCat.id, ...fields('WC'), part_code: m7Code('WC') } });
+  const legacyPart = (suffix: string, over: Record<string, unknown> = {}) => seedPartWithCategory(ctx.itemCat.id, suffix, { part_code: m7Code(suffix), ...fields(suffix), ...over });
+  const closed = await apis.ga_staff.post(`${L}/parts`, { data: { ...fields('WC'), part_code: m7Code('WC') } });
   expect(closed.status()).toBe(400);
   const b = await apis.ga_staff.post(`${N}/parts`, { data: input('WB') });
   expect(b.status()).toBe(201);
@@ -316,97 +204,10 @@ test('料件寫入：新增只剩新版（舊版已關閉回 400）；編輯回�
   assertNoUnlistedDiffs(record({ entry: e.id, mechanism: 'write-readback', title: '料件寫入', legacy: { endpoint: `POST/PATCH/DELETE ${L}/parts` }, native: { endpoint: `POST/PATCH/DELETE ${N}/parts`, status: 201 }, compared: { steps: 14 }, diffs }));
 });
 
-test('型號與架型寫入：同一份輸入新增與編輯回讀相同、重複兩邊都 409；Q7 用中的型號刪除舊版放行、新版擋下；架型刪除是新增功能', async () => {
-  const e = entry('template-write');
-  const diffs: Diff[] = [];
-  const eq = (suffix: string) => ({ category_id: ctx.eqCat.id, name: m7Name(suffix), brand: 'TB', model: m7Code(suffix), description: '對等', default_warranty_months: 18, specs: { a: 1 }, default_fields: { b: 2 } });
-  const a = await apis.ga_staff.post(`${L}/equipment/templates`, { data: eq('TWA') });
-  const b = await apis.ga_staff.post(`${N}/templates/equipment`, { data: eq('TWB') });
-  if (a.status() !== b.status()) diffs.push({ kind: 'status', key: 'eq-create:status', legacy: a.status(), native: b.status() });
-  const ta = (await body(a)).data, tb = (await body(b)).data;
-  diffRows(diffs, 'eq-create', (await rowsWhere('ga_equipment_templates', 'id', ta.id))[0], (await rowsWhere('ga_equipment_templates', 'id', tb.id))[0], dbCols(ta).filter((k) => k !== 'model' && k !== 'name'));
-  const da = await apis.ga_staff.post(`${L}/equipment/templates`, { data: eq('TWA') });
-  const db = await apis.ga_staff.post(`${N}/templates/equipment`, { data: eq('TWB') });
-  if (da.status() !== db.status() || (await body(da)).error?.replace(/TW[AB]/g, '') !== (await body(db)).error?.replace(/TW[AB]/g, '')) diffs.push({ kind: 'changed', key: 'eq-duplicate-message', legacy: (await body(da)).error, native: (await body(db)).error });
-  const ea = await apis.ga_staff.patch(`${L}/equipment/templates/${ta.id}`, { data: { description: '改', default_warranty_months: 30 } });
-  const eb = await apis.ga_staff.patch(`${N}/templates/equipment/${tb.id}`, { data: { description: '改', default_warranty_months: 30 } });
-  if (ea.status() !== eb.status()) diffs.push({ kind: 'status', key: 'eq-edit:status', legacy: ea.status(), native: eb.status() });
-  diffRows(diffs, 'eq-edit', (await rowsWhere('ga_equipment_templates', 'id', ta.id))[0], (await rowsWhere('ga_equipment_templates', 'id', tb.id))[0], ['description', 'default_warranty_months']);
-  for (const role of ['ga_template_view', 'denied']) {
-    const x = await apis[role].post(`${L}/equipment/templates`, { data: eq('TWP') });
-    const y = await apis[role].post(`${N}/templates/equipment`, { data: eq('TWP') });
-    if (x.status() !== y.status()) diffs.push({ kind: 'status', key: `eq-create-permission:${role}`, legacy: x.status(), native: y.status() });
-  }
-  // 設施架型
-  const fac = (suffix: string) => ({ code: m7Code(suffix), name: m7Name(suffix), category_id: ctx.facCat.id, brand: 'FB', model: `FM-${suffix}`, width_cm: 100, height_cm: 150, depth_cm: 30, description: '對等', is_active: true });
-  const fa = await apis.ga_staff.post(`${L}/facility-templates`, { data: { ...fac('FWA'), categoryId: ctx.facCat.id, widthCm: 100, heightCm: 150, depthCm: 30, isActive: true } });
-  const fb = await apis.ga_staff.post(`${N}/templates/facility`, { data: fac('FWB') });
-  if (fa.status() !== fb.status()) diffs.push({ kind: 'status', key: 'fac-create:status', legacy: fa.status(), native: fb.status() });
-  const xa = (await body(fa)).data, xb = (await body(fb)).data;
-  diffRows(diffs, 'fac-create', (await rowsWhere('ga_facility_templates', 'id', xa.id))[0], (await rowsWhere('ga_facility_templates', 'id', xb.id))[0], dbCols(xa).filter((k) => k !== 'model' && k !== 'name'));
-  // Q7：用中的型號刪除
-  const inL = await seedEquipmentTemplate(ctx.eqCat.id, 'IUL'); const inN = await seedEquipmentTemplate(ctx.eqCat.id, 'IUN');
-  const store = (await adminDb().from('stores').select('id').eq('store_code', 'VW001').single()).data.id;
-  for (const t of [inL, inN]) expect((await adminDb().from('ga_equipment').insert({ store_id: store, category_id: ctx.eqCat.id, name: m7Name('IUE' + t.id.slice(0, 4)), template_id: t.id })).error).toBeNull();
-  const xl = await apis.ga_staff.delete(`${L}/equipment/templates/${inL.id}`, { data: { deletion_reason: '對等' } });
-  const xn = await apis.ga_staff.delete(`${N}/templates/equipment/${inN.id}`, { data: { deletion_reason: '對等' } });
-  if (xl.status() !== xn.status()) diffs.push({ kind: 'status', key: 'template-delete-in-use', legacy: xl.status(), native: xn.status() });
-  // 沒人用的型號刪除：兩邊都成功、回讀相同
-  const cl = await seedEquipmentTemplate(ctx.eqCat.id, 'CLL'); const cn = await seedEquipmentTemplate(ctx.eqCat.id, 'CLN');
-  const yl = await apis.ga_staff.delete(`${L}/equipment/templates/${cl.id}`, { data: { deletion_reason: '一樣' } });
-  const yn = await apis.ga_staff.delete(`${N}/templates/equipment/${cn.id}`, { data: { deletion_reason: '一樣' } });
-  if (yl.status() !== yn.status()) diffs.push({ kind: 'status', key: 'template-delete-clean:status', legacy: yl.status(), native: yn.status() });
-  diffRows(diffs, 'template-delete', (await rowsWhere('ga_equipment_templates', 'id', cl.id))[0], (await rowsWhere('ga_equipment_templates', 'id', cn.id))[0], ['is_active', 'deletion_reason']);
-  // 設施架型刪除：舊版沒有這個功能（沒有 DELETE 路由）
-  const fl = await apis.ga_staff.delete(`${L}/facility-templates`, { data: { id: xa.id } });
-  const fnat = await apis.ga_staff.delete(`${N}/templates/facility/${xb.id}`, { data: { deletion_reason: '新功能' } });
-  if (fl.status() !== fnat.status()) diffs.push({ kind: 'status', key: 'facility-template-delete', legacy: fl.status(), native: fnat.status() });
-  assertNoUnlistedDiffs(record({ entry: e.id, mechanism: 'write-readback', title: '型號與架型寫入', legacy: { endpoint: `${L}/equipment/templates, ${L}/facility-templates` }, native: { endpoint: `${N}/templates/*`, status: 201 }, compared: { steps: 14 }, diffs }));
-});
-
-test('適用料件整批取代：同一份輸入，新增與移除筆數與被取代列的刪除原因相同', async () => {
-  const e = entry('compat-write');
-  const diffs: Diff[] = [];
-  const tl = await seedEquipmentTemplate(ctx.eqCat.id, 'CWL'); const tn = await seedEquipmentTemplate(ctx.eqCat.id, 'CWN');
-  const ps = [await seedPart(ctx.partCat.id, 'CW1'), await seedPart(ctx.partCat.id, 'CW2'), await seedPart(ctx.partCat.id, 'CW3')];
-  const run = async (legacy: boolean, tid: string, ids: string[]) => {
-    const r = legacy
-      ? await apis.ga_staff.post(`${L}/parts/target-compatibilities`, { data: { targetType: 'EQUIPMENT_TEMPLATE', targetId: tid, partIds: ids } })
-      : await apis.ga_staff.put(`${N}/compat`, { data: { targetType: 'EQUIPMENT_TEMPLATE', targetId: tid, partIds: ids } });
-    const b = await body(r);
-    return { status: r.status(), data: b.data, error: b.error };
-  };
-  const step = async (label: string, ids: number[]) => {
-    const a = await run(true, tl.id, ids.map((i) => ps[i].id)), b = await run(false, tn.id, ids.map((i) => ps[i].id));
-    if (a.status !== b.status) diffs.push({ kind: 'status', key: `${label}:status`, legacy: `${a.status} ${a.error ?? ''}`, native: `${b.status} ${b.error ?? ''}` });
-    diffRows(diffs, label, a.data, b.data, ['added', 'removed']);
-    const rows = async (tid: string) => (await rowsWhere('ga_part_target_compatibilities', 'target_id', tid)).map((r) => ({ part: r.part_id === ps[0].id ? 0 : r.part_id === ps[1].id ? 1 : 2, live: !r.deleted_at, reason: r.deletion_reason })).sort((x, y) => x.part - y.part || Number(x.live) - Number(y.live));
-    if (JSON.stringify(await rows(tl.id)) !== JSON.stringify(await rows(tn.id))) diffs.push({ kind: 'changed', key: `${label}:rows`, legacy: await rows(tl.id), native: await rows(tn.id) });
-  };
-  await step('set-12', [0, 1]);
-  // 舊版整批取代在「要移除舊對照」時會失敗（HTTP 500：資料庫的讀取規則不允許把列改成已刪除）；新版用資料庫函式，成功且列的刪除原因相同。
-  const legacyRemove = await run(true, tl.id, [ps[1].id, ps[2].id].map((x) => x));
-  const nativeRemove = await run(false, tn.id, [ps[1].id, ps[2].id]);
-  if (legacyRemove.status !== nativeRemove.status) diffs.push({ kind: 'status', key: 'compat-replace-removes-rows', legacy: legacyRemove.status, native: nativeRemove.status });
-  expect(nativeRemove.status).toBe(200);
-  expect(nativeRemove.data).toMatchObject({ added: 1, removed: 1 });
-  const nativeRows = (await rowsWhere('ga_part_target_compatibilities', 'target_id', tn.id)).filter((r) => r.deleted_at);
-  expect(nativeRows.map((r) => r.deletion_reason)).toEqual(['REPLACED_BY_COMPATIBILITY_MANAGEMENT']);
-  const nativeClear = await run(false, tn.id, []);
-  expect(nativeClear.data).toMatchObject({ added: 0, removed: 2 });
-  // 無權限：兩邊都 403
-  for (const role of ['ga_part_view', 'ga_template_edit']) {
-    const x = await apis[role].post(`${L}/parts/target-compatibilities`, { data: { targetType: 'EQUIPMENT_TEMPLATE', targetId: tl.id, partIds: [] } });
-    const y = await apis[role].put(`${N}/compat`, { data: { targetType: 'EQUIPMENT_TEMPLATE', targetId: tn.id, partIds: [] } });
-    if (x.status() !== y.status()) diffs.push({ kind: 'status', key: `compat-permission:${role}`, legacy: x.status(), native: y.status() });
-  }
-  assertNoUnlistedDiffs(record({ entry: e.id, mechanism: 'write-readback', title: '適用料件整批取代', legacy: { endpoint: `POST ${L}/parts/target-compatibilities` }, native: { endpoint: `PUT ${N}/compat`, status: 200 }, compared: { steps: 6 }, diffs }));
-});
-
 test('附件寫入：同一份檔案的資料庫列相同；Q3 超過 4MB 舊版收、新版擋；刪除時舊版連實體檔一起刪、新版只標記', async () => {
   const e = entry('attachment-write');
   const diffs: Diff[] = [];
-  const part = await seedPart(ctx.partCat.id, 'AW');
+  const part = await seedPartWithCategory(ctx.itemCat.id, 'AW');
   const png = makePng({ width: 40, height: 40, inkPixels: 8 });
   const file = (n: string) => [{ name: `${M7_FILE_PREFIX}${n}.png`, mimeType: 'image/png', buffer: png }];
   const fields = { resource_type: 'PART', resource_id: part.id, purpose: 'GENERAL' };
@@ -474,6 +275,7 @@ test('總務側欄：每個角色的舊版規則項目 id 集合 vs 新版 gaNav
   let compared = 0;
   for (const role of ['ga_staff', 'ga_works', 'ga_part_view', 'ga_part_edit', 'ga_category_view', 'ga_category_edit', 'ga_template_view', 'ga_template_edit', 'ga_facility_view', 'ga_facility_edit', 'ga_vendor_manager', 'ga_store_manager_b', 'store_manager', 'denied']) {
     const acc = fixture.accounts.find((a) => a.key === role);
+    if (!acc) continue; // 第二批整併：總務分類／型號範本專屬角色已從角色矩陣移除，沒有帳號可比
     const session = await body(await apis[role].get('/api/workspace/session'));
     // 權限集合：以 session 回報的資料庫語意權限；角色碼：fixture 的 systemRoles
     const roleCodes = new Set<string>([...(acc.systemRoles || [])]);

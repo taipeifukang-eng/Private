@@ -11,37 +11,37 @@ const L1 = '55555555-5555-4555-8555-555555555555';
 
 describe('轉入地點檢查 parseTransferTarget', () => {
   it('沒指定類型時，有門市就是轉到門市（舊版呼叫方式）', () => {
-    const r = parseTransferTarget({ toStoreId: S1 }, 'EQUIPMENT');
+    const r = parseTransferTarget({ toStoreId: S1 });
     expect(r).toEqual({ ok: true, value: { p_to_kind: 'STORE', p_to_store_id: S1, p_to_department_id: null, p_to_custodian_id: null, p_to_location_id: null } });
   });
   it('轉到門市要選門市、格式要對', () => {
-    expect(parseTransferTarget({ toKind: 'STORE' }, 'EQUIPMENT')).toEqual({ ok: false, message: '請選擇轉入門市' });
-    expect(parseTransferTarget({ toKind: 'STORE', toStoreId: 'abc' }, 'EQUIPMENT')).toEqual({ ok: false, message: '轉入門市格式錯誤' });
+    expect(parseTransferTarget({ toKind: 'STORE' })).toEqual({ ok: false, message: '請選擇轉入門市' });
+    expect(parseTransferTarget({ toKind: 'STORE', toStoreId: 'abc' })).toEqual({ ok: false, message: '轉入門市格式錯誤' });
   });
   it('轉到總部要選使用單位，保管員工可以不填', () => {
-    expect(parseTransferTarget({ toKind: 'DEPARTMENT' }, 'EQUIPMENT')).toEqual({ ok: false, message: '請選擇轉入的總部使用單位' });
-    const r = parseTransferTarget({ toKind: 'DEPARTMENT', toDepartmentId: D1 }, 'EQUIPMENT');
+    expect(parseTransferTarget({ toKind: 'DEPARTMENT' })).toEqual({ ok: false, message: '請選擇轉入的總部使用單位' });
+    const r = parseTransferTarget({ toKind: 'DEPARTMENT', toDepartmentId: D1 });
     expect(r).toEqual({ ok: true, value: { p_to_kind: 'DEPARTMENT', p_to_store_id: null, p_to_department_id: D1, p_to_custodian_id: null, p_to_location_id: null } });
-    const r2 = parseTransferTarget({ toKind: 'DEPARTMENT', toDepartmentId: D1, toCustodianId: E1 }, 'EQUIPMENT');
+    const r2 = parseTransferTarget({ toKind: 'DEPARTMENT', toDepartmentId: D1, toCustodianId: E1 });
     expect(r2.ok && r2.value.p_to_custodian_id).toBe(E1);
-    expect(parseTransferTarget({ toKind: 'DEPARTMENT', toDepartmentId: D1, toCustodianId: 'x' }, 'EQUIPMENT')).toEqual({ ok: false, message: '保管人格式錯誤' });
+    expect(parseTransferTarget({ toKind: 'DEPARTMENT', toDepartmentId: D1, toCustodianId: 'x' })).toEqual({ ok: false, message: '保管人格式錯誤' });
   });
   it('轉到倉庫要選庫存位置', () => {
-    expect(parseTransferTarget({ toKind: 'WAREHOUSE' }, 'EQUIPMENT')).toEqual({ ok: false, message: '請選擇轉入的庫存位置' });
-    const r = parseTransferTarget({ toKind: 'WAREHOUSE', toLocationId: L1, toStoreId: S1, toDepartmentId: D1 }, 'EQUIPMENT');
+    expect(parseTransferTarget({ toKind: 'WAREHOUSE' })).toEqual({ ok: false, message: '請選擇轉入的庫存位置' });
+    const r = parseTransferTarget({ toKind: 'WAREHOUSE', toLocationId: L1, toStoreId: S1, toDepartmentId: D1 });
     expect(r).toEqual({ ok: true, value: { p_to_kind: 'WAREHOUSE', p_to_store_id: null, p_to_department_id: null, p_to_custodian_id: null, p_to_location_id: L1 } });
   });
   it('設施只能轉到門市；類型不認得就擋', () => {
-    expect(parseTransferTarget({ toKind: 'DEPARTMENT', toDepartmentId: D1 }, 'FACILITY')).toEqual({ ok: false, message: '設施只能轉到門市' });
-    expect(parseTransferTarget({ toKind: 'WAREHOUSE', toLocationId: L1 }, 'FACILITY')).toEqual({ ok: false, message: '設施只能轉到門市' });
-    expect(parseTransferTarget({ toKind: 'STORE', toStoreId: S1 }, 'FACILITY').ok).toBe(true);
-    expect(parseTransferTarget({ toKind: 'MOON', toStoreId: S1 }, 'EQUIPMENT')).toEqual({ ok: false, message: '轉入地點類型錯誤' });
+    expect(parseTransferTarget({ toKind: 'DEPARTMENT', toDepartmentId: D1 }, true)).toEqual({ ok: false, message: '設施只能轉到門市' });
+    expect(parseTransferTarget({ toKind: 'WAREHOUSE', toLocationId: L1 }, true)).toEqual({ ok: false, message: '設施只能轉到門市' });
+    expect(parseTransferTarget({ toKind: 'STORE', toStoreId: S1 }, true).ok).toBe(true);
+    expect(parseTransferTarget({ toKind: 'MOON', toStoreId: S1 })).toEqual({ ok: false, message: '轉入地點類型錯誤' });
   });
 });
 
 describe('完成轉移後設備欄位（對應 ga_equipment_placement_check）', () => {
   const t = (b: Record<string, unknown>) => {
-    const r = parseTransferTarget(b, 'EQUIPMENT');
+    const r = parseTransferTarget(b);
     if (!r.ok) throw new Error(r.message);
     return placementAfterTransfer(r.value);
   };

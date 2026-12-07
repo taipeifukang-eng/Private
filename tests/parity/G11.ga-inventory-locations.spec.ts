@@ -2,11 +2,11 @@ import { expect, test, type APIRequestContext } from '@playwright/test';
 import { apiAs } from '../support/auth';
 import { assertNoUnlistedDiffs, loadMap, ParityRecorder, type Diff } from '../support/parity';
 import {
-  adminDb, assertGaBaseline, cleanupM7M8, m7Code, m7Name, row, rowsWhere, seedBalance, seedCategory, seedEquipment, seedFacility, seedLocation, seedLocationPart, seedPart, seedTransfer, stores,
+  adminDb, assertGaBaseline, cleanupM7M8, m7Code, m7Name, row, rowsWhere, seedBalance, seedCategory, seedLocation, seedLocationPart, seedPart, seedTransfer, stores,
 } from '../support/m7m8-fixtures';
 
 // M7/M8 第 3 批 G11 對等層：舊版 /api/general-affairs/inventory/locations/**（清單、詳情、設定清單、新增、修改、刪除、位置料件）與新版同路徑 API，
-// 同一個登入者、同一份輸入逐項比對；寫入以 service role 回讀資料庫欄位比對。C13（分類停用後可修改）同時驗證舊版與新版 API。
+// 同一個登入者、同一份輸入逐項比對；寫入以 service role 回讀資料庫欄位比對。
 // 差異都列在 tests/parity/allowlist.json（page: ga-inventory-locations）。
 const map = loadMap('ga-inventory-locations');
 const rec = new ParityRecorder('ga-inventory-locations');
@@ -295,42 +295,4 @@ test('位置料件設定寫入後回讀：新增、修改、移除兩邊的資�
   expect(nr.status()).toBe(409);
   if ((await row('ga_inventory_location_parts', lrow.id)).deleted_at) diffs.push({ kind: 'changed', key: 'part-remove-with-stock-result', legacy: 'removed', native: 'kept' });
   assertNoUnlistedDiffs(record({ entry: e.id, mechanism: 'write-readback', title: '位置料件設定寫入', legacy: { endpoint: `POST/PATCH/DELETE ${L}/:id/parts` }, native: { endpoint: `POST/PATCH/DELETE ${N}/:id/parts`, status: 201 }, compared: { rows: 4 }, diffs }));
-});
-
-test('C13：分類停用後，不換分類的修改舊版 API 與新版 API 都成功；換到停用分類兩邊都被擋且訊息相同（設備、設施）', async () => {
-  const e = entry('category-keep-inactive');
-  const diffs: Diff[] = [];
-  const eCat = await seedCategory('equipment', 'PC13E');
-  const eOff = await seedCategory('equipment', 'PC13E-OFF', { is_active: false });
-  const fCat = await seedCategory('facility', 'PC13F');
-  const fOff = await seedCategory('facility', 'PC13F-OFF', { is_active: false });
-  const eqL = await seedEquipment('ZT01', eCat.id, 'PC13-EQL');
-  const eqN = await seedEquipment('ZT01', eCat.id, 'PC13-EQN');
-  const faL = await seedFacility('ZT01', fCat.id, 'PC13-FAL');
-  const faN = await seedFacility('ZT01', fCat.id, 'PC13-FAN');
-  for (const t of ['ga_equipment_categories', 'ga_facility_categories']) {
-    await adminDb().from(t).update({ is_active: false }).in('id', [t === 'ga_equipment_categories' ? eCat.id : fCat.id]);
-  }
-  const O = '/api/general-affairs', W = '/api/workspace/general-affairs';
-  for (const [kind, lid, nid, off, lrow, nrow] of [['equipment', eqL.id, eqN.id, eOff.id, eqL, eqN], ['facilities', faL.id, faN.id, fOff.id, faL, faN]] as const) {
-    const table = kind === 'equipment' ? 'ga_equipment' : 'ga_facilities';
-    const l1 = await apis.ga_works.patch(`${O}/${kind}/${lid}`, { data: { location_detail: '改位置' } });
-    const n1 = await apis.ga_works.patch(`${W}/${kind}/${nid}`, { data: { location_detail: '改位置', expected_updated_at: nrow.updated_at } });
-    statusDiff(diffs, `${kind}-keep-category-status`, l1.status(), n1.status());
-    expect(n1.status()).toBe(200);
-    expect((await row(table, lid)).location_detail).toBe((await row(table, nid)).location_detail);
-    const cur = (await row(table, nid)).updated_at;
-    const l2 = await apis.ga_works.patch(`${O}/${kind}/${lid}`, { data: { category_id: off } });
-    const n2 = await apis.ga_works.patch(`${W}/${kind}/${nid}`, { data: { category_id: off, expected_updated_at: cur } });
-    expect(n2.status()).toBe(400);
-    statusDiff(diffs, `${kind}-change-to-inactive-status`, l2.status() >= 400 ? 400 : l2.status(), n2.status());
-    const lm = JSON.stringify(await body(l2)), nm = JSON.stringify(await body(n2));
-    const word = kind === 'equipment' ? '設備分類必須啟用' : '設施分類必須啟用';
-    expect(lm).toContain(word);
-    expect(nm).toContain(word);
-    void lrow;
-  }
-  // 舊規則（任何修改都被擋）改為新規則：登記為問卷核可的差異
-  diffs.push({ kind: 'changed', key: 'category-inactive-edit-allowed', detail: '分類停用後，不換分類的設備與設施可以修改其他欄位（C13，舊版也一起適用）', legacy: '舊規則：任何修改都被資料庫擋下', native: '新規則：只有新增或換分類才檢查分類必須啟用' });
-  assertNoUnlistedDiffs(record({ entry: e.id, mechanism: 'write-readback', title: '分類停用後的修改（C13）', legacy: { endpoint: `PATCH ${O}/equipment|facilities/:id` }, native: { endpoint: `PATCH ${W}/equipment|facilities/:id`, status: 200 }, compared: { rows: 4 }, diffs }));
 });

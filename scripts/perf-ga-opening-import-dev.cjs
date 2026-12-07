@@ -44,7 +44,7 @@ DECLARE t0 timestamptz; j jsonb; rws jsonb; v_stores text[]; v_loc text; v_dept 
 BEGIN
   SELECT stores, loc, dept, cats INTO v_stores, v_loc, v_dept, v_cats FROM perf_ref;
   SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('row_no', g + 1, 'item_category_code', v_cats[1 + g % array_length(v_cats, 1)], 'asset_class_code', '71', 'name', ${nameExpr}, 'spec', 'PERF 規格', 'brand', 'PERF', 'model', 'P1',
-    'acquired_at', (date '2025-01-01' + (g % 120))::text, 'amount_gross', CASE WHEN g % 4 = 0 THEN 25000 ELSE 90000 END, 'amount_net', 20000, 'quantity', ${QTY}, 'equipment_category_code', 'IC01',
+    'acquired_at', (date '2025-01-01' + (g % 120))::text, 'amount_gross', CASE WHEN g % 4 = 0 THEN 25000 ELSE 90000 END, 'amount_net', 20000, 'quantity', ${QTY},
     'store_code', CASE WHEN NOT ((g % 20 BETWEEN 14 AND 16 AND v_loc IS NOT NULL) OR (g % 20 >= 17 AND v_dept IS NOT NULL)) THEN v_stores[1 + g % array_length(v_stores, 1)] END,
     'location', CASE WHEN g % 20 BETWEEN 14 AND 16 AND v_loc IS NOT NULL THEN v_loc END,
     'department', CASE WHEN g % 20 >= 17 AND v_dept IS NOT NULL THEN v_dept END,
@@ -56,12 +56,12 @@ BEGIN
       (1, '{}'::jsonb), (2, '{"name":""}'), (3, '{"quantity":"0"}'), (4, '{"quantity":"abc"}'), (5, '{"quantity":"3","serial_number":"S1"}'),
       (6, '{"acquired_at":"2026-02-30"}'), (7, '{"acquired_at":""}'), (8, '{"amount_gross":"-5"}'), (9, '{"amount_gross":"100","amount_net":"200"}'), (10, '{"useful_life_years":"100"}'),
       (11, '{"item_category_code":"ZZZZ"}'), (12, '{"item_category_code":"","part_code":"NOPE999"}'), (13, '{"department":"x"}'), (14, '{"store_code":"NOSTORE"}'),
-      (15, '{"store_code":"","department":"NODEPT"}'), (16, '{"store_code":"","location":"NOLOC"}'), (17, '{"equipment_category_code":"NOEQ"}'), (18, '{"status":"WEIRD"}'),
+      (15, '{"store_code":"","department":"NODEPT"}'), (16, '{"store_code":"","location":"NOLOC"}'), (17, '{"status":"IN_STOCK"}'), (18, '{"status":"WEIRD"}'),
       (19, '{"asset_class_code":"99"}'), (20, '{"legacy_property_no":"PERF-LEGDUP"}'), (21, '{"legacy_property_no":"PERF-LEGDUP"}'), (22, '{"quantity":"2","legacy_property_no":"PERF-L2"}'),
-      (23, '{"store_code":"","department":"","location":""}'), (24, '{"item_category_code":"BAGS","amount_gross":"1000"}'), (25, '{"equipment_category_code":""}'),
-      (26, '{"part_category_code":"NOPCAT"}'), (27, '{"quantity":"1","amount_gross":"90000","asset_class_code":""}'), (28, '{"quantity":"5"}'), (29, '{"custodian":"NOBODY","store_code":"","department":"__DEPT__"}'))
+      (23, '{"store_code":"","department":"","location":""}'), (24, '{"item_category_code":"BAGS","amount_gross":"1000"}'), (25, '{"status":"IN_STOCK","store_code":"","department":"__DEPT__"}'),
+      (26, '{"status":""}'), (27, '{"quantity":"1","amount_gross":"90000","asset_class_code":""}'), (28, '{"quantity":"5"}'), (29, '{"custodian":"NOBODY","store_code":"","department":"__DEPT__"}'))
     SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('row_no', b.n + 1, 'item_category_code', v_cats[1], 'asset_class_code', '71', 'name', 'PERF-OPEN-BAD-' || b.n, 'brand', 'PERF', 'model', 'P1', 'acquired_at', '2025-03-04', 'amount_gross', 90000, 'amount_net', 20000, 'quantity', 1,
-      'equipment_category_code', 'IC01', 'store_code', v_stores[1]) || replace(b.patch::text, '__DEPT__', COALESCE(v_dept, 'x'))::jsonb) ORDER BY b.n) INTO rws FROM base b;
+      'store_code', v_stores[1]) || replace(b.patch::text, '__DEPT__', COALESCE(v_dept, 'x'))::jsonb) ORDER BY b.n) INTO rws FROM base b;
   END IF;
   t0 := clock_timestamp();
   j := ${FN}(rws, 'perf.xlsx', 'perf-' || md5(random()::text), ${mode === "dry"});
@@ -108,15 +108,15 @@ const fingerprintSql = `
 INSERT INTO perf_out VALUES ('fp-equipment', (SELECT count(*) FROM ga_equipment WHERE name LIKE 'PERF-OPEN-%'),
   (SELECT md5(COALESCE(string_agg(concat_ws('|', e.asset_code, e.name, e.brand, e.model, e.status, e.purchased_at, e.purchase_amount, e.acquisition_amount_gross, e.acquisition_amount_net, e.useful_life_years, e.asset_class_code,
       e.legacy_property_no, e.property_type, e.property_no, e.property_serial, e.property_sub, e.registration_status, e.onboarding_status, e.store_id, e.use_department_id, e.inventory_location_id, e.custodian_employee_id,
-      e.category_id, p.part_code, e.specs->>'spec_text'), E'\\n' ORDER BY e.asset_code), '')) FROM ga_equipment e LEFT JOIN ga_parts p ON p.id = e.part_id WHERE e.name LIKE 'PERF-OPEN-%'));
+      p.part_code, e.specs->>'spec_text'), E'\\n' ORDER BY e.asset_code), '')) FROM ga_equipment e LEFT JOIN ga_parts p ON p.id = e.part_id WHERE e.name LIKE 'PERF-OPEN-%'));
 INSERT INTO perf_out VALUES ('fp-parts', (SELECT count(*) FROM ga_parts WHERE name LIKE 'PERF-OPEN-%'),
-  (SELECT md5(COALESCE(string_agg(concat_ws('|', part_code, name, brand, model, specification, category_id, item_category_id, base_unit, legacy_part_code), E'\\n' ORDER BY part_code), '')) FROM ga_parts WHERE name LIKE 'PERF-OPEN-%'));
+  (SELECT md5(COALESCE(string_agg(concat_ws('|', part_code, name, brand, model, specification, item_category_id, base_unit, legacy_part_code), E'\\n' ORDER BY part_code), '')) FROM ga_parts WHERE name LIKE 'PERF-OPEN-%'));
 INSERT INTO perf_out VALUES ('fp-batches', (SELECT count(*) FROM ga_property_batches b WHERE b.id IN (SELECT property_batch_id FROM ga_equipment WHERE name LIKE 'PERF-OPEN-%')),
   (SELECT md5(COALESCE(string_agg(concat_ws('|', property_type, asset_class_code, property_serial, batch_qty, sub_used, batch_key_type), E'\\n' ORDER BY property_type, asset_class_code, property_serial), '')) FROM ga_property_batches WHERE id IN (SELECT property_batch_id FROM ga_equipment WHERE name LIKE 'PERF-OPEN-%')));
 INSERT INTO perf_out VALUES ('fp-events', (SELECT count(*) FROM ga_property_events WHERE equipment_id IN (SELECT id FROM ga_equipment WHERE name LIKE 'PERF-OPEN-%')),
   (SELECT md5(COALESCE(string_agg(concat_ws('|', event_type, from_value, to_value, new_property_no, reason, payload - 'batch_key'), E'\\n' ORDER BY new_property_no), '')) FROM ga_property_events WHERE equipment_id IN (SELECT id FROM ga_equipment WHERE name LIKE 'PERF-OPEN-%')));
 INSERT INTO perf_out VALUES ('fp-seq', 0,
-  (SELECT md5((SELECT COALESCE(string_agg(concat_ws('|', level2_category_code, purchase_date, last_value), ',' ORDER BY level2_category_code, purchase_date), '') FROM ga_asset_code_sequences)
+  (SELECT md5((SELECT COALESCE(string_agg(concat_ws('|', item_category_id, acquired_on, last_value), ',' ORDER BY item_category_id, acquired_on), '') FROM ga_card_no_seq)
      || (SELECT COALESCE(string_agg(concat_ws('|', property_type, asset_class_code, last_value), ',' ORDER BY property_type, asset_class_code), '') FROM ga_property_serials)
      || (SELECT COALESCE(string_agg(concat_ws('|', item_category_id, last_value), ',' ORDER BY item_category_id), '') FROM ga_item_part_seq))));
 `;
@@ -141,7 +141,7 @@ BEGIN
   INSERT INTO user_roles (user_id, role_id, is_active) VALUES (v_uid, v_role, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
 END $$;
-${MIXLEG ? `INSERT INTO ga_parts (category_id, name, part_code, base_unit) SELECT (SELECT id FROM ga_part_categories WHERE deleted_at IS NULL AND is_active ORDER BY created_at LIMIT 1), 'PERF-LEGACY-' || g, 'PERFLEG' || g, '台' FROM generate_series(1, ${ROWS}) g WHERE g % 10 = 0;
+${MIXLEG ? `INSERT INTO ga_parts (item_category_id, name, part_code, base_unit) SELECT (SELECT id FROM ga_item_categories WHERE mgmt_code NOT IN ('01', '02', '06', '07') ORDER BY id LIMIT 1), 'PERF-LEGACY-' || g, 'PERFLEG' || g, '台' FROM generate_series(1, ${ROWS}) g WHERE g % 10 = 0;
 ` : ""}${UNCAP ? uncapSql() : PROF ? profSql() : ""}SET LOCAL ROLE authenticated;
 SET LOCAL statement_timeout = '${TIMEOUT}';
 ${MODES.map(run).join("\n")}

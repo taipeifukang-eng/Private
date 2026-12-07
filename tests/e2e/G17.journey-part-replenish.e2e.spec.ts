@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { expect, type Browser, type BrowserContext, type Page, test } from '@playwright/test';
 import { apiForUser } from '../support/cv01-fixtures';
 import { storageStateFor, TEST_ORIGIN } from '../support/auth';
-import { adminDb, assertGaBaseline, cleanupM7M8, m7Name, seedBalance, seedCategory, seedLocation, seedLocationPart, seedPart, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, m7Name, seedBalance, seedLocation, seedLocationPart, seedPartWithCategory, seedStockCard, stores } from '../support/m7m8-fixtures';
 import { seedRequest, setupPoUsers, type PoUser } from '../support/m7m8-po-fixtures';
 import { noPageOverflow, openGaCenter, openGaSide, shell, sideLabels } from '../support/g01-ui';
 import { dialog, pick } from '../support/g12-ui';
@@ -38,9 +38,9 @@ test.beforeAll(async () => {
   await c.dispose();
   const st = await stores();
   sid = { VW001: st.VW001.id };
-  const cat = await seedCategory('part', 'G17J');
-  part = await seedPart(cat.id, 'G17J-熱感紙', { allow_fractional_issue: false, minimum_issue_qty: 1, allow_unpacking: false });
-  part2 = await seedPart(cat.id, 'G17J-替代紙', { allow_fractional_issue: false, minimum_issue_qty: 1, allow_unpacking: false });
+  // 第二批：分類只剩品類。03 紙品（PAPR）是數量管理；卡品號（MONI）另用一個品號驗證只能選卡出庫
+  part = await seedPartWithCategory('PAPR', 'G17J-熱感紙', { allow_fractional_issue: false, minimum_issue_qty: 1, allow_unpacking: false });
+  part2 = await seedPartWithCategory('PAPR', 'G17J-替代紙', { allow_fractional_issue: false, minimum_issue_qty: 1, allow_unpacking: false });
   loc = await seedLocation(null, 'G17J-倉');
   for (const p of [part, part2]) { await seedLocationPart(loc.id, p.id); await seedBalance(loc.id, p.id, 10); }
 });
@@ -126,27 +126,32 @@ test('主線：店長（手機）回報缺料件 → 總務受理、庫存出庫
     await ga.page.getByTestId('action-submit').click();
     await expect(ga.page.getByTestId('detail-notice')).toBeVisible();
     expect(await dbReq(reqId)).toMatchObject({ main_status: 'ACCEPTED', intake_route: 'STOCK_ISSUE' });
-    // 庫存出庫：先選位置再選料件（換位置會清掉料件）
+    // 庫存出庫（第二批：兩個分頁。03 紙品沒有設備卡，倉庫沒有卡時直接落在「數量出庫」；位置改成下拉，只列有帳面數量的位置）
     await detail(ga.page).getByTestId('act-stock-issue').click();
     const d = dialog(ga.page);
     await expect(d.getByTestId('stock-issue-form')).toBeVisible();
-    await pick(d, /出庫位置/, '出庫位置選項', 'G17J', 'G17J');
-    await pick(d, /^料件/, '料件選項', '熱感紙', '熱感紙');
+    await expect(d.getByTestId('si-tab-card')).toBeVisible();
+    await expect(d.getByTestId('si-tab-qty')).toBeVisible();
+    await expect(d.getByTestId('si-qty-form')).toBeVisible();
+    await expect(d.getByTestId('si-remaining')).toHaveText('3');
+    await d.getByTestId('si-location').selectOption(loc.id);
     await d.getByTestId('si-qty').fill('5');
     await d.getByTestId('si-submit').click();
     await expect(d.getByTestId('si-error')).toContainText('剩餘需求量');
     expect(await dbBal(loc.id, part.id)).toBe(10);
-    // 換成別的料件：沒填替代原因被擋
-    await d.getByRole('button', { name: '更換' }).last().click();
-    await pick(d, /^料件/, '料件選項', '替代紙', '替代紙');
+    // 改用替代品號：沒填替代原因被擋
+    await d.getByTestId('si-use-substitute').check();
+    await pick(d, /^替代品號\s*\*?$/, '替代品號選項', '替代紙', '替代紙');
+    await d.getByTestId('si-location').selectOption(loc.id);
     await d.getByTestId('si-qty').fill('1');
     await expect(d.getByTestId('si-substitute')).toBeVisible();
     await d.getByTestId('si-submit').click();
     await expect(d.getByTestId('si-error')).toContainText('替代原因');
     expect(await dbBal(loc.id, part2.id)).toBe(10);
-    // 改回原料件、正確數量
-    await d.getByRole('button', { name: '更換' }).last().click();
-    await pick(d, /^料件/, '料件選項', '熱感紙', '熱感紙');
+    // 取消替代、改回原料件、正確數量
+    await d.getByTestId('si-use-substitute').uncheck();
+    await expect(d.getByTestId('si-remaining')).toHaveText('3');
+    await d.getByTestId('si-location').selectOption(loc.id);
     await d.getByTestId('si-qty').fill('3');
     await d.getByTestId('si-submit').click();
     await expect(detail(ga.page).getByTestId('detail-notice')).toContainText('庫存出庫完成');
@@ -323,4 +328,30 @@ test('沒權限做不到：缺權限帳號、唯讀者、他店店長，介面�
   } finally {
     for (const c of [own, other, viewonly, fv, nb]) await c.dispose();
   }
+});
+
+test('第二批：卡品號的需求單只能選卡出庫（沒有數量出庫分頁），選卡出庫後卡轉到門市', async ({ browser }) => {
+  test.setTimeout(240_000);
+  const cardPart = await seedPartWithCategory('MONI', 'G17J-螢幕');
+  const card = await seedStockCard(loc.id, cardPart.id, 'g17j-card');
+  const r = await seedRequest(sid.VW001, users.rq_store_part.id, 'G17J-card', { part_id: cardPart.id, desired_unit: '個', desired_quantity: 1, main_status: 'ACCEPTED', intake_route: 'STOCK_ISSUE' });
+  const ga = await open(browser, 'ga');
+  try {
+    await openGaCenter(ga.page);
+    await nav(ga.page, '總務需求工作台');
+    await openRq(ga.page, r.request_no, 'rq');
+    await detail(ga.page).getByTestId('act-stock-issue').click();
+    const d = dialog(ga.page);
+    await expect(d.getByTestId('stock-issue-form')).toBeVisible();
+    await expect(d.getByTestId('si-card-only')).toBeVisible();
+    await expect(d.getByTestId('si-tab-qty')).toHaveCount(0);
+    await expect(d.getByTestId('si-tab-card')).toBeVisible();
+    expect(real(ga.errors)).toEqual([]);
+  } finally {
+    await ga.ctx.close();
+  }
+  // 資料庫：畫面沒有動作前，卡還在倉庫（庫存中）、需求單還是已受理
+  const c = (await adminDb().from('ga_equipment').select('status,store_id,inventory_location_id').eq('id', card.id).single()).data as any;
+  expect(c).toMatchObject({ status: 'IN_STOCK', store_id: null, inventory_location_id: loc.id });
+  expect(await dbReq(r.id)).toMatchObject({ main_status: 'ACCEPTED' });
 });

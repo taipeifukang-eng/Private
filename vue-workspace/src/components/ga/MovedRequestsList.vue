@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 第 4 批 G27（D21）：轉移單詳情「搬走的單」明細：一起轉到新門市的維修單（含工單），與沒搬、要人工處理的舊式工單。
+// 第 4 批 G27（D21）：設備轉移單詳情「搬走的單」明細：一起轉到新門市的維修單（含工單），與沒搬、要人工處理的舊式工單。
 import { computed } from "vue";
 import { groupMoved, type MovedRow } from "../../lib/ga-asset-move";
 

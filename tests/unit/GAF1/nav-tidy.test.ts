@@ -24,20 +24,22 @@ describe('選單整理', () => {
     expect(g?.label).toBe('盤點作業');
     expect(g!.items.length).toBeGreaterThan(0);
   });
-  it('第二批才停用的入口先保留', () => {
+  it('整併第二批：型號、分類、架型、新增設施、設施維修紀錄、適用料件設定入口都已退場', () => {
     const labels = flat(nav(admin())).map((i) => i.label);
-    for (const keep of ['公司設備型號', '公司設施架型', '設備分類', '設施分類', '新增設施']) expect(labels, keep).toContain(keep);
+    for (const gone of ['公司設備型號', '公司設施架型', '設備分類', '設施分類', '料件分類', '新增設施', '適用料件設定']) expect(labels, gone).not.toContain(gone);
+    // 設施清冊（併入設備清冊、只看 07）與設備維修紀錄還在
+    for (const keep of ['設施清冊', '設備清冊', '維修紀錄']) expect(labels, keep).toContain(keep);
   });
-  it('改名一致：設備轉移單、庫存調撥與收貨、設施 Excel 匯入（暫時）；舊名不再出現', () => {
+  it('改名一致：設備轉移單、庫存調撥與收貨、Excel 匯入（已停用）；舊名不再出現', () => {
     const items = flat(nav(admin()));
     const labels = items.map((i) => i.label);
     expect(labels).toContain('設備轉移單');
     expect(labels).toContain('庫存調撥與收貨');
-    expect(labels).toContain('設施 Excel 匯入（暫時）');
+    expect(labels).toContain('Excel 匯入（已停用）');
     for (const old of ['轉移單', '調撥與收貨', 'Excel 匯入']) expect(labels, old).not.toContain(old);
     expect(WORKSPACE_PAGE_META['ga-transfers'].title).toBe('設備轉移單');
     expect(WORKSPACE_PAGE_META['ga-inventory-transfers'].title).toBe('庫存調撥與收貨');
-    expect(WORKSPACE_PAGE_META['ga-asset-import'].title).toBe('設施 Excel 匯入（暫時）');
+    expect(WORKSPACE_PAGE_META['ga-asset-import'].title).toBe('Excel 匯入（已停用）');
   });
   it('庫存調撥與收貨只剩一個入口', () => {
     expect(flat(nav(ALL)).filter((i) => i.kind === 'ga-inventory-transfers')).toHaveLength(1);

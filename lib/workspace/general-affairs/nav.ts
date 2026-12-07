@@ -20,23 +20,14 @@ export type { GaNavGroup, GaNavItem } from "./nav-types";
 /** 舊網址 -> 新版頁面 kind 與所需 capability（已移植的頁面才有）。 */
 export const GA_PAGE_BY_HREF: Record<string, { kind: WorkTabKind; flag: keyof GaFlags; payload?: Record<string, string> }> = {
   "/general-affairs": { kind: "ga-center", flag: "gaCenter" },
-  "/general-affairs/equipment/categories": { kind: "ga-equipment-categories", flag: "gaEquipmentCategories" },
-  "/general-affairs/facilities/categories": { kind: "ga-facility-categories", flag: "gaFacilityCategories" },
-  "/general-affairs/parts/categories": { kind: "ga-part-categories", flag: "gaPartCategories" },
   "/general-affairs/parts": { kind: "ga-parts", flag: "gaParts" },
   "/general-affairs/parts/new": { kind: "ga-part-create", flag: "gaPartCreate" },
-  "/general-affairs/parts/compatibilities": { kind: "ga-part-compat", flag: "gaPartCompat" },
-  "/general-affairs/equipment/templates": { kind: "ga-equipment-templates", flag: "gaEquipmentTemplates" },
-  "/general-affairs/facilities/templates": { kind: "ga-facility-templates", flag: "gaFacilityTemplates" },
   "/general-affairs/equipment": { kind: "ga-equipment", flag: "gaEquipment" },
   "/general-affairs/equipment/new": { kind: "ga-equipment-create", flag: "gaEquipmentCreate" },
   "/general-affairs/equipment/warranties": { kind: "ga-equipment-warranties", flag: "gaEquipmentWarranties" },
   "/general-affairs/equipment/labels": { kind: "ga-equipment-labels", flag: "gaEquipmentLabels" },
   "/general-affairs/equipment/maintenance-history": { kind: "ga-equipment-history", flag: "gaEquipmentHistory" },
   "/general-affairs/facilities": { kind: "ga-facilities", flag: "gaFacilities" },
-  "/general-affairs/facilities/new": { kind: "ga-facility-create", flag: "gaFacilityCreate" },
-  "/general-affairs/facilities/warranties": { kind: "ga-facility-warranties", flag: "gaFacilityWarranties" },
-  "/general-affairs/facilities/maintenance-history": { kind: "ga-facility-history", flag: "gaFacilityHistory" },
   "/general-affairs/inventory/locations": { kind: "ga-inventory-locations", flag: "gaInventoryLocations" },
   // 庫存總覽與庫存流水是同一頁（ga-inventory），舊網址 ?view=transactions 以完整 href 對應到 payload.view。
   "/general-affairs/inventory": { kind: "ga-inventory", flag: "gaInventory", payload: { view: "balances" } },
@@ -129,15 +120,26 @@ function toItem(item: GeneralAffairsNavItem, flags: GaFlags): GaNavItem | null {
   return out;
 }
 
-/** 整併第一批：新版選單不再列出的舊入口（新增設備改走期初建檔；料件分類由品類取代）。頁面本身與舊版網址都保留。 */
-export const GA_NAV_REMOVED_IDS: ReadonlySet<string> = new Set(["equipment-new", "part-categories"]);
+/** 整併第一批與第二批：新版選單不再列出的舊入口（新增設備改走期初建檔；分類、型號範本、相容性、設施專用頁已退場）。 */
+export const GA_NAV_REMOVED_IDS: ReadonlySet<string> = new Set([
+  "equipment-new",
+  "part-categories",
+  // 整併第二批：型號、分類、相容性、設施專用頁都退場（資料已併入品類與品號）；舊側欄元件也已拿掉這些項目，這裡再擋一次。
+  "equipment-templates",
+  "equipment-categories",
+  "facility-templates",
+  "facility-categories",
+  "facility-new",
+  "facility-maintenance-history",
+  "part-compatibilities",
+]);
 /** 整併第一批：選單與頁面標題一致的新名稱（舊版側欄元件不改，新版在這裡統一改名）。 */
 export const GA_NAV_LABELS: Readonly<Record<string, string>> = {
   "transfer-receiving": "庫存調撥與收貨",
   "inventory-transfers": "庫存調撥與收貨",
   "inventory-transfers-new": "庫存調撥與收貨",
   "asset-transfers": "設備轉移單",
-  "asset-import": "設施 Excel 匯入（暫時）",
+  "asset-import": "Excel 匯入（已停用）",
 };
 
 /**
@@ -198,20 +200,6 @@ export function gaNavigation(input: GaNavInput): GaNavGroup[] {
   const hasInventoryTransfers = out.some((g) => g.items.some((i) => i.children?.some((c) => c.id === "inventory-transfers")));
   for (const g of out) g.items = tidyGaNavItems(g.items, hasInventoryTransfers);
   for (let n = out.length - 1; n >= 0; n--) if (!out[n].items.length) out.splice(n, 1);
-  // 設施保固管理：舊版有頁面（/general-affairs/facilities/warranties）但側欄沒有入口；新版補在「設施管理」最後一項，方便找到。
-  if (flags.gaFacilityWarranties) {
-    for (const g of out) {
-      const fac = g.items.find((i) => i.id === "facilities");
-      if (fac?.children) fac.children.push({ id: "facility-warranties", label: "保固管理", kind: "ga-facility-warranties" });
-    }
-  }
-  // 設施 QR 標籤列印（解讀 (b)）：舊版沒有，新頁補在「設施管理」最後一項。
-  if (flags.gaFacilityLabels) {
-    for (const g of out) {
-      const fac = g.items.find((i) => i.id === "facilities");
-      if (fac?.children) fac.children.push({ id: "facility-labels", label: "QR 標籤列印", kind: "ga-facility-labels" });
-    }
-  }
   // 第 2 批新頁面沒有舊網址（不改舊版側欄元件）：貼標待辦與複核追加在「資產與庫存」群組最後。
   const extra: GaNavItem[] = [];
   // 店長身分：舊版側欄沒有「設施管理」群組（群組要設施權限），但舊版設施頁本身對店長開放（canAccessGeneralAffairsFacilities 含店長）；
@@ -220,7 +208,6 @@ export function gaNavigation(input: GaNavInput): GaNavGroup[] {
   const collect = (items: GaNavItem[]) => items.forEach((i) => { if (i.kind) present.add(i.kind); if (i.children) collect(i.children); });
   out.forEach((g) => collect(g.items));
   if (flags.gaFacilities && !present.has("ga-facilities")) extra.push({ id: "facility-list-new", label: "設施清冊", kind: "ga-facilities" });
-  if (flags.gaFacilityHistory && !present.has("ga-facility-history")) extra.push({ id: "facility-history-new", label: "設施維修紀錄", kind: "ga-facility-history" });
   // G11 庫存位置：舊側欄要位置查看／管理權限才列，但店長、督導、區經理（門市名單身分）也能唯讀看自己門市（C12），所以舊側欄沒列時補在這裡。
   if (flags.gaInventoryLocations && !present.has("ga-inventory-locations")) extra.push({ id: "inventory-locations-new", label: "庫存位置", kind: "ga-inventory-locations" });
   // G12 庫存總覽：舊側欄要餘額／流水／記帳權限才列；只憑門市名單身分的人舊側欄不列，補在「資產與庫存」最上層（唯讀）。

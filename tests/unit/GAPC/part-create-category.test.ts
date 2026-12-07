@@ -14,12 +14,10 @@ describe('A3 新增料件品類必選', () => {
     expect(partCreateCategoryError({ item_category_id: CAT, part_code: '' })).toBeNull();
     expect(partCreateCategoryError({ item_category_id: CAT })).toBeNull();
   });
-  it('舊料件分類 category_id 不再必填：空值轉 null、有值仍要是 uuid', () => {
+  it('舊料件分類 category_id 已退場（第二批）：驗證器不收也不送，傳了會被略過', () => {
     const base = { name: 'x', base_unit: '個' };
-    expect((validatePartPayload(base) as any).category_id).toBeNull();
-    expect((validatePartPayload({ ...base, category_id: '' }) as any).category_id).toBeNull();
-    expect((validatePartPayload({ ...base, category_id: CAT }) as any).category_id).toBe(CAT);
-    expect(() => validatePartPayload({ ...base, category_id: 'zz' })).toThrow('格式錯誤');
+    expect('category_id' in (validatePartPayload(base) as any)).toBe(false);
+    expect('category_id' in (validatePartPayload({ ...base, category_id: CAT }) as any)).toBe(false);
     expect('category_id' in (validatePartPayload({ name: 'y' }, { partial: true }) as any)).toBe(false);
   });
   it('前端表單：新增沒選品類要擋、不再要求料件分類；送出內容不含 category_id 與手打代碼', () => {

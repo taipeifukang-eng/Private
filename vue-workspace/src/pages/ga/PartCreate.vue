@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
 import { api, ApiError } from "../../api";
 import GaShell from "../../components/ga/GaShell.vue";
 import PartForm from "../../components/ga/PartForm.vue";
@@ -18,10 +18,18 @@ const saving = ref(false);
 const created = ref("");
 type Dup = { id: string; name: string; part_code: string | null; brand: string | null; model: string | null; specification: string | null; base_unit: string; is_active: boolean };
 const duplicates = ref<Dup[]>([]);
+// 所選品類勾了「保固必填」時，送出前先在畫面檢查預設保固月數（伺服器仍會再擋一次）。
+const warrantyCats = ref<Record<string, boolean>>({});
+onMounted(async () => {
+  try {
+    const r = await api<{ data: { id: string; requires_warranty?: boolean }[] }>("general-affairs/item-categories");
+    warrantyCats.value = Object.fromEntries((r.data || []).map((c) => [c.id, c.requires_warranty === true]));
+  } catch { /* 讀不到就交給伺服器檢查 */ }
+});
 
 async function submit(confirmDuplicate = false) {
   if (saving.value || !allowed.value) return;
-  errors.value = validatePartForm(form.value, { creating: true });
+  errors.value = validatePartForm(form.value, { creating: true, requiresWarranty: warrantyCats.value[form.value.item_category_id] === true });
   if (Object.keys(errors.value).length) return;
   saving.value = true;
   error.value = "";

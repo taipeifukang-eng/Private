@@ -19,14 +19,16 @@ export type TransferTargetArgs = {
 const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
 /**
- * 發起轉移單的轉入地點。沒有指定 toKind 時，有 toStoreId 就當作門市（舊版呼叫方式）。
- * 轉到門市：要門市；轉到總部：要使用單位（保管員工可空）；轉到倉庫：要庫存位置。設施只能轉到門市。
+ * 發起設備轉移單的轉入地點。沒有指定 toKind 時，有 toStoreId 就當作門市（舊版呼叫方式）。
+ * 轉到門市：要門市；轉到總部：要使用單位（保管員工可空）；轉到倉庫：要庫存位置。
+ * 設施（卡的品號屬管理分類 07）只能轉到門市（D10）：isFacility 為 true 時，目的地不是門市就擋。資料庫另有同一道防線（FACILITY_STORE_ONLY）。
  */
-export function parseTransferTarget(input: Record<string, unknown>, assetType: string): { ok: true; value: TransferTargetArgs } | { ok: false; message: string } {
+export const FACILITY_STORE_ONLY_MESSAGE = "設施只能轉到門市";
+export function parseTransferTarget(input: Record<string, unknown>, isFacility = false): { ok: true; value: TransferTargetArgs } | { ok: false; message: string } {
   const rawKind = text(input.toKind);
   if (rawKind && !isPlaceKind(rawKind)) return { ok: false, message: "轉入地點類型錯誤" };
   const kind: PlaceKind = rawKind ? (rawKind as PlaceKind) : "STORE";
-  if (assetType === "FACILITY" && kind !== "STORE") return { ok: false, message: "設施只能轉到門市" };
+  if (isFacility && kind !== "STORE") return { ok: false, message: FACILITY_STORE_ONLY_MESSAGE };
   const storeId = text(input.toStoreId);
   const dept = text(input.toDepartmentId);
   const cust = text(input.toCustodianId);
@@ -69,7 +71,7 @@ export type TransferLike = {
 export type TransferWho = {
   /** 登入者是店長（role_type = store_manager）的門市 */
   mine: readonly string[];
-  /** 持有這類資產的管理權限（設備管理／設施管理） */
+  /** 持有設備管理權限（設施管理者只能管 07 設施卡，由後端另外檢查） */
   manage: boolean;
 };
 
@@ -102,5 +104,5 @@ export function placementAfterTransfer(target: TransferTargetArgs) {
   return { store_id: null, use_department_id: null, inventory_location_id: target.p_to_location_id, custodian_employee_id: null };
 }
 
-/** 轉移單上要顯示的轉出／轉入文字：新單有 from_place／to_place；舊單退回門市名稱。 */
+/** 設備轉移單上要顯示的轉出／轉入文字：新單有 from_place／to_place；舊單退回門市名稱。 */
 export const transferPlaceText = (place: string | null | undefined, storeName: string | null | undefined): string => place || storeName || "—";

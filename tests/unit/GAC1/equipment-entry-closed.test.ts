@@ -15,14 +15,15 @@ describe('A1 單筆新增設備改走期初建檔', () => {
   it('設備 create 一律回 400（USE_PROPERTY_OPENING）、白話訊息；先檢查管理權限（沒權限仍是 403）', () => {
     expect(api).toContain('新增設備請改用「商品與財產 → 期初建檔」的單筆新增，才會有品號與財產編號');
     const iManage = create.indexOf('requireManage(ctx, kind)');
-    const iClosed = create.indexOf('if (kind === "equipment") throw new GaError(400, EQUIPMENT_CREATE_CLOSED, { code: "USE_PROPERTY_OPENING" })');
+    const iClosed = create.indexOf('throw new GaError(400, EQUIPMENT_CREATE_CLOSED, { code: "USE_PROPERTY_OPENING" })');
     expect(iManage).toBeGreaterThanOrEqual(0);
     expect(iClosed).toBeGreaterThan(iManage);
-    expect(iClosed).toBeLessThan(create.indexOf('await body(request)'));
+    expect(create).not.toContain('await body(request)');
   });
-  it('設施 create 仍可用（第二批才併入）', () => {
-    expect(create).toContain('validateFacilityPayload');
-    expect(create).toContain('.from("ga_facilities").insert(payload)');
+  it('第二批：設施併入設備卡（管理分類 07），設施舊 API 回 410，不再有建設施的程式', () => {
+    expect(api).not.toContain('validateFacilityPayload');
+    expect(api).not.toContain('.from("ga_facilities")');
+    expect(api).toContain('throw new GaError(410, FACILITY_RETIRED_MESSAGE, { code: "FACILITY_RETIRED" })');
   });
   it('新版「新增設備」頁只剩說明與按鈕，不再有建設備的 API 呼叫；按鈕帶到期初建檔的單筆新增', () => {
     const vue = read('vue-workspace/src/pages/ga/EquipmentCreate.vue');
@@ -39,7 +40,7 @@ describe('A1 單筆新增設備改走期初建檔', () => {
   });
 });
 
-describe('A2 舊 Excel 匯入只收設施', () => {
+describe('A2 舊 Excel 匯入（第二批整個停用）', () => {
   it('設備列（中文、英文代碼、大小寫）在預檢擋下，只回報一則白話原因', () => {
     for (const k of ['設備', 'EQUIPMENT', 'equipment']) {
       const m = mapImportRow(raw({ kind: k, store_code: 'ZT01', category_code: 'AB01', name: '冰箱', brand: 'B' }));
@@ -48,18 +49,15 @@ describe('A2 舊 Excel 匯入只收設施', () => {
     }
     expect(EQUIPMENT_ROW_REJECTED).toBe('設備請改用期初建檔匯入');
   });
-  it('設施列不受影響', () => {
-    const m = mapImportRow(raw({ kind: '設施', store_code: 'ZT01', category_code: 'CD01', name: '招牌' }));
-    expect(m.errors).toEqual([]);
-    expect(m.row).toMatchObject({ kind: 'FACILITY' });
-  });
-  it('頁面標題與說明：設施 Excel 匯入（暫時）並提示設備改走期初建檔；範本不再列設備分類代碼', () => {
+  it('頁面與 API：整頁停用並導向期初建檔，API 回 410，不再讀任何分類表', () => {
     const vue = read('vue-workspace/src/pages/ga/AssetImport.vue');
-    expect(vue).toContain('<h1>設施 Excel 匯入（暫時）</h1>');
-    expect(vue).toContain('設備請改用「商品與財產 → 期初建檔」匯入');
+    expect(vue).toContain('<h1>Excel 匯入已停用</h1>');
+    expect(vue).toContain('期初建檔');
     const ts = read('lib/workspace/general-affairs/asset-import.ts');
-    expect(ts).not.toContain('["設備分類代碼", "設備分類名稱"]');
+    expect(ts).toContain('throw new GaError(410, ASSET_IMPORT_RETIRED_MESSAGE');
     expect(ts).toContain('期初建檔');
+    expect(ts).not.toContain('ga_equipment_categories');
+    expect(ts).not.toContain('ga_facility_categories');
   });
   it('補丁 111（DEV 遷移與正式區）：守衛接受原版與 111 版 md5；設備列報錯；DEV 與正式區函式本文一致；md5 與檔案本文相符', () => {
     const ORIG = '7fc7299dcd2e2f7acc1f74adc009cbc6', NEW = 'bf9705a97af961975f2401f668553d35';

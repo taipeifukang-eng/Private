@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import {
-  adminDb, callFn, cleanupM7M8, m7Name, row, rowsWhere, rpcClientFor, seedCategory, seedEquipment, seedFacility, seedRepairRequest, stores,
+  adminDb, callFn, cleanupM7M8, m7Name, row, rowsWhere, rpcClientFor, seedEquipment, seedFacilityCard, seedLocation, seedRepairRequest, stores,
 } from '../support/m7m8-fixtures';
 
 // M7/M8 第 2 批（G06-G10）資料庫函式整合測試：直接用各角色的登入身分呼叫 ga_ws_* 函式，驗證資料庫端的權限、狀態流轉與「全成或全不變」。
@@ -9,9 +9,7 @@ import {
 //   C Excel 整批匯入（預檢、全成或全不變、防重複送出）、維修紀錄（Q11：門市範圍與每台修過幾次）
 // 資料只用測試門市 VW／ZT 與帶標記（[自動測試]M7M8）的資料；結束時只刪自己建立的資料。
 const clients: Record<string, any> = {};
-let eqCat: { id: string; code: string };
-let facCat: { id: string; code: string };
-let codedCat: { id: string; code: string }; // DEV 既有、能自動產生資產編號的第二層設備分類（只讀使用，不改動）
+const EQ_CAT = 'MONI'; // 第二批整併：設備卡由品號（品類 MONI）建立，沒有設備分類與型號範本
 let sid: Record<string, string> = {};
 let managerA = ''; // ZT01 店長（role-matrix store_manager）
 let managerB = ''; // VW001 店長（ga_store_manager_b）
@@ -29,13 +27,6 @@ test.beforeAll(async () => {
   managerA = await uid('store_manager');
   managerB = await uid('ga_store_manager_b');
   gaUser = await uid('ga_works');
-  eqCat = await seedCategory('equipment', 'EC');
-  const cats = ((await adminDb().from('ga_equipment_categories').select('id,code,parent_id,requires_brand,requires_model,requires_serial_number').is('deleted_at', null).eq('is_active', true)).data || []) as any[];
-  const byId = new Map(cats.map((c) => [c.id, c]));
-  const l2 = cats.find((c) => /^[A-Z]{2}[0-9]{2}$/.test(c.code) && c.parent_id && byId.get(c.parent_id) && !byId.get(c.parent_id).parent_id);
-  if (!l2) throw new Error('DEV 找不到可自動產生資產編號的第二層設備分類，停止');
-  codedCat = { id: l2.id, code: l2.code };
-  facCat = await seedCategory('facility', 'FC');
 });
 test.afterAll(async () => {
   expect(await cleanupM7M8(), '清除總務測試資料').toEqual([]);
@@ -45,7 +36,7 @@ const eventsOf = async (assetId: string) => (await rowsWhere('ga_asset_events', 
 
 // ------------------------------------------------------------------ A. 刪除與未結案單（Q10）
 test('Q10 有未結案單禁止刪除並回張數；已結案才可刪；原因必填；沒有管理權限做不到', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'DEL');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'DEL');
   const open = await seedRepairRequest('ZT01', { equipmentId: eq.id }, 'DEL-open', 'IN_PROGRESS', managerA);
   await seedRepairRequest('ZT01', { equipmentId: eq.id }, 'DEL-done', 'COMPLETED', managerA);
 
@@ -85,24 +76,29 @@ test('Q10 有未結案單禁止刪除並回張數；已結案才可刪；原因�
   await adminDb().from('maintenance_requests').delete().eq('id', wo.id);
 });
 
-test('Q10 設施刪除同規則；進行中轉移單也擋刪除', async () => {
-  const fac = await seedFacility('ZT01', facCat.id, 'FDEL');
-  await seedRepairRequest('ZT01', { facilityId: fac.id }, 'FDEL-open', 'ACCEPTED', managerA);
-  const blocked = await callFn(clients.ga_works, 'ga_ws_delete_asset', { p_type: 'FACILITY', p_id: fac.id, p_reason: '拆除' });
+test('Q10 設施卡（07）刪除同規則；進行中轉移單也擋刪除；資產類型 FACILITY 已退場（400）', async () => {
+  const fac = await seedFacilityCard('ZT01', 'FDEL');
+  await seedRepairRequest('ZT01', { equipmentId: fac.id }, 'FDEL-open', 'ACCEPTED', managerA);
+  const blocked = await callFn(clients.ga_works, 'ga_ws_delete_asset', { p_type: 'EQUIPMENT', p_id: fac.id, p_reason: '拆除' });
   expect(blocked).toMatchObject({ ok: false, status: 409, code: 'OPEN_ORDERS', open_count: 1 });
-  await adminDb().from('ga_service_requests').update({ main_status: 'CANCELED' }).eq('facility_id', fac.id);
+  await adminDb().from('ga_service_requests').update({ main_status: 'CANCELED' }).eq('equipment_id', fac.id);
+  // 第二批整併：沒有「設施」這個資產類型，傳 FACILITY 一律失敗（400 資產類型錯誤，或舊函式回 404 找不到），設施卡不受影響
+  const facRes = await callFn(clients.ga_works, 'ga_ws_delete_asset', { p_type: 'FACILITY', p_id: fac.id, p_reason: '拆除' });
+  expect(facRes.ok).toBe(false);
+  expect([400, 404]).toContain(facRes.status);
+  expect((await row('ga_equipment', fac.id)).deleted_at).toBeNull();
 
-  const eq = await seedEquipment('ZT01', eqCat.id, 'TDEL');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'TDEL');
   expect((await callFn(clients.ga_works, 'ga_ws_transfer_create', { p_type: 'EQUIPMENT', p_asset_id: eq.id, p_to_store_id: sid.VW001, p_reason: '搬店' })).ok).toBe(true);
   const b = await callFn(clients.ga_works, 'ga_ws_delete_asset', { p_type: 'EQUIPMENT', p_id: eq.id, p_reason: '刪' });
   expect(b).toMatchObject({ ok: false, status: 409, code: 'OPEN_TRANSFER' });
-  const fin = await callFn(clients.ga_works, 'ga_ws_delete_asset', { p_type: 'FACILITY', p_id: fac.id, p_reason: '拆除' });
+  const fin = await callFn(clients.ga_works, 'ga_ws_delete_asset', { p_type: 'EQUIPMENT', p_id: fac.id, p_reason: '拆除' });
   expect(fin.ok).toBe(true);
 });
 
 // ------------------------------------------------------------------ A. 更正所屬門市（Q10）
 test('Q10 更正所屬門市：必填原因、寫異動紀錄、不能同店、不影響 QR；有進行中轉移單不可做；店長做不到', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'FIX');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'FIX');
   await seedRepairRequest('ZT01', { equipmentId: eq.id }, 'FIX-open', 'PENDING_INTAKE', managerA);
   const token = eq.qr_token;
 
@@ -135,7 +131,7 @@ test('Q10 更正所屬門市：必填原因、寫異動紀錄、不能同店、�
 
 // ------------------------------------------------------------------ A. 恢復 QR（Q8）
 test('Q8 報廢自動作廢 QR；總務恢復使用後沿用原 token；退役設備不作廢；已刪除不能恢復；店長與只讀做不到', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'RST');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'RST');
   const token = eq.qr_token;
   await adminDb().from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', eq.id);
   const scrapped = await row('ga_equipment', eq.id);
@@ -157,22 +153,25 @@ test('Q8 報廢自動作廢 QR；總務恢復使用後沿用原 token；退役�
   await adminDb().from('ga_equipment').update({ status: 'RETIRED' }).eq('id', eq.id);
   expect((await row('ga_equipment', eq.id)).qr_token_revoked_at).toBeNull();
 
-  // 設施退役會作廢，可恢復
-  const fac = await seedFacility('ZT01', facCat.id, 'RST');
-  await adminDb().from('ga_facilities').update({ status: 'RETIRED' }).eq('id', fac.id);
-  expect((await row('ga_facilities', fac.id)).qr_token_revoked_at).not.toBeNull();
-  expect((await callFn(clients.ga_works, 'ga_ws_restore_asset', { p_type: 'FACILITY', p_id: fac.id, p_reason: '誤按退役' })).ok).toBe(true);
-  expect(await row('ga_facilities', fac.id)).toMatchObject({ status: 'ACTIVE', qr_token_revoked_at: null, qr_token: fac.qr_token });
+  // 設施卡（07）和設備卡同規則：退役不作廢 QR，報廢才作廢，可恢復（設施併入設備卡後沒有「設施退役會作廢」這條）
+  const fac = await seedFacilityCard('ZT01', 'RST');
+  await adminDb().from('ga_equipment').update({ status: 'RETIRED' }).eq('id', fac.id);
+  expect((await row('ga_equipment', fac.id)).qr_token_revoked_at).toBeNull();
+  await adminDb().from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', fac.id);
+  expect((await row('ga_equipment', fac.id)).qr_token_revoked_at).not.toBeNull();
+  expect((await callFn(clients.ga_works, 'ga_ws_restore_asset', { p_type: 'EQUIPMENT', p_id: fac.id, p_reason: '誤按報廢' })).ok).toBe(true);
+  expect(await row('ga_equipment', fac.id)).toMatchObject({ status: 'ACTIVE', qr_token_revoked_at: null, qr_token: fac.qr_token });
+  expect((await callFn(clients.ga_works, 'ga_ws_restore_asset', { p_type: 'FACILITY', p_id: fac.id, p_reason: '舊類型' })).status).toBe(400); // 沒有「設施」資產類型
 
   // 已刪除不能恢復
-  const gone = await seedEquipment('ZT01', eqCat.id, 'RST-del');
+  const gone = await seedEquipment('ZT01', EQ_CAT, 'RST-del');
   await adminDb().from('ga_equipment').update({ status: 'SCRAPPED', deleted_at: new Date().toISOString(), deleted_by: gaUser, deletion_reason: '測' }).eq('id', gone.id);
   expect((await callFn(clients.ga_works, 'ga_ws_restore_asset', { p_type: 'EQUIPMENT', p_id: gone.id, p_reason: '救回' })).status).toBe(404);
 });
 
 // ------------------------------------------------------------------ A. 轉移單（Q28）
 test('Q28 轉移單：總務發起 → A 店店長確認交出 → B 店店長確認收到才換店；QR 沿用；紀錄完整；越權與亂序都被擋', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'TRF');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'TRF');
   const token = eq.qr_token;
   const base = { p_type: 'EQUIPMENT', p_asset_id: eq.id, p_to_store_id: sid.VW001 };
 
@@ -237,7 +236,7 @@ test('Q28 轉移單：總務發起 → A 店店長確認交出 → B 店店長�
 });
 
 test('Q28 取消轉移單：只有總務、只能取消未完成的；資產不動；取消後可重新發起；報廢資產不能發起', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'CAN');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'CAN');
   const created = await callFn(clients.ga_works, 'ga_ws_transfer_create', { p_type: 'EQUIPMENT', p_asset_id: eq.id, p_to_store_id: sid.VW001, p_reason: '搬' });
   const tid = created.data.id as string;
   expect((await callFn(clients.store_manager, 'ga_ws_transfer_cancel', { p_transfer_id: tid, p_reason: '不搬' })).status).toBe(403);
@@ -251,27 +250,39 @@ test('Q28 取消轉移單：只有總務、只能取消未完成的；資產不�
   expect((await callFn(clients.ga_works, 'ga_ws_transfer_create', { p_type: 'EQUIPMENT', p_asset_id: eq.id, p_to_store_id: sid.VW001, p_reason: '重新發起' })).ok).toBe(true);
   expect((await eventsOf(eq.id)).map((e) => e.event_type)).toEqual(['TRANSFER_REQUESTED', 'TRANSFER_CANCELLED', 'TRANSFER_REQUESTED']);
 
-  const scrapped = await seedEquipment('ZT01', eqCat.id, 'CAN2', { status: 'SCRAPPED' });
+  const scrapped = await seedEquipment('ZT01', EQ_CAT, 'CAN2', { status: 'SCRAPPED' });
   expect((await callFn(clients.ga_works, 'ga_ws_transfer_create', { p_type: 'EQUIPMENT', p_asset_id: scrapped.id, p_to_store_id: sid.VW001, p_reason: '搬' })).status).toBe(409);
 });
 
-test('Q28 設施也能走轉移單；收到時資產已被刪除或已更正門市會被擋', async () => {
-  const fac = await seedFacility('ZT01', facCat.id, 'FTR');
-  const t = await callFn(clients.ga_works, 'ga_ws_transfer_create', { p_type: 'FACILITY', p_asset_id: fac.id, p_to_store_id: sid.VW001, p_reason: '搬設施' });
-  expect(t.ok).toBe(true);
-  expect((await callFn(clients.ga_facility_view, 'ga_ws_transfer_create', { p_type: 'FACILITY', p_asset_id: fac.id, p_to_store_id: sid.VW002, p_reason: '只讀' })).status).toBe(403);
+test('Q28 設施卡（07）走設備轉移單：只能轉到門市（FACILITY_STORE_ONLY）；設施權限只能發起 07 卡；收到時卡已更正門市會被擋', async () => {
+  const fac = await seedFacilityCard('ZT01', 'FTR');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'FTR-eq');
+  const loc = await seedLocation(null, 'FTR-W');
+  // D10：07 設施卡的目的地只能是門市，不能轉到倉庫（庫存位置）
+  const toLoc = await callFn(clients.ga_works, 'ga_ws_transfer_create', { p_type: 'EQUIPMENT', p_asset_id: fac.id, p_to_store_id: null, p_to_kind: 'WAREHOUSE', p_to_location_id: loc.id, p_reason: '放倉庫' });
+  expect(toLoc.ok, JSON.stringify(toLoc)).toBe(false);
+  expect(JSON.stringify(toLoc)).toContain('FACILITY_STORE_ONLY');
+  expect((await rowsWhere('ga_asset_transfers', 'asset_id', fac.id)), '被擋的轉移單沒有建出來').toHaveLength(0);
+  // 轉到門市：總務與只有設施管理權限的人都可以；只讀不行
+  const t = await callFn(clients.ga_works, 'ga_ws_transfer_create', { p_type: 'EQUIPMENT', p_asset_id: fac.id, p_to_store_id: sid.VW001, p_reason: '搬設施' });
+  expect(t.ok, JSON.stringify(t)).toBe(true);
+  expect((await callFn(clients.ga_facility_view, 'ga_ws_transfer_create', { p_type: 'EQUIPMENT', p_asset_id: fac.id, p_to_store_id: sid.VW002, p_reason: '只讀' })).status).toBe(403);
+  // D11：只有設施管理權限的人，對非 07 的設備卡不能發起轉移單
+  expect((await callFn(clients.ga_facility_edit, 'ga_ws_transfer_create', { p_type: 'EQUIPMENT', p_asset_id: eq.id, p_to_store_id: sid.VW002, p_reason: '越權' })).status).toBe(403);
   expect((await callFn(clients.store_manager, 'ga_ws_transfer_confirm_handover', { p_transfer_id: t.data.id })).ok).toBe(true);
-  await adminDb().from('ga_facilities').update({ store_id: sid.ZT03 }).eq('id', fac.id); // 繞過函式的更動（模擬舊版直接改店）
+  await adminDb().from('ga_equipment').update({ store_id: sid.ZT03 }).eq('id', fac.id); // 繞過函式的更動（模擬直接改店）
   const blocked = await callFn(clients.ga_store_manager_b, 'ga_ws_transfer_confirm_receive', { p_transfer_id: t.data.id });
   expect(blocked).toMatchObject({ ok: false, status: 409 });
   expect((await row('ga_asset_transfers', t.data.id)).status).toBe('PENDING_RECEIVE'); // 沒有半套
 });
 
 // ------------------------------------------------------------------ B. 貼標流程（Q29）
-for (const type of ['EQUIPMENT', 'FACILITY'] as const) {
-  test(`Q29 ${type === 'EQUIPMENT' ? '設備' : '設施'}貼標：待上傳照片 → 待上傳貼標照 → 待複核 → 退回（兩項都要求）→ 重傳 → 完成；店長只能處理自己門市`, async () => {
-    const tbl = type === 'EQUIPMENT' ? 'ga_equipment' : 'ga_facilities';
-    const asset = type === 'EQUIPMENT' ? await seedEquipment('ZT01', eqCat.id, 'ONB') : await seedFacility('ZT01', facCat.id, 'ONB');
+// 設備卡與設施卡（07）共用同一套貼標流程（資產類型都是 EQUIPMENT）
+for (const kind of ['設備', '設施'] as const) {
+  test(`Q29 ${kind}卡貼標：待上傳照片 → 待上傳貼標照 → 待複核 → 退回（兩項都要求）→ 重傳 → 完成；店長只能處理自己門市`, async () => {
+    const type = 'EQUIPMENT';
+    const tbl = 'ga_equipment';
+    const asset = kind === '設備' ? await seedEquipment('ZT01', EQ_CAT, 'ONB') : await seedFacilityCard('ZT01', 'ONB');
     const sub = (client: any, purpose: string, n: string) => callFn(client, 'ga_ws_submit_onboarding_photo', {
       p_type: type, p_id: asset.id, p_purpose: purpose, p_path: `${type.toLowerCase()}/${asset.id}/${purpose.toLowerCase()}/${n}.jpg`, p_file_name: `${n}.jpg`, p_content_type: 'image/jpeg', p_size_bytes: 1000,
     });
@@ -289,6 +300,8 @@ for (const type of ['EQUIPMENT', 'FACILITY'] as const) {
     expect((await sub(clients.denied, 'PRIMARY_IMAGE', 'x')).status).toBe(403);
     expect((await sub(clients.store_manager, 'LABEL_POSITION_IMAGE', 'x')).code).toBe('STALE'); // 先要主照片
     expect((await callFn(clients.store_manager, 'ga_ws_submit_onboarding_photo', { p_type: type, p_id: asset.id, p_purpose: 'PRIMARY_IMAGE', p_path: `${type.toLowerCase()}/${asset.id}/a.pdf`, p_file_name: 'a.pdf', p_content_type: 'application/pdf', p_size_bytes: 10 })).status).toBe(400);
+    // 資產類型 FACILITY 已退場
+    expect((await callFn(clients.store_manager, 'ga_ws_submit_onboarding_photo', { p_type: 'FACILITY', p_id: asset.id, p_purpose: 'PRIMARY_IMAGE', p_path: `facility/${asset.id}/primary_image/z.jpg`, p_file_name: 'z.jpg', p_content_type: 'image/jpeg', p_size_bytes: 10 })).status).toBe(400);
 
     // 路徑必須在這項資產自己的資料夾底下（不能把別人的檔案登錄成自己的附件）
     const foreign = (p: string) => callFn(clients.store_manager, 'ga_ws_submit_onboarding_photo', { p_type: type, p_id: asset.id, p_purpose: 'PRIMARY_IMAGE', p_path: p, p_file_name: 'f.jpg', p_content_type: 'image/jpeg', p_size_bytes: 10 });
@@ -303,10 +316,11 @@ for (const type of ['EQUIPMENT', 'FACILITY'] as const) {
     expect((await sub(clients.store_manager, 'LABEL_POSITION_IMAGE', 'l1')).ok).toBe(true);
     expect(await status()).toBe('PENDING_GA_REVIEW');
 
-    // 複核：店長與只讀做不到；退回缺原因
+    // 複核：店長與只有設施權限的人做不到（D11：設施權限不放行貼標複核）；退回缺原因
     const review = (client: any, action: string, note?: string) => callFn(client, 'ga_ws_review_onboarding', { p_type: type, p_id: asset.id, p_action: action, p_note: note ?? null });
     expect((await review(clients.store_manager, 'approve')).status).toBe(403);
-    expect((await review(type === 'EQUIPMENT' ? clients.ga_facility_edit : clients.ga_facility_view, 'approve')).status).toBe(403);
+    expect((await review(clients.ga_facility_edit, 'approve')).status).toBe(403);
+    expect((await review(clients.ga_facility_view, 'approve')).status).toBe(403);
     expect((await review(clients.ga_works, 'reject', '  ')).status).toBe(400);
     expect((await review(clients.ga_works, 'reject', '貼標位置照片太模糊')).ok).toBe(true);
     expect(await row(tbl, asset.id)).toMatchObject({
@@ -329,19 +343,20 @@ for (const type of ['EQUIPMENT', 'FACILITY'] as const) {
   });
 }
 
-test('Q29 上線貼標進度：每店各階段筆數與完成率；排除已刪除與已作廢；沒有資產的店不算 100%；店長只看自己門市', async () => {
-  const e1 = await seedEquipment('ZT04', eqCat.id, 'PRG1');
-  const e2 = await seedEquipment('ZT04', eqCat.id, 'PRG2', { onboarding_status: 'COMPLETED' });
-  await seedEquipment('ZT04', eqCat.id, 'PRG3', { onboarding_status: 'PENDING_GA_REVIEW' });
-  await seedEquipment('ZT04', eqCat.id, 'PRG4', { status: 'SCRAPPED' }); // 不計
-  const f1 = await seedFacility('ZT04', facCat.id, 'PRG5', { onboarding_status: 'NEEDS_LABEL_PHOTO' });
-  await seedFacility('ZT04', facCat.id, 'PRG6', { onboarding_status: 'COMPLETED' });
+test('Q29 上線貼標進度：每店各階段筆數與完成率（設施卡算在設備內）；排除已刪除與已作廢；沒有資產的店不算 100%；店長只看自己門市', async () => {
+  const e1 = await seedEquipment('ZT04', EQ_CAT, 'PRG1');
+  const e2 = await seedEquipment('ZT04', EQ_CAT, 'PRG2', { onboarding_status: 'COMPLETED' });
+  await seedEquipment('ZT04', EQ_CAT, 'PRG3', { onboarding_status: 'PENDING_GA_REVIEW' });
+  await seedEquipment('ZT04', EQ_CAT, 'PRG4', { status: 'SCRAPPED' }); // 不計
+  const f1 = await seedFacilityCard('ZT04', 'PRG5', { onboarding_status: 'NEEDS_LABEL_PHOTO' });
+  await seedFacilityCard('ZT04', 'PRG6', { onboarding_status: 'COMPLETED' });
   void e1; void e2; void f1;
   const res = await callFn(clients.ga_works, 'ga_ws_onboarding_progress', {});
   expect(res.ok).toBe(true);
   const zt4 = res.data.stores.find((s: any) => s.store_code === 'ZT04');
-  expect(zt4.equipment).toMatchObject({ total: 3, needs_photo: 1, pending_review: 1, completed: 1 });
-  expect(zt4.facility).toMatchObject({ total: 2, needs_label: 1, completed: 1 });
+  // 設施併入設備卡：設備區塊含 07 卡（PRG1 待拍照片、PRG3 待複核、PRG5 待拍貼標照、PRG2 與 PRG6 完成）；facility 區塊保留為 0
+  expect(zt4.equipment).toMatchObject({ total: 5, needs_photo: 1, needs_label: 1, pending_review: 1, completed: 2 });
+  expect(zt4.facility).toMatchObject({ total: 0 });
   expect(zt4.total).toBe(5);
   expect(zt4.completed).toBe(2);
   expect(zt4.completion_rate).toBe(40);
@@ -356,108 +371,67 @@ test('Q29 上線貼標進度：每店各階段筆數與完成率；排除已刪�
   expect((await callFn(clients.ga_works, 'ga_ws_onboarding_progress', { p_store_id: sid.ZT04, p_include_empty: false })).data.stores).toHaveLength(1);
 });
 
-test('Q29 店長替自己門市的設施上傳照片：資料表層（RLS 觸發器）也放行；其他門市與完成後不行', async () => {
-  const fac = await seedFacility('ZT01', facCat.id, 'RLS');
+test('Q29 店長替自己門市的設施卡上傳照片：資料表層（RLS 觸發器）也放行；其他門市與完成後不行', async () => {
+  const fac = await seedFacilityCard('ZT01', 'RLS');
   const ins = (client: any) => client.from('ga_resource_attachments').insert({
-    resource_type: 'FACILITY', resource_id: fac.id, purpose: 'OTHER', storage_bucket: 'general-affairs-attachments', storage_path: `facility/${fac.id}/other/${Date.now()}.jpg`,
+    resource_type: 'EQUIPMENT', resource_id: fac.id, purpose: 'OTHER', storage_bucket: 'general-affairs-attachments', storage_path: `equipment/${fac.id}/other/${Date.now()}.jpg`,
     file_name: 'a.jpg', content_type: 'image/jpeg', size_bytes: 10,
   });
   expect((await ins(clients.store_manager)).error).toBeNull();
   expect((await ins(clients.ga_store_manager_b)).error).not.toBeNull();
-  await adminDb().from('ga_facilities').update({ onboarding_status: 'COMPLETED' }).eq('id', fac.id);
+  await adminDb().from('ga_equipment').update({ onboarding_status: 'COMPLETED' }).eq('id', fac.id);
   expect((await ins(clients.store_manager)).error).not.toBeNull(); // 完成後店長不能再動
-  expect((await ins(clients.ga_facility_edit)).error).toBeNull(); // 有設施管理權限者仍可
+  expect((await ins(clients.ga_works)).error).toBeNull(); // 有設備管理權限者仍可
+  // 資源類型 FACILITY 已退場：資料表約束直接擋
+  expect((await clients.ga_works.from('ga_resource_attachments').insert({
+    resource_type: 'FACILITY', resource_id: fac.id, purpose: 'OTHER', storage_bucket: 'general-affairs-attachments', storage_path: `facility/${fac.id}/other/${Date.now()}.jpg`,
+    file_name: 'b.jpg', content_type: 'image/jpeg', size_bytes: 10,
+  })).error).not.toBeNull();
 });
 
 // ------------------------------------------------------------------ C. Excel 匯入（Q29；整併第一批 A2：只收設施，設備列逐列擋下）
-test('Q29 匯入（只收設施）：預檢不留資料；任何一列有錯整批不寫入（含設備列）；全部通過一次寫入；同一識別碼重送不重複；設施管理權限', async () => {
+test('Q29 匯入（舊 Excel 匯入整個停用）：預檢與寫入都不留資料、每列回白話停用訊息；空內容與過多列仍擋；不產生匯入批次', async () => {
   const mk = (n: number, over: Record<string, unknown> = {}) => ({
-    row_no: n + 1, kind: 'FACILITY', store_code: 'ZT05', category_code: facCat.code, name: m7Name(`IMP${n}`), quantity: 2, unit: '組', ...over,
+    row_no: n + 1, kind: 'FACILITY', store_code: 'ZT05', category_code: 'SIGN', name: m7Name(`IMP${n}`), quantity: 2, unit: '組', ...over,
   });
   const good = [mk(1), mk(2), mk(3, { quantity: null, unit: null })];
-  const count = async () => ((await adminDb().from('ga_equipment').select('id', { count: 'exact', head: true }).like('name', '[自動測試]M7M8 T%IMP%')).count || 0)
-    + ((await adminDb().from('ga_facilities').select('id', { count: 'exact', head: true }).like('name', '[自動測試]M7M8 T%IMP%')).count || 0);
+  const count = async () => (await adminDb().from('ga_equipment').select('id', { count: 'exact', head: true }).like('name', '[自動測試]M7M8 T%IMP%')).count || 0;
   const file = m7Name('匯入.xlsx');
-  const EQ_MSG = '設備請改用期初建檔匯入';
+  const RETIRED_MSG = 'Excel 匯入已停用';
 
-  // 預檢：全過，但不寫入
-  const dry = await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: good, p_file_name: file, p_idempotency_key: 'k-dry', p_dry_run: true });
-  expect(dry.ok).toBe(true);
-  expect(dry.data).toMatchObject({ dry_run: true, committed: false, equipment_count: 0, facility_count: 3, store_count: 1 });
-  expect(dry.data.errors).toEqual([]);
-  expect(dry.data.rows[0].id).toBeUndefined();
-  expect(await count()).toBe(0);
-
-  // 設備列：預檢與寫入都逐列擋下，整批不寫入（資料庫函式自己擋，避免繞過畫面）
-  const eqRow = { row_no: 9, kind: 'EQUIPMENT', store_code: 'ZT05', category_code: codedCat.code, name: m7Name('IMP-EQ'), purchased_at: '2026-01-15' };
-  for (const dryRun of [true, false]) {
-    const r = await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: [...good, eqRow], p_file_name: file, p_idempotency_key: dryRun ? 'k-eq-dry' : 'k-eq', p_dry_run: dryRun });
-    expect(r.data.committed).toBe(false);
-    expect(r.data.errors.map((e: any) => [e.row_no, e.error.startsWith(EQ_MSG)])).toEqual([[9, true]]);
+  // 預檢與寫入：整批都不收，每列一則錯誤（設備列、設施列都一樣）
+  const eqRow = { row_no: 9, kind: 'EQUIPMENT', store_code: 'ZT05', category_code: 'MONI', name: m7Name('IMP-EQ'), purchased_at: '2026-01-15' };
+  for (const [key, dryRun] of [['k-dry', true], ['k-commit', false]] as const) {
+    const r = await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: [...good, eqRow], p_file_name: file, p_idempotency_key: key, p_dry_run: dryRun });
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    expect(r.data).toMatchObject({ committed: false, already_imported: false, equipment_count: 0, facility_count: 0, total: 4 });
+    expect(r.data.errors).toHaveLength(4);
+    expect(r.data.errors.every((e: any) => String(e.error).startsWith(RETIRED_MSG))).toBe(true);
+    expect(r.data.errors.map((e: any) => e.row_no)).toEqual([2, 3, 4, 9]);
   }
   expect(await count()).toBe(0);
-  // 只有設施管理權限者送設備列：不是 403，而是逐列報錯
-  const feq = await callFn(clients.ga_facility_edit, 'ga_ws_import_assets', { p_rows: [eqRow], p_file_name: file, p_idempotency_key: 'k-feq', p_dry_run: true });
-  expect(feq.data.errors[0].error).toContain(EQ_MSG);
+  expect((await rowsWhere('ga_asset_import_batches', 'idempotency_key', 'k-commit'))).toHaveLength(0);
 
-  // 有錯：整批不寫入，逐列回報
-  const bad = [...good, mk(4, { store_code: 'NOPE99' }), mk(5, { category_code: 'NOCAT' }), mk(6, { installed_at: '2026-13-45' }), mk(7, { name: ' ' }), mk(8, { status: 'BROKEN' })];
-  const bres = await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: bad, p_file_name: file, p_idempotency_key: 'k-bad', p_dry_run: false });
-  expect(bres.ok).toBe(true);
-  expect(bres.data.committed).toBe(false);
-  expect(bres.data.errors.map((e: any) => e.row_no)).toEqual([5, 6, 7, 8, 9]);
-  expect(bres.data.errors[0].error).toContain('NOPE99');
-  expect(await count()).toBe(0);
-  expect((await rowsWhere('ga_asset_import_batches', 'idempotency_key', 'k-bad'))).toHaveLength(0);
-
-  // 權限：沒有設施管理權限者 403（只有設備管理權限也不行）；沒有權限 403
-  expect((await callFn(clients.store_manager, 'ga_ws_import_assets', { p_rows: good, p_file_name: file, p_idempotency_key: 'k-p', p_dry_run: true })).status).toBe(403);
-  expect((await callFn(clients.ga_equipment_edit, 'ga_ws_import_assets', { p_rows: good, p_file_name: file, p_idempotency_key: 'k-p2', p_dry_run: true })).status).toBe(403);
-  const facOnly = await callFn(clients.ga_facility_edit, 'ga_ws_import_assets', { p_rows: [good[0]], p_file_name: file, p_idempotency_key: 'k-fac', p_dry_run: true });
-  expect(facOnly.data.errors).toEqual([]);
-  // kind 前後帶空白也要走同一個權限檢查（預檢與寫入用同一種正規化）
-  const padded = good.map((r: any) => ({ ...r, kind: ` ${r.kind} ` }));
-  expect((await callFn(clients.store_manager, 'ga_ws_import_assets', { p_rows: padded, p_file_name: file, p_idempotency_key: 'k-pad-sm', p_dry_run: false })).status).toBe(403);
-  expect((await callFn(clients.ga_equipment_edit, 'ga_ws_import_assets', { p_rows: padded, p_file_name: file, p_idempotency_key: 'k-pad-ee', p_dry_run: false })).status).toBe(403);
+  // 只有設施權限的人也一樣不收（不是 403，而是同一句停用說明；入口的權限由 API 層把關）
+  const facOnly = await callFn(clients.ga_facility_edit, 'ga_ws_import_assets', { p_rows: [good[0]], p_file_name: file, p_idempotency_key: 'k-fac', p_dry_run: false });
+  expect(facOnly.data.committed).toBe(false);
+  expect(facOnly.data.errors[0].error).toContain(RETIRED_MSG);
   expect(await count()).toBe(0);
   expect((await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: [], p_file_name: file, p_idempotency_key: 'k-e', p_dry_run: false })).status).toBe(400);
-  expect((await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: good, p_file_name: file, p_idempotency_key: '', p_dry_run: false })).status).toBe(400);
-
-  // 正式寫入
-  const ok = await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: good, p_file_name: file, p_idempotency_key: 'k-ok', p_dry_run: false });
-  expect(ok.data).toMatchObject({ committed: true, already_imported: false, equipment_count: 0, facility_count: 3 });
-  expect(await count()).toBe(3);
-  const created = ok.data.rows.map((r: any) => r.id);
-  expect(created).toHaveLength(3);
-  const facRows = (await adminDb().from('ga_facilities').select('*').in('id', created)).data as any[];
-  expect(facRows).toHaveLength(3);
-  for (const f of facRows) expect(f).toMatchObject({ store_id: sid.ZT05, onboarding_status: 'NEEDS_EQUIPMENT_PHOTO' });
-  expect(facRows.find((f) => f.name === m7Name('IMP1'))).toMatchObject({ quantity: 2, unit: '組' });
-  expect(facRows[0].specs.import_batch_id).toBe(ok.data.batch_id);
-  expect((await rowsWhere('ga_asset_import_batches', 'id', ok.data.batch_id))[0]).toMatchObject({ equipment_count: 0, facility_count: 3, total_rows: 3, created_by: gaUser });
-
-  // 同一識別碼重送：不重複建立
-  const again = await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: good, p_file_name: file, p_idempotency_key: 'k-ok', p_dry_run: false });
-  expect(again.data).toMatchObject({ committed: true, already_imported: true, batch_id: ok.data.batch_id });
-  expect(await count()).toBe(3);
-
-  // 檔案內設施代碼重複：整批失敗
-  const dup = [mk(11, { facility_code: 'M7M8DUPF0001' }), mk(12, { facility_code: 'M7M8DUPF0001' })];
-  const dres = await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: dup, p_file_name: file, p_idempotency_key: 'k-dup', p_dry_run: false });
-  expect(dres.data.committed).toBe(false);
-  expect(dres.data.errors.length).toBeGreaterThanOrEqual(1);
-  expect(await count()).toBe(3);
+  expect((await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: 'x', p_file_name: file, p_idempotency_key: 'k-x', p_dry_run: false })).status).toBe(400);
+  const tooMany = Array.from({ length: 501 }, (_, i) => mk(i + 100));
+  expect((await callFn(clients.ga_works, 'ga_ws_import_assets', { p_rows: tooMany, p_file_name: file, p_idempotency_key: 'k-many', p_dry_run: true })).status).toBe(400);
 });
 
 // ------------------------------------------------------------------ C. 維修紀錄（Q11）
 test('Q11 維修紀錄讀需求單與工單：總務看全部、門市負責人只看自己門市；分頁與搜尋；每台修過幾次', async () => {
-  const a = await seedEquipment('ZT01', eqCat.id, 'HIS-A');
-  const b = await seedEquipment('VW001', eqCat.id, 'HIS-B');
-  const f = await seedFacility('ZT01', facCat.id, 'HIS-F');
+  const a = await seedEquipment('ZT01', EQ_CAT, 'HIS-A');
+  const b = await seedEquipment('VW001', EQ_CAT, 'HIS-B');
+  const f = await seedFacilityCard('ZT01', 'HIS-F');
   await seedRepairRequest('ZT01', { equipmentId: a.id }, 'HIS-a1', 'COMPLETED', managerA);
   await seedRepairRequest('ZT01', { equipmentId: a.id }, 'HIS-a2', 'IN_PROGRESS', managerA);
   await seedRepairRequest('VW001', { equipmentId: b.id }, 'HIS-b1', 'PENDING_INTAKE', managerB);
-  await seedRepairRequest('ZT01', { facilityId: f.id }, 'HIS-f1', 'REJECTED', managerA);
+  await seedRepairRequest('ZT01', { equipmentId: f.id }, 'HIS-f1', 'REJECTED', managerA);
   // 非報修（添購單）不算
   await adminDb().from('ga_service_requests').insert({
     store_id: sid.ZT01, created_by: managerA, request_type: 'PURCHASE_SUPPLEMENT', title: m7Name('HIS-buy'), description: 'x', resource_type: 'OTHER_PURCHASE', main_status: 'PENDING_INTAKE',
@@ -465,23 +439,26 @@ test('Q11 維修紀錄讀需求單與工單：總務看全部、門市負責人�
 
   const ga = await callFn(clients.ga_works, 'ga_ws_asset_maintenance_history', { p_type: 'EQUIPMENT', p_search: 'HIS-' });
   expect(ga.ok).toBe(true);
-  expect(ga.data.rows.map((r: any) => r.title).sort()).toEqual([m7Name('HIS-a1'), m7Name('HIS-a2'), m7Name('HIS-b1')].sort());
-  expect(ga.data.total).toBe(3);
+  // 設施卡（07）也是設備卡，報修紀錄一起列在 EQUIPMENT 裡
+  expect(ga.data.rows.map((r: any) => r.title).sort()).toEqual([m7Name('HIS-a1'), m7Name('HIS-a2'), m7Name('HIS-b1'), m7Name('HIS-f1')].sort());
+  expect(ga.data.total).toBe(4);
   const mineA = await callFn(clients.store_manager, 'ga_ws_asset_maintenance_history', { p_type: 'EQUIPMENT', p_search: 'HIS-' });
-  expect(mineA.data.rows.map((r: any) => r.store_code)).toEqual(['ZT01', 'ZT01']);
+  expect(mineA.data.rows.map((r: any) => r.store_code)).toEqual(['ZT01', 'ZT01', 'ZT01']);
   expect(mineA.data.rows.every((r: any) => r.work_order === null || r.work_order.assignee_name === null)).toBe(true);
   // 店長指定別店資產：看不到
   expect((await callFn(clients.store_manager, 'ga_ws_asset_maintenance_history', { p_type: 'EQUIPMENT', p_asset_id: b.id })).data.total).toBe(0);
   expect((await callFn(clients.denied, 'ga_ws_asset_maintenance_history', { p_type: 'EQUIPMENT' })).status).toBe(403);
   // 狀態與分頁
   expect((await callFn(clients.ga_works, 'ga_ws_asset_maintenance_history', { p_type: 'EQUIPMENT', p_search: 'HIS-', p_status: 'OPEN' })).data.total).toBe(2);
-  expect((await callFn(clients.ga_works, 'ga_ws_asset_maintenance_history', { p_type: 'EQUIPMENT', p_search: 'HIS-', p_status: 'CLOSED' })).data.total).toBe(1);
+  expect((await callFn(clients.ga_works, 'ga_ws_asset_maintenance_history', { p_type: 'EQUIPMENT', p_search: 'HIS-', p_status: 'CLOSED' })).data.total).toBe(2); // 已完成的 a1 與已拒絕的設施卡 f1
   const page = await callFn(clients.ga_works, 'ga_ws_asset_maintenance_history', { p_type: 'EQUIPMENT', p_search: 'HIS-', p_limit: 1, p_offset: 1 });
   expect(page.data.rows).toHaveLength(1);
-  expect(page.data.total).toBe(3);
+  expect(page.data.total).toBe(4);
   // 搜尋框輸入逗號、括號、百分號不會壞
-  expect((await callFn(clients.ga_works, 'ga_ws_asset_maintenance_history', { p_type: 'FACILITY', p_search: '(,%)' })).ok).toBe(true);
-  expect((await callFn(clients.ga_works, 'ga_ws_asset_maintenance_history', { p_type: 'FACILITY', p_search: 'HIS-f1' })).data.total).toBe(1);
+  expect((await callFn(clients.ga_works, 'ga_ws_asset_maintenance_history', { p_type: 'EQUIPMENT', p_search: '(,%)' })).ok).toBe(true);
+  expect((await callFn(clients.ga_works, 'ga_ws_asset_maintenance_history', { p_type: 'EQUIPMENT', p_search: 'HIS-f1' })).data.total).toBe(1);
+  // 沒有「設施」資產類型：傳 FACILITY 回 400
+  expect((await callFn(clients.ga_works, 'ga_ws_asset_maintenance_history', { p_type: 'FACILITY', p_search: 'HIS-f1' })).status).toBe(400);
 
   const sum = await callFn(clients.ga_works, 'ga_ws_asset_repair_summary', { p_type: 'EQUIPMENT', p_search: 'HIS-A' });
   expect(sum.data.rows).toHaveLength(1);

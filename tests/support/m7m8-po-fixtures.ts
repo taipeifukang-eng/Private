@@ -22,8 +22,12 @@ export const PERM = {
   vendorView: 'general_affairs.vendor.view',
   vendorManage: 'general_affairs.vendor.manage',
   equipmentManage: 'general_affairs.equipment.manage',
+  locationManage: 'general_affairs.inventory_location.manage',
   equipmentView: 'general_affairs.equipment.view',
   facilityManage: 'general_affairs.facility.manage',
+  // 第二批整併：商品主檔（品號、品類、貼標位置說明與範例圖、適用料件）
+  itemMasterManage: 'general_affairs.item_master.manage',
+  itemMasterView: 'general_affairs.item_master.view',
   // ga-s2 F3：設備型號（貼標位置說明與範例圖）
   equipmentTemplateManage: 'general_affairs.equipment_template.manage',
   equipmentTemplateView: 'general_affairs.equipment_template.view',
@@ -82,13 +86,15 @@ export const PO_ACCOUNTS = {
   admin: [] as string[],
   // 第 4 批 G26：設備管理權限（序號補填）、門市店長（只有名單身分，沒有任何權限；A = VW001、B = ZT01）
   eq_manage: [PERM.equipmentManage],
+  // 庫存位置管理＋料件查看（位置料件設定）
+  loc_manage: [PERM.locationManage, PERM.partView],
   purchaser_eq: [...THREE, PERM.equipmentManage],
   // 第 4 批 G27：總務（設備管理＋需求單管理與看全部）、只有設備查看
   tf_ga: [PERM.equipmentManage, PERM.facilityManage, PERM.equipmentView, PERM.requestManage, PERM.requestViewAll, PERM.requestViewOwn, PERM.serviceAccess],
   tf_view: [PERM.equipmentView],
-  // ga-s2 F3：型號管理者（可編輯貼標說明與範例圖、印標籤）、只能看型號的人
-  tpl_ga: [PERM.equipmentTemplateManage, PERM.equipmentManage, PERM.equipmentView, PERM.serviceAccess],
-  tpl_view: [PERM.equipmentTemplateView, PERM.serviceAccess],
+  // 第二批整併：型號已併入品號。tpl_ga＝品號管理者（可編輯貼標說明與範例圖、印標籤）、tpl_view＝只能看品號的人（帳號鍵名沿用，避免改壞既有 spec）
+  tpl_ga: [PERM.itemMasterManage, PERM.partManage, PERM.partView, PERM.equipmentManage, PERM.equipmentView, PERM.serviceAccess],
+  tpl_view: [PERM.itemMasterView, PERM.partView, PERM.serviceAccess],
   storemgr_a: [] as string[],
   storemgr_b: [] as string[],
   // ga-s2 F4 設備報廢單：總務（設備管理＋查看）、只有報廢確認的主管（兩位，驗證換人確認）、同時有設備管理與報廢確認的人（驗證自己提出不能自己確認）、

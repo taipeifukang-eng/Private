@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
 import { apiForUser } from '../support/cv01-fixtures';
-import { adminDb, assertGaBaseline, cleanupM7M8, m7Name, seedCategory, seedLocation, seedLocationPart, seedPart, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, m7Name, seedLocation, seedLocationPart, seedPartWithCategory, stores } from '../support/m7m8-fixtures';
 import { seedVendor, setupPoUsers, type PoUser } from '../support/m7m8-po-fixtures';
 import { noPageOverflow, openGaCenter, openGaSide, pageForUser, shell } from '../support/g01-ui';
 import { dialog } from '../support/g12-ui';
@@ -41,8 +41,7 @@ test.beforeAll(async () => {
   }
   const st = await stores();
   sid = { VW001: st.VW001.id };
-  const cat = await seedCategory('part', 'F1U');
-  part = await seedPart(cat.id, 'F1U-P1');
+  part = await seedPartWithCategory('PAPR', 'F1U-P1');
   loc = await seedLocation(null, 'F1U-W');
   await seedLocationPart(loc.id, part.id);
   vendor = await seedVendor('F1U');
@@ -70,6 +69,7 @@ test('店長開單：實際提出日欄位限制與前端錯誤；補登送出�
     const input = page.getByTestId('rc-reported-on').locator('visible=true');
     await expect(input).toHaveAttribute('max', today());
     await expect(input).toHaveAttribute('min', ago(60));
+    await expect(page.getByTestId('f-kind').locator('visible=true').locator('option')).toHaveText(['設備或店內設施', '我不確定，讓總務判斷']); // 設施併入設備卡（07），沒有獨立的「環境」選項
     await page.getByTestId('f-kind').locator('visible=true').selectOption('UNKNOWN');
     const title = m7Name('補登提出日');
     await page.getByTestId('f-title').locator('visible=true').fill(title);

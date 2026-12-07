@@ -1,11 +1,10 @@
-// G06／G08 設備與設施主檔 API（兩者同結構，用 kind 區分：equipment／facilities）。
+// G06 設備主檔 API。整併第二批起設施（管理分類 07）也是設備卡，舊的設施 API 只回 410。
 // Q5：只有店長身分（沒有設備／設施查看或管理權限）時只看基本欄位，由伺服端挑欄位（資料庫端就不取敏感欄位）。
 // Q8：報廢／退役後總務可「恢復使用並重新啟用 QR」，token 不變。Q10：有未結案單禁止刪除並顯示張數；編輯不能改所屬門市，另有「更正所屬門市」。
 // 編輯只更新有改的欄位（specs 合併，修正舊版整包清空「購買來源供應商」「保固申請方式」）；保固以台北時間到期日當天結束才過期。
 // 所有寫入以使用者登入身分執行（RLS 與資料庫函式判斷權限）；多步驟寫入在資料庫函式內全成或全不變。
 import { NextRequest } from "next/server";
 import { validateDeletionReason as equipmentReason, validateEquipmentPayload } from "../../general-affairs/equipment/validation";
-import { validateDeletionReason as facilityReason, validateFacilityPayload } from "../../general-affairs/facilities/validation";
 import { adminClient } from "../server";
 import { dbCan, GA } from "./access";
 import {
@@ -25,40 +24,35 @@ const PROPERTY = "part_id,property_type,property_no,legacy_property_no,asset_cla
 const QR = "qr_token,qr_token_issued_at,qr_token_revoked_at";
 const ONBOARDING = "onboarding_status,onboarding_review_note,onboarding_reviewed_at,onboarding_reviewed_by,onboarding_requires_primary_photo,onboarding_requires_label_photo";
 const FULL_SELECT: Record<AssetKind, string> = {
-  equipment: `id,store_id,category_id,template_id,name,asset_code,barcode,brand,model,serial_number,status,criticality,area,location_detail,purpose,installed_at,purchased_at,activated_at,purchase_amount,specs,tags,notes,has_warranty,warranty_end_date,image_path,created_at,updated_at,${PROPERTY},${ONBOARDING},${QR}`,
-  facilities: `id,store_id,category_id,facility_template_id,name,facility_code,status,criticality,area,location_detail,quantity,unit,is_fixed_asset,installed_at,purchased_at,purchase_unit_amount,purchase_amount,last_renovated_at,description,specs,tags,image_path,notes,created_at,updated_at,${ONBOARDING},${QR}`,
+  equipment: `id,store_id,name,asset_code,barcode,brand,model,serial_number,status,criticality,area,location_detail,purpose,installed_at,purchased_at,activated_at,purchase_amount,specs,tags,notes,has_warranty,warranty_end_date,image_path,created_at,updated_at,${PROPERTY},${ONBOARDING},${QR}`,
 };
 const BASIC_SELECT: Record<AssetKind, string> = {
   equipment: basicSelect("equipment"),
-  facilities: basicSelect("facilities"),
 };
-const CATEGORY_TABLE: Record<AssetKind, string> = { equipment: "ga_equipment_categories", facilities: "ga_facility_categories" };
-const TEMPLATE_TABLE: Record<AssetKind, { table: string; column: string; select: string }> = {
-  equipment: { table: "ga_equipment_templates", column: "template_id", select: "id,name,brand,model" },
-  facilities: { table: "ga_facility_templates", column: "facility_template_id", select: "id,code,name,brand,model" },
-};
-const CODE_COLUMN: Record<AssetKind, string> = { equipment: "asset_code", facilities: "facility_code" };
+const CODE_COLUMN: Record<AssetKind, string> = { equipment: "asset_code" };
 /** 詳情、新增、編輯回傳整列（與舊版相同）；清單用明確欄位。 */
 const SORT_COLUMNS: Record<AssetKind, Set<string>> = {
   equipment: new Set(["name", "asset_code", "status", "updated_at", "created_at", "warranty_end_date"]),
-  facilities: new Set(["name", "facility_code", "status", "area", "updated_at", "created_at", "installed_at", "last_renovated_at", "warranty_end_date"]),
 };
 const ATTENTION_STATUS: Record<AssetKind, string[]> = {
   equipment: ["TEMPORARILY_STOPPED", "RETIRED", "SCRAPPED"],
-  facilities: ["PARTIALLY_DAMAGED", "OUT_OF_SERVICE", "UNDER_RENOVATION", "RETIRED"],
 };
 const PERMS: Record<AssetKind, { view: string; manage: string }> = {
   equipment: { view: GA.equipmentView, manage: GA.equipmentManage },
-  facilities: { view: GA.facilityView, manage: GA.facilityManage },
 };
-const NOUN: Record<AssetKind, string> = { equipment: "設備", facilities: "設施" };
+const NOUN: Record<AssetKind, string> = { equipment: "設備" };
 
-export type AssetAccess = { level: AssetLevel; manage: boolean; storeIds: string[] | null };
+/** 設施舊 API 停用說明（整併第二批）。 */
+export const FACILITY_RETIRED_MESSAGE = "設施已併入設備清冊（管理分類 07 設施），請改用設備清冊與期初建檔";
+
+export type AssetAccess = { level: AssetLevel; manage: boolean; storeIds: string[] | null; facilityOnly?: boolean };
 
 /** 取得登入者對這類資產的存取層級。有查看或管理權限看全部欄位；只有店長名單身分看自己門市的基本欄位；其餘 403。 */
 export async function assetAccess(ctx: Context, kind: AssetKind): Promise<AssetAccess> {
   const manage = dbCan(ctx.permissions, PERMS[kind].manage);
   if (manage || dbCan(ctx.permissions, PERMS[kind].view)) return { level: "full", manage, storeIds: null };
+  // D11：設施查看／管理只能看、改 07 設施卡（範圍由資料庫列級權限限制；非 07 卡讀不到、改不了）。刪除、恢復、更正門市仍要設備管理權限。
+  if (kind === "equipment" && dbCan(ctx.permissions, GA.facilityView, GA.facilityManage)) return { level: "full", manage: dbCan(ctx.permissions, GA.facilityManage), storeIds: null, facilityOnly: true };
   if (!hasGaCenterSwitch(ctx)) throw new GaError(403, `沒有${NOUN[kind]}查看權限`);
   const mine = ((await must(adminClient().from("store_managers").select("store_id").eq("user_id", ctx.user.id))) as any[]) || [];
   const storeIds = Array.from(new Set(mine.map((r) => r.store_id as string)));
@@ -78,8 +72,8 @@ function requireUuid(value: unknown, label: string) {
 export function equipmentApi(ctx: Context, request: NextRequest, rest: string[]) {
   return assetApi(ctx, request, rest, "equipment");
 }
-export function facilitiesApi(ctx: Context, request: NextRequest, rest: string[]) {
-  return assetApi(ctx, request, rest, "facilities");
+export async function facilitiesApi(_ctx: Context, _request: NextRequest, _rest: string[]): Promise<Response> {
+  throw new GaError(410, FACILITY_RETIRED_MESSAGE, { code: "FACILITY_RETIRED" });
 }
 
 async function assetApi(ctx: Context, request: NextRequest, rest: string[], kind: AssetKind) {
@@ -97,10 +91,10 @@ async function assetApi(ctx: Context, request: NextRequest, rest: string[], kind
   if (id && action === "restore" && m === "POST") return restore(ctx, kind, request, id);
   if (id && action === "events" && m === "GET") return events(ctx, kind, id);
   // 商品主檔與財產編號：改判斷、選資產分類碼、安裝於、財產事件（只有設備；權限由資料庫函式再判斷一次）
-  if (kind === "equipment" && id && action === "judgement" && m === "POST") return changeJudgement(ctx, request, id);
-  if (kind === "equipment" && id && action === "asset-class" && m === "POST") return setAssetClass(ctx, request, id);
-  if (kind === "equipment" && id && action === "install" && m === "POST") return installEquipment(ctx, request, id);
-  if (kind === "equipment" && id && action === "property-events" && m === "GET") return propertyEvents(ctx, id);
+  if (id && action === "judgement" && m === "POST") return changeJudgement(ctx, request, id);
+  if (id && action === "asset-class" && m === "POST") return setAssetClass(ctx, request, id);
+  if (id && action === "install" && m === "POST") return installEquipment(ctx, request, id);
+  if (id && action === "property-events" && m === "GET") return propertyEvents(ctx, id);
   throw new GaError(404, "找不到這個功能");
 }
 
@@ -160,24 +154,24 @@ async function propertyEvents(ctx: Context, rawId: string) {
 }
 
 // ---------------------------------------------------------------------------------------- 關聯資料與縮圖
+/** 門市與品類（設備卡的品類來自品號：part -> 品類）。基本層級也要看到品類名稱。 */
 async function relations(kind: AssetKind, rows: any[], level: AssetLevel) {
   if (!rows.length) return;
   const admin: any = adminClient();
   const storeIds = Array.from(new Set(rows.map((r) => r.store_id).filter(Boolean)));
-  const catIds = Array.from(new Set(rows.map((r) => r.category_id).filter(Boolean)));
-  const tpl = TEMPLATE_TABLE[kind];
-  const tplIds = level === "full" ? Array.from(new Set(rows.map((r) => r[tpl.column]).filter(Boolean))) : [];
-  const [stores, cats, tpls] = await Promise.all([
+  const partIds = Array.from(new Set(rows.map((r) => r.part_id).filter(Boolean)));
+  const [stores, parts] = await Promise.all([
     storeIds.length ? must(admin.from("stores").select("id,store_code,store_name,short_name").in("id", storeIds)) : [],
-    catIds.length ? must(admin.from(CATEGORY_TABLE[kind]).select("id,name,code").in("id", catIds)) : [],
-    tplIds.length ? must(admin.from(tpl.table).select(tpl.select).in("id", tplIds)) : [],
+    partIds.length ? must(admin.from("ga_parts").select("id,item_category_id").in("id", partIds)) : [],
   ]);
+  const catIds = Array.from(new Set(((parts as any[]) || []).map((p) => p.item_category_id).filter(Boolean)));
+  const cats = catIds.length ? await must(admin.from("ga_item_categories").select("id,code,name,mgmt_code").in("id", catIds)) : [];
   const byId = (list: any) => new Map(((list as any[]) || []).map((r) => [r.id, r]));
-  const s = byId(stores), c = byId(cats), t = byId(tpls);
+  const s = byId(stores), p = byId(parts), c = byId(cats);
   for (const r of rows) {
     r.store = s.get(r.store_id) || null;
-    r.category = c.get(r.category_id) || null;
-    if (level === "full") r.template = t.get(r[tpl.column]) || null;
+    r.item_category = c.get(p.get(r.part_id)?.item_category_id) || null;
+    r.is_facility = r.item_category?.mgmt_code === "07";
   }
   if (kind === "equipment" && level === "full") await propertyRelations(rows);
 }
@@ -190,7 +184,7 @@ async function propertyRelations(rows: any[]) {
   const hostIds = Array.from(new Set(rows.map((r) => r.installed_in_equipment_id).filter(Boolean)));
   const [custody, parts, classes, hosts] = await Promise.all([
     must(admin.from("ga_equipment_custody_v").select("equipment_id,holder_kind,use_department_name,location_name,custodian_kind,custodian_name").in("equipment_id", ids)),
-    partIds.length ? must(admin.from("ga_parts").select("id,name,part_code,legacy_part_code").in("id", partIds)) : [],
+    partIds.length ? must(admin.from("ga_parts").select("id,name,part_code,legacy_part_code,brand,model").in("id", partIds)) : [],
     must(admin.from("ga_asset_classes").select("code,name")),
     hostIds.length ? must(admin.from("ga_equipment").select("id,name,asset_code").in("id", hostIds)) : [],
   ]);
@@ -249,49 +243,40 @@ async function warrantyDocuments(kind: AssetKind, rows: any[]) {
   for (const r of rows) r.warranty_documents = byAsset.get(r.id) || [];
 }
 
-/** 分類含子孫的 id（搜尋與篩選用）。 */
-async function categoryWithDescendants(ctx: Context, kind: AssetKind, id: string) {
-  const rows = ((await must((ctx.auth as any).from(CATEGORY_TABLE[kind]).select("id,parent_id").is("deleted_at", null).range(0, 4999))) as any[]) || [];
-  const children = new Map<string, string[]>();
-  for (const r of rows) if (r.parent_id) children.set(r.parent_id, [...(children.get(r.parent_id) || []), r.id]);
-  const out = new Set<string>([id]);
-  const stack = [id];
-  while (stack.length) for (const c of children.get(stack.pop()!) || []) if (!out.has(c)) { out.add(c); stack.push(c); }
-  return Array.from(out);
-}
-
 // ---------------------------------------------------------------------------------------- 清單
 type Filters = {
-  search: string; storeId: string; templateId: string; categoryIds: string[] | null; status: string; onboarding: string; warranty: WarrantyFilter | ""; area: string; templateUnlinked: boolean;
+  search: string; storeId: string; itemCategoryId: string; mgmtCode: string; status: string; onboarding: string; warranty: WarrantyFilter | ""; area: string;
 };
 
-function parseFilters(p: URLSearchParams, kind: AssetKind): Filters {
+function parseFilters(p: URLSearchParams): Filters {
   const storeId = (p.get("storeId") || "").trim();
-  const templateId = (p.get("templateId") || "").trim();
   const warranty = (p.get("warranty") || "").trim();
+  // 品類篩選：categoryId（舊參數名）與 itemCategoryId 都收；管理分類 mgmtCode（例如 07 設施）。
+  const itemCategoryId = (p.get("itemCategoryId") || p.get("categoryId") || "").trim();
+  const mgmtCode = (p.get("mgmtCode") || "").trim();
   if (storeId && !isUuid(storeId)) throw new GaError(400, "門市 id 格式錯誤");
-  if (templateId && !isUuid(templateId)) throw new GaError(400, "型號 id 格式錯誤");
+  if (itemCategoryId && !isUuid(itemCategoryId)) throw new GaError(400, "品類 id 格式錯誤");
+  if (mgmtCode && !/^[0-9]{2}$/.test(mgmtCode)) throw new GaError(400, "管理分類格式錯誤");
   if (warranty && !(WARRANTY_FILTERS as readonly string[]).includes(warranty)) throw new GaError(400, "保固篩選條件錯誤");
   return {
-    search: (p.get("search") || "").trim(), storeId, templateId, categoryIds: null, status: (p.get("status") || "").trim(), warranty: warranty as WarrantyFilter | "",
-    onboarding: (p.get("onboardingStatus") || "").trim(), area: (p.get("area") || "").trim(), templateUnlinked: p.get("templateStatus") === "unlinked" && kind === "equipment",
+    search: (p.get("search") || "").trim(), storeId, itemCategoryId, mgmtCode, status: (p.get("status") || "").trim(), warranty: warranty as WarrantyFilter | "",
+    onboarding: (p.get("onboardingStatus") || "").trim(), area: (p.get("area") || "").trim(),
   };
 }
 
-const SPEC_HAS = "specs->>facility_has_warranty";
-const SPEC_END = "specs->>facility_warranty_end_date";
+/** 依品類或管理分類篩選時，內連接品號與品類（D24：不加冗餘欄位）。 */
+const joinsPart = (f: Filters) => !!(f.itemCategoryId || f.mgmtCode);
+const PART_JOIN = "ga_parts!inner(item_category_id,ga_item_categories!inner(mgmt_code))";
+const withJoin = (select: string, f: Filters) => (joinsPart(f) ? `${select},${PART_JOIN}` : select);
 
-/** 保固條件：設備用欄位，設施用 specs 內的鍵；以台北今天為基準。 */
-function applyWarranty(q: any, kind: AssetKind, f: WarrantyFilter, range: { today: string; expiringEnd: string }) {
-  const has = kind === "equipment" ? "has_warranty" : SPEC_HAS;
-  const end = kind === "equipment" ? "warranty_end_date" : SPEC_END;
-  const yes = kind === "equipment" ? true : "true";
-  if (f === "none") return kind === "equipment" ? q.eq(has, false) : q.or(`${SPEC_HAS}.is.null,${SPEC_HAS}.neq.true`);
-  q = q.eq(has, yes);
-  if (f === "missing") return q.is(end, null);
-  if (f === "expired") return q.lt(end, range.today);
-  if (f === "expiring") return q.gte(end, range.today).lte(end, range.expiringEnd);
-  return q.gt(end, range.expiringEnd);
+/** 保固條件：以台北今天為基準。 */
+function applyWarranty(q: any, _kind: AssetKind, f: WarrantyFilter, range: { today: string; expiringEnd: string }) {
+  if (f === "none") return q.eq("has_warranty", false);
+  q = q.eq("has_warranty", true);
+  if (f === "missing") return q.is("warranty_end_date", null);
+  if (f === "expired") return q.lt("warranty_end_date", range.today);
+  if (f === "expiring") return q.gte("warranty_end_date", range.today).lte("warranty_end_date", range.expiringEnd);
+  return q.gt("warranty_end_date", range.expiringEnd);
 }
 
 function applyFilters(q: any, kind: AssetKind, level: AssetLevel, access: AssetAccess, f: Filters, range: { today: string; expiringEnd: string }) {
@@ -299,13 +284,12 @@ function applyFilters(q: any, kind: AssetKind, level: AssetLevel, access: AssetA
   if (access.storeIds) q = q.in("store_id", access.storeIds);
   if (f.search) {
     // 基本層級只能用名稱與編號搜尋，避免用序號、品牌型號探測看不到的欄位。
-    const cols = level === "basic" ? ["name", CODE_COLUMN[kind]] : kind === "equipment" ? ["name", "asset_code", "barcode", "brand", "model", "serial_number", "property_no", "legacy_property_no"] : ["name", "facility_code", "area", "location_detail"];
+    const cols = level === "basic" ? ["name", CODE_COLUMN[kind]] : ["name", "asset_code", "barcode", "brand", "model", "serial_number", "property_no", "legacy_property_no"];
     q = q.or(orIlike(cols, f.search));
   }
   if (f.storeId) q = q.eq("store_id", f.storeId);
-  if (f.templateId && level === "full") q = q.eq(TEMPLATE_TABLE[kind].column, f.templateId);
-  if (f.templateUnlinked && level === "full") q = q.is("template_id", null);
-  if (f.categoryIds) q = q.in("category_id", f.categoryIds);
+  if (f.itemCategoryId) q = q.eq("ga_parts.item_category_id", f.itemCategoryId);
+  if (f.mgmtCode) q = q.eq("ga_parts.ga_item_categories.mgmt_code", f.mgmtCode);
   if (f.status) q = q.eq("status", f.status);
   if (f.onboarding) q = q.eq("onboarding_status", f.onboarding);
   if (f.area) q = q.eq("area", f.area);
@@ -316,33 +300,31 @@ function applyFilters(q: any, kind: AssetKind, level: AssetLevel, access: AssetA
 async function list(ctx: Context, kind: AssetKind, url: URL) {
   const access = await assetAccess(ctx, kind);
   const { page, pageSize, from, to } = parsePaging(url.searchParams);
-  const f = parseFilters(url.searchParams, kind);
-  const categoryId = (url.searchParams.get("categoryId") || "").trim();
-  if (categoryId) {
-    requireUuid(categoryId, "分類 id");
-    f.categoryIds = await categoryWithDescendants(ctx, kind, categoryId);
-  }
+  const f = parseFilters(url.searchParams);
+  if (access.facilityOnly) f.mgmtCode = "07"; // D11：只有設施權限的人一律只列 07 設施卡（改用服務端身分查詢，範圍由這裡限定）
   const sortBy = SORT_COLUMNS[kind].has(url.searchParams.get("sortBy") || "") ? url.searchParams.get("sortBy")! : "updated_at";
   const ascending = (url.searchParams.get("sortDir") || url.searchParams.get("sortOrder")) === "asc";
   const range = warrantyRanges();
-  const client: any = ctx.auth;
-  const select = access.level === "full" ? FULL_SELECT[kind] : BASIC_SELECT[kind];
+  // 店長（基本層級）沒有品類主檔的讀取權，依品類／管理分類篩選要內連接品號與品類；改用服務端身分查詢。
+  // 範圍仍由 applyFilters 的 store_id 限制在他自己的門市，且只選基本欄位，不會多給資料。
+  const client: any = (access.level === "basic" && access.storeIds && joinsPart(f)) || access.facilityOnly ? adminClient() : ctx.auth;
+  const select = withJoin(access.level === "full" ? FULL_SELECT[kind] : BASIC_SELECT[kind], f);
   const res = await applyFilters(client.from(ASSET_TABLE[kind]).select(select, { count: "exact" }), kind, access.level, access, f, range)
-    .order(kind === "facilities" && sortBy === "warranty_end_date" ? SPEC_END : sortBy, { ascending }).order("id").range(from, to);
+    .order(sortBy, { ascending }).order("id").range(from, to);
   if (res.error) throw dbError(res.error);
-  const rows = ((res.data || []) as any[]).map((r) => ({ ...r }));
+  const rows = ((res.data || []) as any[]).map(({ ga_parts: _join, ...r }) => ({ ...r }));
   await Promise.all([relations(kind, rows, access.level), thumbnails(kind, rows), access.level === "full" && url.searchParams.get("withWarrantyDocs") === "1" ? warrantyDocuments(kind, rows) : Promise.resolve()]);
 
   // 統計卡（符合目前篩選的精確筆數，不是只算這一頁）
   const count = async (extra?: (q: any) => any) => {
-    let q = applyFilters(client.from(ASSET_TABLE[kind]).select("id", { count: "exact", head: true }), kind, access.level, access, f, range);
+    let q = applyFilters(client.from(ASSET_TABLE[kind]).select(withJoin("id", f), { count: "exact", head: true }), kind, access.level, access, f, range);
     if (extra) q = extra(q);
     const r = await q;
     if (r.error) throw dbError(r.error);
     return r.count || 0;
   };
-  const hasKey = kind === "equipment" ? "has_warranty.eq.true" : `${SPEC_HAS}.eq.true`;
-  const endKey = kind === "equipment" ? "warranty_end_date" : SPEC_END;
+  const hasKey = "has_warranty.eq.true";
+  const endKey = "warranty_end_date";
   const [attention, warrantyAttention] = await Promise.all([
     count((q) => q.in("status", ATTENTION_STATUS[kind])),
     count((q) => q.or(`and(${hasKey},${endKey}.is.null),and(${hasKey},${endKey}.lte.${range.expiringEnd})`)),
@@ -353,7 +335,7 @@ async function list(ctx: Context, kind: AssetKind, url: URL) {
   if (url.searchParams.get("warrantyStats") === "1") {
     const base = { ...f, warranty: "" as const };
     const counts = await Promise.all(WARRANTY_FILTERS.map(async (w) => {
-      const r = await applyWarranty(applyFilters(client.from(ASSET_TABLE[kind]).select("id", { count: "exact", head: true }), kind, access.level, access, base, range), kind, w, range);
+      const r = await applyWarranty(applyFilters(client.from(ASSET_TABLE[kind]).select(withJoin("id", base), { count: "exact", head: true }), kind, access.level, access, base, range), kind, w, range);
       if (r.error) throw dbError(r.error);
       return [w, r.count || 0] as const;
     }));
@@ -364,7 +346,7 @@ async function list(ctx: Context, kind: AssetKind, url: URL) {
     meta: pagingMeta(page, pageSize, total),
     total,
     stats: { total, attention, warrantyAttention, ...(warrantyBuckets ? { warrantyBuckets } : {}) },
-    permissions: { manage: access.manage, level: access.level, seeFull: access.level === "full" },
+    permissions: { manage: access.manage, level: access.level, seeFull: access.level === "full", facilityOnly: access.facilityOnly === true },
   });
 }
 
@@ -387,12 +369,6 @@ async function warnings(ctx: Context, kind: AssetKind, row: Record<string, any>)
       const r = await client.from("ga_equipment").select("id", { count: "exact", head: true }).eq("brand", row.brand).eq("model", row.model).eq("serial_number", row.serial_number).is("deleted_at", null).neq("id", row.id);
       if (!r.error && (r.count || 0) > 0) out.push({ code: "POSSIBLE_DUPLICATE_SERIAL", message: "同品牌、型號、序號已有其他未刪除設備，請確認是否重複建檔。", duplicate_count: r.count });
     }
-  } else if (row.store_id && row.category_id && row.name) {
-    let q = client.from("ga_facilities").select("id", { count: "exact", head: true }).eq("store_id", row.store_id).eq("category_id", row.category_id).ilike("name", String(row.name).trim()).is("deleted_at", null).neq("id", row.id);
-    q = row.area ? q.eq("area", row.area) : q.is("area", null);
-    q = row.location_detail ? q.eq("location_detail", row.location_detail) : q.is("location_detail", null);
-    const r = await q;
-    if (!r.error && (r.count || 0) > 0) out.push({ code: "POSSIBLE_DUPLICATE_FACILITY", message: "同門市、分類、名稱、區域與位置已有其他未刪除設施，請確認是否重複建檔。", duplicate_count: r.count });
   }
   return out;
 }
@@ -401,7 +377,7 @@ async function one(ctx: Context, kind: AssetKind, rawId: string) {
   const access = await assetAccess(ctx, kind);
   const row = await loadOne(ctx, kind, rawId, access);
   await Promise.all([relations(kind, [row], access.level), thumbnails(kind, [row])]);
-  // 進行中的轉移單（讀不到就當沒有：轉移單表有自己的讀取範圍）
+  // 進行中的設備轉移單（讀不到就當沒有：設備轉移單表有自己的讀取範圍）
   const t = await (ctx.auth as any).from("ga_asset_transfers").select("id,transfer_no,status,from_store_id,to_store_id,from_kind,to_kind,open_request_count,requested_at")
     .eq("asset_type", ASSET_TYPE[kind]).eq("asset_id", row.id).in("status", ["PENDING_HANDOVER", "PENDING_RECEIVE"]).maybeSingle();
   row.open_transfer = t.error ? null : t.data || null;
@@ -413,30 +389,25 @@ async function one(ctx: Context, kind: AssetKind, rawId: string) {
 }
 
 // ---------------------------------------------------------------------------------------- 新增
-const reasonOf = (kind: AssetKind, value: unknown) => validated(() => (kind === "equipment" ? equipmentReason(value) : facilityReason(value)));
+const reasonOf = (_kind: AssetKind, value: unknown) => validated(() => equipmentReason(value));
 
 export const EQUIPMENT_CREATE_CLOSED = "新增設備請改用「商品與財產 → 期初建檔」的單筆新增，才會有品號與財產編號";
-async function create(ctx: Context, kind: AssetKind, request: NextRequest) {
+async function create(ctx: Context, kind: AssetKind, _request: NextRequest): Promise<Response> {
   requireManage(ctx, kind);
-  // 整併第一批 A1：設備不再能從這裡單筆新增，一律走期初建檔（才會有品號、設備卡號與財產編號）。設施第二批才併入，這裡維持可用。
-  if (kind === "equipment") throw new GaError(400, EQUIPMENT_CREATE_CLOSED, { code: "USE_PROPERTY_OPENING" });
-  const b = await body(request);
-  const payload = validated(() => validateFacilityPayload(b)) as Record<string, any>;
-  const created = (await must((ctx.auth as any).from("ga_facilities").insert(payload).select("*").single())) as any;
-  await relations(kind, [created], "full");
-  return respond({ data: pickAssetFields(kind, created, "full"), items: [pickAssetFields(kind, created, "full")], createdCount: 1, warnings: await warnings(ctx, kind, created) }, 201);
+  // 整併第一批 A1：設備不再能從這裡單筆新增，一律走期初建檔（才會有品號、設備卡號與財產編號）。設施（07）也一樣。
+  throw new GaError(400, EQUIPMENT_CREATE_CLOSED, { code: "USE_PROPERTY_OPENING" });
 }
 
 // ---------------------------------------------------------------------------------------- 編輯
 async function update(ctx: Context, kind: AssetKind, request: NextRequest, rawId: string) {
-  requireManage(ctx, kind);
+  if (!dbCan(ctx.permissions, GA.facilityManage)) requireManage(ctx, kind); // 設施管理可改 07 卡（資料庫列級權限限制範圍）
   requireUuid(rawId, `${NOUN[kind]} id`);
   const b = await body(request);
   if (Object.prototype.hasOwnProperty.call(b, "store_id")) throw new GaError(400, STORE_ID_EDIT_MESSAGE, { code: "STORE_NOT_EDITABLE" });
   const expected = typeof b.expected_updated_at === "string" ? b.expected_updated_at : "";
   if (!expected) throw new GaError(400, "缺少 expected_updated_at（請先載入資料再儲存）");
   const { expected_updated_at: _drop, ...fields } = b;
-  const normalized = validated(() => (kind === "equipment" ? validateEquipmentPayload(fields, { partial: true }) : validateFacilityPayload(fields, { partial: true }))) as Record<string, any>;
+  const normalized = validated(() => validateEquipmentPayload(fields, { partial: true })) as Record<string, any>;
   // 保固：舊版整包送 specs: {} 會清空供應商與保固申請方式；改為只送有改的欄位，specs 合併。
   const select = "*"; // 與舊版相同：整列回傳
   const current = (await must((ctx.auth as any).from(ASSET_TABLE[kind]).select(select).eq("id", rawId).is("deleted_at", null).maybeSingle())) as any;
@@ -449,7 +420,7 @@ async function update(ctx: Context, kind: AssetKind, request: NextRequest, rawId
   const terminal = TERMINAL_STATUS[kind];
   if (current.status === terminal && normalized.status && normalized.status !== terminal) throw new GaError(400, RESTORE_REQUIRED_MESSAGE, { code: "USE_RESTORE" });
   const changed = diffAssetPatch(current, normalized);
-  // B9：有進行中的轉移單（待交出、待收到）時不能改成報廢／退役，要先取消轉移單（資料庫觸發器同規則，這裡先擋以回傳白話訊息）。
+  // B9：有進行中的設備轉移單（待交出、待收到）時不能改成報廢／退役，要先取消設備轉移單（資料庫觸發器同規則，這裡先擋以回傳白話訊息）。
   if (changed.status && changed.status !== current.status && OPEN_TRANSFER_BLOCKED_STATUS[kind].includes(String(changed.status))) {
     const open = (await must((adminClient() as any).from("ga_asset_transfers").select("transfer_no").eq("asset_type", ASSET_TYPE[kind]).eq("asset_id", rawId)
       .in("status", ["PENDING_HANDOVER", "PENDING_RECEIVE"]).limit(1))) as any[];

@@ -190,7 +190,6 @@ export async function GET(request: NextRequest) {
         description,
         resource_type,
         equipment_id,
-        facility_id,
         part_id,
         desired_quantity,
         desired_unit,
@@ -210,7 +209,6 @@ export async function GET(request: NextRequest) {
         updated_at,
         store:stores(id, store_code, store_name, short_name),
         equipment:ga_equipment(id, name, asset_code, area, location_detail),
-        facility:ga_facilities(id, name, facility_code, area, location_detail),
         part:ga_parts(id, name, part_code)
       `, { count: 'exact' })
       .is('deleted_at', null);
@@ -274,8 +272,10 @@ export async function POST(request: NextRequest) {
     }
 
     const createdByName = await getUserDisplayName(supabase, user.id);
+    // 整併第二批：需求單已沒有 facility_id 欄位（設施併入設備），舊版寫入也不再送這個欄位。
+    const { facility_id: _legacyFacilityId, ...normalizedWithoutFacility } = normalized;
     const payload = {
-      ...normalized,
+      ...normalizedWithoutFacility,
       created_by: user.id,
       created_by_name: createdByName,
     };

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
-import { adminDb, assertGaBaseline, cleanupM7M8, m7Code, m7Name, seedEquipment, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, m7Code, m7Name, seedEquipment, seedPartWithCategory, stores } from '../support/m7m8-fixtures';
 import { callApi, disposePersonas, mkPersona, type Persona } from '../support/gaj-fixtures';
 import { openGaCenter, openGaSide, pageForUser, shell } from '../support/g01-ui';
 import { dialog } from '../support/g12-ui';
@@ -35,9 +35,10 @@ test.beforeAll(async () => {
   sid = Object.fromEntries(Object.entries(await stores()).map(([k, v]) => [k, v.id]));
   ga = await mkPersona('qr_ga', ['general_affairs.service_center.access', 'general_affairs.stocktake.manage', 'general_affairs.stocktake.view', 'general_affairs.equipment.view'], { fullName: 'GAQR 總務' });
   sm = await mkPersona('qr_sm', ['general_affairs.service_center.access', 'general_affairs.stocktake.count'], { storeCode: 'VW001', fullName: 'GAQR 店長' });
-  const eqCat = (await db().from('ga_equipment_categories').select('id').eq('code', 'IC0201').is('deleted_at', null).single()).data;
-  for (const k of ['A', 'B']) S.eq[k] = await seedEquipment('VW001', eqCat.id, `GQ-${k}`, { asset_code: m7Code(`Q${k}`) });
-  S.eq.E = await seedEquipment('VW002', eqCat.id, 'GQ-E', { asset_code: m7Code('QE') });
+  // 第二批：設備分類已退役，設備卡由品號（品類 MONI 螢幕）建立
+  const eqPart = await seedPartWithCategory('MONI', 'GQ-P');
+  for (const k of ['A', 'B']) S.eq[k] = await seedEquipment('VW001', { partId: eqPart.id }, `GQ-${k}`, { asset_code: m7Code(`Q${k}`) });
+  S.eq.E = await seedEquipment('VW002', { partId: eqPart.id }, 'GQ-E', { asset_code: m7Code('QE') });
   const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
   S.planName = m7Name('GQ 掃碼盤點');
   const r = await callApi(ga, 'POST', 'stocktakes', { name: S.planName, stocktake_type: 'FULL', base_date: today, scopes: [{ kind: 'STORE', id: sid.VW001 }] });

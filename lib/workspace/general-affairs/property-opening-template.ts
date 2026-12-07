@@ -9,13 +9,11 @@ import { buildXlsx, colName, type Cell, type SheetDef, type Validation, xmlEscap
 
 export type OpeningTemplateReference = {
   stores: Array<{ store_code: string; store_name?: string | null; short_name?: string | null }>;
-  equipmentCategories: Array<{ code: string; name: string }>;
   itemCategories: Array<{ code: string; name: string; mgmt_code: string; default_asset_class_code?: string | null; default_useful_life_years?: number | string | null; is_info_storage?: boolean | null; label_spec?: string | null }>;
   locations: Array<{ code?: string | null; name: string }>;
   departments: Array<{ code?: string | null; name: string }>;
   assetClasses: ReadonlyArray<{ code: string; name: string }>;
   mgmtCategories: Array<{ code: string; name: string }>;
-  partCategories?: Array<{ code: string; name: string }>;
 };
 
 export const OPENING_LIST_SHEET_NAME = "清單";
@@ -35,9 +33,9 @@ const RULE_TEXT: Record<string, string> = {
 };
 const EXAMPLE_TEXT: Record<string, string> = {
   part_code: "01MONI001", item_category_code: "MONI", name: "27 吋螢幕", spec: "27 吋 FHD", brand: "華碩", model: "VA27EHE", serial_number: "SN123456（數量 1 才填）",
-  acquired_at: "2025-03-15", amount_gross: "25000", amount_net: "23810", quantity: "2", asset_class_code: "71", useful_life_years: "5", equipment_category_code: "IC01",
+  acquired_at: "2025-03-15", amount_gross: "25000", amount_net: "23810", quantity: "2", asset_class_code: "71", useful_life_years: "5",
   store_code: "ZT01", department: "財務部", custodian: "A0123 或 王小明", location: "WH01", location_detail: "收銀台旁", legacy_property_no: "A-0123",
-  status: "使用中", part_category_code: "（通常留空）", notes: "舊帳號 12 號",
+  status: "使用中", notes: "舊帳號 12 號",
 };
 
 export function openingGuideSections(): GuideSection[] {
@@ -50,7 +48,7 @@ export function openingGuideSections(): GuideSection[] {
         `1. 到「${OPENING_SHEET_NAME}」分頁填資料。第一列是欄位名稱，請不要改名、不要刪欄或換欄位順序（名稱後面的「*」「△」符號可以留著）。`,
         `2. 第 2、3 列是範例，名稱開頭有「${OPENING_EXAMPLE_MARK}」，匯入時會自動略過，可以保留也可以刪掉。你的資料從第 4 列開始，一列填一件設備，或一批同款設備（用「數量」欄）。`,
         "3. 欄位名稱後面有「*」的一定要填；有「△」的是「二擇一」或「三選一」，規則在下面「怎麼填才對」。",
-        "4. 有下拉選單的欄位（品類代碼、資產分類碼、設備分類代碼、門市代碼、使用單位、庫存位置、狀態、料件分類代碼）可以直接選；選單裡沒有的，請到「代碼對照」分頁確認，或請系統管理員先建立。",
+        "4. 有下拉選單的欄位（品類代碼、資產分類碼、門市代碼、使用單位、庫存位置、狀態）可以直接選；選單裡沒有的，請到「代碼對照」分頁確認，或請系統管理員先建立。",
         "5. 存成 .xlsx，回到系統的「期初建檔」頁上傳。系統會先「預檢」（還不會寫入），只要有一列有錯，整批都不會匯入，請依錯誤訊息修正後重傳；全部通過再按「確認匯入」。",
         "6. 匯入後的設備是「草稿」，請到「建檔確認」檢查沒問題再確認；確認後就鎖定，之後只能走異動流程修改。",
       ],
@@ -65,7 +63,7 @@ export function openingGuideSections(): GuideSection[] {
           ["全檔數量合計", `${qtyMax} 件`, "所有列的「數量」加總不能超過這個數字。"],
           ["單列數量", `${MAX_OPENING_ROW_QUANTITY} 件`, "單一列的數量最多 999 件（財產子編碼只有 3 碼），超過請分成多列；整份檔案合計仍可到 2,000 件。例如要匯入 1,500 件同款，填兩列：999 ＋ 501。"],
           ["檔案大小", `${Math.floor(MAX_OPENING_BYTES / 1024 / 1024)}MB`, "一般 2,000 列的檔案不到 1MB。"],
-          ["設備卡號", "同分類同日 999 件", "設備卡號由「設備分類（第二層）＋取得日期＋當天流水 3 碼」組成，同一個設備分類、同一個取得日期一天最多 999 件；同一天取得很多件時請分批或分日期。"],
+          ["設備卡號", "同品類同日 999 件", "設備卡號由「品類代碼 4 碼＋取得日期 8 碼＋當天流水 3 碼」組成（例如 MONI20261206001），同一個品類、同一個取得日期一天最多 999 件；同一天取得很多件時請分批或分日期。"],
           ["新品號", "每個品類 999 個", "品號 ＝ 管理分類 2 碼＋品類 4 碼＋流水 3 碼，每個品類最多 999 個新品號；同品類、同名稱、同規格、同廠牌型號的列會共用同一個品號，不會重複建立。"],
         ],
       },
@@ -78,11 +76,13 @@ export function openingGuideSections(): GuideSection[] {
         "【日期】「取得日期」填 YYYY-MM-DD（例如 2025-03-15），或用 Excel 日期格式都可以；系統用它產生設備卡號。",
         `【數量】留空視為 1。同一列填數量 2 以上＝同一批：財產編號共用同一個流水號、每件加 3 碼子編碼（001、002…），並且每件各自建一張設備卡。數量大於 1 時，「序號」與「舊財產編號」要留空（每件不同，請分列填寫）。單一列的數量最多 ${MAX_OPENING_ROW_QUANTITY} 件，超過請分成多列；整份檔案合計仍可到 ${fmt(MAX_OPENING_QUANTITY)} 件。`,
         "【金額：單件、含稅】「含稅金額」填一件的含稅取得金額，不是整列合計；系統用它判斷要列帳、列管或不編號（目前設定：單件含稅 80,000 以上且耐用 2 年以上列帳；20,000 以上列管；資訊儲存設備至少列管；其餘不編財產編號）。「未稅金額」可以空白，填的話不可大於含稅金額。金額不要加幣別符號，千分位逗號可以。",
-        "【低價品類】管理分類 03、04、05 的品項，單件含稅未達 20,000 又不是資訊儲存設備，只做數量管理、不需要設備卡，放進這份檔案會報錯，請不要放。管理分類 01、02、06 每件都要建卡。",
+        "【低價品類】管理分類 03、04、05 的品項，單件含稅未達 20,000 又不是資訊儲存設備，只做數量管理、不需要設備卡，放進這份檔案會報錯，請不要放。管理分類 01、02、06、07（設施）每件都要建卡。",
         "【資產分類碼與耐用年數】可以留空，系統會帶品類的預設值；需要編財產編號但品類沒有預設資產分類碼時，一定要自己填（11 土地、21 房屋及建物、31 機器設備、41 運輸設備、51 生財器具、61 辦公設備、71 資訊設備、81 租賃資產、91 軟體及資訊系統）。",
-        "【設備分類代碼】用來產生設備卡號，要選到「第二層」或其下層的設備分類（例如 IC01）；品號已經綁定設備型號時可以留空。",
+        "【設備卡號】不用填，系統依品類代碼與取得日期自動產生。舊範本裡的「設備分類代碼」「料件分類代碼」兩欄已經取消，舊檔案上傳時這兩欄有填也會被忽略。",
+        "【設施】招牌、空調、貨櫃、裝修（品類代碼 SIGN、AIRC、CNTR、RENO，管理分類 07）也用這份範本建檔，每一件都會建設備卡。",
+        "【品牌、型號、序號】是否必填看品類的設定：品類要求品牌或型號時，本列或品號要有；品類要求序號時，每件都要填序號（放庫存位置、狀態是「庫存中」的卡可以先不填，離開倉庫前再補）。",
         "【舊財產編號】舊紙本的編號，全公司不可重複，同一份檔案內也不能重複；只屬於一件設備。",
-        "【狀態】只能填：使用中、暫停使用、備品、退役；留空視為使用中。報廢的設備請不要匯入。",
+        "【狀態】可填：使用中、暫停使用、備品、退役、庫存中。留空時，放在庫存位置的設備視為「庫存中」（之後可由需求單選卡出庫到門市），放在門市或使用單位的視為「使用中」。「庫存中」只能放在庫存位置，門市或使用單位的設備不能填庫存中。報廢的設備請不要匯入。",
         "【空白列】整列沒填的列會被略過；列號對得上 Excel 的列號，錯誤訊息會告訴你是第幾列。",
       ],
     },
@@ -105,13 +105,14 @@ export function openingGuideSections(): GuideSection[] {
           ["找不到品類代碼／找不到品號", "到「代碼對照」確認代碼（品類代碼是 4 碼英文）；舊料號也可以填在「品號」。"],
           ["請填門市代碼、使用單位或庫存位置其中一種", "三種放置處要填一種，而且只能填一種。"],
           ["找不到門市代碼，或該門市已停用／找不到使用單位／找不到庫存位置／找不到保管人", "從下拉選單選，或到「代碼對照」確認；使用單位、庫存位置可以填代碼或名稱，但名稱要剛好符合一個。"],
-          ["請填設備分類代碼", "品號沒有綁定設備型號時，要填「設備分類代碼」（用來產生設備卡號）。"],
+          ["庫存中的設備卡一定放在庫存位置", "狀態填了「庫存中」就要填「庫存位置」；放門市或使用單位的設備請改成使用中等狀態，或留空。"],
+          ["此品類要求填寫品牌／型號／序號", "到品類設定確認必填項目；品牌、型號可填在本列或先補在品號上，序號每件都要填（庫存中的卡可以先不填）。"],
           ["需要財產編號但沒有資產分類碼", "這個品類沒有預設資產分類碼，請在「資產分類碼」欄填 11～91 其中一個。"],
           ["單價未達列管門檻、也不是資訊儲存設備，只做數量管理，不需要建設備卡", "這個品項不用建設備卡，請從檔案中拿掉；若金額填錯請更正含稅金額。"],
           ["數量大於 1 時序號請留空／舊財產編號只屬於一件設備", "序號與舊財產編號每件不同，數量大於 1 時請改成一件一列。"],
           ["舊財產編號已有設備使用（或同一份檔案重複）", "舊編號全公司不可重複，請確認是否已匯入過，或檔案內有重複。"],
           ["日期格式錯誤", "取得日期請用 YYYY-MM-DD，並確認日期存在（例如沒有 2 月 30 日）。"],
-          ["資產編號流水已達上限 999", "同一個設備分類、同一個取得日期一天最多 999 件，請分批或分日期。"],
+          ["設備卡號流水已達上限 999", "同一個品類、同一個取得日期一天最多 999 件，請分批或分日期。"],
           ["單一列的數量最多 999 件，超過了", "同款數量超過 999 時，請分成多列填寫（例如 1,500 件填 999 ＋ 501 兩列）；整份檔案合計仍可到 2,000 件。"],
           ["全部列的數量合計超過上限／單次最多匯入 2,000 列", "請分成多個檔案匯入。"],
           ["這個檔案已匯入過", "同一個檔案重複上傳不會再寫入第二次；要再匯入請改檔案內容。"],
@@ -134,17 +135,16 @@ function pickCategory(ref: OpeningTemplateReference, prefer: string[], mgmt = "0
 export function openingExampleRows(ref: OpeningTemplateReference): Array<Record<string, string | number>> {
   const cat1 = pickCategory(ref, ["MONI"]);
   const cat2 = pickCategory(ref, ["SERV", "COMP"]);
-  const eq = ref.equipmentCategories.find((c) => /^[A-Z]{2}[0-9]{2}$/.test(c.code))?.code || ref.equipmentCategories[0]?.code || "IC01";
   const store = ref.stores[0]?.store_code || "ZT01";
   const loc = ref.locations[0];
   const date = (y: number, m: number, d: number) => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
   return [
     { name: `${OPENING_EXAMPLE_MARK}27 吋螢幕（門市設備、同款 2 台）`, item_category_code: cat1?.code || "MONI", spec: "27 吋 FHD", brand: "華碩", model: "VA27EHE", acquired_at: date(2025, 3, 15),
       amount_gross: 25000, amount_net: 23810, quantity: 2, asset_class_code: cat1?.default_asset_class_code || "71", useful_life_years: Number(cat1?.default_useful_life_years || 5),
-      equipment_category_code: eq, store_code: store, location_detail: "收銀台旁", status: "使用中", notes: "範例列，匯入時自動略過" },
+      store_code: store, location_detail: "收銀台旁", status: "使用中", notes: "範例列，匯入時自動略過" },
     { name: `${OPENING_EXAMPLE_MARK}伺服器（倉庫設備、單件列帳）`, item_category_code: cat2?.code || "COMP", spec: "2U 機架式", brand: "Dell", model: "R750", serial_number: "SN-EXAMPLE-01", acquired_at: date(2024, 11, 2),
       amount_gross: 95000, amount_net: 90476, quantity: 1, asset_class_code: cat2?.default_asset_class_code || "71", useful_life_years: Number(cat2?.default_useful_life_years || 5),
-      equipment_category_code: eq, location: loc?.code || loc?.name || "WH01", location_detail: "A 區 3 號櫃", legacy_property_no: "A-0123", status: "使用中", notes: "範例列，匯入時自動略過" },
+      location: loc?.code || loc?.name || "WH01", location_detail: "A 區 3 號櫃", legacy_property_no: "A-0123", status: "庫存中", notes: "範例列，匯入時自動略過" },
   ];
 }
 
@@ -266,12 +266,10 @@ function listDefs(ref: OpeningTemplateReference): ListDef[] {
   return [
     { key: "item_category_code", head: "品類代碼", values: uniq(ref.itemCategories.map((c) => c.code)) },
     { key: "asset_class_code", head: "資產分類碼", values: uniq(ref.assetClasses.map((c) => c.code)) },
-    { key: "equipment_category_code", head: "設備分類代碼", values: uniq(ref.equipmentCategories.map((c) => c.code)) },
     { key: "store_code", head: "門市代碼", values: uniq(ref.stores.map((s) => s.store_code)) },
     { key: "department", head: "使用單位", values: uniq(ref.departments.map((d) => d.code || d.name)) },
     { key: "location", head: "庫存位置", values: uniq(ref.locations.map((l) => l.code || l.name)) },
     { key: "status", head: "狀態", values: Object.keys(OPENING_STATUS_BY_LABEL) },
-    { key: "part_category_code", head: "料件分類代碼", values: uniq((ref.partCategories || []).map((c) => c.code)) },
   ];
 }
 
@@ -340,15 +338,13 @@ function codesSheet(ref: OpeningTemplateReference): SheetDef {
   };
   const mgmtName = new Map(ref.mgmtCategories.map((m) => [m.code, m.name]));
   const byMgmt = [...ref.itemCategories].sort((a, b) => a.mgmt_code.localeCompare(b.mgmt_code) || a.code.localeCompare(b.code));
-  section("管理分類 → 品類（品號 ＝ 管理分類 2 碼＋品類 4 碼＋流水 3 碼）", ["管理分類碼", "管理分類名稱", "品類代碼", "品類名稱", "預設資產分類碼", "預設耐用年數", "資訊儲存設備", "標籤規格"],
+  section("管理分類 → 品類（品號 ＝ 管理分類 2 碼＋品類 4 碼＋流水 3 碼；設備卡號 ＝ 品類 4 碼＋取得日期 8 碼＋流水 3 碼）", ["管理分類碼", "管理分類名稱", "品類代碼", "品類名稱", "預設資產分類碼", "預設耐用年數", "資訊儲存設備", "標籤規格"],
     byMgmt.map((c) => [c.mgmt_code, mgmtName.get(c.mgmt_code) || "", c.code, c.name, c.default_asset_class_code || "", c.default_useful_life_years === null || c.default_useful_life_years === undefined ? "" : Number(c.default_useful_life_years), c.is_info_storage ? "是" : "", LABEL_TEXT[c.label_spec || ""] || c.label_spec || ""]));
   section("資產分類碼", ["資產分類碼", "名稱"], ref.assetClasses.map((c) => [c.code, c.name]));
-  section("設備分類代碼（用來產生設備卡號，要選第二層或其下層）", ["設備分類代碼", "名稱"], ref.equipmentCategories.map((c) => [c.code, c.name]));
   section("門市代碼", ["門市代碼", "門市名稱"], ref.stores.map((s) => [s.store_code, s.short_name || s.store_name || ""]));
   section("使用單位（總部設備；可填代碼或名稱）", ["使用單位代碼", "使用單位名稱"], ref.departments.map((d) => [d.code || "", d.name]));
   section("庫存位置（倉庫設備；可填代碼或名稱）", ["庫存位置代碼", "庫存位置名稱"], ref.locations.map((l) => [l.code || "", l.name]));
-  section("狀態", ["狀態", "說明"], [["使用中", "預設值，留空就是使用中"], ["暫停使用", "暫時停用，之後可能再用"], ["備品", "備用品"], ["退役", "已不用但保留紀錄；報廢請走報廢單，不要匯入"]]);
-  section("料件分類代碼（選填：系統為新品號建立料件時放的分類；沒填就放「期初建檔設備」）", ["料件分類代碼", "名稱"], (ref.partCategories || []).map((c) => [c.code, c.name]));
+  section("狀態", ["狀態", "說明"], [["使用中", "門市或使用單位設備留空時的預設值"], ["暫停使用", "暫時停用，之後可能再用"], ["備品", "備用品"], ["退役", "已不用但保留紀錄；報廢請走報廢單，不要匯入"], ["庫存中", "只能放庫存位置；放庫存位置的設備留空時的預設值，之後可由需求單選卡出庫到門市"]]);
   return { name: OPENING_CODES_SHEET_NAME, rows, merges, rowHeights: heights, columns: widths.map((width) => ({ width })), tabColor: "FF5D6D7E" };
 }
 

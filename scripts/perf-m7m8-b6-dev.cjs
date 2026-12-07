@@ -216,8 +216,8 @@ COMMIT;`]);
   steps.push(["庫存據點與料件", `${HEAD}
 INSERT INTO public.ga_inventory_locations (name, location_type, is_active, allow_negative_stock, is_default)
 SELECT 'PERF-B6-LOC-' || lpad(gs.i::text, 3, '0'), 'OTHER', true, gs.i = 1, false FROM generate_series(1, ${N.locs}) AS gs(i);
-INSERT INTO public.ga_parts (category_id, name, base_unit, minimum_issue_qty, is_active)
-SELECT (SELECT id FROM public.ga_part_categories ORDER BY id LIMIT 1), 'PERF-B6-PART-' || lpad(gs.i::text, 6, '0'), 'pc', 1, true FROM generate_series(1, ${N.parts}) AS gs(i);
+INSERT INTO public.ga_parts (item_category_id, name, base_unit, minimum_issue_qty, is_active)
+SELECT (SELECT id FROM public.ga_item_categories WHERE mgmt_code NOT IN ('01', '02', '06', '07') ORDER BY id LIMIT 1), 'PERF-B6-PART-' || lpad(gs.i::text, 6, '0'), 'pc', 1, true FROM generate_series(1, ${N.parts}) AS gs(i);
 COMMIT;`]);
   steps.push(["庫存餘額與安全量", `${HEAD}
 CREATE TEMP TABLE _l ON COMMIT DROP AS SELECT id, row_number() OVER (ORDER BY name) AS rn FROM public.ga_inventory_locations WHERE name LIKE 'PERF-B6-LOC-%';
@@ -244,8 +244,8 @@ SELECT 'PERF-B6-TR-' || lpad(gs.i::text, 6, '0'), s.id, d.id, x.status, 'perf',
 COMMIT;`]);
   steps.push(["設備與設施", `${HEAD}
 WITH st AS (SELECT ${STORES} AS a)
-INSERT INTO public.ga_equipment (store_id, category_id, name, status, criticality, specs, has_warranty, onboarding_status, created_at, updated_at)
-SELECT (SELECT a FROM st)[1 + ${R("gs.i", "s", 4)}::int], (SELECT id FROM public.ga_equipment_categories ORDER BY id LIMIT 1), 'PERF-B6-EQ-' || lpad(gs.i::text, 6, '0'), 'ACTIVE', 'NORMAL', '{}'::jsonb, false,
+INSERT INTO public.ga_equipment (store_id, name, status, criticality, specs, has_warranty, onboarding_status, created_at, updated_at)
+SELECT (SELECT a FROM st)[1 + ${R("gs.i", "s", 4)}::int], 'PERF-B6-EQ-' || lpad(gs.i::text, 6, '0'), 'ACTIVE', 'NORMAL', '{}'::jsonb, false,
        CASE WHEN ${R("gs.i", "o", 100)} < 10 THEN 'PENDING_GA_REVIEW' WHEN ${R("gs.i", "o", 100)} < 15 THEN 'NEEDS_EQUIPMENT_PHOTO' WHEN ${R("gs.i", "o", 100)} < 20 THEN 'NEEDS_LABEL_PHOTO' ELSE 'COMPLETED' END,
        ${TS("gs.i", "e")}, ${TS("gs.i", "e")}
   FROM generate_series(1, ${N.equip}) AS gs(i);

@@ -1,7 +1,7 @@
 import { expect, type Browser, type BrowserContext, type Page, test } from '@playwright/test';
 import { apiForUser } from '../support/cv01-fixtures';
 import { storageStateFor, TEST_ORIGIN } from '../support/auth';
-import { adminDb, assertGaBaseline, cleanupM7M8, m7Name, seedCategory, seedEquipmentTemplate, seedLocation, seedPart, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, m7Name, seedCategory, seedItemCategory, seedLocation, seedPart, seedPartWithCategory, stores } from '../support/m7m8-fixtures';
 import { seedRequest, seedVendor, setupPoUsers, type PoUser } from '../support/m7m8-po-fixtures';
 import { noPageOverflow, openGaCenter, openGaSide, shell, sideLabels } from '../support/g01-ui';
 import { dialog, notice } from '../support/g12-ui';
@@ -15,7 +15,7 @@ import { makePng } from '../support/png';
 //  5. D5：另一張待門市確認的需求單超過 7 天 → 總務看到「逾期未確認」標示並用卡片篩選；店長（手機）確認完成後標示消失。
 //  6. 採購、到貨、貼標段（G25 頁面）：總務把草稿採購單改成「到貨直接建設備送該店」並下訂（含稅 ≤ 5000 免核准）；D2 同一張需求單再開第二張採購單（另一家供應商，> 5000 走核准人核准）→ 到貨（直接建立 2 台設備，連回需求單）
 //     → 店長（手機）收到貼標待辦、拍照 → 另一位總務複核 → 處理單「待交付」→ 總務送門市確認 → 店長確認完成。
-// 採購單的核准、下訂、到貨與配發的完整流程另見 G25.journey-printers。
+// 採購單的核准、下訂、到貨與入庫建卡的完整流程另見 G25.journey-printers。
 const real = (errors: string[]) => errors.filter((e) => !/Failed to load resource/.test(e));
 type Who = { ctx: BrowserContext; page: Page; errors: string[] };
 let users: Record<string, PoUser> = {};
@@ -23,7 +23,6 @@ let teardown: () => Promise<string[]> = async () => [];
 let storeState: any;
 let vendor: any;
 let vendor2: any;
-let tpl: any;
 let part16: any;
 const states: Record<string, any> = {};
 const shared = { reqNo: '', reqId: '', poNo: '' };
@@ -50,11 +49,9 @@ test.beforeAll(async () => {
   sid = { VW001: st.VW001.id };
   vendor = await seedVendor('G16J');
   vendor2 = await seedVendor('G16J2');
-  const eqCat = await adminDb().from('ga_equipment_categories').select('id').eq('code', 'IC0201').is('deleted_at', null).single();
-  if (!eqCat.data) throw new Error('DEV 沒有設備分類 IC0201（雷射印表機），無法測試到貨建立設備');
-  tpl = await seedEquipmentTemplate(eqCat.data.id, 'G16J-T1', { default_warranty_months: 12, description: '劇本用雷射印表機' });
-  // 整併第一批 A4：到貨直接建設備的品項必須選商品主檔的品號，所以備一個綁了型號的料件。
-  part16 = await seedPart((await seedCategory('part', 'G16J')).id, 'G16J-P1', { equipment_template_id: tpl.id });
+  // 整併第二批：不再有設備分類與型號範本。到貨直送門市的品項必須選商品主檔的品號，而且要是「要建卡」的品號（01 品類一律每件一卡），所以備一個自己專屬品類的品號。
+  const cat16 = await seedItemCategory('G16J', { mgmt_code: '01', default_asset_class_code: '71', label_spec: 'SMALL' });
+  part16 = await seedPartWithCategory(cat16.id, 'G16J-P1', { base_unit: '台', default_warranty_months: 12 });
 });
 test.afterAll(async () => {
   expect(await cleanupM7M8(), '清除總務測試資料').toEqual([]);
@@ -301,7 +298,6 @@ test('採購、到貨、貼標：草稿改成直接建設備並下訂；D2 第�
     await pickIn(form, 'pe-part-0', part16.name);
     await form.getByTestId('pe-mode-0').selectOption('DIRECT_ASSET');
     await pickIn(form, 'pe-store-0', 'VW001');
-    await pickIn(form, 'pe-template-0', tpl.name);
     await form.getByTestId('pe-price-0').fill('1500');
     await expect(form.getByTestId('pe-approval-hint')).toContainText('可直接下訂');
     await form.getByTestId('pe-save').click();
@@ -312,7 +308,7 @@ test('採購、到貨、貼標：草稿改成直接建設備並下訂；D2 第�
     const po1 = await dbPo(shared.poNo);
     expect(po1).toMatchObject({ status: 'ORDERED', vendor_id: vendor.id });
     const it1 = ((await db.from('ga_purchase_order_items').select('*').eq('po_id', po1.id)).data as any[])[0];
-    expect(it1).toMatchObject({ fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.VW001, equipment_template_id: tpl.id });
+    expect(it1).toMatchObject({ fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.VW001, part_id: part16.id });
     expect(Number(it1.quantity)).toBe(2);
     await dialog(staff.page).getByTestId('pd-close').click();
     // ---- 2. D2：同一張需求單的第二張採購單（另一家供應商，含稅 > 5000）
@@ -362,8 +358,9 @@ test('採購、到貨、貼標：草稿改成直接建設備並下訂；D2 第�
     await openPo(staff2.page, shared.poNo);
     await dialog(staff2.page).getByTestId('act-receipt').click();
     await dialog(staff2.page).getByTestId('rc-submit').click();
-    await expect(dialog(staff2.page).getByTestId('pd-notice')).toContainText('到貨已登錄並驗入');
-    await expect(dialog(staff2.page).getByTestId('act-dispatch')).toHaveCount(0); // 直接建設備，沒有庫存可配發
+    await expect(dialog(staff2.page).getByTestId('pd-notice')).toContainText('已建 2 張設備卡'); // 入庫即建卡：直送門市的卡直接掛南港店（使用中）
+    await expect(dialog(staff2.page).getByTestId('pd-created-card')).toHaveCount(2);
+    await expect(dialog(staff2.page).getByTestId('act-dispatch')).toHaveCount(0); // 配發已退場
     await dialog(staff2.page).getByTestId('pd-close').click();
     expect(real(staff2.errors)).toEqual([]);
   } finally {
@@ -373,7 +370,7 @@ test('採購、到貨、貼標：草稿改成直接建設備並下訂；D2 第�
   expect(po1.status).toBe('RECEIVED');
   const eqs = ((await db.from('ga_equipment').select('*').eq('source_purchase_order_id', po1.id).order('asset_code')).data || []) as any[];
   expect(eqs).toHaveLength(2);
-  for (const e of eqs) expect(e).toMatchObject({ store_id: sid.VW001, template_id: tpl.id, onboarding_status: 'NEEDS_EQUIPMENT_PHOTO', source_request_id: shared.reqId, vendor_id: vendor.id, serial_number: null });
+  for (const e of eqs) expect(e).toMatchObject({ store_id: sid.VW001, part_id: part16.id, status: 'ACTIVE', onboarding_status: 'NEEDS_EQUIPMENT_PHOTO', source_request_id: shared.reqId, vendor_id: vendor.id, serial_number: null });
   // ---- 5. 店長（手機）收到貼標待辦，兩台各拍兩張照片
   const png = () => makePng({ width: 120, height: 80, inkPixels: 20 });
   const store = await open(browser, 'store');

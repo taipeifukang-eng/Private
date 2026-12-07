@@ -43,7 +43,7 @@ function topKeys(diffs: Diff[], label: string, legacy: Record<string, any>, nati
 test('掃描資料：同一個登入者與 token，識別、門市、分類、位置、保固結束日與報修權限相同；差異列入白名單', async () => {
   const e = entry('scan-read');
   const eq = await seedEquipment('ZT01', eqCat.id, 'PS-EQ', { asset_code: m7Code('PE'), brand: '舊牌', model: '新型', serial_number: 'SN-PAR', area: '前場營業區', location_detail: '收銀台', has_warranty: true, warranty_end_date: '2099-05-05', purchase_amount: 7777, notes: '不外露' });
-  const fac = await seedFacility('ZT01', facCat.id, 'PS-FAC', { facility_code: m7Code('PF'), area: '倉庫', location_detail: '後門', specs: { facility_brand: 'F牌', facility_model: 'F型', facility_has_warranty: true, facility_warranty_end_date: '2099-01-01' } });
+  const fac = await seedFacility('ZT01', facCat.id, 'PS-FAC', { asset_code: m7Code('PF'), area: '倉庫', location_detail: '後門', specs: { facility_brand: 'F牌', facility_model: 'F型', facility_has_warranty: true, facility_warranty_end_date: '2099-01-01' } });
   const diffs: Diff[] = [];
   let compared = 0;
   const COMMON = ['type', 'id', 'token', 'code', 'name', 'status', 'area', 'location_detail'];
@@ -144,7 +144,7 @@ test('設備標籤：舊版清單的 qr_scan_path 與新版標籤 API 的永久�
   expect((native.excluded as any[]).map((x) => x.id)).toContain(dead.id);
   for (const k of ['watermark', 'baseUrl', 'limit', 'truncated', 'matched', 'excluded', 'excludedTotal']) diffs.push({ kind: 'only-native', key: `labels#${k}`, detail: '新版標籤 API 另帶' });
   // 設施標籤列印是新功能（解讀 b）：舊版沒有設施標籤頁，新版 API 可列印
-  const fac = await seedFacility('ZT02', facCat.id, 'PL-FAC', { facility_code: m7Code('LF') });
+  const fac = await seedFacility('ZT02', facCat.id, 'PL-FAC', { asset_code: m7Code('LF') });
   const fr = await apis.ga_works.get(`${N}/qr/labels?type=facility&ids=${fac.id}`);
   expect(fr.status()).toBe(200);
   expect(((await body(fr)) as any).items).toHaveLength(1);

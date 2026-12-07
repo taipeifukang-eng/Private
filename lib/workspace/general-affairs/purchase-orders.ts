@@ -8,7 +8,7 @@ import { NextRequest } from "next/server";
 import { adminClient } from "../server";
 import { dbCan } from "./access";
 import { type PoWho, canViewPo, maskVendorBilling, normalizePage, poAbilities, validateActionPayload, validateCreatePayload, validateHeader, validateItems, validateSettingsPayload } from "./purchase-order-rules";
-import { validateDispatchPayload, validateReceiptPayload, validateReceiptVoidPayload } from "./purchase-receipt-rules";
+import { validateReceiptPayload, validateReceiptVoidPayload } from "./purchase-receipt-rules";
 import { paymentAbilities } from "./payment-rules";
 import { assertPayloadItemsCardable, assertStoredItemsCardable, cardDataForPo, loadCardSettings } from "./po-card";
 import { PR } from "./requests";
@@ -258,26 +258,14 @@ async function receive(ctx: Context, request: NextRequest, id: string) {
   const who = poWho(ctx);
   const fresh = await rpc(ctx, "ga_ws_po_get", { p_id: id });
   const rc = await rpc(ctx, "ga_ws_po_receipts_get", { p_po_id: id });
-  return respond({ data: r.data, replay: !!(r as any).idempotent_replay || !!r.replay, order: shape(fresh.data, who), receiving: rc.data }, r.status === 201 ? 201 : 200);
+  // cards_created：這次驗收建出的設備卡張數（資料庫頂層欄位；重送同一識別碼時為先前的結果）。
+  return respond({ data: r.data, cards_created: Number((r as any).cards_created ?? 0), replay: !!(r as any).idempotent_replay || !!r.replay, order: shape(fresh.data, who), receiving: rc.data }, r.status === 201 ? 201 : 200);
 }
 
-async function dispatch(ctx: Context, request: NextRequest, id: string) {
-  const b = await body(request);
-  const v = validated(() => validateDispatchPayload(b));
-  // 配發的品項必須屬於這張採購單：資料庫函式以品項找單，所以要在呼叫前先核對，避免用 A 單網址配發 B 單的品項（配發一旦成功就已出庫建設備）。
-  const problem = poAbilities(poWho(ctx), { status: "ORDERED" }).problem;
-  if (problem) throw new GaError(403, problem);
-  const owner = await (adminClient() as any).from("ga_purchase_order_items").select("id").eq("id", v.po_item_id).eq("po_id", id).maybeSingle();
-  if (owner.error) throw dbError(owner.error);
-  if (!owner.data) throw new GaError(400, "這個品項不屬於這張採購單");
-  const r = await rpc(ctx, "ga_ws_po_dispatch", {
-    p_po_item_id: v.po_item_id, p_store_id: v.store_id, p_quantity: v.quantity, p_template_id: v.equipment_template_id, p_template_reason: v.template_change_reason,
-    p_source_location_id: v.source_location_id, p_serials: v.serials, p_notes: v.notes, p_key: v.idempotency_key,
-  });
-  const who = poWho(ctx);
-  const fresh = await rpc(ctx, "ga_ws_po_get", { p_id: id });
-  const rc = await rpc(ctx, "ga_ws_po_receipts_get", { p_po_id: id });
-  return respond({ data: r.data, replay: !!(r as any).idempotent_replay || !!r.replay, order: shape(fresh.data, who), receiving: rc.data }, r.status === 201 ? 201 : 200);
+/** 配發為設備已停用（整併第二批：入庫即建卡，改由需求單選卡出庫）。資料庫 ga_ws_po_dispatch 固定回 409 DISPATCH_RETIRED；這裡不用先驗內容，直接回同一個白話訊息。 */
+async function dispatch(ctx: Context, request: NextRequest, id: string): Promise<Response> {
+  void ctx; void request; void id;
+  throw new GaError(409, "配發為設備已停用：採購到貨驗收時就會依品號建立設備卡（入總部倉庫），要給門市請走需求單的「選卡出庫」", { code: "DISPATCH_RETIRED" });
 }
 
 async function fromReview(ctx: Context, request: NextRequest) {
@@ -341,17 +329,10 @@ async function options(ctx: Context, url: URL) {
     return done(await q.order("is_default", { ascending: false }).order("code").range(from, to));
   }
   if (type === "part") {
-    let q = admin.from("ga_parts").select("id,name,part_code,brand,model,specification,base_unit,purchase_unit,purchase_to_base_rate,equipment_template_id,item_category_id", { count: "exact" }).eq("is_active", true).is("deleted_at", null);
+    let q = admin.from("ga_parts").select("id,name,part_code,brand,model,specification,base_unit,purchase_unit,purchase_to_base_rate,item_category_id", { count: "exact" }).eq("is_active", true).is("deleted_at", null);
     if (search) q = q.or(orIlike(["name", "part_code", "legacy_part_code", "barcode", "brand", "model", "specification"], search));
     const res = await q.order("name").order("id").range(from, to);
     if (res.error) throw dbError(res.error);
-    const tplIds = Array.from(new Set(((res.data as any[]) || []).map((r) => r.equipment_template_id).filter(Boolean)));
-    const tpls = new Map<string, any>();
-    if (tplIds.length) {
-      const t = await admin.from("ga_equipment_templates").select("id,name,is_active").in("id", tplIds);
-      if (t.error) throw dbError(t.error);
-      for (const r of t.data || []) tpls.set(r.id, r);
-    }
     const catIds = Array.from(new Set(((res.data as any[]) || []).map((r) => r.item_category_id).filter(Boolean)));
     const cats = new Map<string, any>();
     if (catIds.length) {
@@ -360,7 +341,7 @@ async function options(ctx: Context, url: URL) {
       for (const r of c.data || []) cats.set(r.id, r);
     }
     return respond({
-      data: ((res.data as any[]) || []).map((r) => ({ ...r, equipment_template: r.equipment_template_id ? tpls.get(r.equipment_template_id) || null : null, item_category: r.item_category_id ? cats.get(r.item_category_id) || null : null })),
+      data: ((res.data as any[]) || []).map((r) => ({ ...r, item_category: r.item_category_id ? cats.get(r.item_category_id) || null : null })),
       total: res.count || 0, meta: pagingMeta(page, pageSize, res.count || 0),
     });
   }
@@ -369,17 +350,12 @@ async function options(ctx: Context, url: URL) {
     const s2 = await loadCardSettings();
     return respond({ data: { thresholds: s2.thresholds, tax_rate: s2.taxRate } });
   }
-  if (type === "template") {
-    let q = admin.from("ga_equipment_templates").select("id,name,brand,model,is_active", { count: "exact" }).eq("is_active", true).is("deleted_at", null);
-    if (search) q = q.or(orIlike(["name", "brand", "model"], search));
-    return done(await q.order("name").order("id").range(from, to));
-  }
   if (type === "store") {
     let q = admin.from("stores").select("id,store_code,store_name,short_name", { count: "exact" }).eq("is_active", true);
     if (search) q = q.or(orIlike(["store_code", "store_name", "short_name"], search));
     return done(await q.order("store_code").range(from, to));
   }
-  throw new GaError(400, "選擇器類型錯誤（location、part、template、store）");
+  throw new GaError(400, "選擇器類型錯誤（location、part、store）");
 }
 
 export { normalizePage };

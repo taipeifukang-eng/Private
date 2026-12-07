@@ -56,13 +56,11 @@ describe('B10 可能重複', () => {
 });
 
 describe('B9 轉移中不可報廢／退役', () => {
-  it('設備擋退役與報廢，設施擋退役', () => {
+  it('設備（含設施卡）擋退役與報廢', () => {
     expect(OPEN_TRANSFER_BLOCKED_STATUS.equipment.sort()).toEqual(['RETIRED', 'SCRAPPED']);
-    expect(OPEN_TRANSFER_BLOCKED_STATUS.facilities).toEqual(['RETIRED']);
   });
-  it('訊息白話並帶轉移單號', () => {
-    expect(openTransferBlockMessage('equipment', 'SCRAPPED', 'AT20261110-001')).toBe('這台設備有進行中的轉移單 AT20261110-001，請先取消轉移單再報廢');
-    expect(openTransferBlockMessage('equipment', 'RETIRED', 'AT1')).toBe('這台設備有進行中的轉移單 AT1，請先取消轉移單再退役');
-    expect(openTransferBlockMessage('facilities', 'RETIRED', 'AT2')).toBe('這台設施有進行中的轉移單 AT2，請先取消轉移單再退役');
+  it('訊息白話並帶設備轉移單號', () => {
+    expect(openTransferBlockMessage('equipment', 'SCRAPPED', 'AT20261110-001')).toBe('這台設備有進行中的設備轉移單 AT20261110-001，請先取消設備轉移單再報廢');
+    expect(openTransferBlockMessage('equipment', 'RETIRED', 'AT1')).toBe('這台設備有進行中的設備轉移單 AT1，請先取消設備轉移單再退役');
   });
 });

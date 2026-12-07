@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, seedBalance, seedCategory, seedEquipmentTemplate, seedLocation, seedLocationPart, seedPart, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, seedBalance, seedCategory, seedItemCategory, seedLocation, seedLocationPart, seedPart, seedPartWithCategory, stores } from '../support/m7m8-fixtures';
 import { setupPoUsers, seedRequest, seedReview, seedVendor, type PoKey, type PoUser } from '../support/m7m8-po-fixtures';
 
 // 第 4 批審查後補強（2026-11-16）資料庫層整合：
 //   1 短收結案釋出需求量、結案的單不再當成評估的重送；3 驗入基本單位量用實際入帳料件的換算率；4 處理單已處理量單位統一；
-//   5 直接建設備遇到要求序號的分類提早擋；8 庫存出庫重送不重寫事件；11 直接建設備單次最多 200 台；
+//   5 直接送門市的卡遇到要求序號的品類，驗收時必須給序號（整併第二批：改在驗收擋 SERIAL_REQUIRED，倉庫卡可先不填）；8 庫存出庫重送不重寫事件；11 入庫建卡單次最多 200 張；
 //   14 舊版收貨保護涵蓋只填來源需求單的手開採購單；16 非料件需求不建料件處理單；17 草稿改掉連結後處理單據列同步移除。
 // 測試資料：名稱與備註一律帶 [自動測試]M7M8 標記、只用 VW／ZT 測試門市；結束只清自己的。
 test.describe.configure({ mode: 'serial' });
@@ -18,7 +18,6 @@ let part: any;
 let boxPart: any;
 let loc: any;
 let vendor: any;
-let eqCatId: string;
 let seq = 0;
 const key = () => crypto.randomUUID();
 const db = () => adminDb();
@@ -51,9 +50,6 @@ test.beforeAll(async () => {
   teardownUsers = made.teardown;
   sid = Object.fromEntries(Object.entries(await stores()).map(([k, v]) => [k, v.id]));
   const cat = await seedCategory('part', 'RV');
-  const eqCat = await db().from('ga_equipment_categories').select('id').eq('code', 'IC0201').is('deleted_at', null).single();
-  if (!eqCat.data) throw new Error('DEV 沒有設備分類 IC0201（雷射印表機），無法測試資產編號');
-  eqCatId = eqCat.data.id;
   part = await seedPart(cat.id, 'RV-P1');
   boxPart = await seedPart(cat.id, 'RV-BOX', { purchase_unit: '箱', purchase_to_base_rate: 12 });
   loc = await seedLocation(null, 'RV-W');
@@ -113,20 +109,36 @@ test('審查 3、4：驗入基本單位量用實際入帳料件的換算率；�
   expect(Number(f.fulfilled_quantity)).toBe(12);
 });
 
-test('審查 5：直接建設備遇到要求序號的分類，送出就擋下並建議改走入庫存再配發', async () => {
-  const serCat = await seedCategory('equipment', 'RV-SER', { requires_serial_number: true });
-  const tpl = await seedEquipmentTemplate(serCat.id, 'RV-TS');
-  const po = await mk([{ part_id: part.id, item_name: m7Name('RV 要求序號設備'), quantity: 1, unit_price: 100, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tpl.id }]);
-  const r = await act(po, 'place_order');
+test('審查 5：到貨直送門市的卡，品類要求序號就必須在到貨列給序號；入倉庫的卡可先不填（整併第二批）', async () => {
+  const serCat = await seedItemCategory('RV-SER', { mgmt_code: '01', requires_serial_number: true, default_asset_class_code: '71' });
+  const serPart = await seedPartWithCategory(serCat.id, 'RV-SERP', { base_unit: '台' });
+  // 直接送門市：下訂不擋（也不需要選型號），驗收沒給序號就擋 SERIAL_REQUIRED，且沒有留下任何卡
+  const po = await mk([{ part_id: serPart.id, item_name: m7Name('RV 要求序號設備'), quantity: 1, unit_price: 100, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01 }]);
+  const o = await step(po, 'place_order');
+  const r = await recv(o, [{ po_item_id: itemId(o), delivered_qty: 1 }]);
   expect(r.ok).toBe(false);
   expect(r.status).toBe(422);
-  expect(r.code).toBe('SERIAL_REQUIRED_DIRECT');
-  expect(r.error as string).toContain('配發');
+  expect(r.code).toBe('SERIAL_REQUIRED');
+  const none = await db().from('ga_equipment').select('id', { count: 'exact', head: true }).eq('source_purchase_order_id', o.id);
+  expect(none.count).toBe(0);
+  const ok = await recv(o, [{ po_item_id: itemId(o), delivered_qty: 1, serials: [`RVSN-${key().slice(0, 8)}`] }]);
+  expect(ok.ok, JSON.stringify(ok)).toBe(true);
+  expect(ok.cards_created).toBe(1);
+  // 入倉庫（STOCK）：序號可先不填，卡是 IN_STOCK
+  const po2 = await mk([{ part_id: serPart.id, item_name: m7Name('RV 要求序號設備入庫'), quantity: 1, unit_price: 100, fulfil_mode: 'STOCK' }]);
+  const o2 = await step(po2, 'place_order');
+  const r2 = await recv(o2, [{ po_item_id: itemId(o2), delivered_qty: 1 }]);
+  expect(r2.ok, JSON.stringify(r2)).toBe(true);
+  const card = (await db().from('ga_equipment').select('status,serial_number,store_id,inventory_location_id').eq('source_purchase_order_id', o2.id)).data as any[];
+  expect(card).toHaveLength(1);
+  expect(card[0]).toMatchObject({ status: 'IN_STOCK', serial_number: null, store_id: null, inventory_location_id: loc.id });
 });
 
-test('審查 11：直接建設備單次最多 200 台', async () => {
-  const tpl = await seedEquipmentTemplate(eqCatId, 'RV-T1');
-  const po = await mk([{ part_id: part.id, item_name: m7Name('RV 大量設備'), quantity: 201, unit_price: 1, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tpl.id }]);
+test('審查 11：入庫建卡單次最多 200 張', async () => {
+  // 自己專屬的品類（自己的卡號流水，不吃到共用品類的當日 999 張上限）
+  const bigCat = await seedItemCategory('RV-BIG', { mgmt_code: '01', default_asset_class_code: '71' });
+  const bigPart = await seedPartWithCategory(bigCat.id, 'RV-BIGP', { base_unit: '台' });
+  const po = await mk([{ part_id: bigPart.id, item_name: m7Name('RV 大量設備'), quantity: 201, unit_price: 1, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01 }]);
   const o = await step(po, 'place_order');
   const r = await recv(o, [{ po_item_id: itemId(o), delivered_qty: 201 }]);
   expect(r.ok).toBe(false);
@@ -134,9 +146,10 @@ test('審查 11：直接建設備單次最多 200 台', async () => {
   expect(r.code).toBe('ASSET_QUANTITY_LIMIT');
   const made = await db().from('ga_equipment').select('id', { count: 'exact', head: true }).eq('source_purchase_order_id', o.id);
   expect(made.count).toBe(0);
-  // 分次：200 台可以
+  // 分次：200 張可以
   const ok = await recv(o, [{ po_item_id: itemId(o), delivered_qty: 200, reason: '分次到貨' }]);
   expect(ok.ok, JSON.stringify(ok)).toBe(true);
+  expect(ok.cards_created).toBe(200);
 });
 
 test('審查 8：庫存出庫同識別重送回原結果，不重寫需求單與處理單事件；需求單狀態往前走後重送仍回原結果', async () => {

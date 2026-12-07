@@ -1,18 +1,17 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { apiAs, TEST_ORIGIN } from '../support/auth';
-import { adminDb, assertGaBaseline, cleanupM7M8, m7Code, m7Name, row, seedCategory, seedEquipment, seedFacility, seedRepairRequest, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, m7Code, m7Name, row, seedEquipment, seedFacilityCard, seedItemCategory, seedPartWithCategory, seedRepairRequest, stores } from '../support/m7m8-fixtures';
 
 // M7/M8 第 2 批 G10 整合層：QR 標籤資料 API（/qr/labels）與資產掃描 API（/assets/scan/:token）。
-// 標籤：權限（設備／設施分開，店長與無權限者 403）、網址 = 設定網域 + 永久路徑 + 資料庫 token、伺服端 SVG、測試浮水印、
-//      排除報廢／退役／刪除／找不到並說明、無編號警告、單次 300 張上限、搜尋含逗號括號不壞。
+// 標籤：權限（設備權限看全部、設施權限只能列 07 設施卡，店長與無權限者 403）、網址 = 設定網域 + 永久路徑 + 資料庫 token、伺服端 SVG、測試浮水印、
+//      排除報廢／刪除／找不到並說明（退役的卡不作廢 QR，仍可印）、無編號警告、單次 300 張上限、搜尋含逗號括號不壞。
 // 掃描：400／401／404 NOT_FOUND／404 REVOKED（友善說明、只給看得到這類資產的人資產名稱）／403 NO_ACCESS（白話說明＋該門市店長姓名，不含電話與帳號）／200，
 //      Q5 欄位（店長只看基本欄位）、報修按鈕規則（canReport）、恢復 QR 後舊 token 又可掃、換店後 token 不變。
 // 缺少 NEXT_PUBLIC_SITE_URL 的報錯由單元測試涵蓋（測試站固定設定該變數，無法在同一個站內切換）。
 const BASE = '/api/workspace/general-affairs';
 const apis: Record<string, APIRequestContext> = {};
 const ROLES = ['ga_works', 'ga_equipment_view', 'ga_equipment_edit', 'ga_facility_view', 'ga_facility_edit', 'store_manager', 'ga_store_manager_b', 'denied'];
-let eqCat: { id: string };
-let facCat: { id: string };
+const EQ_CAT = 'MONI'; // 第二批整併：設備卡由品號建立（品類 MONI）；設施是 07 設備卡，標籤與掃描都是 EQUIPMENT 類型
 let sid: Record<string, string> = {};
 let gaUserId = '';
 
@@ -24,8 +23,6 @@ test.beforeAll(async () => {
   if (left.length) throw new Error(`清除上次殘留失敗：${left.join('; ')}`);
   for (const k of ROLES) apis[k] = await apiAs(k);
   sid = Object.fromEntries(Object.entries(await stores()).map(([k, v]) => [k, v.id]));
-  eqCat = await seedCategory('equipment', 'QC');
-  facCat = await seedCategory('facility', 'QF');
   gaUserId = (await (await apis.ga_works.get('/api/workspace/session')).json()).user.id;
 });
 test.afterAll(async () => {
@@ -42,15 +39,15 @@ const SITE = TEST_ORIGIN; // 測試站固定把 NEXT_PUBLIC_SITE_URL 設為自�
 const urlOf = (token: string) => `${SITE}/general-affairs/assets/scan/${token}`;
 
 // ------------------------------------------------------------------------------------------------ 標籤
-test('G10 標籤權限：設備與設施分開；店長、無權限者 403；未登入 401；參數錯誤 400', async () => {
+test('G10 標籤權限：設備權限看全部、設施權限（D11）只能列 07 設施卡；店長、無權限者 403；未登入 401；參數錯誤 400', async () => {
   const anon = await (await import('@playwright/test')).request.newContext({ baseURL: TEST_ORIGIN });
   expect((await anon.get(`${BASE}/qr/labels?type=equipment`)).status()).toBe(401);
   await anon.dispose();
   for (const k of ['ga_works', 'ga_equipment_view', 'ga_equipment_edit']) expect((await labels(k, 'type=equipment&ids=')).status, k).toBe(200);
   for (const k of ['ga_works', 'ga_facility_view', 'ga_facility_edit']) expect((await labels(k, 'type=facility&ids=')).status, k).toBe(200);
-  // 跨類別：設備權限看不到設施標籤，反之亦然
-  expect((await labels('ga_equipment_view', 'type=facility')).status).toBe(403);
-  expect((await labels('ga_facility_view', 'type=equipment')).status).toBe(403);
+  // 設施併入設備卡：type=facility 等同「只列 07」，設備權限也能用；設施權限用 type=equipment 也只會列到 07 卡（內容見下一個測試）
+  expect((await labels('ga_equipment_view', 'type=facility&ids=')).status).toBe(200);
+  expect((await labels('ga_facility_view', 'type=equipment&ids=')).status).toBe(200);
   for (const k of ['store_manager', 'ga_store_manager_b', 'denied']) {
     expect((await labels(k, 'type=equipment')).status, k).toBe(403);
     expect((await labels(k, 'type=facility')).status, k).toBe(403);
@@ -64,9 +61,10 @@ test('G10 標籤權限：設備與設施分開；店長、無權限者 403；未
 });
 
 test('G10 標籤內容：網址 = 設定網域 + 永久路徑 + 資料庫 token；伺服端 SVG；測試浮水印；依門市篩選；無編號警告；搜尋含逗號括號不壞', async () => {
-  const a = await seedEquipment('ZT01', eqCat.id, 'LB-A', { asset_code: m7Code('LA') });
-  const b = await seedEquipment('ZT01', eqCat.id, 'LB-B'); // 沒有編號
-  const c = await seedEquipment('VW001', eqCat.id, 'LB-C', { asset_code: m7Code('LC') });
+  const a = await seedEquipment('ZT01', EQ_CAT, 'LB-A', { asset_code: m7Code('LA') });
+  const b = await seedEquipment('ZT01', EQ_CAT, 'LB-B'); // 建檔會自動取卡號，這裡以後台身分清掉，模擬沒有編號的舊資料
+  expect((await adminDb().from('ga_equipment').update({ asset_code: null }).eq('id', b.id)).error).toBeNull();
+  const c = await seedEquipment('VW001', EQ_CAT, 'LB-C', { asset_code: m7Code('LC') });
   const r = await labels('ga_works', `type=equipment&storeId=${sid.ZT01}&q=${encodeURIComponent('LB-')}`);
   expect(r.status).toBe(200);
   const items = r.body.items as any[];
@@ -86,20 +84,31 @@ test('G10 標籤內容：網址 = 設定網域 + 永久路徑 + 資料庫 token�
   const ids = await labels('ga_works', `type=equipment&ids=${a.id},${c.id}`);
   expect(ids.body.items.map((i: any) => i.id).sort()).toEqual([a.id, c.id].sort());
   expect(ids.body.matched).toBe(2);
+  // D11：只有設施權限的人，type=equipment 也只列 07 卡（一般設備卡當作找不到）
+  const f07 = await seedFacilityCard('ZT01', 'LB-F07', { asset_code: m7Code('LF') });
+  for (const k of ['ga_facility_view', 'ga_facility_edit']) {
+    const fr = await labels(k, `type=equipment&ids=${a.id},${f07.id}`);
+    expect(fr.status, k).toBe(200);
+    expect(fr.body.items.map((i: any) => i.id), k).toEqual([f07.id]);
+    expect(fr.body.items[0], k).toMatchObject({ type: 'EQUIPMENT', code: f07.asset_code, qrUrl: urlOf(f07.qr_token) });
+    expect(fr.body.excluded.map((x: any) => [x.id, x.reason]), k).toEqual([[a.id, 'NOT_FOUND']]);
+    const byFilter = await labels(k, `type=equipment&storeId=${sid.ZT01}&q=${encodeURIComponent('LB-')}`);
+    expect(byFilter.body.items.map((i: any) => i.id), k).toEqual([f07.id]);
+  }
 });
 
-test('G10 標籤排除：報廢設備、退役設施、已刪除、找不到的 id 都不印並說明原因；設備退役仍可印（QR 不作廢）', async () => {
-  const ok = await seedEquipment('ZT01', eqCat.id, 'EX-OK', { asset_code: m7Code('XO') });
-  const scrapped = await seedEquipment('ZT01', eqCat.id, 'EX-SC');
-  const retiredEq = await seedEquipment('ZT01', eqCat.id, 'EX-RT');
-  const deleted = await seedEquipment('ZT01', eqCat.id, 'EX-DEL');
-  const fac = await seedFacility('ZT01', facCat.id, 'EX-FAC');
-  const facRetired = await seedFacility('ZT01', facCat.id, 'EX-FRT');
+test('G10 標籤排除：報廢的設備卡與設施卡、已刪除、找不到的 id 都不印並說明原因；退役的卡仍可印（QR 不作廢）', async () => {
+  const ok = await seedEquipment('ZT01', EQ_CAT, 'EX-OK', { asset_code: m7Code('XO') });
+  const scrapped = await seedEquipment('ZT01', EQ_CAT, 'EX-SC');
+  const retiredEq = await seedEquipment('ZT01', EQ_CAT, 'EX-RT');
+  const deleted = await seedEquipment('ZT01', EQ_CAT, 'EX-DEL');
+  const fac = await seedFacilityCard('ZT01', 'EX-FAC');
+  const facScrapped = await seedFacilityCard('ZT01', 'EX-FSC');
   const admin = adminDb();
   await admin.from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', scrapped.id);
   await admin.from('ga_equipment').update({ status: 'RETIRED' }).eq('id', retiredEq.id);
   await admin.from('ga_equipment').update({ deleted_at: new Date().toISOString() }).eq('id', deleted.id);
-  await admin.from('ga_facilities').update({ status: 'RETIRED' }).eq('id', facRetired.id);
+  await admin.from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', facScrapped.id);
   const missing = '00000000-0000-4000-8000-000000000001';
 
   const byIds = await labels('ga_works', `type=equipment&ids=${[ok, scrapped, retiredEq, deleted].map((x) => x.id).join(',')},${missing}`);
@@ -119,16 +128,19 @@ test('G10 標籤排除：報廢設備、退役設施、已刪除、找不到的 
   expect(printable).not.toContain(deleted.id);
   expect((byFilter.body.excluded as any[]).map((x) => x.id)).toContain(scrapped.id);
 
-  // 設施：退役者排除
-  const f = await labels('ga_facility_edit', `type=facility&ids=${fac.id},${facRetired.id}`);
+  // 設施卡（07）：報廢者排除（和設備卡同規則）
+  const f = await labels('ga_facility_edit', `type=facility&ids=${fac.id},${facScrapped.id}`);
   expect(f.body.items.map((i: any) => i.id)).toEqual([fac.id]);
-  expect(f.body.items[0]).toMatchObject({ type: 'FACILITY', qrUrl: urlOf(fac.qr_token) });
-  expect(f.body.excluded[0]).toMatchObject({ id: facRetired.id, reason: 'RETIRED' });
+  expect(f.body.items[0]).toMatchObject({ type: 'EQUIPMENT', qrUrl: urlOf(fac.qr_token) });
+  expect(f.body.excluded[0]).toMatchObject({ id: facScrapped.id, reason: 'SCRAPPED' });
 });
 
 test('G10 標籤單次上限 300 張：超過時只回前 300、標示 truncated 與精確符合筆數', async () => {
   const s = await stores();
-  const rows = Array.from({ length: 305 }, (_, i) => ({ store_id: s.ZT05.id, category_id: eqCat.id, name: m7Name(`LIM-${String(i).padStart(3, '0')}`), brand: 'LIM', model: 'LIM' }));
+  // 大量卡放在自建品類下：卡號流水以「品類＋日期」計，同一天最多 999 張，不和其他測試搶 MONI 的流水
+  const limCat = await seedItemCategory('QR-LIM', { mgmt_code: '01' });
+  const limPart = await seedPartWithCategory(limCat.id, 'QR-LIM-part');
+  const rows = Array.from({ length: 305 }, (_, i) => ({ store_id: s.ZT05.id, part_id: limPart.id, name: m7Name(`LIM-${String(i).padStart(3, '0')}`), brand: 'LIM', model: 'LIM' }));
   for (let i = 0; i < rows.length; i += 100) {
     const r = await adminDb().from('ga_equipment').insert(rows.slice(i, i + 100));
     expect(r.error, '批次建立設備').toBeNull();
@@ -156,7 +168,7 @@ test('G10 掃描：格式錯誤 400、未登入 401、不存在 404 NOT_FOUND', 
 });
 
 test('G10 掃描成功與 Q5：總務看完整欄位但不含金額與備註；店長只看基本欄位；報修按鈕只給能替該門市建單的人', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'SC-OK', {
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'SC-OK', {
     asset_code: m7Code('SO'), serial_number: 'SN-SECRET', purchase_amount: 98765, notes: '內部備註-不外露', area: '前場營業區', location_detail: '收銀台旁', has_warranty: true, warranty_end_date: '2099-12-31',
   });
   await seedRepairRequest('ZT01', { equipmentId: eq.id }, 'SC-REQ', 'IN_PROGRESS', gaUserId);
@@ -196,15 +208,18 @@ test('G10 掃描成功與 Q5：總務看完整欄位但不含金額與備註；�
   expect(view.body.data.reportPath).toBeNull();
   expect(view.body.data.reportReason).toContain('沒有建立報修單的權限');
 
-  // 設施管理者掃設備：可看（舊版 manage 類權限可看全部），但只有基本欄位；沒有建單權限
+  // D11：設施管理者掃一般設備卡：看不到（NO_ACCESS）；掃 07 設施卡：完整欄位、可管理，但沒有建單權限
   const fm = await scan('ga_facility_edit', eq.qr_token);
-  expect(fm.status).toBe(200);
-  expect(fm.body.data.access.level).toBe('basic');
-  expect(fm.body.data.canReport).toBe(false);
+  expect(fm.status).toBe(403);
+  expect(fm.body.code).toBe('NO_ACCESS');
+  const f07 = await seedFacilityCard('ZT01', 'SC-F07', { asset_code: m7Code('S7') });
+  const fm7 = await scan('ga_facility_edit', f07.qr_token);
+  expect(fm7.status).toBe(200);
+  expect(fm7.body.data).toMatchObject({ is_facility: true, access: { level: 'full', scope: 'MANAGE' }, canReport: false });
 });
 
 test('G10 Q5 無權限者：白話說明＋該門市店長姓名（不含電話、帳號）；他店店長與無權限者都一樣；說明不洩漏資產內容', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'NA-1', { asset_code: m7Code('NA'), notes: '祕密' });
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'NA-1', { asset_code: m7Code('NA'), notes: '祕密' });
   const db = adminDb();
   const links = (await db.from('store_managers').select('user_id').eq('store_id', sid.ZT01).eq('role_type', 'store_manager')).data || [];
   const names = (await db.from('profiles').select('full_name').in('id', links.map((l: any) => l.user_id))).data || [];
@@ -214,7 +229,7 @@ test('G10 Q5 無權限者：白話說明＋該門市店長姓名（不含電話�
     const r = await scan(k, eq.qr_token);
     expect(r.status, k).toBe(403);
     expect(r.body.code).toBe('NO_ACCESS');
-    expect(r.body.error).toContain('沒有查看這個設備／設施的權限');
+    expect(r.body.error).toContain('沒有查看這個設備的權限');
     expect(r.body.contacts.map((c: any) => c.name)).toEqual(expected);
     for (const c of r.body.contacts) expect(Object.keys(c)).toEqual(['name']);
     const text = JSON.stringify(r.body);
@@ -223,7 +238,7 @@ test('G10 Q5 無權限者：白話說明＋該門市店長姓名（不含電話�
 });
 
 test('G10 Q8 作廢與恢復：報廢後掃描 404 REVOKED（總務看到資產名稱與可恢復，店長只看到說明）；恢復後舊 token 又可掃；刪除後 REVOKED 不可恢復', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'RV-1', { asset_code: m7Code('RV') });
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'RV-1', { asset_code: m7Code('RV') });
   const token = eq.qr_token;
   let cur = await row('ga_equipment', eq.id);
   expect((await send('ga_works', 'patch', `equipment/${eq.id}`, { status: 'SCRAPPED', expected_updated_at: cur.updated_at })).status).toBe(400); // ga-s2 F4：要開報廢單
@@ -262,8 +277,8 @@ test('G10 Q8 作廢與恢復：報廢後掃描 404 REVOKED（總務看到資產�
   expect(del.body).not.toHaveProperty('canRestore');
 });
 
-test('G10 換店後 token 不變：原門市店長看不到（NO_ACCESS）、新門市店長看得到並可報修；設施同規則（品牌型號來自規格）', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'MV-1', { asset_code: m7Code('MV') });
+test('G10 換店後 token 不變：原門市店長看不到（NO_ACCESS）、新門市店長看得到並可報修；設施卡（07）同規則（品牌型號在卡上，也有設施標記）', async () => {
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'MV-1', { asset_code: m7Code('MV') });
   const token = eq.qr_token;
   expect((await scan('store_manager', token)).status).toBe(200);
   expect((await scan('ga_store_manager_b', token)).status).toBe(403);
@@ -279,19 +294,21 @@ test('G10 換店後 token 不變：原門市店長看不到（NO_ACCESS）、新
   expect(a.status).toBe(403);
   expect(a.body.code).toBe('NO_ACCESS');
 
-  const fac = await seedFacility('ZT01', facCat.id, 'MV-F', { facility_code: m7Code('FM'), specs: { facility_brand: '設施品牌', facility_model: '設施型號', facility_has_warranty: true, facility_warranty_end_date: '2099-01-01', facility_warranty_note: '不外露' } });
+  const fac = await seedFacilityCard('ZT01', 'MV-F', { asset_code: m7Code('FM'), brand: '設施品牌', model: '設施型號', has_warranty: true, warranty_end_date: '2099-01-01', notes: '不外露' });
   const fa = await scan('ga_works', fac.qr_token);
   expect(fa.status).toBe(200);
-  expect(fa.body.data).toMatchObject({ type: 'FACILITY', brand: '設施品牌', model: '設施型號', code: fac.facility_code });
+  expect(fa.body.data).toMatchObject({ type: 'EQUIPMENT', is_facility: true, brand: '設施品牌', model: '設施型號', code: fac.asset_code });
   expect(fa.body.data.warranty).toMatchObject({ state: 'active', end_date: '2099-01-01' });
   const fs = await scan('store_manager', fac.qr_token);
   expect(fs.body.data.access.level).toBe('basic');
   expect(fs.body.data).not.toHaveProperty('brand');
   expect(JSON.stringify(fs.body)).not.toContain('不外露');
-  // 設施退役 -> 作廢
-  const fcur = await row('ga_facilities', fac.id);
-  expect((await send('ga_facility_edit', 'patch', `facilities/${fac.id}`, { status: 'RETIRED', expected_updated_at: fcur.updated_at })).status).toBe(200);
+  // 設施卡報廢 -> 作廢（和設備卡同規則；退役不作廢）；設施管理者看得到資產名稱並可恢復
+  expect((await adminDb().from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', fac.id)).error).toBeNull();
   const rv = await scan('ga_facility_edit', fac.qr_token);
   expect(rv.status).toBe(404);
   expect(rv.body.code).toBe('REVOKED');
+  expect(rv.body.asset).toMatchObject({ id: fac.id, name: fac.name });
+  expect(rv.body.canRestore).toBe(true);
+  expect((await scan('ga_store_manager_b', fac.qr_token)).body).not.toHaveProperty('asset');
 });

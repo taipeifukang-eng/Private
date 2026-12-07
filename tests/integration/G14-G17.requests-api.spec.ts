@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { expect, test, request as pwRequest, type APIRequestContext } from '@playwright/test';
 import { TEST_ORIGIN } from '../support/auth';
 import { apiForUser } from '../support/cv01-fixtures';
-import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, seedBalance, seedCategory, seedLocation, seedLocationPart, seedPart, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, seedBalance, seedLocation, seedLocationPart, seedPartWithCategory, stores } from '../support/m7m8-fixtures';
 import { PERM, seedRequest, seedReview, seedVendor, setupPoUsers, type PoKey, type PoUser } from '../support/m7m8-po-fixtures';
 import { REQUEST_STATUSES, REQUEST_TRANSITIONS, canTransition, nextStatus } from '../../lib/workspace/general-affairs/request-rules';
 
@@ -19,6 +19,7 @@ const apis: Record<string, APIRequestContext> = {};
 let sid: Record<string, string> = {};
 let part: any;
 let part2: any;
+let cardPart: any;
 let loc: any;
 let vendor: any;
 let seq = 0;
@@ -55,9 +56,10 @@ test.beforeAll(async () => {
   for (const k of KEYS) apis[k] = await apiForUser(users[k] as any);
   const st = await stores();
   sid = { VW001: st.VW001.id, ZT01: st.ZT01.id };
-  const cat = await seedCategory('part', 'RQ');
-  part = await seedPart(cat.id, 'RQ-P1', { purchase_unit: '箱', purchase_to_base_rate: 12, allow_fractional_issue: false, minimum_issue_qty: 1, allow_unpacking: true });
-  part2 = await seedPart(cat.id, 'RQ-P2');
+  // 第二批：分類只剩「品類」。03 紙品（PAPR）是數量管理的品號，數量出庫、採購評估都照舊；01 螢幕（MONI）每件都有設備卡，用來驗證數量出庫被擋。
+  part = await seedPartWithCategory('PAPR', 'RQ-P1', { purchase_unit: '箱', purchase_to_base_rate: 12, allow_fractional_issue: false, minimum_issue_qty: 1, allow_unpacking: true });
+  part2 = await seedPartWithCategory('PAPR', 'RQ-P2');
+  cardPart = await seedPartWithCategory('MONI', 'RQ-CARD');
   loc = await seedLocation(null, 'RQ-L');
   await seedLocationPart(loc.id, part.id);
   await seedLocationPart(loc.id, part2.id);
@@ -100,7 +102,14 @@ test('G14 建立：400 驗證、固定識別防重複、DB 回讀與 QR 標的�
   expect(await bad({ request_type: 'XX' })).toBe(400);
   expect(await bad({ store_id: 'not-a-uuid' })).toBe(400);
   expect(await bad({ request_type: 'PURCHASE_SUPPLEMENT', resource_type: 'PART' })).toBe(400); // 缺數量
+  // 第二批：設施已併入設備卡（管理分類 07），需求單不再有設施標的；舊的 FACILITY 標的與 facility_id 一律 400 FACILITY_RETIRED
   expect(await bad({ resource_type: 'EQUIPMENT', equipment_id: crypto.randomUUID(), facility_id: crypto.randomUUID() })).toBe(400);
+  const retiredType = await send('rq_store_a', 'post', '/api/workspace/general-affairs/reports', { ...base, title: m7Name('設施標的'), resource_type: 'FACILITY' });
+  expect(retiredType.status).toBe(400);
+  expect(retiredType.body.code).toBe('FACILITY_RETIRED');
+  const retiredId = await send('rq_store_a', 'post', '/api/workspace/general-affairs/reports', { ...base, title: m7Name('設施編號'), resource_type: 'FACILITY', facility_id: crypto.randomUUID() });
+  expect(retiredId.status).toBe(400);
+  expect(retiredId.body.code).toBe('FACILITY_RETIRED');
   const r = await apis.rq_store_a.post('/api/workspace/general-affairs/reports', { data: 'not json', headers: { 'Content-Type': 'application/json' } });
   expect(r.status()).toBe(400);
   const k = key();
@@ -441,6 +450,14 @@ test('Q18 庫存出庫：權限缺哪個講清楚、須先分流庫存出庫、�
   expect((await send('rq_staff', 'post', url, body({ quantity: 0 }))).status).toBe(400);
   expect((await send('rq_staff', 'post', url, body({ location_id: 'x' }))).status).toBe(400);
   expect((await send('rq_staff', 'post', url, body({ idempotency_key: '' }))).status).toBe(400);
+  // 第二批：卡品號（01、02、06、07）不能數量出庫 → 409 USE_CARD_ISSUE，餘額與需求單狀態都沒動；03 紙品不受影響（下面的出庫流程）
+  const cardQ = await mk('VW001', { main_status: 'ACCEPTED', intake_route: 'STOCK_ISSUE', desired_quantity: 3, part_id: cardPart.id });
+  const cardTry = await send('rq_staff', 'post', `${R}/${cardQ.id}/stock-issue`, body({ part_id: cardPart.id, quantity: 1 }));
+  expect(cardTry.status, JSON.stringify(cardTry.body)).toBe(409);
+  expect(cardTry.body.code).toBe('USE_CARD_ISSUE');
+  expect(await dbBal(loc.id, cardPart.id)).toBe(0);
+  expect((await dbReq(cardQ.id)).main_status).toBe('ACCEPTED');
+  expect(await dbFul(cardQ.id)).toBeFalsy();
   // 還沒分流庫存出庫 → 409
   const wrong = await mk('VW001', { main_status: 'ACCEPTED', intake_route: 'TRANSFER', desired_quantity: 3 });
   expect((await send('rq_staff', 'post', `${R}/${wrong.id}/stock-issue`, body())).status).toBe(409);

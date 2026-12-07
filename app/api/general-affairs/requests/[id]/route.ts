@@ -86,7 +86,6 @@ async function fetchRequest(supabase: any, id: string) {
       *,
       store:stores(id, store_code, store_name, short_name),
       equipment:ga_equipment(id, name, asset_code, area, location_detail),
-      facility:ga_facilities(id, name, facility_code, area, location_detail),
       part:ga_parts(id, name, part_code)
     `)
     .eq('id', id)

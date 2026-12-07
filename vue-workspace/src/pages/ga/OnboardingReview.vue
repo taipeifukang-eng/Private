@@ -11,7 +11,7 @@ import type { WorkTab } from "../../stores";
 const props = defineProps<{ tab: WorkTab }>();
 const allowed = useGaGuard(props.tab);
 type Item = {
-  asset_type: "EQUIPMENT" | "FACILITY"; id: string; store_code: string; store_name: string; name: string; code: string | null; area: string | null; location_detail: string | null;
+  asset_type: "EQUIPMENT"; id: string; store_code: string; store_name: string; name: string; code: string | null; area: string | null; location_detail: string | null;
   updated_at: string; photos: { primary: { url: string | null; file_name: string } | null; label: { url: string | null; file_name: string } | null };
 };
 const rows = ref<Item[]>([]);
@@ -19,7 +19,6 @@ const total = ref(0);
 const canReview = ref(false);
 const page = ref(1);
 const pageSize = 20;
-const type = ref("");
 const storeId = ref("");
 const search = ref("");
 const debounced = useDebounced(search, 300);
@@ -28,7 +27,7 @@ const error = ref("");
 const notice = ref("");
 const latest = useLatest();
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
-const noun = (t: Item) => (t.asset_type === "FACILITY" ? "設施" : "設備");
+const noun = (_t: Item) => "設備";
 const key = (t: Item) => `${t.asset_type}:${t.id}`;
 
 async function load() {
@@ -38,7 +37,6 @@ async function load() {
   error.value = "";
   try {
     const q = new URLSearchParams({ page: String(page.value), pageSize: String(pageSize) });
-    if (type.value) q.set("assetType", type.value);
     if (storeId.value) q.set("storeId", storeId.value);
     if (debounced.value.trim()) q.set("q", debounced.value.trim());
     const res = await api<{ data: Item[]; total: number; permissions: { review: boolean } }>("general-affairs/onboarding/review?" + q);
@@ -55,7 +53,7 @@ async function load() {
     if (latest.isLatest(n)) loading.value = false;
   }
 }
-watch([type, storeId, debounced], () => { page.value = 1; load(); });
+watch([storeId, debounced], () => { page.value = 1; load(); });
 watch(page, load);
 onMounted(load);
 useRefreshOnActivate(props.tab, load);
@@ -100,7 +98,6 @@ async function confirm() {
     <div class="filter-bar">
       <label class="grow">搜尋<input v-model="search" type="search" placeholder="名稱或編號" /></label>
       <div class="filter-pick"><AssetSitePicker v-model="storeId" label="門市" /></div>
-      <label>類型<select v-model="type"><option value="">設備與設施</option><option value="EQUIPMENT">只看設備</option><option value="FACILITY">只看設施</option></select></label>
     </div>
     <div class="list-meta"><span>待複核 {{ total }} 筆</span><span v-if="loading" role="status">載入中…</span></div>
     <ul class="review-list" aria-label="待複核清單">

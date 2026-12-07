@@ -1,18 +1,19 @@
 import { expect, type Browser, type BrowserContext, type Locator, type Page, test } from '@playwright/test';
 import { apiForUser } from '../support/cv01-fixtures';
 import { storageStateFor, TEST_ORIGIN } from '../support/auth';
-import { adminDb, assertGaBaseline, cleanupM7M8, seedCategory, seedEquipmentTemplate, seedLocation, seedLocationPart, seedPart, stores } from '../support/m7m8-fixtures';
-import { seedVendor, setupPoUsers, type PoUser } from '../support/m7m8-po-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, seedItemCategory, seedLocation, seedPartWithCategory, stores } from '../support/m7m8-fixtures';
+import { seedRequest, seedVendor, setupPoUsers, type PoUser } from '../support/m7m8-po-fixtures';
 import { gaNavTo, noPageOverflow, openGaCenter, openGaSide, shell, sideLabels } from '../support/g01-ui';
 import { dialog, notice } from '../support/g12-ui';
 import { makePng } from '../support/png';
 
-// M7/M8 第 4 批 G25 角色接力劇本「總務主動購置印表機 5 台」（桌機 project 跑一次；每個角色自己決定視窗：總務與核准人桌機 1440、店長手機 390）：
-//  1. 總務採購（開單人，同時持核准權限，用來驗「開單人自己核准被擋」）建採購單：選供應商（已建好的）、印表機料件（有型號對應）5 台、顯示歷史價 → 含稅 15,750 超過門檻 → 儲存草稿 → 送核准。
+// M7/M8 第 4 批 G25 角色接力劇本「總務主動購置印表機 5 台」（整併第二批改寫成「入庫即建卡」；桌機 project 跑一次；每個角色自己決定視窗：總務與核准人桌機 1440、店長手機 390）：
+//  1. 總務採購（開單人，同時持核准權限，用來驗「開單人自己核准被擋」）建採購單：選供應商（已建好的）、印表機品號（01 品類，驗收一律每件一卡）5 台、顯示歷史價與預計建卡提示 → 含稅 15,750 超過門檻 → 儲存草稿 → 送核准。
 //  2. 開單人自己看到不能核准的說明；非核准人 API 核准被擋。核准人（另一個帳號）在待簽核清單駁回（原因必填）→ 開單人看到駁回原因、改單價再送 → 核准人核准。
-//  3. 總務下訂（供應商快照）→ 第一次到貨 3 台（短收須原因）→ 第二次到貨 2 台中 1 台破損（填原因）→ 超量被擋 → 配發 2 台到 ZT01、1 台到 VW001（庫存扣、建設備、序號空白）。
+//  3. 總務下訂（供應商快照）→ 第一次到貨 3 台（每台一張卡，掛總部倉、庫存中）→ 第二次到貨 2 台中 1 台破損（填原因）→ 超量被擋 → 沒有配發入口。
+//     總務用需求單「選卡出庫」把 2 張卡轉到 ZT01、1 張轉到 VW001（卡號與財產編號不變、序號空白）。
 //  4. ZT01 店長（手機）看到貼標待辦、補序號、拍兩張照片 → 另一位持設備管理權限的總務複核通過。
-//  5. 補收 1 台並配發餘額 → 全部到貨 → 結案。每步對照資料庫與事件時間軸；最後驗「沒權限做不到」。
+//  5. 補收 1 台（填序號）→ 全部到貨 → 結案。每步對照資料庫與事件時間軸；最後驗「沒權限做不到」與配發 API 退場（409 DISPATCH_RETIRED）。
 const BASE = '/api/workspace/general-affairs';
 const png = () => makePng({ width: 120, height: 80, inkPixels: 20 });
 const real = (errors: string[]) => errors.filter((e) => !/Failed to load resource/.test(e));
@@ -23,7 +24,6 @@ const states: Record<string, any> = {};
 let sid: Record<string, string> = {};
 let vendor: any;
 let part: any;
-let tpl: any;
 let loc: any;
 const db = () => adminDb();
 
@@ -35,7 +35,7 @@ test.beforeAll(async () => {
   await assertGaBaseline();
   const left = await cleanupM7M8();
   if (left.length) throw new Error(`清除上次殘留失敗：${left.join('; ')}`);
-  const made = await setupPoUsers(['purchaser_approver', 'purchaser_eq', 'review_only', 'stock_only', 'rq_store_a', 'rq_store_b']);
+  const made = await setupPoUsers(['purchaser_approver', 'purchaser_eq', 'review_only', 'stock_only', 'rq_store_a', 'rq_store_b', 'rq_staff']);
   users = made.users;
   teardown = made.teardown;
   for (const k of Object.keys(users)) {
@@ -45,17 +45,13 @@ test.beforeAll(async () => {
   }
   const st = await stores();
   sid = { VW001: st.VW001.id, ZT01: st.ZT01.id };
-  const cat = await seedCategory('part', 'JP');
-  const eqCat = await db().from('ga_equipment_categories').select('id').eq('code', 'IC0201').is('deleted_at', null).single();
-  if (!eqCat.data) throw new Error('DEV 沒有設備分類 IC0201（雷射印表機），無法測試配發建立設備');
-  tpl = await seedEquipmentTemplate(eqCat.data.id, 'JP-T1', { default_warranty_months: 12, description: '劇本用雷射印表機' });
-  part = await seedPart(cat.id, 'JP-印表機', { base_unit: '台', equipment_template_id: tpl.id });
+  const cat = await seedItemCategory('JP', { mgmt_code: '01', default_asset_class_code: '71', label_spec: 'SMALL' });
+  part = await seedPartWithCategory(cat.id, 'JP-印表機', { base_unit: '台', default_warranty_months: 12, description: '劇本用雷射印表機' });
   loc = await seedLocation(null, 'JP-總部倉');
-  await seedLocationPart(loc.id, part.id);
   vendor = await seedVendor('JP');
 });
 test.afterAll(async () => {
-  expect(await cleanupM7M8(), '清除總務測試資料（含採購單、進貨、配發、由採購建立的設備與資產編號流水）').toEqual([]);
+  expect(await cleanupM7M8(), '清除總務測試資料（含採購單、進貨、由採購建立的設備卡與卡號流水）').toEqual([]);
   expect(await teardown(), '清除測試帳號').toEqual([]);
 });
 
@@ -87,7 +83,18 @@ async function pickIn(scope: Locator, testid: string, term: string) {
 }
 const dbPo = async (no: string) => (await db().from('ga_purchase_orders').select('*').eq('po_no', no).single()).data as any;
 const dbEvents = async (id: string) => ((await db().from('ga_purchase_order_events').select('*').eq('po_id', id).order('created_at').order('id')).data || []) as any[];
-const dbBal = async () => Number(((await db().from('ga_inventory_balances').select('quantity_base').eq('location_id', loc.id).eq('part_id', part.id).maybeSingle()).data as any)?.quantity_base ?? 0);
+const dbBal = async () => Number(((await db().from('ga_inventory_balances').select('quantity_base').eq('location_id', loc.id).eq('part_id', part.id).maybeSingle()).data as any)?.quantity_base ?? 0); // 卡品號不入數量庫存，永遠是 0
+/** 需求單選卡出庫（API）：總務（rq_staff）替指定門市建一張需求單，把指定的卡轉到該店（卡號、財產編號不變，狀態 IN_STOCK→ACTIVE）。 */
+async function issueCards(storeId: string, ids: string[], tag: string) {
+  const req = await seedRequest(storeId, users.rq_store_a.id, `JP-${tag}`, { part_id: part.id, desired_quantity: ids.length, desired_unit: '台', main_status: 'ACCEPTED', intake_route: 'STOCK_ISSUE' });
+  const api = await apiForUser(users.rq_staff as any);
+  try {
+    const r = await api.post(`${BASE}/requests/${req.id}/card-issue`, { data: { equipment_ids: ids, idempotency_key: `jp-ci-${tag}-${Date.now()}` } });
+    expect(r.status(), await r.text()).toBeLessThan(300);
+  } finally {
+    await api.dispose();
+  }
+}
 const dbEquip = async (poId: string) => ((await db().from('ga_equipment').select('*').eq('source_purchase_order_id', poId).order('created_at').order('asset_code')).data || []) as any[];
 const POX = '/api/workspace/general-affairs/purchase-orders';
 
@@ -149,13 +156,13 @@ test('主線：總務建單（歷史價、含稅超過門檻）→ 送核准 →
     await pickIn(form, 'pe-vendor', vendor.name);
     await pickIn(form, 'pe-location', loc.name);
     await pickIn(form, 'pe-part-0', part.name);
-    await expect(form.getByTestId('pe-part-template-0')).toContainText(tpl.name);
     // 歷史價顯示最近 5 筆已下訂以上：兩筆
     await expect(form.getByTestId('pe-history-row')).toHaveCount(2);
     await expect(form.getByTestId('pe-history-0')).toContainText(vendor.name);
     await form.getByTestId('pe-qty-0').fill('5');
     await form.getByTestId('pe-price-0').fill('3000');
     await expect(form.getByTestId('pe-total')).toHaveText('$15,750');
+    await expect(form.getByTestId('pe-card-hint-0')).toBeVisible(); // 01 品類驗收每件建卡的預計提示
     await expect(form.getByTestId('pe-approval-hint')).toContainText('需要採購核准人核准');
     await form.getByTestId('pe-save').click();
     await expect(buyer.page.getByTestId('pe-saved').locator('visible=true')).toBeVisible();
@@ -276,21 +283,26 @@ test('主線：總務建單（歷史價、含稅超過門檻）→ 送核准 →
     expect(po).toMatchObject({ status: 'ORDERED', vendor_name_snapshot: vendor.name, vendor_tax_id_snapshot: vendor.tax_id, vendor_payment_terms_snapshot: vendor.payment_terms, ordered_by: users.purchaser_approver.id });
     // 下訂後鎖定：沒有編輯草稿，只能改備註與預計到貨日
     await expect(dialog(ga.page).getByTestId('act-edit')).toHaveText('改備註與預計到貨日');
-    const base = await dbBal();
-    // 第一次到貨 3 台：分批到貨（到貨量小於剩餘量）不用填原因
+    expect(await dbBal()).toBe(0);
+    // 第一次到貨 3 台：分批到貨（到貨量小於剩餘量）不用填原因；驗入即建 3 張卡（掛總部倉、庫存中）
     let form = await receive(ga.page, { delivered: '3' });
     await expect(form.getByTestId('rc-problem-0')).toHaveCount(0);
+    await expect(form.getByTestId('rc-card-count-0')).toContainText('3');
     await form.getByTestId('rc-submit').click();
-    await expect(dialog(ga.page).getByTestId('pd-notice')).toContainText('到貨已登錄並驗入');
-    expect(await dbBal()).toBe(base + 3);
+    await expect(dialog(ga.page).getByTestId('pd-notice')).toContainText('已建 3 張設備卡');
+    await expect(dialog(ga.page).getByTestId('pd-created-card')).toHaveCount(3);
+    expect(await dbBal(), '卡品項不入數量庫存').toBe(0);
+    let cards = await dbEquip(poId);
+    expect(cards).toHaveLength(3);
+    for (const e of cards) expect(e).toMatchObject({ status: 'IN_STOCK', store_id: null, inventory_location_id: loc.id, part_id: part.id });
     po = await dbPo(no);
     expect(po.status).toBe('PARTIALLY_RECEIVED');
     await expect(dialog(ga.page).getByTestId('pd-status')).toHaveText('部分到貨');
-    // 第二次：到貨 2 台中 1 台破損（填原因）→ 驗入 1，庫存 +1
+    // 第二次：到貨 2 台中 1 台破損（填原因）→ 驗入 1，只多 1 張卡
     form = await receive(ga.page, { delivered: '2', accepted: '1', reason: '外箱破損，拒收 1 台' });
     await form.getByTestId('rc-submit').click();
-    await expect(dialog(ga.page).getByTestId('pd-notice')).toContainText('到貨已登錄並驗入');
-    expect(await dbBal()).toBe(base + 4);
+    await expect(dialog(ga.page).getByTestId('pd-notice')).toContainText('已建 1 張設備卡');
+    expect((await dbEquip(poId)).length).toBe(4);
     await expect(dialog(ga.page).getByTestId('pd-receipt')).toHaveCount(2);
     // 超量被擋：剩餘可收 1，到貨 2
     form = await receive(ga.page, { delivered: '2' });
@@ -299,39 +311,30 @@ test('主線：總務建單（歷史價、含稅超過門檻）→ 送核准 →
     // 同一句只出現在品項下方，表單底部不重複
     await expect(form.getByTestId('rc-error')).toHaveCount(0);
     await expect(form.getByTestId('rc-problem-0')).toContainText('超過剩餘可收量');
-    expect(await dbBal()).toBe(base + 4);
+    expect((await dbEquip(poId)).length).toBe(4);
     await form.getByTestId('rc-cancel').click();
-    // 配發 2 台到 ZT01（序號空白）
-    await dialog(ga.page).getByTestId('act-dispatch').click();
-    let dp = dialog(ga.page).getByTestId('dispatch-form');
-    await expect(dp).toBeVisible();
-    await expect(dp.getByTestId('dp-template-mapped')).toBeVisible();
-    await pickIn(dp, 'dp-store', 'ZT01');
-    await dp.getByTestId('dp-qty').fill('5');
-    await dp.getByTestId('dp-submit').click();
-    await expect(dp.getByTestId('dp-error')).toContainText('超過目前可配發量'); // 驗入 4 台，不能配發 5 台
-    await dp.getByTestId('dp-qty').fill('2');
-    await dp.getByTestId('dp-submit').click();
-    await expect(dialog(ga.page).getByTestId('pd-notice')).toContainText('已配發並建立 2 筆設備');
-    expect(await dbBal()).toBe(base + 2);
-    // 再配發 1 台到 VW001
-    await dialog(ga.page).getByTestId('act-dispatch').click();
-    dp = dialog(ga.page).getByTestId('dispatch-form');
-    await pickIn(dp, 'dp-store', 'VW001');
-    await dp.getByTestId('dp-qty').fill('1');
-    await dp.getByTestId('dp-submit').click();
-    await expect(dialog(ga.page).getByTestId('pd-notice')).toContainText('已配發並建立 1 筆設備');
-    expect(await dbBal()).toBe(base + 1);
-    const eqs = await dbEquip(poId);
-    expect(eqs).toHaveLength(3);
-    expect(eqs.filter((e) => e.store_id === sid.ZT01)).toHaveLength(2);
-    expect(eqs.filter((e) => e.store_id === sid.VW001)).toHaveLength(1);
-    for (const e of eqs) expect(e).toMatchObject({ serial_number: null, template_id: tpl.id, onboarding_status: 'NEEDS_EQUIPMENT_PHOTO', source_purchase_order_id: poId, vendor_id: vendor.id });
-    await expect(dialog(ga.page).getByTestId('pd-dispatch')).toHaveCount(2);
+    // 配發已退場：沒有「配發」入口，詳情不再出現配發紀錄
+    await expect(dialog(ga.page).getByTestId('act-dispatch')).toHaveCount(0);
+    await expect(dialog(ga.page).getByTestId('pd-dispatch')).toHaveCount(0);
     await dialog(ga.page).getByTestId('pd-close').click();
     expect(real(ga.errors)).toEqual([]);
   } finally {
     await ga.ctx.close();
+  }
+  // 總務用需求單「選卡出庫」：2 張到 ZT01、1 張到 VW001（卡號、財產編號不變；序號仍空白、貼標待辦保留）
+  {
+    const wh = (await dbEquip(poId)).filter((e) => e.status === 'IN_STOCK');
+    expect(wh).toHaveLength(4);
+    const before = new Map(wh.map((e) => [e.id, [e.asset_code, e.property_no]]));
+    await issueCards(sid.ZT01, [wh[0].id, wh[1].id], 'ZT');
+    await issueCards(sid.VW001, [wh[2].id], 'VW');
+    const eqs = await dbEquip(poId);
+    expect(eqs).toHaveLength(4);
+    expect(eqs.filter((e) => e.store_id === sid.ZT01 && e.status === 'ACTIVE')).toHaveLength(2);
+    expect(eqs.filter((e) => e.store_id === sid.VW001 && e.status === 'ACTIVE')).toHaveLength(1);
+    expect(eqs.filter((e) => e.status === 'IN_STOCK')).toHaveLength(1);
+    for (const e of eqs.filter((x) => before.has(x.id))) expect([e.asset_code, e.property_no]).toEqual(before.get(e.id));
+    for (const e of eqs.filter((x) => x.store_id)) expect(e).toMatchObject({ serial_number: null, onboarding_status: 'NEEDS_EQUIPMENT_PHOTO', source_purchase_order_id: poId, vendor_id: vendor.id });
   }
 
   // ------------------------------------------------------------ 7. ZT01 店長（手機）：貼標待辦、補序號、拍兩張照片
@@ -408,25 +411,18 @@ test('主線：總務建單（歷史價、含稅超過門檻）→ 送核准 →
   try {
     await openGaCenter(ga2.page);
     await openPo(ga2.page, no);
-    const base = await dbBal();
     const form = await receive(ga2.page, { delivered: '1' });
+    await form.getByTestId('rc-serials-0').fill('SN-JP-X1');
     await form.getByTestId('rc-submit').click();
-    await expect(dialog(ga2.page).getByTestId('pd-notice')).toContainText('到貨已登錄並驗入');
+    await expect(dialog(ga2.page).getByTestId('pd-notice')).toContainText('已建 1 張設備卡');
     await expect(dialog(ga2.page).getByTestId('pd-status')).toHaveText('全部到貨');
-    expect(await dbBal()).toBe(base + 1);
+    expect(await dbBal()).toBe(0);
     await expect(dialog(ga2.page).getByTestId('act-receipt')).toHaveCount(0); // 沒有剩餘可收量
-    await dialog(ga2.page).getByTestId('act-dispatch').click();
-    const dp = dialog(ga2.page).getByTestId('dispatch-form');
-    await pickIn(dp, 'dp-store', 'ZT01');
-    await dp.getByTestId('dp-qty').fill('2');
-    await dp.getByTestId('dp-serials').fill(`SN-JP-X1\nSN-JP-X2`);
-    await dp.getByTestId('dp-submit').click();
-    await expect(dialog(ga2.page).getByTestId('pd-notice')).toContainText('已配發並建立 2 筆設備');
-    expect(await dbBal()).toBe(base - 1);
     const all = await dbEquip(poId);
     expect(all).toHaveLength(5);
-    expect(all.filter((e) => e.serial_number && /^SN-JP-X/.test(e.serial_number))).toHaveLength(2);
-    await expect(dialog(ga2.page).getByTestId('act-dispatch')).toHaveCount(0); // 沒有可配發量
+    expect(all.filter((e) => e.serial_number === 'SN-JP-X1')).toHaveLength(1);
+    expect(all.filter((e) => e.status === 'IN_STOCK')).toHaveLength(2); // 剩下 1 張 + 新收的 1 張
+    await expect(dialog(ga2.page).getByTestId('act-dispatch')).toHaveCount(0);
     await act(ga2.page, 'close', undefined, /已結案/);
     await expect(dialog(ga2.page).getByTestId('pd-status')).toHaveText('已結案');
     // 結案後完全鎖定：沒有任何動作按鈕
@@ -434,7 +430,7 @@ test('主線：總務建單（歷史價、含稅超過門檻）→ 送核准 →
     // 事件時間軸：每一步操作人與時間都有，順序與資料庫一致
     const events = await dbEvents(poId);
     const types = events.map((e) => e.event_type);
-    expect(types).toEqual(['create', 'submit', 'reject', 'update', 'submit', 'approve', 'place_order', 'receive', 'receive', 'dispatch', 'dispatch', 'receive', 'dispatch', 'close']);
+    expect(types).toEqual(['create', 'submit', 'reject', 'update', 'submit', 'approve', 'place_order', 'receive', 'receive', 'receive', 'close']);
     expect(events.every((e) => e.actor_id && e.created_at)).toBe(true);
     await expect(dialog(ga2.page).getByTestId('pd-event')).toHaveCount(events.length);
     expect(events.find((e) => e.event_type === 'reject').note).toBe('單價偏高，請再向供應商議價');
@@ -448,7 +444,7 @@ test('主線：總務建單（歷史價、含稅超過門檻）→ 送核准 →
   const final = await dbPo(no);
   expect(final).toMatchObject({ status: 'CLOSED', closed_by: users.purchaser_approver.id });
   const items = ((await db().from('ga_purchase_order_items').select('*').eq('po_id', poId)).data || []) as any[];
-  expect(items.map((i) => [Number(i.received_qty), Number(i.dispatched_qty)])).toEqual([[5, 5]]);
+  expect(items.map((i) => [Number(i.received_qty), Number(i.dispatched_qty)])).toEqual([[5, 0]]); // 配發已退場，dispatched_qty 恆為 0
 });
 
 test('沒權限做不到：缺權限的帳號與非核准人，介面與 API 都被擋（缺哪個權限講清楚）', async ({ browser }, testInfo) => {
@@ -473,9 +469,11 @@ test('沒權限做不到：缺權限的帳號與非核准人，介面與 API 都
   const r2 = await review.post(`${POX}/${po.id}/receipts`, { data: body });
   expect(r2.status()).toBe(403);
   expect((await r2.json()).error).toContain('庫存交易管理');
+  // 配發已退場：API 固定 409 DISPATCH_RETIRED（不管誰呼叫都不會建卡、不會出庫）
   const r3 = await review.post(`${POX}/${po.id}/dispatches`, { data: { po_item_id: itemId, store_id: sid.ZT01, quantity: 1, idempotency_key: 'jp-np-d' } });
-  expect(r3.status()).toBe(403);
-  expect((await mgr.post(`${POX}/${po.id}/dispatches`, { data: { po_item_id: itemId, store_id: sid.ZT01, quantity: 1, idempotency_key: 'jp-np-d2' } })).status()).toBe(403);
+  expect(r3.status()).toBe(409);
+  expect((await r3.json()).code).toBe('DISPATCH_RETIRED');
+  expect([403, 409]).toContain((await mgr.post(`${POX}/${po.id}/dispatches`, { data: { po_item_id: itemId, store_id: sid.ZT01, quantity: 1, idempotency_key: 'jp-np-d2' } })).status());
   expect((await mgr.get(POX)).status()).toBe(403);
   // 介面：缺權限的店長沒有「採購單」入口
   const m = await open(browser, 'rq_store_b', 'phone');
@@ -489,8 +487,8 @@ test('沒權限做不到：缺權限的帳號與非核准人，介面與 API 都
     await m.ctx.close();
   }
   for (const c of [buyer, stock, review, mgr]) await c.dispose();
-  // 庫存沒有被動到（只到貨 1 台）
-  expect(await dbBal()).toBeGreaterThanOrEqual(1);
+  // 只到貨 1 台：建了 1 張卡（庫存中），沒有被配發
+  expect((await dbEquip(po.id))).toHaveLength(1);
   const items = ((await db().from('ga_purchase_order_items').select('received_qty,dispatched_qty').eq('id', itemId)).data || []) as any[];
   expect(items.map((i) => [Number(i.received_qty), Number(i.dispatched_qty)])).toEqual([[1, 0]]);
 });

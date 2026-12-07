@@ -100,7 +100,8 @@ test('名單身分但沒勾總開關的督導與區經理：全站選單沒有�
       expect(access.ok(), `${key} access`).toBe(true);
       const flags = (await access.json()).flags;
       for (const f of ['gaCenter', 'gaInventory', 'gaInventoryTransfers', 'gaInventoryLocations', 'gaEquipment', 'gaFacilities', 'gaOnboardingTasks', 'gaTransfers', 'gaEquipmentScraps']) expect(flags[f], `${key} ${f}`).toBe(false);
-      for (const path of ['inventory/balances', 'inventory/transfers', 'inventory/locations', 'equipment', 'facilities', 'transfers', 'equipment-scraps']) {
+      // 設施清冊 API（facilities）整併第二批起整個退場，一律回 410，不在這份 403 清單內（設施卡改走 equipment）
+      for (const path of ['inventory/balances', 'inventory/transfers', 'inventory/locations', 'equipment', 'transfers', 'equipment-scraps']) {
         const r = await api.get(`/api/workspace/general-affairs/${path}`);
         expect(r.status(), `${key} ${path}`).toBe(403);
       }

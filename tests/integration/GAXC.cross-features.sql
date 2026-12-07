@@ -14,7 +14,7 @@ END $$;
 DO $$
 DECLARE
   u_ga uuid; u_appr uuid; u_m1 uuid; u_m2 uuid; u_none uuid;
-  s1 uuid; s2 uuid; d1 uuid; l1 uuid; l2 uuid; e1 uuid; cat uuid;
+  s1 uuid; s2 uuid; d1 uuid; l1 uuid; l2 uuid; e1 uuid;
   perm_manage uuid; perm_appr uuid; perm_fac uuid; role_ga uuid; role_appr uuid;
   eq_store uuid; eq_hq uuid; eq_a uuid; eq_b uuid; eq_c uuid; eq_d uuid;
   r jsonb; r2 jsonb; t_id uuid; o_id uuid; ev record; q record; v_n record;
@@ -31,10 +31,8 @@ BEGIN
   SELECT id INTO l1 FROM ga_inventory_locations WHERE deleted_at IS NULL AND is_active ORDER BY code LIMIT 1;
   SELECT id INTO l2 FROM ga_inventory_locations WHERE deleted_at IS NULL AND is_active AND id <> l1 ORDER BY code LIMIT 1;
   SELECT id INTO e1 FROM store_employees WHERE is_active ORDER BY id LIMIT 1;
-  SELECT id INTO cat FROM ga_equipment_categories
-   WHERE deleted_at IS NULL AND is_active AND NOT requires_brand AND NOT requires_model AND NOT requires_serial_number AND ga_category_has_active_path('equipment', id) ORDER BY id LIMIT 1;
-  IF u_ga IS NULL OR u_appr IS NULL OR u_m1 IS NULL OR u_m2 IS NULL OR u_none IS NULL OR s1 IS NULL OR s2 IS NULL OR l1 IS NULL OR l2 IS NULL OR e1 IS NULL OR cat IS NULL THEN
-    PERFORM pg_temp.chk('準備：DEV 有足夠的帳號、門市、庫存位置、員工與分類', false, format('u_ga=%s appr=%s m1=%s m2=%s none=%s s1=%s s2=%s l1=%s l2=%s e1=%s cat=%s', u_ga, u_appr, u_m1, u_m2, u_none, s1, s2, l1, l2, e1, cat));
+  IF u_ga IS NULL OR u_appr IS NULL OR u_m1 IS NULL OR u_m2 IS NULL OR u_none IS NULL OR s1 IS NULL OR s2 IS NULL OR l1 IS NULL OR l2 IS NULL OR e1 IS NULL THEN
+    PERFORM pg_temp.chk('準備：DEV 有足夠的帳號、門市、庫存位置、員工', false, format('u_ga=%s appr=%s m1=%s m2=%s none=%s s1=%s s2=%s l1=%s l2=%s e1=%s', u_ga, u_appr, u_m1, u_m2, u_none, s1, s2, l1, l2, e1));
     RAISE EXCEPTION 'GAXC_RESULT:%', (SELECT jsonb_agg(jsonb_build_object('item', item, 'ok', ok, 'detail', CASE WHEN ok THEN NULL ELSE left(detail, 300) END) ORDER BY n) FROM t_res);
   END IF;
   INSERT INTO organization_units (code, name, type, status) VALUES ('GAXC-D1', '[GAXC]測試部', 'department', 'active') RETURNING id INTO d1;
@@ -56,7 +54,7 @@ BEGIN
   IF perm_fac IS NOT NULL THEN INSERT INTO role_permissions (role_id, permission_id, is_allowed) VALUES (role_ga, perm_fac, true); END IF;
 
   -- ---------------------------------------------------------------- 一、總部設備 → 門市 → 倉庫 → 報廢
-  INSERT INTO ga_equipment (store_id, use_department_id, custodian_employee_id, category_id, name, brand, model) VALUES (NULL, d1, e1, cat, '[GAXC]總部設備', 'B', 'M') RETURNING id INTO eq_hq;
+  INSERT INTO ga_equipment (store_id, use_department_id, custodian_employee_id, name, brand, model) VALUES (NULL, d1, e1, '[GAXC]總部設備', 'B', 'M') RETURNING id INTO eq_hq;
   PERFORM pg_temp.as_user(u_ga);
   r := ga_ws_transfer_create('EQUIPMENT', eq_hq, s1, '配發到門市', NULL, 'STORE');
   PERFORM pg_temp.chk('總部設備→門市：發起成功', (r->>'ok')::boolean, r::text);
@@ -89,7 +87,7 @@ BEGIN
 
   -- ---------------------------------------------------------------- 二、草稿件改成不編號：財產編號作廢清空
   SELECT * INTO v_n FROM ga_next_property_no('SINGLE', gen_random_uuid(), 'LEDGER', '71', 1);
-  INSERT INTO ga_equipment (store_id, category_id, name, brand, model, asset_class_code) VALUES (s1, cat, '[GAXC]待編號', 'B', 'M', '71') RETURNING id INTO eq_a;
+  INSERT INTO ga_equipment (store_id, name, brand, model, asset_class_code) VALUES (s1, '[GAXC]待編號', 'B', 'M', '71') RETURNING id INTO eq_a;
   PERFORM set_config('app.ga_property_renumber', 'on', true);
   UPDATE ga_equipment SET property_type = 'LEDGER', property_no = v_n.property_no, property_serial = v_n.property_serial, property_sub = v_n.property_sub, property_batch_id = v_n.property_batch_id WHERE id = eq_a;
   PERFORM set_config('app.ga_property_renumber', 'off', true);

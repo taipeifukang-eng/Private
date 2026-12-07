@@ -365,7 +365,7 @@ async function createPart(admin, partCategoryId, runId, suffix, overrides = {}) 
   const { data, error } = await admin
     .from('ga_parts')
     .insert({
-      category_id: partCategoryId,
+      item_category_id: partCategoryId,
       name: `DEV 1C-2B ${runId} ${suffix}`,
       part_code: runCode(runId, suffix),
       base_unit: '個',
@@ -384,7 +384,7 @@ async function createPart(admin, partCategoryId, runId, suffix, overrides = {}) 
 async function setupFixtures(admin, runId, actorProfileId) {
   const storeOneId = await getId(admin, 'stores', 'store_code', 'DEV001');
   const storeTwoId = await getId(admin, 'stores', 'store_code', 'DEV002');
-  const partCategoryId = await getId(admin, 'ga_part_categories', 'code', 'DEV-1B-3-PART');
+  const partCategoryId = await getId(admin, 'ga_item_categories', 'code', 'PAPR');
 
   const basePart = await createPart(admin, partCategoryId, runId, 'BASE');
   const purchasePart = await createPart(admin, partCategoryId, runId, 'PURCHASE', {
@@ -570,7 +570,7 @@ async function setupDynamicBFixtures(admin, runId, actorProfileId) {
     runId,
     actorProfileId,
     storeOneId: await getId(admin, 'stores', 'store_code', 'DEV001'),
-    partCategoryId: await getId(admin, 'ga_part_categories', 'code', 'DEV-1B-3-PART'),
+    partCategoryId: await getId(admin, 'ga_item_categories', 'code', 'PAPR'),
     locationIds: [],
     partIds: [],
   };

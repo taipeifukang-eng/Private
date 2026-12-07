@@ -94,8 +94,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       .select(`
         *,
         store:stores(id, store_code, store_name, short_name),
-        category:ga_equipment_categories(id, name, code),
-        template:ga_equipment_templates(id, name, brand, model)
+        part:ga_parts(id, name, part_code, item_category:ga_item_categories(id, name, code, mgmt_code))
       `)
       .single();
     if (error) throw error;

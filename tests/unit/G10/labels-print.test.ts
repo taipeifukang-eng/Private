@@ -34,14 +34,13 @@ describe('G10 旗標與頁面登錄', () => {
     const has = (...codes: string[]) => codes.some((c) => c === 'general_affairs.equipment.view');
     const f = gaFlags(has, false);
     expect(f.gaEquipmentLabels).toBe(true);
-    expect(f.gaFacilityLabels).toBe(false);
     const sm = gaFlags(none, true, true);
     expect(sm.gaEquipmentLabels).toBe(false);
-    expect(sm.gaFacilityLabels).toBe(false);
   });
   it('設備標籤列印接到舊網址；掃描頁任何登入者可進', () => {
     expect(GA_PAGE_BY_HREF['/general-affairs/equipment/labels']).toEqual({ kind: 'ga-equipment-labels', flag: 'gaEquipmentLabels' });
     expect(WORKSPACE_PAGE_META['ga-asset-scan'].permission).toContain('monthlyRelease');
-    expect(WORKSPACE_PAGE_META['ga-facility-labels'].permission).toEqual(['gaFacilityLabels']);
+    // 整併第二批：設施標籤入口併入設備標籤（設施＝07 設備卡），不再有獨立的設施標籤頁登錄。
+    expect((WORKSPACE_PAGE_META as Record<string, unknown>)['ga-facility-labels']).toBeUndefined();
   });
 });

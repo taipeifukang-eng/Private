@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { apiForUser } from '../support/cv01-fixtures';
-import { adminDb, assertGaBaseline, cleanupM7M8, m7Name, seedCategory, seedEquipment, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, M7_ROLE_PREFIX, m7Name, seedCategory, seedEquipment, stores } from '../support/m7m8-fixtures';
 import { multipartBody } from '../support/multipart';
 import { setupPoUsers, type PoKey, type PoUser } from '../support/m7m8-po-fixtures';
 import { makePng } from '../support/png';
@@ -26,7 +26,13 @@ const send = async (k: string, method: 'post' | 'patch' | 'delete', p: string, d
 const eq = async (store = 'VW001', over: Record<string, unknown> = {}) => seedEquipment(store, cat.id, `SC${(seq += 1)}`, over);
 const dbEq = async (id: string) => (await db().from('ga_equipment').select('*').eq('id', id).single()).data as any;
 const dbOrder = async (id: string) => (await db().from('ga_equipment_scrap_orders').select('*').eq('id', id).single()).data as any;
-const dbEvents = async (id: string) => ((await db().from('ga_equipment_scrap_events').select('*').eq('order_id', id).order('created_at').order('id')).data || []) as any[];
+// 回報處理與結案在同一個交易（時間戳相同），id 又是隨機 uuid，所以同時間的事件依流程先後排（回報在結案前），不靠 id 運氣
+const EVENT_RANK = ['CREATED', 'SUBMITTED', 'WITHDRAWN', 'REJECTED', 'UPDATED', 'APPROVED', 'DISPOSAL_REPORTED', 'CLOSED'];
+const dbEvents = async (id: string) => {
+  const rows = ((await db().from('ga_equipment_scrap_events').select('*').eq('order_id', id).order('created_at').order('id')).data || []) as any[];
+  const rank = (t: string) => { const i = EVENT_RANK.indexOf(t); return i < 0 ? 99 : i; };
+  return rows.map((r, i) => ({ r, i })).sort((x, y) => (x.r.created_at < y.r.created_at ? -1 : x.r.created_at > y.r.created_at ? 1 : rank(x.r.event_type) - rank(y.r.event_type) || x.i - y.i)).map((x) => x.r);
+};
 const body = (equipmentId: string, over: Record<string, unknown> = {}) => ({ equipment_id: equipmentId, reason: '機身老舊無法維修，已不堪使用', disposal_method: 'DISCARD', ...over });
 async function mk(who: string, equipmentId: string, over: Record<string, unknown> = {}) {
   const r = await send(who, 'post', E, body(equipmentId, over));
@@ -59,6 +65,11 @@ test.beforeAll(async () => {
   const made = await setupPoUsers(KEYS);
   users = made.users;
   teardownUsers = made.teardown;
+  // 總務入口總開關：店長角色不再自動放行，要勾「進入總務服務中心」才進得了報廢單 API；這裡只替兩位店長帳號補掛，其餘帳號與權限不動
+  const accessPerm = (await db().from('permissions').select('id').eq('code', 'general_affairs.service_center.access').single()).data;
+  const swRole = (await db().from('roles').insert({ code: `${M7_ROLE_PREFIX}po_storemgr_sw`, name: 'M7M8 測試 店長入口總開關', description: 'GAS2 F4 測試臨時角色', is_active: true, is_system: false }).select('id').single()).data;
+  await db().from('role_permissions').insert({ role_id: swRole.id, permission_id: accessPerm.id, is_allowed: true });
+  await db().from('user_roles').insert(['storemgr_a', 'storemgr_b'].map((k) => ({ user_id: users[k].id, role_id: swRole.id, is_active: true })));
   for (const k of KEYS) apis[k] = await apiForUser(users[k] as any);
   const st = await stores();
   sid = { VW001: st.VW001.id, ZT01: st.ZT01.id };

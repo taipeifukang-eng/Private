@@ -10,16 +10,8 @@ import {
 
 export const GA = {
   serviceAccess: "general_affairs.service_center.access",
-  equipmentCategoryView: "general_affairs.equipment_category.view",
-  equipmentCategoryManage: "general_affairs.equipment_category.manage",
-  facilityCategoryView: "general_affairs.facility_category.view",
-  facilityCategoryManage: "general_affairs.facility_category.manage",
-  partCategoryView: "general_affairs.part_category.view",
-  partCategoryManage: "general_affairs.part_category.manage",
   partView: "general_affairs.part.view",
   partManage: "general_affairs.part.manage",
-  equipmentTemplateView: "general_affairs.equipment_template.view",
-  equipmentTemplateManage: "general_affairs.equipment_template.manage",
   equipmentView: "general_affairs.equipment.view",
   equipmentManage: "general_affairs.equipment.manage",
   facilityView: "general_affairs.facility.view",
@@ -55,14 +47,6 @@ export const GA_ITEM_MASTER_CODES: readonly string[] = [
 
 /** 2026-12-06 新增的「交接唯讀」權限（補丁 108）；不在 2026-12-04 那 11 個之內，另外列。 */
 export const GA_HANDOVER_VIEW_CODES: readonly string[] = [GA.handoverView];
-
-export type CategoryType = "equipment" | "facility" | "part";
-
-export const CATEGORY_PERMISSIONS: Record<CategoryType, { view: string; manage: string }> = {
-  equipment: { view: GA.equipmentCategoryView, manage: GA.equipmentCategoryManage },
-  facility: { view: GA.facilityCategoryView, manage: GA.facilityCategoryManage },
-  part: { view: GA.partCategoryView, manage: GA.partCategoryManage },
-};
 
 /** 服務中心首頁入口（與舊 Navbar 的 GA 首頁項目相同的條件，再加上店長與維修／工單／廠商類權限）。 */
 export const GA_CENTER_CODES: readonly string[] = [
@@ -101,26 +85,16 @@ export type HasFn = (...codes: string[]) => boolean;
 
 export type GaFlags = {
   gaCenter: boolean;
-  gaEquipmentCategories: boolean;
-  gaFacilityCategories: boolean;
-  gaPartCategories: boolean;
   gaParts: boolean;
   gaPartCreate: boolean;
-  gaPartCompat: boolean;
-  gaEquipmentTemplates: boolean;
-  gaFacilityTemplates: boolean;
   gaEquipment: boolean;
   gaEquipmentCreate: boolean;
   gaFacilities: boolean;
-  gaFacilityCreate: boolean;
   gaEquipmentWarranties: boolean;
-  gaFacilityWarranties: boolean;
   gaEquipmentHistory: boolean;
-  gaFacilityHistory: boolean;
   gaOnboardingTasks: boolean;
   gaOnboardingReview: boolean;
   gaEquipmentLabels: boolean;
-  gaFacilityLabels: boolean;
   gaTransfers: boolean;
   gaOnboardingProgress: boolean;
   gaAssetImport: boolean;
@@ -193,35 +167,25 @@ export function gaFlags(has: HasFn, storeManagerRole: boolean, storeMemberRaw = 
   return {
     // 門市名單身分（督導、區經理，不限店長）也進得了中心：只看得到自己門市的庫存總覽與調撥（唯讀），側欄只列旗標為 true 的項目（2026-11-11 驗收決定 A）。
     gaCenter: storeManager || rosterMember || has(...GA_CENTER_CODES),
-    gaEquipmentCategories: has(GA.equipmentCategoryView, GA.equipmentCategoryManage),
-    gaFacilityCategories: has(GA.facilityCategoryView, GA.facilityCategoryManage),
-    gaPartCategories: has(GA.partCategoryView, GA.partCategoryManage),
     // 舊 Navbar 的料件列表：料件權限，或店長（canAccessGeneralAffairsParts）。
     gaParts: storeManager || has(GA.partView, GA.partManage),
     gaPartCreate: has(GA.partManage),
-    gaPartCompat: has(GA.partManage),
-    gaEquipmentTemplates: has(GA.equipmentTemplateView, GA.equipmentTemplateManage),
-    // 設施架型的 API 只認設施查看／管理權限（店長不在內），入口條件對齊 API，避免進去才被擋。
-    gaFacilityTemplates: has(GA.facilityView, GA.facilityManage),
     // 第 2 批：設備清冊（店長只看自己門市的基本欄位）、新增設備、建檔貼標待辦（店長與總務）與複核（管理權限）。
     gaEquipment: storeManager || storeMember || has(GA.equipmentView, GA.equipmentManage),
     gaEquipmentCreate: has(GA.equipmentManage),
     // 第 2 批 G08／G09：設施清冊與新增設施、設備／設施保固頁、維修紀錄（店長只看自己門市，範圍由資料庫函式判斷）。
     gaFacilities: storeManager || storeMember || has(GA.facilityView, GA.facilityManage),
-    gaFacilityCreate: has(GA.facilityManage),
     gaEquipmentWarranties: has(GA.equipmentView, GA.equipmentManage),
-    gaFacilityWarranties: has(GA.facilityView, GA.facilityManage),
     gaEquipmentHistory: storeManager || storeMember || has(GA.equipmentView, GA.equipmentManage),
-    gaFacilityHistory: storeManager || storeMember || has(GA.facilityView, GA.facilityManage),
-    gaOnboardingTasks: storeManager || storeMember || has(GA.equipmentView, GA.equipmentManage, GA.facilityView, GA.facilityManage),
-    gaOnboardingReview: has(GA.equipmentManage, GA.facilityManage),
+    gaOnboardingTasks: storeManager || storeMember || has(GA.equipmentView, GA.equipmentManage),
+    // D11 審查修正：貼標待辦與複核的資料庫函式只認設備查看／管理，設施權限（facility.*）只能看／管 07 設施卡，不放行整份待辦與複核。
+    gaOnboardingReview: has(GA.equipmentManage),
     // G10 QR 標籤列印：設備／設施查看或管理（店長不能列印）。
     gaEquipmentLabels: has(GA.equipmentView, GA.equipmentManage),
-    gaFacilityLabels: has(GA.facilityView, GA.facilityManage),
     // Q28 轉移單：總務（設備或設施管理）發起與取消；店長確認交出／收到。純查看權限者不給入口（API 的讀取範圍另由資料庫列級權限限制）。
     gaTransfers: storeManager || storeMember || has(GA.equipmentManage, GA.facilityManage),
     // Q29 上線貼標進度（總務看全部門市、店長只看自己門市）與 Excel 匯入（設備或設施管理）。
-    gaOnboardingProgress: storeManager || storeMember || has(GA.equipmentView, GA.equipmentManage, GA.facilityView, GA.facilityManage),
+    gaOnboardingProgress: storeManager || storeMember || has(GA.equipmentView, GA.equipmentManage),
     gaAssetImport: has(GA.equipmentManage, GA.facilityManage),
     // 第 3 批 G11 庫存位置與料件設定：位置查看／管理權限，或門市名單任何身分（唯讀，內部欄位由伺服端遮蔽）。
     gaInventoryLocations: rosterMember || has("general_affairs.inventory_location.view", "general_affairs.inventory_location.manage"),
@@ -274,16 +238,4 @@ export function gaFlags(has: HasFn, storeManagerRole: boolean, storeMemberRaw = 
 /** 資料庫語意判斷：permissions 集合（沒有管理員後備）。 */
 export function dbCan(permissions: { has(code: string): boolean }, ...codes: string[]) {
   return codes.some((c) => permissions.has(c));
-}
-
-export function categoryPermissions(type: CategoryType, permissions: { has(code: string): boolean }) {
-  const p = CATEGORY_PERMISSIONS[type];
-  const manage = permissions.has(p.manage);
-  // 舊版 canReadCategory：服務中心入口、查看或管理權限皆可讀（選擇器需要）。
-  const read = manage || permissions.has(p.view) || permissions.has(GA.serviceAccess);
-  return { read, manage };
-}
-
-export function isCategoryType(value: unknown): value is CategoryType {
-  return value === "equipment" || value === "facility" || value === "part";
 }

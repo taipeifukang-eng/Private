@@ -69,20 +69,7 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
       .from('ga_parts')
       .select(`
         *,
-        category:ga_part_categories(id, name, code),
-        compatibilities:ga_part_compatibilities(
-          id,
-          compatibility_type,
-          equipment_template_id,
-          vendor_name,
-          series_name,
-          brand,
-          model,
-          notes,
-          created_at,
-          updated_at,
-          equipment_template:ga_equipment_templates(id, name, brand, model)
-        )
+        category:ga_item_categories(id, name, code)
       `)
       .eq('id', id)
       .is('deleted_at', null)

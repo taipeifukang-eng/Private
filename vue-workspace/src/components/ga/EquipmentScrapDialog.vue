@@ -7,7 +7,7 @@ import { DISPOSAL_METHODS, DISPOSAL_METHOD_LABEL, SCRAP_PHOTO_MAX, type ScrapCan
 import { useDebounced, useLatest } from "../../lib/ga";
 import { checkTotalSize, type PreparedFile } from "../../lib/upload";
 
-// 建立或修改設備報廢單草稿（總務）：選設備（只列使用中、沒有進行中報廢單與轉移單的）→ 原因、處置方式 → 提出照片（選填）→ 取代設備、相關需求單（選填）。
+// 建立或修改設備報廢單草稿（總務）：選設備（只列使用中、沒有進行中報廢單與設備轉移單的）→ 原因、處置方式 → 提出照片（選填）→ 取代設備、相關需求單（選填）。
 // 「存成草稿」只存不送；「送出給主管確認」先存再送出。編輯時 draft 帶入既有單（含被駁回退回的單）。
 const props = defineProps<{ draft?: ScrapDetail | null }>();
 const emit = defineEmits<{ close: []; saved: [info: { id: string; scrap_no: string; submitted: boolean }] }>();
@@ -158,7 +158,7 @@ async function save(submit: boolean) {
             <div><strong>{{ r.name }}</strong><small>{{ r.asset_code || "尚無編號" }} · {{ candidatePlace(r) }}</small></div>
             <button type="button" :aria-label="`選擇 ${r.name}`" @click="pick(r)">選這台</button>
           </li>
-          <li v-if="!results.length && !searching" class="muted">沒有符合的設備（只列「使用中」，且沒有進行中的報廢單或轉移單）</li>
+          <li v-if="!results.length && !searching" class="muted">沒有符合的設備（只列「使用中」，且沒有進行中的報廢單或設備轉移單）</li>
         </ul>
       </template>
     </section>

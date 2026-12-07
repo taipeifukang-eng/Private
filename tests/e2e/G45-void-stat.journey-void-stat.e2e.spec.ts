@@ -150,10 +150,12 @@ test('2. 總務重登進貨 8 件並建立請款單送出；再想作廢這筆�
 
 test('3. 會計在首頁看到「待付款請款單」，點進去標已付款，待付款歸零；會計沒有作廢進貨的權限（沒有按鈕、API 403）', async ({ browser }, testInfo) => {
   test.setTimeout(240_000);
+  // DEV 的示範資料可能已有別的待付款請款單：首頁待付款筆數要和「本測試以外的待付款單」加總，不能假設全站只有這一張
+  const others = (await db().from('ga_payment_requests').select('id', { count: 'exact', head: true }).eq('status', 'SUBMITTED').neq('id', prId)).count || 0;
   const { ctx, page, errors } = await pageForUser(browser, states.accountant, testInfo);
   try {
     await openGaCenter(page);
-    await expect.poll(() => homeCount(page, 'pay_submitted'), { timeout: 20_000 }).toBe(1); // 首頁待辦是非同步載入
+    await expect.poll(() => homeCount(page, 'pay_submitted'), { timeout: 20_000 }).toBe(others + 1); // 首頁待辦是非同步載入
     await expect(page.locator('[data-testid="home-item-pay_submitted"]:visible')).toContainText(prNo);
     await page.locator('[data-testid="home-item-pay_submitted"]:visible button.todo-head').click();
     await expect(visibleHeading(page, '請款單')).toBeVisible();
@@ -168,7 +170,7 @@ test('3. 會計在首頁看到「待付款請款單」，點進去標已付款�
     await expect(vis(page, 'pe-status')).toHaveText('已付款');
     // 首頁待付款歸零
     await openGaCenter(page);
-    await expect.poll(async () => (await homeCount(page, 'pay_submitted')) ?? 0, { timeout: 20_000 }).toBe(0);
+    await expect.poll(async () => (await homeCount(page, 'pay_submitted')) ?? 0, { timeout: 20_000 }).toBe(others);
     // 沒有作廢進貨的權限
     await openGaSide(page);
     await shell(page).locator('aside').getByRole('button', { name: '採購單', exact: true }).locator('visible=true').first().click();

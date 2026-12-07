@@ -67,7 +67,7 @@ describe('文字對照', () => {
   });
   it('設備與設施用語、台北時間格式', () => {
     expect(assetNoun('EQUIPMENT')).toBe('設備');
-    expect(assetNoun('FACILITY')).toBe('設施');
+    expect(assetNoun('FACILITY')).toBe('設備'); // 設施併入設備卡，用語一律「設備」
     expect(formatDateTime('2026-11-10T16:30:00Z')).toContain('11/11'); // UTC 16:30 = 台北隔天 00:30
     expect(formatDateTime(null)).toBe('—');
   });

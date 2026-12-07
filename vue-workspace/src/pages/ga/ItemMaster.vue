@@ -5,7 +5,7 @@ import Modal from "../../components/Modal.vue";
 import GaShell from "../../components/ga/GaShell.vue";
 import { useDebounced, useGaGuard } from "../../lib/ga";
 import { useSession, type WorkTab } from "../../stores";
-import { ALWAYS_CARD_MGMT_CODES, LABEL_SPECS, LABEL_SPEC_LABELS, type LabelSpec } from "../../../../lib/workspace/general-affairs/item-master-rules";
+import { ALWAYS_CARD_MGMT_CODES, CATEGORY_REQUIRE_FLAGS, LABEL_SPECS, LABEL_SPEC_LABELS, type LabelSpec } from "../../../../lib/workspace/general-affairs/item-master-rules";
 import { ASSET_CLASSES } from "../../../../lib/workspace/general-affairs/property-rules";
 
 // 商品主檔設定：管理分類（只能改名稱）、品類（新增、編輯、停用）。
@@ -16,7 +16,8 @@ const session = useSession();
 type Mgmt = { code: string; name: string; sort_order: number; updated_at: string };
 type Cat = {
   id: string; mgmt_code: string; code: string; name: string; default_asset_class_code: string | null; default_useful_life_years: number | string | null;
-  is_info_storage: boolean; label_spec: LabelSpec; is_active: boolean; sort_order: number; notes: string | null; updated_at: string; part_count: number; locked: boolean;
+  is_info_storage: boolean; requires_brand: boolean; requires_model: boolean; requires_serial_number: boolean; requires_warranty: boolean;
+  label_spec: LabelSpec; is_active: boolean; sort_order: number; notes: string | null; updated_at: string; part_count: number; locked: boolean;
 };
 const mgmts = ref<Mgmt[]>([]);
 const cats = ref<Cat[]>([]);
@@ -89,8 +90,8 @@ async function confirmRename() {
 }
 
 // ---- 品類新增／編輯
-type Form = { mgmt_code: string; code: string; name: string; default_asset_class_code: string; default_useful_life_years: string; is_info_storage: boolean; label_spec: LabelSpec; sort_order: string; notes: string };
-const blank = (): Form => ({ mgmt_code: mgmtFilter.value || "01", code: "", name: "", default_asset_class_code: "", default_useful_life_years: "", is_info_storage: false, label_spec: "NONE", sort_order: "0", notes: "" });
+type Form = { mgmt_code: string; code: string; name: string; default_asset_class_code: string; default_useful_life_years: string; is_info_storage: boolean; requires_brand: boolean; requires_model: boolean; requires_serial_number: boolean; requires_warranty: boolean; label_spec: LabelSpec; sort_order: string; notes: string };
+const blank = (): Form => ({ mgmt_code: mgmtFilter.value || "01", code: "", name: "", default_asset_class_code: "", default_useful_life_years: "", is_info_storage: false, requires_brand: false, requires_model: false, requires_serial_number: false, requires_warranty: false, label_spec: "NONE", sort_order: "0", notes: "" });
 const editing = ref<Cat | null>(null);
 const creating = ref(false);
 const form = ref<Form>(blank());
@@ -104,7 +105,8 @@ function askEdit(c: Cat) {
   form.value = {
     mgmt_code: c.mgmt_code, code: c.code, name: c.name, default_asset_class_code: c.default_asset_class_code || "",
     default_useful_life_years: c.default_useful_life_years === null || c.default_useful_life_years === undefined ? "" : String(Number(c.default_useful_life_years)),
-    is_info_storage: c.is_info_storage, label_spec: c.label_spec, sort_order: String(c.sort_order), notes: c.notes || "",
+    is_info_storage: c.is_info_storage, requires_brand: !!c.requires_brand, requires_model: !!c.requires_model, requires_serial_number: !!c.requires_serial_number, requires_warranty: !!c.requires_warranty,
+    label_spec: c.label_spec, sort_order: String(c.sort_order), notes: c.notes || "",
   };
   formErrors.value = {};
   formError.value = "";
@@ -129,6 +131,7 @@ async function save() {
     name: f.name.trim(), default_asset_class_code: f.default_asset_class_code, default_useful_life_years: f.default_useful_life_years.trim(),
     is_info_storage: f.is_info_storage, label_spec: f.label_spec, sort_order: Number(f.sort_order || 0), notes: f.notes.trim(),
   };
+  for (const r of CATEGORY_REQUIRE_FLAGS) body[r.key] = f[r.key];
   if (creating.value || !editing.value?.locked) { body.code = f.code.trim().toUpperCase(); body.mgmt_code = f.mgmt_code; }
   saving.value = true;
   formError.value = "";
@@ -166,6 +169,7 @@ async function toggleActive(c: Cat) {
     error.value = (e as Error).message;
   }
 }
+const requireText = (c: Cat) => CATEGORY_REQUIRE_FLAGS.filter((r) => c[r.key]).map((r) => r.label).join("、") || "—";
 const life = (c: Cat) => (c.default_useful_life_years === null || c.default_useful_life_years === undefined || c.default_useful_life_years === "" ? "—" : `${Number(c.default_useful_life_years)} 年`);
 </script>
 
@@ -203,7 +207,7 @@ const life = (c: Cat) => (c.default_useful_life_years === null || c.default_usef
       <div class="list-meta"><span>共 {{ shown.length }} 筆</span><span v-if="loading" role="status">載入中…</span></div>
       <div class="table-scroll im-table">
         <table>
-          <thead><tr><th>英文碼</th><th>名稱</th><th>管理分類</th><th>預設資產分類碼</th><th>預設耐用年數</th><th>資訊儲存</th><th>標籤規格</th><th>狀態</th><th v-if="canManage">操作</th></tr></thead>
+          <thead><tr><th>英文碼</th><th>名稱</th><th>管理分類</th><th>預設資產分類碼</th><th>預設耐用年數</th><th>資訊儲存</th><th>必填欄位</th><th>標籤規格</th><th>狀態</th><th v-if="canManage">操作</th></tr></thead>
           <tbody>
             <tr v-for="c in shown" :key="c.id" :data-testid="`im-cat-${c.code}`">
               <td><strong>{{ c.code }}</strong><small v-if="c.locked" class="sub">已用 {{ c.part_count }} 個品號，碼已鎖定</small></td>
@@ -212,11 +216,12 @@ const life = (c: Cat) => (c.default_useful_life_years === null || c.default_usef
               <td>{{ className(c.default_asset_class_code) }}</td>
               <td>{{ life(c) }}</td>
               <td>{{ c.is_info_storage ? "是" : "—" }}</td>
+              <td :data-testid="`im-req-${c.code}`">{{ requireText(c) }}</td>
               <td>{{ LABEL_SPEC_LABELS[c.label_spec] || c.label_spec }}</td>
               <td><span class="state-text" :class="{ done: c.is_active }">{{ c.is_active ? "啟用中" : "已停用" }}</span></td>
               <td v-if="canManage"><div class="actions"><button type="button" @click="askEdit(c)">編輯</button><button type="button" @click="toggleActive(c)">{{ c.is_active ? "停用" : "啟用" }}</button></div></td>
             </tr>
-            <tr v-if="!shown.length && !loading"><td :colspan="canManage ? 9 : 8" class="empty">{{ error ? "資料載入失敗" : "沒有符合的品類" }}</td></tr>
+            <tr v-if="!shown.length && !loading"><td :colspan="canManage ? 10 : 9" class="empty">{{ error ? "資料載入失敗" : "沒有符合的品類" }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -225,6 +230,7 @@ const life = (c: Cat) => (c.default_useful_life_years === null || c.default_usef
           <div class="card-title"><strong>{{ c.name }}（{{ c.code }}）</strong><small>{{ c.mgmt_code }} {{ mgmtName(c.mgmt_code) }}<template v-if="c.locked"> · 已用 {{ c.part_count }} 個品號</template></small></div>
           <p class="card-line">資產分類碼 {{ className(c.default_asset_class_code) }} · 耐用 {{ life(c) }}<template v-if="c.is_info_storage"> · 資訊儲存</template></p>
           <p class="card-line muted">{{ LABEL_SPEC_LABELS[c.label_spec] || c.label_spec }}</p>
+          <p v-if="requireText(c) !== '—'" class="card-line">必填：{{ requireText(c) }}</p>
           <span class="state-text" :class="{ done: c.is_active }">{{ c.is_active ? "啟用中" : "已停用" }}</span>
           <div v-if="canManage" class="card-actions"><button type="button" @click="askEdit(c)">編輯</button><button type="button" @click="toggleActive(c)">{{ c.is_active ? "停用" : "啟用" }}</button></div>
         </li>
@@ -274,6 +280,11 @@ const life = (c: Cat) => (c.default_useful_life_years === null || c.default_usef
           <label>排序<input v-model="form.sort_order" inputmode="numeric" :disabled="saving" /><span v-if="formErrors.sort_order" class="field-error">{{ formErrors.sort_order }}</span></label>
         </div>
         <label class="check-row"><input v-model="form.is_info_storage" type="checkbox" :disabled="saving" data-testid="im-form-info" /> 資訊儲存設備（不論金額都要建設備卡，至少列管）</label>
+        <fieldset class="req-box" data-testid="im-form-requires">
+          <legend>建卡與品號必填欄位</legend>
+          <label v-for="r in CATEGORY_REQUIRE_FLAGS" :key="r.key" class="check-row"><input v-model="form[r.key]" type="checkbox" :disabled="saving" :data-testid="`im-form-${r.key}`" /> {{ r.label }}</label>
+          <span class="hint">勾「保固必填」時，這個品類底下的品號一定要填預設保固月數；勾序號必填時，離開倉庫（轉門市、出庫）前的設備卡要補序號。品牌、型號必填則本列或品號要有值。</span>
+        </fieldset>
         <label>備註<input v-model="form.notes" maxlength="300" :disabled="saving" /></label>
         <p v-if="formError" class="field-error" role="alert" data-testid="im-form-error">{{ formError }}</p>
         <div class="dialog-actions">
@@ -301,6 +312,8 @@ const life = (c: Cat) => (c.default_useful_life_years === null || c.default_usef
 .cat-form .check-row input { width: auto; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
 .hint { color: var(--muted); font-size: 13px; }
+.req-box { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; display: grid; gap: 8px; margin: 0; }
+.req-box legend { font-size: 13px; font-weight: 700; padding: 0 8px; }
 .im-cards { display: none; list-style: none; margin: 0; padding: 0; gap: 12px; }
 .im-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 12px; display: grid; gap: 6px; min-width: 0; }
 .card-title { display: grid; gap: 2px; overflow-wrap: anywhere; }

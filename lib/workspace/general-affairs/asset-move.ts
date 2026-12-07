@@ -56,7 +56,7 @@ export type MovedRow = {
   id: string; kind: "REQUEST" | "WORK_ORDER" | "UNLINKED_WORK_ORDER"; moved: boolean; request_id: string | null; work_order_id: string | null;
   doc_no: string | null; doc_title: string | null; doc_status: string | null; from_store_id: string; to_store_id: string; created_at: string;
 };
-/** 搬單明細整理成「搬走的需求單（含其工單）」與「沒搬的舊式工單」兩組，給轉移單詳情與異動紀錄顯示。 */
+/** 搬單明細整理成「搬走的需求單（含其工單）」與「沒搬的舊式工單」兩組，給設備轉移單詳情與異動紀錄顯示。 */
 export function groupMoved(rows: MovedRow[]) {
   const requests = rows.filter((r) => r.kind === "REQUEST").map((r) => ({
     ...r,

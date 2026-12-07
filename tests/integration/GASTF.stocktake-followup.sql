@@ -14,7 +14,7 @@ END $$;
 DO $$
 DECLARE
   u_ga uuid; u_appr uuid; u_prop uuid; u_none uuid;
-  d1 uuid; cat uuid; role_ga uuid; role_appr uuid; role_prop uuid;
+  d1 uuid; role_ga uuid; role_appr uuid; role_prop uuid;
   eq_a uuid; eq_b uuid; eq_c uuid; eq_d uuid; eq_e uuid; eq_f uuid; eq_new uuid; eq_new2 uuid;
   perm_sm uuid; perm_sa uuid; perm_pm uuid;
   r jsonb; v_plan uuid; unit_id uuid; plan_no text; v_n integer; o record; td record; td2 record; s1 uuid; s2 uuid; it_a uuid;
@@ -23,10 +23,8 @@ BEGIN
   SELECT id INTO u_appr FROM profiles ORDER BY id OFFSET 1 LIMIT 1;
   SELECT id INTO u_prop FROM profiles ORDER BY id OFFSET 2 LIMIT 1;
   SELECT id INTO u_none FROM profiles ORDER BY id OFFSET 3 LIMIT 1;
-  SELECT id INTO cat FROM ga_equipment_categories
-   WHERE deleted_at IS NULL AND is_active AND NOT requires_brand AND NOT requires_model AND NOT requires_serial_number AND ga_category_has_active_path('equipment', id) ORDER BY id LIMIT 1;
-  IF u_ga IS NULL OR u_appr IS NULL OR u_prop IS NULL OR u_none IS NULL OR cat IS NULL THEN
-    PERFORM pg_temp.chk('準備：DEV 有足夠的帳號與設備分類', false, format('ga=%s appr=%s prop=%s none=%s cat=%s', u_ga, u_appr, u_prop, u_none, cat));
+  IF u_ga IS NULL OR u_appr IS NULL OR u_prop IS NULL OR u_none IS NULL THEN
+    PERFORM pg_temp.chk('準備：DEV 有足夠的帳號與設備', false, format('ga=%s appr=%s prop=%s none=%s', u_ga, u_appr, u_prop, u_none));
     RAISE EXCEPTION 'GASTF_RESULT:%', (SELECT jsonb_agg(jsonb_build_object('item', item, 'ok', ok, 'detail', CASE WHEN ok THEN NULL ELSE left(detail, 300) END) ORDER BY n) FROM t_res);
   END IF;
   INSERT INTO organization_units (code, name, type, status) VALUES ('GASTF-D1', '[GASTF]測試部', 'department', 'active') RETURNING id INTO d1;
@@ -41,12 +39,12 @@ BEGIN
   INSERT INTO user_roles (user_id, role_id, is_active) VALUES (u_ga, role_ga, true), (u_appr, role_appr, true), (u_prop, role_prop, true);
   PERFORM pg_temp.chk('準備：測試帳號、角色與測試部門已建立（交易內，回滾）', true, NULL);
 
-  INSERT INTO ga_equipment (store_id, use_department_id, category_id, name, brand, model) VALUES (NULL, d1, cat, '[GASTF]A 盤虧預設', 'B', 'M') RETURNING id INTO eq_a;
-  INSERT INTO ga_equipment (store_id, use_department_id, category_id, name, brand, model) VALUES (NULL, d1, cat, '[GASTF]B 盤虧但選待查', 'B', 'M') RETURNING id INTO eq_b;
-  INSERT INTO ga_equipment (store_id, use_department_id, category_id, name, brand, model) VALUES (NULL, d1, cat, '[GASTF]C 盤虧但選不處理', 'B', 'M') RETURNING id INTO eq_c;
-  INSERT INTO ga_equipment (store_id, use_department_id, category_id, name, brand, model) VALUES (NULL, d1, cat, '[GASTF]D 盤虧已有進行中報廢單', 'B', 'M') RETURNING id INTO eq_d;
-  INSERT INTO ga_equipment (store_id, use_department_id, category_id, name, brand, model) VALUES (NULL, d1, cat, '[GASTF]E 盤虧但設備已停用', 'B', 'M') RETURNING id INTO eq_e;
-  INSERT INTO ga_equipment (store_id, use_department_id, category_id, name, brand, model, created_at) VALUES (NULL, d1, cat, '[GASTF]F 在', 'B', 'M', now() - interval '1 day') RETURNING id INTO eq_f;
+  INSERT INTO ga_equipment (store_id, use_department_id, name, brand, model) VALUES (NULL, d1, '[GASTF]A 盤虧預設', 'B', 'M') RETURNING id INTO eq_a;
+  INSERT INTO ga_equipment (store_id, use_department_id, name, brand, model) VALUES (NULL, d1, '[GASTF]B 盤虧但選待查', 'B', 'M') RETURNING id INTO eq_b;
+  INSERT INTO ga_equipment (store_id, use_department_id, name, brand, model) VALUES (NULL, d1, '[GASTF]C 盤虧但選不處理', 'B', 'M') RETURNING id INTO eq_c;
+  INSERT INTO ga_equipment (store_id, use_department_id, name, brand, model) VALUES (NULL, d1, '[GASTF]D 盤虧已有進行中報廢單', 'B', 'M') RETURNING id INTO eq_d;
+  INSERT INTO ga_equipment (store_id, use_department_id, name, brand, model) VALUES (NULL, d1, '[GASTF]E 盤虧但設備已停用', 'B', 'M') RETURNING id INTO eq_e;
+  INSERT INTO ga_equipment (store_id, use_department_id, name, brand, model, created_at) VALUES (NULL, d1, '[GASTF]F 在', 'B', 'M', now() - interval '1 day') RETURNING id INTO eq_f;
   UPDATE ga_equipment SET status = 'SPARE' WHERE id = eq_e;
   PERFORM ga_scrap_create_draft(ARRAY[eq_d], '先前手動開的單', u_ga, 'MANUAL');
 
@@ -98,8 +96,8 @@ BEGIN
   PERFORM pg_temp.chk('盤點項目已套用補建卡處理（applied_at 有值）', (SELECT applied_at IS NOT NULL AND apply_result->'after'->>'card_todo' = 'true' FROM ga_stocktake_items WHERE id = td.item_id), NULL);
 
   -- 結案
-  INSERT INTO ga_equipment (store_id, use_department_id, category_id, name, brand, model) VALUES (NULL, d1, cat, '[GASTF]新建的印表機', 'B', 'M') RETURNING id INTO eq_new;
-  INSERT INTO ga_equipment (store_id, use_department_id, category_id, name, brand, model) VALUES (NULL, d1, cat, '[GASTF]新建的碎紙機', 'B', 'M') RETURNING id INTO eq_new2;
+  INSERT INTO ga_equipment (store_id, use_department_id, name, brand, model) VALUES (NULL, d1, '[GASTF]新建的印表機', 'B', 'M') RETURNING id INTO eq_new;
+  INSERT INTO ga_equipment (store_id, use_department_id, name, brand, model) VALUES (NULL, d1, '[GASTF]新建的碎紙機', 'B', 'M') RETURNING id INTO eq_new2;
   PERFORM pg_temp.as_user(u_none);
   r := ga_ws_stocktake_card_todo_complete(td.id, eq_new);
   PERFORM pg_temp.chk('沒有財產管理權限不能結案待辦', r->>'status' = '403', r::text);

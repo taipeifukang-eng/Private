@@ -7,7 +7,7 @@ import { adminClient } from "../server";
 import { dbCan, GA } from "./access";
 import { ONBOARDING_STATUSES } from "./asset-fields";
 import { isUuid } from "./rules";
-import { attachTemplateHints } from "./label-hints";
+import { attachPartHints } from "./label-hints";
 import { validateSerialPayload } from "./purchase-receipt-rules";
 import { checkFile, fileExtension, isImageType, SIGNED_URL_SECONDS, storagePath } from "./upload-rules";
 import { GaError, body, must, respond, rpc, validated, type Context } from "./server";
@@ -29,10 +29,11 @@ export async function onboardingApi(ctx: Context, request: NextRequest, rest: st
   throw new GaError(404, "找不到這個功能");
 }
 
-function assetTypeOf(value: unknown, required = true): "EQUIPMENT" | "FACILITY" | null {
+/** 整併第二批：設施併入設備卡，資產類型只剩 EQUIPMENT（傳 FACILITY 一律「資產類型錯誤」）。 */
+function assetTypeOf(value: unknown, required = true): "EQUIPMENT" | null {
   const t = String(value || "").trim().toUpperCase();
   if (!t && !required) return null;
-  if (t !== "EQUIPMENT" && t !== "FACILITY") throw new GaError(400, "資產類型錯誤");
+  if (t !== "EQUIPMENT") throw new GaError(400, "資產類型錯誤");
   return t;
 }
 
@@ -41,7 +42,7 @@ async function attachPhotos(rows: any[]) {
   if (!rows.length) return rows;
   const admin: any = adminClient();
   const out = rows.map((r) => ({ ...r, photos: { primary: null as any, label: null as any } }));
-  for (const type of ["EQUIPMENT", "FACILITY"] as const) {
+  for (const type of ["EQUIPMENT"] as const) {
     const ids = out.filter((r) => r.asset_type === type).map((r) => r.id);
     if (!ids.length) continue;
     const res = await admin.from("ga_resource_attachments")
@@ -91,9 +92,9 @@ async function serial(ctx: Context, request: NextRequest) {
   return respond({ data: r.data });
 }
 
-/** 待辦範圍（與資料庫函式相同）：設備／設施查看或管理、需求單管理或全部、門市管理者，或店長名單內任何身分；其餘 403（函式本身對沒範圍的人只會回空清單）。 */
+/** 待辦範圍（與資料庫函式相同）：設備查看或管理（設施權限只能看／管 07 卡，不放行整份待辦）、需求單管理或全部、門市管理者，或店長名單內任何身分；其餘 403（函式本身對沒範圍的人只會回空清單）。 */
 async function requireTaskScope(ctx: Context) {
-  if (dbCan(ctx.permissions, GA.equipmentView, GA.equipmentManage, GA.facilityView, GA.facilityManage, "general_affairs.request.manage", "general_affairs.request.view_all", "store.manage")) return;
+  if (dbCan(ctx.permissions, GA.equipmentView, GA.equipmentManage, "general_affairs.request.manage", "general_affairs.request.view_all", "store.manage")) return;
   if (!hasGaCenterSwitch(ctx)) throw new GaError(403, "沒有貼標待辦的查看權限");
   const { data, error } = await (adminClient() as any).from("store_managers").select("id").eq("user_id", ctx.user.id).limit(1);
   if (error || !(data || []).length) throw new GaError(403, "沒有貼標待辦的查看權限");
@@ -101,7 +102,7 @@ async function requireTaskScope(ctx: Context) {
 
 async function tasks(ctx: Context, url: URL, reviewOnly: boolean) {
   await requireTaskScope(ctx);
-  if (reviewOnly && !dbCan(ctx.permissions, GA.equipmentView, GA.equipmentManage, GA.facilityView, GA.facilityManage)) throw new GaError(403, "沒有貼標複核的查看權限");
+  if (reviewOnly && !dbCan(ctx.permissions, GA.equipmentView, GA.equipmentManage)) throw new GaError(403, "沒有貼標複核的查看權限");
   const p = url.searchParams;
   const rawStatuses = reviewOnly ? ["PENDING_GA_REVIEW"] : (p.get("statuses") || "").split(",").map((s) => s.trim()).filter(Boolean);
   const statuses = rawStatuses.length ? rawStatuses : DEFAULT_TASK_STATUSES;
@@ -116,11 +117,11 @@ async function tasks(ctx: Context, url: URL, reviewOnly: boolean) {
     p_limit: pageSize, p_offset: (page - 1) * pageSize,
   });
   // F3：貼標待辦卡帶出型號的貼標位置說明與範例圖（範圍已由 ga_ws_onboarding_list 限縮在自己門市的設備；只回說明與圖，不回型號其他欄位）。
-  const rows = await attachTemplateHints(await attachSerials(await attachPhotos(r.data.rows || [])), (row: any) => (row.asset_type === "EQUIPMENT" ? row.id : null));
+  const rows = await attachPartHints(await attachSerials(await attachPhotos(r.data.rows || [])), (row: any) => (row.asset_type === "EQUIPMENT" ? row.id : null));
   const total = Number(r.data.total || 0);
   return respond({
     data: rows, total, meta: { page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) },
-    permissions: { review: dbCan(ctx.permissions, GA.equipmentManage, GA.facilityManage) },
+    permissions: { review: dbCan(ctx.permissions, GA.equipmentManage) },
   });
 }
 
@@ -143,8 +144,7 @@ async function photo(ctx: Context, request: NextRequest) {
   const check = checkFile({ name: f.name, type: f.type, size: f.size });
   if (!check.ok) throw new GaError(400, check.message);
   // 先確認登入者看得到這一筆（RLS 範圍），避免替看不到的資產把檔案傳進儲存空間。
-  const table = type === "EQUIPMENT" ? "ga_equipment" : "ga_facilities";
-  const seen = (await must((ctx.auth as any).from(table).select("id").eq("id", id).is("deleted_at", null).maybeSingle())) as any;
+  const seen = (await must((ctx.auth as any).from("ga_equipment").select("id").eq("id", id).is("deleted_at", null).maybeSingle())) as any;
   if (!seen) throw new GaError(404, "找不到資料，或不是您管理的門市");
   const admin = adminClient();
   const path = storagePath(type, id, purpose, crypto.randomUUID(), fileExtension(f.name, f.type));

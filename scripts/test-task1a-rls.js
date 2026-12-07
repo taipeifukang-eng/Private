@@ -45,9 +45,7 @@ const TEST_USERS = [
 ];
 
 const TABLES = [
-  'ga_equipment_categories',
   'ga_facility_categories',
-  'ga_part_categories',
 ];
 
 function runGuard() {
@@ -133,30 +131,12 @@ function assert(condition, message) {
 async function upsertSeedRows(admin) {
   const seeds = [
     {
-      table: 'ga_equipment_categories',
-      row: {
-        name: 'DEV RLS 設備分類',
-        code: 'DEV-RLS-EQUIPMENT',
-        is_active: true,
-        default_fields: {},
-      },
-    },
-    {
       table: 'ga_facility_categories',
       row: {
         name: 'DEV RLS 設施分類',
         code: 'DEV-RLS-FACILITY',
         is_active: true,
         default_issue_fields: {},
-      },
-    },
-    {
-      table: 'ga_part_categories',
-      row: {
-        name: 'DEV RLS 料件分類',
-        code: 'DEV-RLS-PART',
-        is_active: true,
-        spec_schema: [],
       },
     },
   ];
@@ -207,9 +187,7 @@ async function tryInsert(client, table, code) {
     code,
   };
 
-  if (table === 'ga_equipment_categories') payload.default_fields = {};
   if (table === 'ga_facility_categories') payload.default_issue_fields = {};
-  if (table === 'ga_part_categories') payload.spec_schema = [];
 
   const { data, error } = await client.from(table).insert(payload).select('id, code');
   return { data: data || [], error };

@@ -9,7 +9,7 @@ import { fmtTime } from "../../lib/ga-inventory-stock";
 import { PO_STATUS_LABEL, dateText, money, num, orderBackfilled, orderedDay, type PoListRow } from "../../lib/ga-purchase";
 import type { WorkTab } from "../../stores";
 
-// G25 採購單：清單與統計卡（伺服端精確統計）、篩選（狀態、搜尋、我開的、逾期未到貨）、詳情（品項、時間軸、進貨與配發紀錄、核准與下訂與到貨與配發）。
+// G25 採購單：清單與統計卡（伺服端精確統計）、篩選（狀態、搜尋、我開的、逾期未到貨）、詳情（品項、時間軸、進貨紀錄、核准與下訂與到貨驗入；舊單的配發紀錄唯讀）。
 // 供應商只能選已建好的；舊版沒有這個頁面。核准人才看得到「核准設定」。
 const props = defineProps<{ tab: WorkTab }>();
 const allowed = useGaGuard(props.tab);
@@ -98,7 +98,7 @@ function closeDetail() { detailId.value = ""; }
     <div>
       <p class="eyebrow">總務服務中心 / 作業管理</p>
       <h1>採購單</h1>
-      <p class="muted">一張採購單對一個供應商、可有多個品項。含稅總額超過核准門檻要先經採購核准人核准才能下訂；到貨登錄的同時驗入庫存；可再配發為門市設備。</p>
+      <p class="muted">一張採購單對一個供應商、可有多個品項。含稅總額超過核准門檻要先經採購核准人核准才能下訂；到貨登錄的同時驗入：要建設備卡的品項（依品號品類與單價判斷）驗入即建卡、掛在收貨倉庫，之後由需求單選卡出庫到門市；其餘入庫品項增加總部庫存。</p>
     </div>
     <div class="head-actions">
       <button v-if="caps.approve" type="button" data-testid="open-settings" @click="showSettings = true">核准設定</button>

@@ -5,7 +5,7 @@ import AssetSitePicker from "./AssetSitePicker.vue";
 import { PLACE_KIND_LABEL, type PlaceKind } from "../../lib/ga-transfers";
 import { useDebounced, useLatest } from "../../lib/ga";
 
-// 轉入地點挑選（發起轉移單用）：門市／總部使用單位（可指定保管人）／倉庫（庫存位置）。
+// 轉入地點挑選（發起設備轉移單用）：門市／總部使用單位（可指定保管人）／倉庫（庫存位置）。
 // 轉到門市時，設備的使用單位、庫存位置、保管人會清空；轉到總部要選使用單位，保管人可以不填；轉到倉庫要選庫存位置。
 export type PlaceTarget = { kind: PlaceKind; storeId: string; departmentId: string; custodianId: string; locationId: string; text: string };
 const props = defineProps<{ modelValue: PlaceTarget; allowHq: boolean; disabled?: boolean }>();
@@ -33,8 +33,9 @@ function setKind(kind: PlaceKind) {
   found.value = [];
   emit("update:modelValue", { kind, storeId: "", departmentId: "", custodianId: "", locationId: "", text: "" });
 }
-function onStore(s: { store_code?: string; store_name?: string; short_name?: string | null } | null) {
-  patch({ text: s ? `${s.store_code || ""} ${s.short_name || s.store_name || ""}`.trim() : "" });
+// 門市挑選器會連發兩個事件（update:modelValue 與 select），第二個事件時 props 還是舊值；所以選到門市時把 storeId 與文字一次寫進去，不能只寫文字（否則會把剛選的 storeId 蓋回空白）
+function onStore(s: { id?: string; store_code?: string; store_name?: string; short_name?: string | null } | null) {
+  patch({ storeId: s?.id || "", text: s ? `${s.store_code || ""} ${s.short_name || s.store_name || ""}`.trim() : "" });
 }
 function setDept(id: string) {
   const d = departments.value.find((x) => x.id === id);

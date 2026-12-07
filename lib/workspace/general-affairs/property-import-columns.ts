@@ -24,27 +24,25 @@ export type OpeningColumn = { key: string; header: string; required?: boolean; h
 /** 欄位順序即範本順序；第一列表頭必須與 header 完全相同（缺少必填欄位標題時整個檔案拒收，選填欄位標題可以不放）。 */
 export const OPENING_COLUMNS: OpeningColumn[] = [
   { key: "part_code", header: "品號", hint: "已有的品號（例如 01MONI001），舊料號也可以；沒有品號請留空並填「品類代碼」，系統會建立新品號", text: true },
-  { key: "item_category_code", header: "品類代碼", hint: "4 碼英文（例如 MONI 螢幕，見「代碼對照」分頁）。沒填品號時必填；同品類、同名稱、同規格、同品牌型號會共用同一個品號", text: true },
+  { key: "item_category_code", header: "品類代碼", hint: "4 碼英文（例如 MONI 螢幕、設施用 SIGN／AIRC／CNTR／RENO，見「代碼對照」分頁）。沒填品號時必填；同品類、同名稱、同規格、同品牌型號會共用同一個品號。設備卡號由品類 4 碼＋取得日期＋流水 3 碼組成", text: true },
   { key: "name", header: "名稱", required: true, hint: "最長 200 字" },
   { key: "spec", header: "規格", hint: "例如 27 吋、i5/16G/512G；最長 200 字" },
   { key: "brand", header: "廠牌", hint: "最長 100 字" },
   { key: "model", header: "型號", hint: "最長 100 字" },
   { key: "serial_number", header: "序號", hint: "每件不同；數量大於 1 時請留空並分列填寫", text: true },
-  { key: "acquired_at", header: "取得日期", required: true, hint: "YYYY-MM-DD 或 Excel 日期；系統用它產生設備卡號", date: true },
+  { key: "acquired_at", header: "取得日期", required: true, hint: "YYYY-MM-DD 或 Excel 日期；系統用它產生設備卡號（品類 4 碼＋取得日期 8 碼＋流水 3 碼）", date: true },
   { key: "amount_gross", header: "含稅金額", hint: "單件的含稅取得金額（列帳、列管判斷用），不是整列合計；數字，不可為負" },
   { key: "amount_net", header: "未稅金額", hint: "單件的未稅取得金額，可空；不可大於含稅金額" },
   { key: "quantity", header: "數量", hint: `整數 1 到 ${MAX_OPENING_ROW_QUANTITY}，留空視為 1。同一列的數量視為同一批：數量 2 以上時財產編號共用流水、加 3 碼子編碼；全檔數量合計最多 ${MAX_OPENING_QUANTITY.toLocaleString("en-US")} 件` },
   { key: "asset_class_code", header: "資產分類碼", hint: "11 土地、21 房屋及建物、31 機器設備、41 運輸設備、51 生財器具、61 辦公設備、71 資訊設備、81 租賃資產、91 軟體及資訊系統；可空，預設帶品類的預設分類碼", text: true },
   { key: "useful_life_years", header: "耐用年數", hint: "數字（年），可空，預設帶品類的預設耐用年數；耐用年數不到 2 年的高價品只列管" },
-  { key: "equipment_category_code", header: "設備分類代碼", hint: "既有設備分類的代碼（見「代碼對照」分頁），用來產生設備卡號；品號已綁定設備型號時可留空", text: true },
   { key: "store_code", header: "門市代碼", hint: "門市設備填這欄（保管人由系統即時帶現任店長，不用填）；與「使用單位」「庫存位置」三選一", text: true },
   { key: "department", header: "使用單位", hint: "總部設備填組織單位的代碼或名稱；與「門市代碼」「庫存位置」三選一" },
   { key: "custodian", header: "保管人", hint: "總部設備可填保管人的員工編號或姓名，要搭配「使用單位」" },
   { key: "location", header: "庫存位置", hint: "尚未配發、放在倉庫的設備填庫存位置的代碼或名稱（保管人顯示為總務）", text: true },
   { key: "location_detail", header: "位置說明", hint: "例如 3 樓財務部靠窗座位；最長 200 字" },
   { key: "legacy_property_no", header: "舊財產編號", hint: "舊紙本編號；只屬於一件設備（數量大於 1 時請分列）；全公司不可重複", text: true },
-  { key: "status", header: "狀態", hint: "使用中、暫停使用、備品、退役；留空視為使用中" },
-  { key: "part_category_code", header: "料件分類代碼", hint: "選填：系統為新品號建立料件時放的料件分類代碼；沒填就放「期初建檔設備」", text: true },
+  { key: "status", header: "狀態", hint: "使用中、暫停使用、備品、退役、庫存中。留空：放庫存位置的卡視為「庫存中」，放門市或使用單位的視為「使用中」；「庫存中」只能放在庫存位置" },
   { key: "notes", header: "備註", hint: "最長 1000 字" },
 ];
 
@@ -65,12 +63,12 @@ export function isOpeningExampleName(name: string): boolean {
   return t.startsWith(OPENING_EXAMPLE_MARK) || t.startsWith("[範例]") || t.startsWith("［範例］");
 }
 
-export const OPENING_STATUS_BY_LABEL: Record<string, string> = { 使用中: "ACTIVE", 暫停使用: "TEMPORARILY_STOPPED", 備品: "SPARE", 退役: "RETIRED" };
+export const OPENING_STATUS_BY_LABEL: Record<string, string> = { 使用中: "ACTIVE", 暫停使用: "TEMPORARILY_STOPPED", 備品: "SPARE", 退役: "RETIRED", 庫存中: "IN_STOCK" };
 
 const LABEL_OF = Object.fromEntries(OPENING_COLUMNS.map((c) => [c.key, c.header])) as Record<string, string>;
 const MAX_LEN: Record<string, number> = {
-  part_code: 60, item_category_code: 10, name: 200, spec: 200, brand: 100, model: 100, serial_number: 100, asset_class_code: 4, equipment_category_code: 30,
-  store_code: 30, department: 100, custodian: 100, location: 60, location_detail: 200, legacy_property_no: 60, part_category_code: 60, notes: 1000,
+  part_code: 60, item_category_code: 10, name: 200, spec: 200, brand: 100, model: 100, serial_number: 100, asset_class_code: 4,
+  store_code: 30, department: 100, custodian: 100, location: 60, location_detail: 200, legacy_property_no: 60, notes: 1000,
 };
 
 export type OpeningRawRow = { row_no: number; cells: Record<string, string> };
@@ -92,7 +90,7 @@ export function parseDecimal(text: string): number | null {
 /** 讀取列數上限（含表頭）。資料列最多 MAX_OPENING_ROWS，其餘留給空白列與範例列；超過就明確拒收，不會無聲截斷。 */
 export const OPENING_SHEET_READ_ROWS = MAX_OPENING_ROWS * 2 + 2;
 
-/** 讀 Excel 第一個工作表：第一列為表頭，空白列略過。檔案層級的問題丟 ImportFileError。 */
+/** 讀 Excel 第一個工作表：第一列為表頭，空白列略過。檔案層級的問題丟 ImportFileError。舊範本多出的「設備分類代碼」「料件分類代碼」欄不認得就直接略過（有填也忽略）。 */
 export function parseOpeningWorkbook(buffer: Buffer): OpeningRawRow[] {
   return parseOpeningWorkbookDetailed(buffer).rows;
 }
@@ -194,20 +192,22 @@ export function mapOpeningRow(raw: OpeningRawRow): OpeningMapped {
   else if (c.store_code && (c.department || c.custodian || c.location)) errors.push("填了「門市代碼」就不要再填「使用單位」、「保管人」或「庫存位置」");
   else if (c.department && c.location) errors.push("「使用單位」與「庫存位置」只能填一個");
   else if (c.custodian && !c.department) errors.push("「保管人」要搭配「使用單位」一起填");
-  let status = "ACTIVE";
+  // 留空就不送狀態，由資料庫依放置處決定（庫存位置＝庫存中，門市或使用單位＝使用中）
+  let status: string | null = null;
   if (c.status) {
     const hit = (Object.hasOwn(OPENING_STATUS_BY_LABEL, c.status) ? OPENING_STATUS_BY_LABEL[c.status] : "") || (Object.values(OPENING_STATUS_BY_LABEL).includes(c.status.toUpperCase()) ? c.status.toUpperCase() : "");
     if (!hit) err("status", `「${c.status}」不是有效的狀態（可填：${Object.keys(OPENING_STATUS_BY_LABEL).join("、")}）`);
     else status = hit;
   }
+  if (status === "IN_STOCK" && where > 0 && (c.store_code || c.department)) errors.push("「狀態」庫存中的設備卡一定放在庫存位置，門市或使用單位的設備不能選庫存中");
 
   const base = { row_no: raw.row_no, name: c.name, quantity };
   if (errors.length) return { ...base, row: null, errors };
   const row: OpeningDbRow = {
-    row_no: raw.row_no, part_code: c.part_code || null, item_category_code: c.item_category_code || null, part_category_code: c.part_category_code || null,
+    row_no: raw.row_no, part_code: c.part_code || null, item_category_code: c.item_category_code || null,
     name: c.name, spec: c.spec || null, brand: c.brand || null, model: c.model || null, serial_number: c.serial_number || null,
     acquired_at: date, amount_gross: gross, amount_net: net, quantity, asset_class_code: c.asset_class_code || null, useful_life_years: life,
-    equipment_category_code: c.equipment_category_code || null, store_code: c.store_code || null, department: c.department || null, custodian: c.custodian || null,
+    store_code: c.store_code || null, department: c.department || null, custodian: c.custodian || null,
     location: c.location || null, location_detail: c.location_detail || null, legacy_property_no: c.legacy_property_no || null, status, notes: c.notes || null,
   };
   return { ...base, row, errors: [] };

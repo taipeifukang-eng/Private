@@ -16,7 +16,7 @@ import type { WorkTab } from "../../stores";
 const props = defineProps<{ tab: WorkTab }>();
 const allowed = useGaGuard(props.tab);
 type Task = {
-  asset_type: "EQUIPMENT" | "FACILITY"; id: string; store_code: string; store_name: string; name: string; code: string | null; area: string | null; location_detail: string | null;
+  asset_type: "EQUIPMENT"; id: string; store_code: string; store_name: string; name: string; code: string | null; area: string | null; location_detail: string | null;
   onboarding_status: string; requires_primary_photo: boolean; requires_label_photo: boolean; review_note: string | null;
   photos: { primary: { url: string | null; file_name: string } | null; label: { url: string | null; file_name: string } | null };
   /** F3 型號的貼標位置說明與範例圖（沒填就是 null） */
@@ -30,7 +30,6 @@ const TABS = [
   { key: "done", label: "已完成", statuses: "COMPLETED" },
 ] as const;
 const view = ref<(typeof TABS)[number]["key"]>("todo");
-const type = ref("");
 const search = ref("");
 const debounced = useDebounced(search, 300);
 const rows = ref<Task[]>([]);
@@ -111,7 +110,7 @@ async function submitScrap(r: ScrapRow) {
   }
 }
 const key = (t: Task) => `${t.asset_type}:${t.id}`;
-const noun = (t: Task) => (t.asset_type === "FACILITY" ? "設施" : "設備");
+const noun = (_t: Task) => "設備";
 
 async function load() {
   if (!allowed.value) return;
@@ -120,7 +119,6 @@ async function load() {
   error.value = "";
   try {
     const q = new URLSearchParams({ page: String(page.value), pageSize: String(pageSize), statuses: TABS.find((t) => t.key === view.value)!.statuses });
-    if (type.value) q.set("assetType", type.value);
     if (debounced.value.trim()) q.set("q", debounced.value.trim());
     const res = await api<{ data: Task[]; total: number }>("general-affairs/onboarding/tasks?" + q);
     if (!latest.isLatest(n)) return;
@@ -135,7 +133,7 @@ async function load() {
     if (latest.isLatest(n)) loading.value = false;
   }
 }
-watch([view, type, debounced], () => { page.value = 1; load(); });
+watch([view, debounced], () => { page.value = 1; load(); });
 watch(page, load);
 onMounted(() => { void load(); void loadScraps(); });
 useRefreshOnActivate(props.tab, () => { void load(); void loadScraps(); });
@@ -203,7 +201,6 @@ async function upload(t: Task) {
     </div>
     <div class="filter-bar">
       <label class="grow">搜尋<input v-model="search" type="search" placeholder="名稱或編號" /></label>
-      <label>類型<select v-model="type"><option value="">設備與設施</option><option value="EQUIPMENT">只看設備</option><option value="FACILITY">只看設施</option></select></label>
     </div>
     <div class="list-meta"><span>共 {{ total }} 筆</span><span v-if="loading" role="status">載入中…</span></div>
     <ul class="task-list" aria-label="貼標待辦清單">
@@ -213,7 +210,7 @@ async function upload(t: Task) {
           <span class="badge">{{ noun(t) }}</span>
         </div>
         <p class="muted line">{{ t.code || "尚無編號" }} · {{ t.store_code }} {{ t.store_name }}<template v-if="t.area || t.location_detail"> · {{ [t.area, t.location_detail].filter(Boolean).join(" / ") }}</template></p>
-        <AssetOnboardingBar :status="t.onboarding_status" :type="t.asset_type === 'FACILITY' ? 'facility' : 'equipment'" />
+        <AssetOnboardingBar :status="t.onboarding_status" :type="'equipment'" />
         <p v-if="returned(t)" class="notice error" role="alert">總務退回：{{ t.review_note }}。請重新上傳{{ noun(t) }}照片與貼標位置照片（兩張都要）。</p>
         <div v-if="t.photos.primary || t.photos.label" class="shots">
           <figure v-if="t.photos.primary"><img v-if="t.photos.primary.url" :src="t.photos.primary.url" :alt="`${noun(t)}照片`" /><span v-else class="muted">{{ t.photos.primary.file_name }}</span><figcaption>{{ noun(t) }}照片</figcaption></figure>

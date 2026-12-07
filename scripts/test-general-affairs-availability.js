@@ -21,7 +21,6 @@ const navbarPermissions = read('hooks/useNavbarPermissions.ts');
 const navigation = read('components/general-affairs/navigation.tsx');
 const unavailablePage = read('components/general-affairs/ModuleUnavailablePage.tsx');
 const equipmentPage = read('app/general-affairs/equipment/page.tsx');
-const equipmentTemplatesPage = read('app/general-affairs/equipment/templates/page.tsx');
 const facilitiesPage = read('app/general-affairs/facilities/page.tsx');
 const partsPage = read('app/general-affairs/parts/page.tsx');
 const vendorFormMigration = read('supabase/migrations/20260724092830_general_affairs_vendor_form_sections.sql');
@@ -227,23 +226,24 @@ assert(
   'general affairs navbar entry and sidebar items must be gated by effective module permissions'
 );
 
+// 整併第二批：舊版設備清冊與設施頁已停用，只留「已停用，請改用新版」說明；型號範本頁已刪除。
 assert(
-  equipmentPage.includes("EquipmentManagementClient") &&
+  equipmentPage.includes('已停用') &&
+    !equipmentPage.includes("EquipmentManagementClient") &&
     !equipmentPage.includes("ModuleUnavailablePage"),
-  'equipment direct route must render the completed equipment client'
+  'equipment direct route must show the retired notice'
 );
 
 assert(
-  !equipmentTemplatesPage.includes("redirect('/general-affairs/equipment')") &&
-    equipmentTemplatesPage.includes("EquipmentTemplatesClient") &&
-    !equipmentTemplatesPage.includes("ModuleUnavailablePage"),
-  'equipment templates direct route must render the company equipment catalog'
+  !fs.existsSync(path.join(root, 'app/general-affairs/equipment/templates/page.tsx')),
+  'equipment templates page must stay deleted'
 );
 
 assert(
-  facilitiesPage.includes("FacilitiesClient") &&
+  facilitiesPage.includes('已停用') &&
+    !facilitiesPage.includes("FacilitiesClient") &&
     !facilitiesPage.includes("ModuleUnavailablePage"),
-  'facilities direct route must render the completed facilities client'
+  'facilities direct route must show the retired notice'
 );
 
 assert(

@@ -32,7 +32,7 @@ describe('F3 validateLabelNote', () => {
   });
   it('訊息白話', () => {
     expect(LABEL_HINT_MESSAGES.notImage).toContain('圖片');
-    expect(LABEL_HINT_MESSAGES.noPermission).toContain('設備型號管理權限');
+    expect(LABEL_HINT_MESSAGES.noPermission).toContain('商品主檔管理權限');
   });
 });
 
@@ -48,21 +48,28 @@ describe('F3 hasLabelHint', () => {
 });
 
 describe('F3 接線（靜態）', () => {
-  it('後端：三個型號路由只限設備型號、需要型號管理權限；說明與圖用獨立 RPC，不改 ga_ws_save_template', () => {
-    const s = read('lib/workspace/general-affairs/templates.ts');
-    for (const k of ['label-hint', 'label-image', 'ga_ws_template_label_note_set', 'ga_ws_template_label_image_set', 'ga_ws_template_label_image_clear']) expect(s).toContain(k);
-    expect(s).toMatch(/kind === "equipment" && m === "PUT" && action === "label-hint"/);
-    expect(s).toMatch(/kind === "equipment" && m === "DELETE" && action === "label-image"/);
-    const fns = s.slice(s.indexOf('async function labelNoteSet'), s.indexOf('// 使用筆數只回傳數字'));
-    expect((fns.match(/requireManage\(ctx, "equipment"\)/g) || []).length).toBe(3);
+  it('後端：三個品號路由需要商品主檔管理權限；說明與圖用獨立 RPC；範例圖路徑在 parts/{id}/label-position/ 底下', () => {
+    const s = read('lib/workspace/general-affairs/part-compat.ts');
+    for (const k of ['ga_ws_part_label_note_set', 'ga_ws_part_label_image_set', 'ga_ws_part_label_image_clear', 'parts/${id}/label-position/']) expect(s).toContain(k);
+    const routes = read('lib/workspace/general-affairs/parts.ts');
+    expect(routes).toMatch(/method === "PUT" && id && action === "label-hint"/);
+    expect(routes).toMatch(/method === "POST" && id && action === "label-image"/);
+    expect(routes).toMatch(/method === "DELETE" && id && action === "label-image"/);
+    const fns = s.slice(s.indexOf('export async function labelNoteSet'));
+    expect((fns.match(/requireLabelManage\(ctx\)/g) || []).length).toBe(3);
     // 圖片上傳失敗時移除剛傳的實體檔
     expect(fns).toContain('storage.from(LABEL_BUCKET).remove([path])');
+    // 型號範本已退場：不再讀寫範本表與範本 RPC
+    expect(s).not.toContain('ga_ws_template_');
+    expect(s).not.toContain('ga_equipment_template');
   });
-  it('後端：貼標待辦與標籤列印帶 label_hint；只用 attachTemplateHints（不回傳型號其他欄位）', () => {
-    expect(read('lib/workspace/general-affairs/onboarding.ts')).toContain('attachTemplateHints');
-    expect(read('lib/workspace/general-affairs/qr.ts')).toContain('attachTemplateHints');
+  it('後端：貼標待辦與標籤列印帶 label_hint；只用 attachPartHints（不回傳型號其他欄位）', () => {
+    expect(read('lib/workspace/general-affairs/onboarding.ts')).toContain('attachPartHints');
+    expect(read('lib/workspace/general-affairs/qr.ts')).toContain('attachPartHints');
     const h = read('lib/workspace/general-affairs/label-hints.ts');
     expect(h).toContain('label_position_note');
+    expect(h).toContain('ga_part_label_images');
+    expect(h).not.toContain('ga_equipment_template');
     expect(h).not.toMatch(/\.select\("\*"\)/);
     // 型別檢查規則：不可對 Set／Map 用展開或 for-of
     expect(h).not.toMatch(/for \(const [^)]* of (new )?(Map|Set)/);
@@ -80,10 +87,10 @@ describe('F3 接線（靜態）', () => {
     expect(printDoc).not.toContain('label_hint');
     expect(printDoc).not.toContain('貼標位置');
   });
-  it('畫面：型號頁有說明、字數、上傳、替換、移除與錯誤區塊', () => {
-    const s = read('vue-workspace/src/pages/ga/AssetTemplates.vue');
-    for (const id of ['tpl-hint-note', 'tpl-hint-save', 'tpl-hint-image-input', 'tpl-hint-image-preview', 'tpl-hint-image-replace', 'tpl-hint-image-remove', 'tpl-hint-error', 'tpl-hint-notice']) expect(s).toContain(`data-testid="${id}"`);
-    // 儲存說明後更新型號版本，主表單才不會誤報衝突
-    expect(s).toContain('updated_at: res.data.updated_at');
+  it('畫面：品號表單有說明、字數、上傳、移除與錯誤區塊（型號範本頁已退場）', () => {
+    const s = read('vue-workspace/src/components/ga/PartForm.vue');
+    for (const id of ['part-label-note', 'part-label-image', 'part-label-image-input', 'part-label-image-clear']) expect(s).toContain(`data-testid="${id}"`);
+    expect(s).toContain('/label-image');
+    expect(s).not.toContain('templates/equipment');
   });
 });

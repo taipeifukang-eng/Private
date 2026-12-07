@@ -35,61 +35,138 @@ function must<T>(res: { data: T; error: { message: string } | null }, what: stri
 
 export type Cat = { id: string; code: string; name: string };
 type CatKind = 'equipment' | 'facility' | 'part';
-const CAT_TABLE: Record<CatKind, string> = { equipment: 'ga_equipment_categories', facility: 'ga_facility_categories', part: 'ga_part_categories' };
 
-/** 以 service role 直接建立分類（測試前置資料；API 的建立另有專門測試）。 */
-export async function seedCategory(kind: CatKind, suffix: string, over: Record<string, unknown> = {}): Promise<Cat> {
-  const row = must(
-    await adminDb().from(CAT_TABLE[kind]).insert({ name: m7Name(suffix), code: m7Code(suffix), sort_order: 10, is_active: true, ...over }).select('id,code,name').single(),
-    `建立${kind}分類 ${suffix}`,
-  ) as Cat;
+/**
+ * 第二批整併（補丁 112～118）後的分類模型：只有「品類」（ga_item_categories，44 筆既有 + 管理分類 7 筆）。
+ * 設備分類、料件分類、設施分類、型號範本都已退役，夾具不再建立這些資料。
+ * 建卡一律走「品號（ga_parts.part_id）→ 設備卡」；卡號由資料庫依品類 4 碼 + 取得日期 + 流水 3 碼自動產生。
+ */
+/** 舊 helper 名稱（seedCategory）對應到的既有品類：設備→MONI（01 螢幕）、料件→PAPR（03 紙）、設施→SIGN（07 招牌）。 */
+export const LEGACY_KIND_CATEGORY_CODE: Record<CatKind, string> = { equipment: 'MONI', part: 'PAPR', facility: 'SIGN' };
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const catCache = new Map<string, Cat>();
+
+/** 以品類英文碼（例如 MONI、PAPR、SIGN）取得既有品類。找不到會丟錯（DEV 基準異常）。 */
+export async function getItemCategory(code: string): Promise<Cat> {
+  const key = code.toUpperCase();
+  const hit = catCache.get(key);
+  if (hit) return hit;
+  const row = must(await adminDb().from('ga_item_categories').select('id,code,name').eq('code', key).maybeSingle(), `讀取品類 ${key}`) as Cat | null;
+  if (!row) throw new Error(`DEV 找不到品類 ${key}（先套補丁 112，並確認 44 筆品類種子資料）`);
+  catCache.set(key, row);
   return row;
 }
 
+/** 品類參照：uuid 或 4 碼英文碼，皆可；回傳品類 id。 */
+async function resolveItemCategoryId(ref: string): Promise<string> {
+  return UUID_RE.test(ref) ? ref : (await getItemCategory(ref)).id;
+}
+
+/**
+ * 【相容舊名稱】不再建立分類；依 kind 回傳一個既有品類（見 LEGACY_KIND_CATEGORY_CODE）。suffix 與 over 被忽略。
+ * 需要「自己專屬的品類」（例如測試必填旗標）請改用 seedItemCategory。
+ */
+export async function seedCategory(kind: CatKind, _suffix?: string, _over: Record<string, unknown> = {}): Promise<Cat> {
+  return getItemCategory(LEGACY_KIND_CATEGORY_CODE[kind]);
+}
+
+let itemCatSeq = 0;
+/** 4 碼大寫英文碼：由 runId + suffix + 序號雜湊而來，避開既有品類。 */
+async function uniqueItemCategoryCode(suffix: string): Promise<string> {
+  for (let n = 0; n < 50; n += 1) {
+    const h = crypto.createHash('sha1').update(`${runIdOrThrow()}|${suffix}|${itemCatSeq += 1}`).digest();
+    const code = Array.from({ length: 4 }, (_, i) => String.fromCharCode(65 + (h[i] % 26))).join('');
+    const exist = must(await adminDb().from('ga_item_categories').select('id').eq('code', code).maybeSingle(), `檢查品類碼 ${code}`);
+    if (!exist) return code;
+  }
+  throw new Error('找不到可用的測試品類英文碼');
+}
+
+/**
+ * 建立「自己專屬」的測試品類（名稱帶 [自動測試]M7M8 標記，cleanupM7M8 依名稱清除；英文碼為隨機 4 碼）。
+ * over 可指定 mgmt_code（預設 '01'）、requires_brand／requires_model／requires_serial_number／requires_warranty、label_spec、default_asset_class_code、
+ * default_useful_life_years、is_info_storage 等。注意：設施（07）請用既有的 SIGN／AIRC／CNTR／RENO，不要自建。
+ */
+export async function seedItemCategory(suffix: string, over: Record<string, unknown> = {}): Promise<Cat> {
+  const code = (typeof over.code === 'string' ? over.code : await uniqueItemCategoryCode(suffix)).toUpperCase();
+  const { code: _c, ...rest } = over;
+  return must(
+    await adminDb().from('ga_item_categories').insert({ mgmt_code: '01', name: m7Name(suffix), sort_order: 900, is_active: true, label_spec: 'NONE', ...rest, code }).select('id,code,name').single(),
+    `建立品類 ${suffix}`,
+  ) as Cat;
+}
+
+/**
+ * 建立品號（ga_parts，掛在既有或自建品類下；part_code 由資料庫函式 ga_next_part_code 取號）。
+ * category 可傳品類 id 或 4 碼英文碼（例如 'MONI'）。預設有品牌與型號，所以要求品牌／型號的品類也能直接建卡。
+ * over 可覆寫任何欄位（base_unit、brand、model、default_warranty_months、label_position_note、notes…）。
+ */
+export async function seedPartWithCategory(category: string, suffix: string, over: Record<string, unknown> = {}) {
+  const catId = await resolveItemCategoryId(category);
+  const code = must(await adminDb().rpc('ga_next_part_code', { p_item_category_id: catId }), `取得品號 ${suffix}`) as string;
+  const { category_id: _legacy, equipment_template_id: _tpl, ...rest } = over; // m8-ok：只是把舊欄位從 over 剔除，不寫入資料庫
+  return must(
+    await adminDb().from('ga_parts').insert({
+      item_category_id: catId, part_code: code, name: m7Name(suffix), base_unit: '個', specs: {}, tags: [], is_active: true, notes: `內部備註-${suffix}`,
+      brand: `EB-${suffix}`, model: `EM-${suffix}`, ...rest,
+    }).select('*').single(),
+    `建立品號 ${suffix}`,
+  ) as any;
+}
+
+/** 【相容舊名稱】seedPart(categoryId, …)：等同 seedPartWithCategory（categoryId 現在是品類 id）。 */
 export async function seedPart(categoryId: string, suffix: string, over: Record<string, unknown> = {}) {
-  return must(
-    await adminDb().from('ga_parts').insert({ category_id: categoryId, name: m7Name(suffix), base_unit: '個', specs: {}, tags: [], is_active: true, notes: `內部備註-${suffix}`, ...over }).select('*').single(),
-    `建立料件 ${suffix}`,
-  ) as any;
+  return seedPartWithCategory(categoryId, suffix, over);
 }
 
+/** 【相容舊名稱】型號範本已退役：改建一個品號（含品牌型號）回傳，讓只用到 id／name／brand／model 的舊測試可以先跑。 */
 export async function seedEquipmentTemplate(categoryId: string, suffix: string, over: Record<string, unknown> = {}) {
-  return must(
-    await adminDb().from('ga_equipment_templates').insert({ category_id: categoryId, name: m7Name(suffix), brand: `B-${suffix}`, model: `M-${suffix}`, specs: {}, default_fields: {}, is_active: true, ...over }).select('*').single(),
-    `建立設備型號 ${suffix}`,
-  ) as any;
+  return seedPartWithCategory(categoryId, suffix, over);
 }
 
-export async function seedFacilityTemplate(suffix: string, over: Record<string, unknown> = {}) {
-  return must(
-    await adminDb().from('ga_facility_templates').insert({ code: m7Code(suffix), name: m7Name(suffix), specs: {}, is_active: true, ...over }).select('*').single(),
-    `建立設施架型 ${suffix}`,
-  ) as any;
+/** 【已退役】設施架型表已停用（補丁 116），請改用 seedFacilityCard（07 設備卡）。 */
+export async function seedFacilityTemplate(_suffix: string, _over: Record<string, unknown> = {}): Promise<never> {
+  throw new Error('seedFacilityTemplate 已退役：設施架型表已停用，請改用 seedPartWithCategory(\'SIGN\', …) 建品號與 seedFacilityCard 建 07 設備卡');
 }
 
-export async function seedEquipment(storeCode: string, categoryId: string, suffix: string, over: Record<string, unknown> = {}) {
-  const s = await stores();
+/**
+ * 以品號建設備卡。storeCode 可為 null（建倉庫卡時搭配 over.inventory_location_id 與 over.status='IN_STOCK'）。
+ * categoryOrPart：品類 id、4 碼英文碼，或 { partId }（用既有品號，不再建新品號）。
+ * 卡號、品牌、型號由資料庫依品號帶出；over.part_id 也可直接指定品號。over 裡舊的 category_id／template_id 會被忽略。
+ */
+export async function seedEquipment(storeCode: string | null, categoryOrPart: string | { partId: string }, suffix: string, over: Record<string, unknown> = {}) {
+  const s = storeCode ? await stores() : null;
+  const { category_id: _c, template_id: _t, part_id: overPart, ...rest } = over;
+  const partId = (overPart as string | undefined) ?? (typeof categoryOrPart === 'object' ? categoryOrPart.partId : (await seedPartWithCategory(categoryOrPart, `${suffix}-part`)).id);
   return must(
-    await adminDb().from('ga_equipment').insert({ store_id: s[storeCode].id, category_id: categoryId, name: m7Name(suffix), brand: `EB-${suffix}`, model: `EM-${suffix}`, ...over }).select('*').single(),
+    await adminDb().from('ga_equipment').insert({ store_id: s && storeCode ? s[storeCode].id : null, part_id: partId, name: m7Name(suffix), brand: `EB-${suffix}`, model: `EM-${suffix}`, ...rest }).select('*').single(),
     `建立設備 ${suffix}`,
   ) as any;
 }
 
-export async function seedFacility(storeCode: string, categoryId: string, suffix: string, over: Record<string, unknown> = {}) {
-  const s = await stores();
-  return must(
-    await adminDb().from('ga_facilities').insert({ store_id: s[storeCode].id, category_id: categoryId, name: m7Name(suffix), ...over }).select('*').single(),
-    `建立設施 ${suffix}`,
-  ) as any;
+/** 倉庫卡（IN_STOCK、掛庫存位置、不屬於任何門市）。part 傳品號 id；locationId 為庫存位置 id。 */
+export async function seedStockCard(locationId: string, partId: string, suffix: string, over: Record<string, unknown> = {}) {
+  return seedEquipment(null, { partId }, suffix, { status: 'IN_STOCK', inventory_location_id: locationId, ...over });
 }
 
-/** 報修單（REPAIR）：指向設備或設施，狀態可指定（未結案／已結案測試用）。 */
+/** 設施卡（管理分類 07：SIGN 招牌／AIRC 空調／CNTR 櫃台／RENO 裝修）。code 預設 SIGN；每次呼叫會建立一個品號與一張卡。 */
+export async function seedFacilityCard(storeCode: string, suffix: string, over: Record<string, unknown> = {}, code: 'SIGN' | 'AIRC' | 'CNTR' | 'RENO' = 'SIGN') {
+  return seedEquipment(storeCode, code, suffix, over);
+}
+
+/** 【相容舊名稱】seedFacility(storeCode, categoryId, suffix, over)：設施併入設備卡（07），回傳設備卡列。categoryId 請傳 07 品類（seedCategory('facility') 即 SIGN）。 */
+export async function seedFacility(storeCode: string, categoryId: string, suffix: string, over: Record<string, unknown> = {}) {
+  return seedEquipment(storeCode, categoryId, suffix, over);
+}
+
+/** 報修單（REPAIR）：指向設備卡（舊的 facilityId 現在也是設備卡 id，設施已併入設備），狀態可指定（未結案／已結案測試用）。 */
 export async function seedRepairRequest(storeCode: string, target: { equipmentId?: string; facilityId?: string }, suffix: string, status: string, userId: string, over: Record<string, unknown> = {}) {
   const s = await stores();
+  const equipmentId = target.equipmentId ?? target.facilityId ?? null;
   return must(
     await adminDb().from('ga_service_requests').insert({
       store_id: s[storeCode].id, created_by: userId, request_type: 'REPAIR', title: m7Name(suffix), description: 'm7m8 測試',
-      resource_type: target.equipmentId ? 'EQUIPMENT' : 'FACILITY', equipment_id: target.equipmentId ?? null, facility_id: target.facilityId ?? null, main_status: status, ...over,
+      resource_type: 'EQUIPMENT', equipment_id: equipmentId, main_status: status, ...over,
     }).select('*').single(),
     `建立報修單 ${suffix}`,
   ) as any;
@@ -314,10 +391,7 @@ export async function cleanupM7M8(): Promise<string[]> {
   const db = adminDb();
   const log: string[] = [];
   const partIds = await ids(db, 'ga_parts', 'name', MARK_LIKE);
-  const eqTplIds = await ids(db, 'ga_equipment_templates', 'name', MARK_LIKE);
-  const facTplIds = await ids(db, 'ga_facility_templates', 'name', MARK_LIKE);
   const eqIds = await ids(db, 'ga_equipment', 'name', MARK_LIKE);
-  const facIds = await ids(db, 'ga_facilities', 'name', MARK_LIKE);
   const locIds = await ids(db, 'ga_inventory_locations', 'name', MARK_LIKE);
   const reqIds = await ids(db, 'ga_service_requests', 'title', MARK_LIKE);
   const transferIds = await ids(db, 'ga_inventory_transfers', 'reason', MARK_LIKE);
@@ -359,7 +433,7 @@ export async function cleanupM7M8(): Promise<string[]> {
     }
   }
   // 附件（紀錄與實體檔；這些檔案是測試自己上傳的）
-  const resourceIds = [...partIds, ...eqIds, ...facIds, ...reqIds];
+  const resourceIds = [...partIds, ...eqIds, ...reqIds];
   const paths: string[] = [];
   for (let i = 0; i < resourceIds.length; i += 100) {
     const r = await db.from('ga_resource_attachments').select('id,storage_path').in('resource_id', resourceIds.slice(i, i + 100));
@@ -401,8 +475,21 @@ export async function cleanupM7M8(): Promise<string[]> {
     }
   }
   await del(db, 'ga_part_target_compatibilities', 'part_id', partIds, log);
-  await del(db, 'ga_part_target_compatibilities', 'target_id', [...eqTplIds, ...facTplIds, ...eqIds, ...facIds], log);
-  await del(db, 'ga_part_compatibilities', 'part_id', partIds, log);
+  await del(db, 'ga_part_target_compatibilities', 'target_id', [...partIds, ...eqIds], log);
+  // 第二批：需求單選卡出庫單（引用需求單與設備卡）要在刪需求單、設備之前清掉（出庫單明細先刪）
+  {
+    const issueIds = new Set<string>();
+    for (const [col, list] of [['request_id', reqIds]] as const) {
+      for (let i = 0; i < list.length; i += 100) {
+        const r = await db.from('ga_card_issues').select('id').in(col, list.slice(i, i + 100));
+        if (r.error) { if (r.error.code !== '42P01' && r.error.code !== 'PGRST205') log.push(`ga_card_issues: ${r.error.message}`); break; }
+        for (const x of r.data || []) issueIds.add(x.id);
+      }
+    }
+    await del(db, 'ga_card_issue_items', 'equipment_id', eqIds, log);
+    await del(db, 'ga_card_issue_items', 'issue_id', Array.from(issueIds), log);
+    await del(db, 'ga_card_issues', 'id', Array.from(issueIds), log);
+  }
   await del(db, 'ga_inventory_transfer_items', 'transfer_id', transferIds, log);
   await del(db, 'ga_inventory_transfers', 'id', transferIds, log);
   // 測試真的過帳（呼叫過帳函式）留下的流水有不可改刪觸發器：用 DEV 專用清除函式（只處理名稱帶標記的位置與料件）清掉，之後才能刪餘額、位置與料件。
@@ -429,40 +516,52 @@ export async function cleanupM7M8(): Promise<string[]> {
     const sweptEv = await db.rpc('ga_dev_cleanup_property_events', { p_equipment_ids: eqIds });
     if (sweptEv.error && sweptEv.error.code !== 'PGRST202') log.push(`ga_dev_cleanup_property_events: ${sweptEv.error.message}`);
   }
+  // 卡號流水：先記下測試卡的「品類碼 + 取得日期」（asset_code 前 12 碼），卡刪除後若沒有其他卡共用才刪流水列
+  const cardPrefixes = new Set<string>();
+  for (let i = 0; i < eqIds.length; i += 100) {
+    const r = await db.from('ga_equipment').select('asset_code').in('id', eqIds.slice(i, i + 100));
+    for (const x of r.data || []) if (x.asset_code && /^[A-Z]{4}[0-9]{8}/.test(x.asset_code)) cardPrefixes.add(x.asset_code.slice(0, 12));
+  }
   await del(db, 'ga_equipment', 'id', eqIds, log);
-  await del(db, 'ga_facilities', 'id', facIds, log);
-  // ga-s2 F3：型號貼標位置範例圖（先刪圖紀錄與實體檔，型號才刪得掉）
-  if (eqTplIds.length) {
-    const lb = await db.from('ga_equipment_template_label_images').select('storage_path').in('template_id', eqTplIds);
-    const lbPaths = (lb.data || []).map((x: { storage_path: string }) => x.storage_path);
-    await del(db, 'ga_equipment_template_label_images', 'template_id', eqTplIds, log);
+  for (const prefix of cardPrefixes) {
+    const others = await db.from('ga_equipment').select('id', { count: 'exact', head: true }).like('asset_code', `${prefix}%`);
+    if (others.error || (others.count || 0) > 0) continue;
+    const cat = await db.from('ga_item_categories').select('id').eq('code', prefix.slice(0, 4)).maybeSingle();
+    if (!cat.data) continue;
+    const d = `${prefix.slice(4, 8)}-${prefix.slice(8, 10)}-${prefix.slice(10, 12)}`;
+    const r = await db.from('ga_card_no_seq').delete().eq('item_category_id', cat.data.id).eq('acquired_on', d);
+    if (r.error && r.error.code !== '42P01' && r.error.code !== 'PGRST205') log.push(`ga_card_no_seq: ${r.error.message}`);
+  }
+  // 品號貼標位置範例圖（先刪圖紀錄與實體檔，品號才刪得掉；有圖的品號被軟刪除時紀錄仍在，一樣要刪）
+  if (partIds.length) {
+    const lbPaths: string[] = [];
+    for (let i = 0; i < partIds.length; i += 100) {
+      const lb = await db.from('ga_part_label_images').select('storage_path').in('part_id', partIds.slice(i, i + 100));
+      if (lb.error) { if (lb.error.code !== '42P01' && lb.error.code !== 'PGRST205') log.push(`ga_part_label_images: ${lb.error.message}`); break; }
+      lbPaths.push(...(lb.data || []).map((x: { storage_path: string }) => x.storage_path));
+    }
+    await del(db, 'ga_part_label_images', 'part_id', partIds, log);
+    // 另外依路徑前置 parts/{id}/label-position/ 清檔（上傳了檔但紀錄沒寫成功的殘檔）
+    for (const pid of partIds) {
+      const ls = await db.storage.from('general-affairs-attachments').list(`parts/${pid}/label-position`, { limit: 100 });
+      for (const f of ls.data || []) lbPaths.push(`parts/${pid}/label-position/${f.name}`);
+    }
     if (lbPaths.length) {
       const rm = await db.storage.from('general-affairs-attachments').remove(lbPaths);
       if (rm.error) log.push(`label image storage: ${rm.error.message}`);
     }
   }
-  await del(db, 'ga_equipment_templates', 'id', eqTplIds, log);
-  await del(db, 'ga_facility_templates', 'id', facTplIds, log);
   await del(db, 'ga_parts', 'id', partIds, log);
   await del(db, 'ga_inventory_locations', 'id', locIds, log);
 
-  // 分類：先刪子層，再刪父層（反覆直到沒有可刪的）
-  for (const table of Object.values(CAT_TABLE)) {
-    for (let round = 0; round < 8; round += 1) {
-      const all = await ids(db, table, 'code', CODE_LIKE);
-      if (!all.length) break;
-      const parents = new Set<string>();
-      const p = await db.from(table).select('parent_id').in('id', all);
-      for (const r of p.data || []) if (r.parent_id) parents.add(r.parent_id);
-      const leaves = all.filter((id) => !parents.has(id));
-      const r = await db.from(table).delete().in('id', leaves);
-      if (r.error) {
-        log.push(`${table}: ${r.error.message}`);
-        break;
-      }
-    }
-    const left = await ids(db, table, 'code', CODE_LIKE);
-    if (left.length) log.push(`${table} 殘留 ${left.length} 筆`);
+  // 測試自建品類（seedItemCategory；名稱帶標記）：先清品號序號與卡號流水列，再刪品類（品號與卡都已刪光才刪得掉）
+  {
+    const catIds = await ids(db, 'ga_item_categories', 'name', MARK_LIKE);
+    await del(db, 'ga_item_part_seq', 'item_category_id', catIds, log);
+    await del(db, 'ga_card_no_seq', 'item_category_id', catIds, log);
+    await del(db, 'ga_item_categories', 'id', catIds, log);
+    const left = await ids(db, 'ga_item_categories', 'name', MARK_LIKE);
+    if (left.length) log.push(`ga_item_categories 殘留 ${left.length} 筆`);
   }
   // 第 6 批（G23）：水電帳單（供應商名稱 QA-GA6-）與其附件（紀錄與實體檔）。帳單寫入走資料庫函式，這裡用 service role 直接刪除（刪除不經觸發器）。
   {
@@ -504,8 +603,8 @@ export async function cleanupM7M8(): Promise<string[]> {
   await sweepGajPost(db, log, MARK_LIKE);
   for (const [table, col, like] of [
     ['ga_utility_bills', 'provider_name', `${GA6_PREFIX}%`], ['ga_vendors', 'name', `${GA6_PREFIX}%`], ['ga_service_categories', 'code', `${GA6_PREFIX}%`], ['ga_service_regions', 'code', `${GA6_PREFIX}%`],
-    ['ga_parts', 'name', MARK_LIKE], ['ga_equipment_templates', 'name', MARK_LIKE], ['ga_facility_templates', 'name', MARK_LIKE],
-    ['ga_equipment', 'name', MARK_LIKE], ['ga_facilities', 'name', MARK_LIKE], ['ga_inventory_locations', 'name', MARK_LIKE], ['ga_service_requests', 'title', MARK_LIKE],
+    ['ga_parts', 'name', MARK_LIKE],
+    ['ga_equipment', 'name', MARK_LIKE], ['ga_inventory_locations', 'name', MARK_LIKE], ['ga_service_requests', 'title', MARK_LIKE],
     ['ga_asset_transfers', 'asset_name', MARK_LIKE], ['ga_asset_events', 'asset_name', MARK_LIKE], ['ga_asset_import_batches', 'file_name', MARK_LIKE],
     ['ga_vendors', 'name', MARK_LIKE], ['ga_purchase_orders', 'notes', MARK_LIKE],
   ] as const) {
@@ -515,14 +614,24 @@ export async function cleanupM7M8(): Promise<string[]> {
   return log;
 }
 
-/** 基準保護：測試前確認 DEV 的分類種子資料、型號與架型沒有被改動（只讀）。 */
+/**
+ * 基準保護：測試前確認 DEV 的品類種子資料沒有被改動（只讀）。
+ * 第二批整併後檢查：品類（ga_item_categories）至少 44 筆（40 筆原有 + 07 設施 4 筆）、管理分類至少 7 筆、設施品類 SIGN／AIRC／CNTR／RENO 都在 07，
+ * 並確認補丁 112 的新表 ga_card_no_seq 存在。
+ */
 export async function assertGaBaseline() {
   const db = adminDb();
-  for (const [table, min] of [['ga_part_categories', 50], ['ga_equipment_categories', 50], ['ga_facility_categories', 30]] as const) {
-    const r = await db.from(table).select('id', { count: 'exact', head: true }).is('deleted_at', null).not('code', 'like', CODE_LIKE);
-    if (r.error) throw new Error(`${table}: ${r.error.message}`);
-    if ((r.count || 0) < min) throw new Error(`${table} 種子資料只有 ${r.count} 筆（預期至少 ${min}），DEV 基準異常，停止測試`);
-  }
+  const cats = await db.from('ga_item_categories').select('id', { count: 'exact', head: true }).not('name', 'like', MARK_LIKE);
+  if (cats.error) throw new Error(`ga_item_categories: ${cats.error.message}`);
+  if ((cats.count || 0) < 44) throw new Error(`ga_item_categories 種子資料只有 ${cats.count} 筆（預期至少 44），DEV 基準異常，停止測試`);
+  const mg = await db.from('ga_item_mgmt_categories').select('code', { count: 'exact', head: true });
+  if (mg.error) throw new Error(`ga_item_mgmt_categories: ${mg.error.message}`);
+  if ((mg.count || 0) < 7) throw new Error(`ga_item_mgmt_categories 只有 ${mg.count} 筆（預期至少 7，含 07 設施），DEV 基準異常，停止測試`);
+  const fac = await db.from('ga_item_categories').select('code').eq('mgmt_code', '07').in('code', ['SIGN', 'AIRC', 'CNTR', 'RENO']);
+  if (fac.error) throw new Error(`ga_item_categories 07: ${fac.error.message}`);
+  if ((fac.data || []).length < 4) throw new Error('管理分類 07 設施的品類 SIGN／AIRC／CNTR／RENO 不齊全，DEV 基準異常（先套補丁 112），停止測試');
+  const seq = await db.from('ga_card_no_seq').select('item_category_id', { count: 'exact', head: true });
+  if (seq.error) throw new Error(`ga_card_no_seq: ${seq.error.message}（先套補丁 112）`);
 }
 
 /** 讀庫回資料列（只讀，供寫入後回讀比對）。 */

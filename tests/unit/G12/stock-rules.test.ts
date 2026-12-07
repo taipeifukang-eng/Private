@@ -195,3 +195,20 @@ describe('兩個權限缺哪個講清楚（Q13）', () => {
     expect(postPermissionText({ canPost: false, canPartView: false })).toContain('庫存交易管理、料件查看');
   });
 });
+
+// 第二批：卡品號（管理分類 01、02、06、07）不能用數量入庫或調增，前端選到時事先擋（與資料庫 CARD_PART_NO_QTY 同規則）。
+import { CARD_PART_HINT, cardPartPostProblem, isCardOnlyMgmtCode } from '@/lib/workspace/general-affairs/inventory-stock-rules';
+describe('卡品號數量過帳護欄', () => {
+  it('管理分類 01、02、06、07 是卡品號，03、04、05 與空值不是', () => {
+    for (const c of ['01', '02', '06', '07']) expect(isCardOnlyMgmtCode(c), c).toBe(true);
+    for (const c of ['03', '04', '05', '', null, undefined]) expect(isCardOnlyMgmtCode(c as any), String(c)).toBe(false);
+  });
+  it('卡品號選入庫與調增回提示；出庫、調減與非卡品號不擋', () => {
+    expect(cardPartPostProblem('RECEIPT', true)).toBe(CARD_PART_HINT);
+    expect(cardPartPostProblem('adjust_in', true)).toBe(CARD_PART_HINT);
+    expect(cardPartPostProblem('ISSUE', true)).toBe('');
+    expect(cardPartPostProblem('ADJUST_OUT', true)).toBe('');
+    expect(cardPartPostProblem('RECEIPT', false)).toBe('');
+    expect(cardPartPostProblem('RECEIPT', undefined)).toBe('');
+  });
+});

@@ -1,8 +1,6 @@
-import {
-  PART_COMPATIBILITY_TYPES,
-  type PartCompatibilityPayload,
-  type PartPayload,
-} from './types';
+import { normalizeWarrantyMonths } from '../../workspace/general-affairs/item-master-rules';
+import { validateLabelNote } from '../../workspace/general-affairs/label-hint-rules';
+import type { PartPayload } from './types';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -114,12 +112,6 @@ export function validatePartPayload(input: any, options: { partial?: boolean } =
   rejectSystemFields(payload);
   const output: Record<string, unknown> = {};
 
-  if (!options.partial || Object.prototype.hasOwnProperty.call(payload, 'category_id')) {
-    // 總務整併 A3：舊「料件分類」不再必填（品類才是唯一分類）；空值存成 null，有值仍要是 uuid。
-    const rawCategory = String(payload.category_id ?? '').trim();
-    output.category_id = rawCategory ? validateUuid(rawCategory, '分類 id') : null;
-  }
-
   if (!options.partial || Object.prototype.hasOwnProperty.call(payload, 'name')) {
     output.name = normalizeRequiredText(payload.name, '料件名稱');
   }
@@ -164,10 +156,12 @@ export function validatePartPayload(input: any, options: { partial?: boolean } =
     output.allow_unpacking = normalizeBoolean(payload.allow_unpacking, false);
   }
 
-  // D14：採購入庫後可轉成的設備型號（空白 = 清空；型號是否啟用由資料庫觸發器檢查）。
-  if (Object.prototype.hasOwnProperty.call(payload, 'equipment_template_id')) {
-    const raw = String(payload.equipment_template_id ?? '').trim();
-    output.equipment_template_id = raw ? validateUuid(raw, '設備型號 id') : null;
+  // 第二批：預設保固月數（0～120 整數，空白＝沒填）與貼標位置說明（最多 200 字）。品類勾必填保固時是否必填，由呼叫端依品類檢查。
+  if (Object.prototype.hasOwnProperty.call(payload, 'default_warranty_months')) {
+    output.default_warranty_months = normalizeWarrantyMonths(payload.default_warranty_months);
+  }
+  if (Object.prototype.hasOwnProperty.call(payload, 'label_position_note')) {
+    output.label_position_note = validateLabelNote(payload.label_position_note);
   }
 
   if (!options.partial || Object.prototype.hasOwnProperty.call(payload, 'is_active')) {
@@ -195,64 +189,6 @@ export function validatePartPayload(input: any, options: { partial?: boolean } =
 
   normalizeUnitPair(output);
   return output as PartPayload;
-}
-
-export function validatePartCompatibilityPayload(
-  input: any,
-  options: { partial?: boolean; partId?: string } = {},
-) {
-  const payload = input || {};
-  rejectSystemFields(payload);
-  const output: Record<string, unknown> = {};
-
-  if (options.partId) {
-    output.part_id = options.partId;
-  } else if (!options.partial || Object.prototype.hasOwnProperty.call(payload, 'part_id')) {
-    output.part_id = validateUuid(payload.part_id, '料件 id');
-  }
-
-  if (!options.partial || Object.prototype.hasOwnProperty.call(payload, 'compatibility_type')) {
-    const type = String(payload.compatibility_type || '').trim().toUpperCase();
-    if (!PART_COMPATIBILITY_TYPES.includes(type as any)) throw new Error('相容性類型錯誤');
-    output.compatibility_type = type;
-  }
-
-  if (Object.prototype.hasOwnProperty.call(payload, 'equipment_template_id')) {
-    output.equipment_template_id = payload.equipment_template_id
-      ? validateUuid(payload.equipment_template_id, '設備範本 id')
-      : null;
-  }
-
-  for (const key of ['vendor_name', 'series_name', 'brand', 'model', 'notes'] as const) {
-    if (Object.prototype.hasOwnProperty.call(payload, key)) {
-      output[key] = normalizeOptionalText(payload[key]);
-    }
-  }
-
-  if (!options.partial) {
-    const type = output.compatibility_type;
-    if (type === 'EQUIPMENT_TEMPLATE') {
-      if (!output.equipment_template_id) throw new Error('設備範本相容性必須選擇設備範本');
-      output.vendor_name = null;
-      output.series_name = null;
-      output.brand = null;
-      output.model = null;
-    }
-    if (type === 'VENDOR_SERIES') {
-      if (!output.vendor_name) throw new Error('廠商系列相容性必須填寫廠商名稱');
-      output.equipment_template_id = null;
-      output.brand = null;
-      output.model = null;
-    }
-    if (type === 'BRAND_MODEL') {
-      if (!output.brand) throw new Error('品牌型號相容性必須填寫品牌');
-      output.equipment_template_id = null;
-      output.vendor_name = null;
-      output.series_name = null;
-    }
-  }
-
-  return output as PartCompatibilityPayload;
 }
 
 export function validateDeletionReason(value: unknown) {

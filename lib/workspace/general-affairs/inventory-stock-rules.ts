@@ -293,3 +293,17 @@ export function postPermissionText(c: { canPost: boolean; canPartView: boolean }
   const missing = [!c.canPost ? "庫存交易管理" : "", !c.canPartView ? "料件查看" : ""].filter(Boolean);
   return missing.length ? `過帳需要「庫存交易管理」與「料件查看」兩個權限，您目前缺少：${missing.join("、")}。請聯絡總務管理者。` : "";
 }
+
+// ---------------------------------------------------------------- 第二批：卡品號不能數量入庫（與資料庫 ga_ws_inv_post 的 CARD_PART_NO_QTY 護欄同一組規則）
+/** 管理分類 01、02、06、07 的品號每件都有設備卡（與 item-master-rules 的 ALWAYS_CARD_MGMT_CODES 相同，這裡複製一份讓本檔維持零相依）。 */
+export const CARD_ONLY_MGMT_CODES: readonly string[] = ["01", "02", "06", "07"];
+/** 會增加數量庫存的過帳類型：卡品號手動做這兩種會被資料庫擋（CARD_PART_NO_QTY）。 */
+export const CARD_BLOCKED_POST_TYPES: readonly string[] = ["RECEIPT", "ADJUST_IN"];
+export const CARD_PART_HINT = "這個品號每件都有設備卡，不能用數量入庫或調增。請走採購單到貨驗收（系統自動建卡入庫），或用期初建檔登錄既有的設備。";
+export function isCardOnlyMgmtCode(mgmtCode: string | null | undefined): boolean {
+  return CARD_ONLY_MGMT_CODES.includes(String(mgmtCode ?? "").trim());
+}
+/** 選到卡品號又選了入庫／調增時回提示文字，否則回空字串（前端事先擋，不用等送出才被資料庫拒絕）。 */
+export function cardPartPostProblem(type: string, needsCard: boolean | null | undefined): string {
+  return needsCard === true && CARD_BLOCKED_POST_TYPES.includes(String(type || "").trim().toUpperCase()) ? CARD_PART_HINT : "";
+}

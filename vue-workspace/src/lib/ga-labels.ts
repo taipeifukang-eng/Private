@@ -43,10 +43,10 @@ html, body { margin: 0; padding: 0; background: #fff; font-family: "Noto Sans TC
 
 export type SpecLabelGroup = "BIG" | "SMALL" | "NONE";
 const SPEC_PAGE: Record<SpecLabelGroup, string> = { BIG: "100mm 40mm", SMALL: "25mm 15mm", NONE: "60mm 25mm" };
-/** 設備卡號拆成「分類碼＋日期＋流水」三行（小標寬度只有 25 mm）；格式不符就一行。 */
+/** 設備卡號（品類 4 碼＋取得日期 8 碼＋流水 3 碼，例 MONI20261206001）拆成三行（小標寬度只有 25 mm）；格式不符就一行。 */
 export function splitCode(code: string | null | undefined): string[] {
   const c = (code || "").trim();
-  const m = /^([A-Z]{2}[0-9]{2})([0-9]{8})([0-9]{3})$/.exec(c);
+  const m = /^([A-Z]{4})([0-9]{8})([0-9]{3})$/.exec(c);
   return m ? [m[1], m[2], m[3]] : c ? [c] : [];
 }
 

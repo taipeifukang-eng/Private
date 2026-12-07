@@ -243,13 +243,12 @@ export function workspaceNavigation(
           "general_affairs.utility_bill.view",
           "general_affairs.utility_bill.manage",
         ], "ga-center"),
+        // 整併第二批：改開新版庫存總覽（ga-inventory）。只有調撥權限的人進不了庫存總覽頁，所以選單不再用調撥權限放行（調撥在總務中心側欄）。
         item("庫存管理", "/general-affairs/inventory", [
           "general_affairs.inventory_balance.view",
           "general_affairs.inventory_transaction.view",
           "general_affairs.inventory_transaction.manage",
-          "general_affairs.inventory_transfer.view",
-          "general_affairs.inventory_transfer.manage",
-        ]),
+        ], "ga-inventory"),
       ],
     },
     {

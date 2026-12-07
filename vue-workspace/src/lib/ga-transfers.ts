@@ -1,4 +1,4 @@
-// Q28 轉移單：狀態與事件文字（頁面與資產詳情共用）。規則本體在 lib/workspace/general-affairs/transfer-rules.ts（前後端同一份）。
+// Q28 設備轉移單：狀態與事件文字（頁面與資產詳情共用）。規則本體在 lib/workspace/general-affairs/transfer-rules.ts（前後端同一份）。
 export { PLACE_KINDS, PLACE_KIND_LABEL, transferSideLabel, transferStatusLabel, transferPlaceText, type PlaceKind } from "../../../lib/workspace/general-affairs/transfer-rules";
 export const TRANSFER_STATUS_LABEL: Record<string, string> = {
   PENDING_HANDOVER: "等轉出門市確認交出",
@@ -10,14 +10,14 @@ export const TRANSFER_STATUS_SHORT: Record<string, string> = {
   PENDING_HANDOVER: "待交出", PENDING_RECEIVE: "待收到", COMPLETED: "已完成", CANCELLED: "已取消",
 };
 export const TRANSFER_EVENT_LABEL: Record<string, string> = {
-  TRANSFER_REQUESTED: "總務發起轉移", TRANSFER_HANDED_OVER: "轉出門市確認交出", STORE_TRANSFER: "轉入門市確認收到（已換店）", PLACE_TRANSFER: "確認收到（已換地點）", TRANSFER_CANCELLED: "取消轉移",
+  TRANSFER_REQUESTED: "總務發起設備轉移單", TRANSFER_HANDED_OVER: "轉出門市確認交出", STORE_TRANSFER: "轉入門市確認收到（已換店）", PLACE_TRANSFER: "確認收到（已換地點）", TRANSFER_CANCELLED: "取消設備轉移單",
 };
 /** 發起後「下一步等誰」：轉出端是門市就等該店店長，否則等總務。 */
 export const handoverWaitText = (fromStore: boolean) => (fromStore ? "等轉出門市店長確認交出" : "等總務確認交出");
-export const assetNoun = (type: string) => (type === "FACILITY" ? "設施" : "設備");
+export const assetNoun = (_type?: string) => "設備";
 
 export type TransferRow = {
-  id: string; transfer_no: string; asset_type: "EQUIPMENT" | "FACILITY"; asset_id: string; asset_name: string; asset_code: string | null;
+  id: string; transfer_no: string; asset_type: "EQUIPMENT"; asset_id: string; asset_name: string; asset_code: string | null;
   from_store_id: string | null; to_store_id: string | null; from_store_name: string | null; to_store_name: string | null;
   /** 轉出／轉入端類型：STORE 門市、DEPARTMENT 總部使用單位、WAREHOUSE 倉庫；舊單沒有顯示文字（from_place／to_place）時退回門市名稱 */
   from_kind?: "STORE" | "DEPARTMENT" | "WAREHOUSE"; to_kind?: "STORE" | "DEPARTMENT" | "WAREHOUSE"; from_place?: string | null; to_place?: string | null; status: string; reason: string; note: string | null;

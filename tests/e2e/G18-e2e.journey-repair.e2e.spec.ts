@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { apiForUser } from '../support/cv01-fixtures';
-import { assertGaBaseline, cleanupM7M8, M7_FILE_PREFIX, m7Name, seedBalance, seedCategory, seedLocation, seedLocationPart, seedPart, stores } from '../support/m7m8-fixtures';
+import { assertGaBaseline, cleanupM7M8, M7_FILE_PREFIX, m7Name, seedBalance, seedLocation, seedLocationPart, seedPartWithCategory, stores } from '../support/m7m8-fixtures';
 import { setupPoUsers, type PoUser } from '../support/m7m8-po-fixtures';
 import { openGaCenter, noPageOverflow } from '../support/g01-ui';
 import { dialog, pick } from '../support/g12-ui';
@@ -39,8 +39,7 @@ test.beforeAll(async () => {
   }
   const st = await stores();
   sid = { VW001: st.VW001.id, ZT01: st.ZT01.id };
-  const cat = await seedCategory('part', 'JR');
-  part = await seedPart(cat.id, 'JR-水龍頭');
+  part = await seedPartWithCategory('PAPR', 'JR-水龍頭');
   loc = await seedLocation(null, 'JR-W');
   await seedLocationPart(loc.id, part.id);
   await seedBalance(loc.id, part.id, 10);
@@ -85,6 +84,7 @@ test('第一輪：店長（手機）報修 → 總務受理轉工單 → 工務�
     await gaNav(store.page, '新增需求');
     await store.page.getByTestId('type-repair').check();
     if (!(await store.page.getByTestId('f-store').inputValue())) await store.page.getByTestId('f-store').selectOption({ index: 1 });
+    await expect(store.page.getByTestId('f-kind').locator('option')).toHaveText(['設備或店內設施', '我不確定，讓總務判斷']); // 設施併入設備卡（07），沒有獨立的「環境」選項
     await store.page.getByTestId('f-kind').selectOption('UNKNOWN');
     await store.page.getByTestId('f-title').fill(title);
     await store.page.getByTestId('f-description').fill('洗手台下方一直滴水，地板濕了');
