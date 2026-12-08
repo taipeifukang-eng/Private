@@ -3,6 +3,7 @@
 // 九項的計數與列表篩選共用資料庫述詞（ga_att_*、ga_ub_is_overdue、ga_vd_contract_due、ga_wo_focus 等，見 20261118120000_m7m8_b6_stats_home.sql）；
 // 這裡的常數與 SQL 逐條對齊，單元測試會比對 SQL 檔內容。
 import type { WorkTabKind } from "../page-kinds";
+import { PR_UNPAID_FILTER } from "./payment-request-rules";
 
 /** 九項待辦的鍵（與 ga_hm_counts 回傳的鍵相同）。 */
 export const HOME_ITEM_KEYS = [
@@ -36,9 +37,9 @@ export const HOME_ITEMS: Record<HomeItemKey, HomeItemDef> = {
   po_overdue: { label: "逾期未到貨採購單", menu: "purchase_orders", perms: [GA + "purchase_review.view", GA + "purchase_review.manage", GA + "purchase_order.approve"], kind: "ga-purchase-orders", payload: { overdue: true } },
   wo_store_rejected: { label: "門市退回的工單", menu: "work_orders", perms: [GA + "work_order.update", GA + "work_order.manage"], kind: "ga-work-orders", payload: { attention: "store_rejected" } },
   onboarding_review: { label: "貼標待複核", menu: "onboarding", perms: [GA + "equipment.manage"], kind: "ga-onboarding-review" },
-  // 第 4.5 批：待請款採購單（驗入含稅額減有效請款累計大於尾差）與待付款請款單（SUBMITTED）；需請款檢視或管理（待請款另需能看採購單，由資料庫判斷）。
+  // 第 4.5 批：待請款採購單（驗入含稅額減有效請款累計大於尾差）與待付款請款單（待送簽＋已送財會＋退回補件，見 PR_UNPAID_STATUSES，與 ga_hm_counts／ga_ws_home_summary 的 pay_submitted 對齊）；需請款檢視或管理（待請款另需能看採購單，由資料庫判斷）。
   pay_unclaimed: { label: "待請款採購單", menu: "purchase_orders", perms: [GA + "purchase_payment.view", GA + "purchase_payment.manage"], kind: "ga-purchase-orders", payload: { payUnclaimed: "1" } },
-  pay_submitted: { label: "待付款請款單", menu: "payment_requests", perms: [GA + "purchase_payment.view", GA + "purchase_payment.manage"], kind: "ga-payment-requests", payload: { status: "SUBMITTED" } },
+  pay_submitted: { label: "待付款請款單", menu: "payment_requests", perms: [GA + "purchase_payment.view", GA + "purchase_payment.manage"], kind: "ga-payment-requests", payload: { status: PR_UNPAID_FILTER } },
   // 驗收追加 F7：請款草稿逾 14 天未送出（ga_pay_stale_draft_ids）；點進去的列表帶 stale_draft 篩選；導覽徽章維持待付款口徑，不併入。
   pay_stale_draft: { label: "逾 14 天未送出的請款草稿", menu: "payment_requests", perms: [GA + "purchase_payment.view", GA + "purchase_payment.manage"], kind: "ga-payment-requests", payload: { stale_draft: "true" } },
 };
@@ -51,7 +52,7 @@ export const BADGE_MENU_KIND: Record<BadgeMenu, WorkTabKind> = {
 /** 選單點進去的篩選：採購單選單是待核准與逾期的聯集（依呼叫者有的權限各自成立）。 */
 export const MENU_PAYLOAD: Partial<Record<BadgeMenu, Record<string, unknown>>> = {
   requests: { attention: "1" }, my_reports: { attention: "1" }, purchase_orders: { attention: "1" }, work_orders: { attention: "store_rejected" },
-  vendors: { contract_due: true }, utility_bills: { overdue: true }, transfers: { overdue: true }, payment_requests: { status: "SUBMITTED" },
+  vendors: { contract_due: true }, utility_bills: { overdue: true }, transfers: { overdue: true }, payment_requests: { status: PR_UNPAID_FILTER },
 };
 
 /** 待辦條件常數（與資料庫 ga_att_* 對齊）。 */

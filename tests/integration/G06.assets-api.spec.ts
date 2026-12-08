@@ -95,7 +95,10 @@ test('Q5 店長只看自己門市設備的基本欄位（資料庫端不取敏�
   for (const k of ['ga_works', 'ga_equipment_view']) {
     const full = await get(k, `equipment/${a.id}`);
     expect(full.status, k).toBe(200);
-    expect(full.body.data).toMatchObject({ purchase_amount: 98765, serial_number: 'SN-Q5-ZT', notes: '祕密備註', specs: { purchase_source_supplier: '祕密供應商' } });
+    expect(full.body.data).toMatchObject({ serial_number: 'SN-Q5-ZT', notes: '祕密備註', specs: { purchase_source_supplier: '祕密供應商' } });
+    // 第一期 A 組（補丁 119）：購入金額只給有 general_affairs.asset_cost.view 的人（總務有；只有設備查看的沒有，連鍵都沒有）
+    if (k === 'ga_works') expect(full.body.data.purchase_amount).toBe(98765);
+    else expect(full.body.data).not.toHaveProperty('purchase_amount');
     expect(full.body.permissions.level).toBe('full');
   }
   // 店長不能新增、編輯、刪除
@@ -364,7 +367,8 @@ test('G08 設施卡（07）：設備清冊 API 的欄位挑選與保固篩選；
   expect(fv.body.data.map((x: any) => x.id).sort()).toEqual([f1.id, f2.id].sort());
   const full = await get('ga_facility_view', `equipment/${f1.id}`);
   expect(full.status).toBe(200);
-  expect(full.body.data).toMatchObject({ purchase_amount: 55555, notes: '設施祕密備註' });
+  expect(full.body.data).toMatchObject({ notes: '設施祕密備註' });
+  expect(full.body.data).not.toHaveProperty('purchase_amount'); // 第一期 A 組：設施查看沒有金額權限，看不到購入金額
   expect((await get('ga_facility_view', `equipment/${plain.id}`)).status).toBe(404);
   // 保固篩選
   const expired = await get('ga_facility_edit', `equipment?warranty=expired&search=${search}`);

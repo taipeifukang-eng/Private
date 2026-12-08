@@ -32,7 +32,7 @@ test.beforeAll(async () => {
     states[k] = await apis[k].storageState();
   }
   for (const [i, over] of [{ due_date: past(5), amount: 4321 }, { expense_type: 'ELECTRICITY', electricity_kwh: 100, due_date: '2038-12-31', amount: 8000 }, { store_id: st.VW002.id, expense_type: 'PHONE' }].entries()) {
-    const r = await callFn(users.util_mgr.client, 'ga_ws_ub_save', { p_id: null, p_payload: { store_id: st.VW001.id, expense_type: 'WATER', billing_month: '2038-06', provider_name: ga6Name('SMK'), service_identifier: `QA-GA6-SMK-${i}`, amount: 1000, ...over }, p_expected_updated_at: null, p_confirm_paid_change: false });
+    const r = await callFn(users.util_mgr.client, 'ga_ws_ub_save', { p_id: null, p_payload: { store_id: st.VW001.id, expense_type: 'WATER', billing_month: '2038-06', provider_name: ga6Name('SMK'), service_identifier: `QA-GA6-SMK-${i}`, amount: 1000, service_period_start: '2038-05-01', service_period_end: '2038-05-31', ...over }, p_expected_updated_at: null, p_confirm_paid_change: false });
     expect(r.ok, JSON.stringify(r)).toBe(true);
   }
 });

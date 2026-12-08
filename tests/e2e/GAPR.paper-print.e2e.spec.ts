@@ -128,7 +128,10 @@ test('紙本格式列印 1 水電請款（老闆範例）：合併列、營業�
   const sub = await apis.clerk.post(`${P}/payment-requests/${pr.id}/actions`, { data: { action: 'submit', expected_updated_at: pr.updated_at, idempotency_key: key() } });
   expect(sub.status(), await sub.text()).toBe(200);
   const sd = (await sub.json()).data;
-  const paid = await apis.accountant.post(`${P}/payment-requests/${pr.id}/actions`, { data: { action: 'mark_paid', pay_method: 'TRANSFER', paid_ref: 'QA-PRP', expected_updated_at: sd.updated_at, idempotency_key: key() } });
+  const fin = await apis.accountant.post(`${P}/payment-requests/${pr.id}/actions`, { data: { action: 'send_finance', expected_updated_at: sd.updated_at, idempotency_key: key() } }); // 第一期 C 組：先送財會才能標已付款
+  expect(fin.status(), await fin.text()).toBe(200);
+  const fd = (await fin.json()).data;
+  const paid = await apis.accountant.post(`${P}/payment-requests/${pr.id}/actions`, { data: { action: 'mark_paid', pay_method: 'TRANSFER', paid_ref: 'QA-PRP', expected_updated_at: fd.updated_at, idempotency_key: key() } });
   expect(paid.status(), await paid.text()).toBe(200);
 
   const { ctx, page, errors } = await pageForUser(browser, states.accountant, testInfo);
@@ -241,7 +244,7 @@ test('紙本格式列印 2 採購請款：稅額與採購單號（內部訂單�
     expect(rows[0][4], '內部訂單印採購單號').toContain(poNo);
     await expect(vis(page, 'pk-payee')).toHaveText(vendor.name);
     await expect(vis(page, 'pk-due')).toHaveText('____年____月____日');
-    expect(rows[0][1], '採購使用單位預設空白').toBe('');
+    expect(rows[0][1], '採購使用單位預設帶請款明細選的使用單位（第一期 C 組）').toContain('VW001');
     // 使用單位逐列可改：預設空白，在列印欄位表格填「總部倉庫」後重印。
     await vis(page, 'pp-back').click();
     await vis(page, 'pe-pf-unit-1').fill('總部倉庫');

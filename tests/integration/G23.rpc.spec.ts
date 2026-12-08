@@ -230,7 +230,7 @@ test('編輯：版本檢查（缺少 400、舊版本 409 STALE）、沒帶的欄
   expect(cleared.ok).toBe(true);
 });
 
-test('已停用門市的舊帳單：編輯時保留原門市與名稱；不能新選停用門市（臨時停用 ZT05，結束還原）', async () => {
+test('已停用門市的舊帳單：編輯時保留原門市與名稱；新選已閉店門市要統編歷史（沒有就擋，D 組）（臨時停用 ZT05，結束還原）', async () => {
   const flip = async (active: boolean) => { const r = await db().from('stores').update({ is_active: active }).eq('id', st.ZT05.id); expect(r.error).toBeNull(); };
   const b = await mk({ store_id: st.ZT05.id });
   const label = (await dbRow(b.id)).location_name as string;
@@ -239,13 +239,17 @@ test('已停用門市的舊帳單：編輯時保留原門市與名稱；不能�
     const keep = await save('util_mgr', { notes: '停用門市也能編輯' }, b.id, b.updated_at);
     expect(keep.ok, JSON.stringify(keep)).toBe(true);
     expect(await dbRow(b.id)).toMatchObject({ store_id: st.ZT05.id, location_name: label, notes: '停用門市也能編輯' });
-    expect(await save('util_mgr', payload({ store_id: st.ZT05.id }))).toMatchObject({ ok: false, status: 400, code: 'STORE_INACTIVE' });
+    // 總務第一期 D 組：已閉店（停用）門市不再因為停用被擋（STORE_INACTIVE 退場）；改成統編必須是該門市用過的（沒有統編歷史就擋 TAX_ID_NOT_STORE_HISTORY，細節見 GAP1D 測試）。
+    const closed = await save('util_mgr', payload({ store_id: st.ZT05.id }));
+    // ZT05 若在 DEV 剛好有買受人對照，統編歷史會有它的統編，這時會走到查核流程（TAX_CHECK_NEEDED）；兩種結果都代表「不再因停用被擋」。
+    expect(closed).toMatchObject({ ok: false, status: 409 });
+    expect(['TAX_ID_NOT_STORE_HISTORY', 'TAX_CHECK_NEEDED']).toContain((closed as any).code);
     const stores1 = await fn('util_mgr', 'ga_ws_ub_stores', {});
-    expect(stores1.data.map((s: any) => s.id)).not.toContain(st.ZT05.id);
+    expect(stores1.data.find((s: any) => s.id === st.ZT05.id)).toMatchObject({ is_active: false });
   } finally {
     await flip(true);
   }
-  expect((await fn('util_mgr', 'ga_ws_ub_stores', {})).data.map((s: any) => s.id)).toContain(st.ZT05.id);
+  expect((await fn('util_mgr', 'ga_ws_ub_stores', {})).data.find((s: any) => s.id === st.ZT05.id)).toMatchObject({ is_active: true });
 });
 
 test('標記已繳：預設台北今天、可選日期；不可未來、不可早於帳單月份前 1 個月（邊界）；冪等；已繳換日期 409；版本檢查', async () => {

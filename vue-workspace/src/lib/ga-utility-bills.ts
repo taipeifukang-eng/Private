@@ -12,7 +12,8 @@ import { checkPeriod, isPeriodRequired, periodDays, periodText } from "../../../
 export { BILL_STATUS_LABELS, EXPENSE_TYPES, EXPENSE_TYPE_LABELS, PAID_FIELD_LABELS, identifierLabel, paidDateRange, taipeiToday, isPeriodRequired, periodDays, periodText };
 export type { ExpenseType };
 
-export type StoreOption = { id: string; store_code: string; store_name: string; short_name: string | null };
+// is_active＝false 是已閉店（停用）門市：可以登錄帳單，但統一編號要是這間門市用過的（P1D）。
+export type StoreOption = { id: string; store_code: string; store_name: string; short_name: string | null; is_active?: boolean };
 export type Bill = {
   id: string; store_id: string | null; location_name: string; expense_type: ExpenseType; billing_month: string; provider_name: string | null; service_label: string | null;
   service_identifier: string | null; account_number: string | null; equipment_serial: string | null; amount: number; electricity_kwh: number | null; due_date: string | null; paid_at: string | null;
@@ -24,6 +25,9 @@ export type Bill = {
   payment_request?: { in_request: boolean; id?: string; pr_no?: string; status?: string; auto_mark_paid?: boolean } | null; locked?: string[];
   // 拆單：買受人（buyer_company_id 是帳單存的原值；buyer_name／buyer_tax_id 取有效買受人＝沒指定時是公司預設）
   buyer_company_id?: string | null; buyer_name?: string | null; buyer_tax_id?: string | null;
+  // P1D 閉店門市帳單的歇業查核與「我已評估」紀錄（使用中門市、其他據點的帳單都是 null）
+  dissolved_check_status?: "ACTIVE" | "DISSOLVED" | "UNKNOWN" | "NOT_FOUND" | null; dissolved_check_summary?: string | null; dissolved_checked_at?: string | null;
+  dissolved_ack_by?: string | null; dissolved_ack_by_name?: string | null; dissolved_ack_at?: string | null; dissolved_ack_tax_id?: string | null;
 };
 export type BuyerOption = { id: string; name: string; tax_id: string; is_default: boolean; is_active?: boolean };
 export type Abilities = { canView: boolean; canManage: boolean };
@@ -38,6 +42,8 @@ export const dateText = (s: string | null | undefined) => (s ? String(s).slice(0
 export const monthText = (s: string | null | undefined) => (s ? String(s).slice(0, 7) : "");
 export const timeText = (s: string | null | undefined) => (s ? new Date(s).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false }) : "");
 export const storeLabel = (s: { store_code: string; store_name: string; short_name?: string | null }) => `${s.store_code} ${s.short_name || s.store_name}`;
+/** 下拉選單用：已閉店的門市後面加「（已閉店）」。 */
+export const storeOptionLabel = (s: { store_code: string; store_name: string; short_name?: string | null; is_active?: boolean }) => storeLabel(s) + (s.is_active === false ? "（已閉店）" : "");
 /** 帳單的據點顯示：門市（代號＋簡稱）或其他據點名稱，有線路名稱時加在後面。 */
 export const siteOf = (b: Bill) => (b.location_name || "") + (b.service_label ? `｜${b.service_label}` : "");
 

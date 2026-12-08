@@ -216,13 +216,13 @@ test('修改與動作（API）：缺附件被擋並列清單、補附件後送�
   await attach(b3);
   const sub = await act('clerk', pr, 'submit');
   expect(sub.status, JSON.stringify(sub.body)).toBe(200);
-  expect(sub.body.data.status).toBe('SUBMITTED');
+  expect(sub.body.data.status).toBe('PENDING_SIGN');
   expect(sub.body.data.auto_marked_count).toBe(2);
   for (const b of [b2, b3]) expect((await dbBill(b.id)).paid_by_pr_id).toBe(pr.id);
   // 帳單 API：已在請款單內、鎖定、鎖定時修改被擋的白話訊息
   const bj = await get('clerk', `${UB}/${b2.id}`);
   expect(bj.body.data).toMatchObject({ status: 'paid', paid_by_pr_id: pr.id });
-  expect(bj.body.data.payment_request).toMatchObject({ in_request: true, pr_no: pr.pr_no, status: 'SUBMITTED' });
+  expect(bj.body.data.payment_request).toMatchObject({ in_request: true, pr_no: pr.pr_no, status: 'PENDING_SIGN' });
   expect(bj.body.data.locked).toEqual(expect.arrayContaining(['amount', 'delete', 'paid_at']));
   const bb = await get('billonly', `${UB}/${b2.id}`);
   expect(bb.body.data.payment_request).toEqual({ in_request: true });
@@ -243,11 +243,13 @@ test('修改與動作（API）：缺附件被擋並列清單、補附件後送�
   // 會計退回（帳單回待繳）、再送出、標已付款、作廢
   const ret = await act('accountant', sub.body.data, 'return', { reason: 'API 退回' });
   expect(ret.status, JSON.stringify(ret.body)).toBe(200);
-  expect(ret.body.data.status).toBe('DRAFT');
+  expect(ret.body.data.status).toBe('RETURNED');
   for (const b of [b2, b3]) expect((await dbBill(b.id)).paid_at).toBeNull();
-  const again = await act('clerk', ret.body.data, 'submit');
+  const again = await act('clerk', ret.body.data, 'resubmit');
   expect(again.status).toBe(200);
-  const paid = await act('accountant', again.body.data, 'mark_paid', { pay_method: 'TRANSFER', paid_ref: 'API-REF' });
+  const fin = await act('accountant', again.body.data, 'send_finance');
+  expect(fin.status, JSON.stringify(fin.body)).toBe(200);
+  const paid = await act('accountant', fin.body.data, 'mark_paid', { pay_method: 'TRANSFER', paid_ref: 'API-REF' });
   expect(paid.status, JSON.stringify(paid.body)).toBe(200);
   expect(paid.body.data.status).toBe('PAID');
   for (const b of [b2, b3]) expect((await dbBill(b.id)).paid_by_pr_id, '標已付款帳單不變').toBe(pr.id);
@@ -308,8 +310,12 @@ test('對帳 CSV：預設採購不含水電；source=UTILITY 欄位、BOM、中�
   for (const b of bs) await attach(b);
   const created = await createUb('clerk', payee, m);
   expect(created.status).toBe(201);
-  const sub = await act('clerk', created.body.data, 'submit');
-  expect(sub.status).toBe(200);
+  // 這兩張帳單是「其他據點」（沒有門市），使用單位要手選：補選測試門市 VW001 後才能送簽
+  const unitStore = ((await db().from('stores').select('id').eq('store_code', 'VW001').single()).data as any).id as string;
+  const dimmed = await send('clerk', 'patch', `${PR}/${created.body.data.id}`, { dims: (created.body.data.bill_lines as any[]).map((l) => ({ line_id: l.id, usage_unit_type: 'STORE', usage_unit_id: unitStore })), expected_updated_at: created.body.data.updated_at });
+  expect(dimmed.status, JSON.stringify(dimmed.body)).toBe(200);
+  const sub = await act('clerk', dimmed.body.data, 'submit');
+  expect(sub.status, JSON.stringify(sub.body)).toBe(200);
   const ym = todayIso().slice(0, 7);
   const text = async (who: string, p: string) => {
     const r = await apis[who].get(p);
@@ -338,7 +344,7 @@ test('對帳 CSV：預設採購不含水電；source=UTILITY 欄位、BOM、中�
   expect(ut.text).toContain("'+cmd|calc"); // 據點名稱公式注入防護
   expect(ut.text).toContain("'=W9"); // 識別號碼公式注入防護
   expect(ut.text).toContain('電費');
-  expect(ut.text).toContain('已送出');
+  expect(ut.text).toContain('待送簽');
   expect(ut.text).toContain(',是'); // 自動標記
   // 沒有廠商權限：整欄省略
   const nv = await text('novendor', `${PR}/export?month=${ym}&vendorId=${payee.id}&source=UTILITY`);

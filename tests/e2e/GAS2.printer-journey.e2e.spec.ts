@@ -488,6 +488,9 @@ test('GAS2 劇本 2：印表機分類與型號 → 店長需求 → 採購評估
       await shot(w.page, '請款單已送出待付款');
       // 會計付款
       const ac = await apiForUser(users.s2j_acct as any);
+      const cur1 = (await adminDb().from('ga_payment_requests').select('updated_at').eq('id', S.prId).single()).data as any;
+      const fin = await ac.post(`${PR_API}/${S.prId}/actions`, { data: { action: 'send_finance', expected_updated_at: cur1.updated_at, idempotency_key: `s2j-fin-${TAG}` } }); // 第一期 C 組：先送財會才能標已付款
+      expect(fin.status(), await fin.text()).toBe(200);
       const cur2 = (await adminDb().from('ga_payment_requests').select('updated_at').eq('id', S.prId).single()).data as any;
       const paid = await ac.post(`${PR_API}/${S.prId}/actions`, { data: { action: 'mark_paid', expected_updated_at: cur2.updated_at, idempotency_key: `s2j-prp-${TAG}`, pay_method: 'TRANSFER', paid_date: today(), reference_no: 'S2J-0001' } });
       expect(paid.status(), await paid.text()).toBe(200);

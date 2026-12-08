@@ -1,3 +1,5 @@
+import { maskAssetCost } from "./asset-cost-rules";
+
 // 設備／設施欄位可見範圍（Q5）與保固狀態（台北時間）：純函式，伺服端與單元測試共用，無相依。
 // Q5：門市負責人（店長）只看基本欄位（名稱、位置、狀態、保固、所屬門市等識別資訊）；金額、供應商、備註、序號、採購日、保固申請方式
 //     只給有設備／設施查看或管理權限的人。由伺服端挑欄位（資料庫不改），清單、詳情、掃描頁、貼標任務都經過 pickAssetFields。
@@ -62,10 +64,11 @@ export function warrantyRanges(now: Date = new Date()) {
 
 // --------------------------------------------------------------------------- 欄位挑選
 /** 一般列（清單、詳情、掃描頁、貼標任務）依層級挑欄位。basic 一律不含金額、供應商、備註、序號、條碼、採購日、QR 與 specs 內容。 */
-export function pickAssetFields(kind: AssetKind, row: Record<string, any>, level: AssetLevel, now: Date = new Date()) {
+export function pickAssetFields(kind: AssetKind, row: Record<string, any>, level: AssetLevel, now: Date = new Date(), canSeeCost = false) {
   const warranty = warrantyState(warrantyInput(kind, row), now);
   if (level === "full") {
-    const out: Record<string, any> = { ...row, warranty };
+    // 第一期 A 組：預設不含購入／取得金額（沒有 general_affairs.asset_cost.view 的人，伺服器連鍵都不送出）；有權限的呼叫端明確傳 canSeeCost = true。
+    const out: Record<string, any> = { ...maskAssetCost(row, canSeeCost), warranty };
     out.qr_scan_path = row.qr_token ? `/general-affairs/assets/scan/${row.qr_token}` : null;
     return out;
   }
@@ -86,7 +89,7 @@ export function basicSelect(kind: AssetKind) {
 
 /** 判斷資料列是否還含有 basic 不該有的鍵（測試與防呆用）。 */
 export const FULL_ONLY_KEYS: Record<AssetKind, readonly string[]> = {
-  equipment: ["barcode", "brand", "model", "serial_number", "purchase_amount", "purchased_at", "installed_at", "activated_at", "notes", "specs", "tags", "purpose", "qr_token", "qr_scan_path", "criticality"],
+  equipment: ["barcode", "brand", "model", "serial_number", "purchase_amount", "acquisition_amount_gross", "acquisition_amount_net", "purchased_at", "installed_at", "activated_at", "notes", "specs", "tags", "purpose", "qr_token", "qr_scan_path", "criticality"],
 };
 
 // --------------------------------------------------------------------------- 編輯：只更新有改的欄位

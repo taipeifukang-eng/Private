@@ -8,13 +8,15 @@ import BillScanButton from "./BillScanButton.vue";
 import PayeeBuyerFields from "./PayeeBuyerFields.vue";
 import UtilitySplitPreview from "./UtilitySplitPreview.vue";
 import PaidFields from "./PaidFields.vue";
+import LineDimsFields from "./LineDimsFields.vue";
 import PayoutAccountDialog from "./PayoutAccountDialog.vue";
 import Modal from "../Modal.vue";
 import { openGaPage, useGaGuard } from "../../lib/ga";
+import { loadDims } from "../../lib/ga-dims";
 import {
   EVENT_LABELS, EXCLUDED_LABELS, PAID_BACKDATE_DAYS, PAY_METHODS, PAY_METHOD_LABELS, PR_ACTION_LABELS, PR_STATUS_CLASS, PR_STATUS_LABELS, availableActions, bankText, billLabel, dateText, errorCodeOf, errorText,
   isEditable, money, newKey, noPayeeNotice, paidDateProblem, paidDateRange, timeText, utilityErrorMessage, voidPaidWarning, voidReasonRequired, payeeBankText, payeeName,
-  type PaymentRequest, type PrAction, type UtilityAbilities, type UtilityBatchGroup, type UtilityCandidateBill, type UtilityCandidates, type UtilityBillLine,
+  missingDimensionLines, missingDimensionsMessage, PR_SUBMITTED_STATUSES, type PaymentRequest, type PrAction, type UsageUnitType, type UtilityAbilities, type UtilityBatchGroup, type UtilityCandidateBill, type UtilityCandidates, type UtilityBillLine,
 } from "../../lib/ga-payments";
 import { EXPENSE_TYPE_LABELS, periodText } from "../../lib/ga-utility-bills";
 import { taipeiToday } from "../../lib/ga-invoices";
@@ -24,7 +26,8 @@ import { useWorkspace, type WorkTab } from "../../stores";
 
 // G46 水電話費請款單：建立、編輯與檢視（來源＝水電話費）。付款對象只有「公用事業」繳費單位；一張請款單＝同一繳費單位＋同一帳單月份。
 // 建立時選繳費單位與月份，系統自動帶入該單位該月可請款的帳單（預設全選），可以手動增減（不可請款的帳單灰字並寫原因）。
-// 「送出後帳單自動標記已繳」預設勾選。送出前每張帳單要有附件，缺的會列出並擋下。狀態流程與採購請款單相同（草稿→送出→已付款，可退回、作廢）。
+// 「送簽後帳單自動標記已繳」預設勾選（進入待送簽時標記；退回補件與作廢時只回復自動標記者）。送簽前每張帳單要有附件，缺的會列出並擋下。
+// 狀態流程與採購請款單相同（六狀態：草稿→待送簽→已送財會→已付款，可退回補件、補完送回待送簽、作廢）。每張帳單明細要有使用單位（預設帶帳單門市）與費用類別（依費用類型預設），可改。
 // 買受人（拆單）：買受人由帳單決定，請款單頁不再讓人選抬頭。建立時系統依已勾選帳單的買受人分組（預覽「將產生 N 張請款單」），按建立後一次建立多張草稿（一個交易，全成功或全失敗）；只有一組時等同單張。
 const props = defineProps<{ tab: WorkTab }>();
 const allowed = useGaGuard(props.tab);
@@ -86,6 +89,37 @@ const billsMasked = computed(() => !!cand.value?.bills_masked || !!pr.value?.bil
 const viewLines = computed<UtilityBillLine[]>(() => pr.value?.bill_lines ?? []);
 const noPayeeText = computed(() => noPayeeNotice(cand.value?.no_payee_count ?? noPayee.value));
 const dirty = () => { props.tab.dirty = true; };
+// ---- 使用單位與費用類別（第一期 C 組）：可編輯狀態直接改後一次儲存；鎖定的舊單只補空白欄位（補填）。
+type DimPatch = { usage_unit_type: UsageUnitType | null; usage_unit_id: string | null; usage_note: string | null; expense_category_id: string | null };
+const dimEdits = ref<Record<string, DimPatch>>({});
+const dimBusy = ref(false);
+const dimOf = (l: UtilityBillLine, field: keyof DimPatch) => (dimEdits.value[l.id] ? dimEdits.value[l.id][field] : (l as unknown as Record<string, unknown>)[field]) as never;
+function setDim(l: UtilityBillLine, v: DimPatch) { dimEdits.value = { ...dimEdits.value, [l.id]: v }; if (editing.value) dirty(); }
+// 待送簽、已送財會、已付款：自動標記的帳單目前是已繳；草稿、退回補件、作廢：已回復或尚未標記。
+const holdsBills = computed(() => !!pr.value && (PR_SUBMITTED_STATUSES as readonly string[]).includes(pr.value.status));
+const activeLines = computed(() => viewLines.value.filter((l) => l.active !== false));
+const dimMissing = computed(() => missingDimensionLines(activeLines.value.map((l) => ({ line_no: l.line_no, usage_unit_id: dimOf(l, "usage_unit_id"), expense_category_id: dimOf(l, "expense_category_id") }))));
+const fillMode = computed(() => !!pr.value && canManage.value && !editing.value && actions.value.includes("set_dimensions") && !billsMasked.value && activeLines.value.some((l) => !l.usage_unit_id || !l.expense_category_id));
+async function saveDims(locked: boolean) {
+  if (!pr.value || dimBusy.value) return;
+  const payload = Object.entries(dimEdits.value).map(([line_id, v]) => ({ line_id, ...v }));
+  if (!payload.length) { error.value = "請先選好要設定的使用單位或費用類別。"; return; }
+  dimBusy.value = true; error.value = ""; saved.value = "";
+  try {
+    const res = locked
+      ? await api<{ data: PaymentRequest }>(`general-affairs/payment-requests/${pr.value.id}/actions`, { method: "POST", body: JSON.stringify({ action: "set_dimensions", lines: payload, expected_updated_at: pr.value.updated_at, idempotency_key: newKey() }) })
+      : await api<{ data: PaymentRequest }>(`general-affairs/payment-requests/${pr.value.id}`, { method: "PATCH", body: JSON.stringify({ dims: payload, expected_updated_at: pr.value.updated_at }) });
+    dimEdits.value = {};
+    fillFrom(res.data);
+    props.tab.dirty = false;
+    saved.value = locked ? "已補填使用單位與費用類別。" : "已儲存使用單位與費用類別。";
+  } catch (e) {
+    error.value = utilityErrorMessage(errorCodeOf(e), errorText(e));
+    if (errorCodeOf(e) === "STALE") await loadRequest().catch(() => {});
+  } finally {
+    dimBusy.value = false;
+  }
+}
 
 function fillFrom(r: PaymentRequest) {
   pr.value = r;
@@ -141,6 +175,7 @@ async function loadBills(resetSelection: boolean) {
 }
 onMounted(async () => {
   if (!allowed.value) { loading.value = false; return; }
+  void loadDims();
   try {
     companies.value = (await api<{ data: BuyerCompany[] }>("general-affairs/buyer-companies").catch(() => ({ data: [] as BuyerCompany[] }))).data;
     if (prId.value) {
@@ -266,6 +301,10 @@ const missingList = ref<Array<{ bill_id: string; location_name: string; expense_
 watch([actDate, actMethod, actRef, actReason, actCard, actPlatform], () => { if (actError.value) actError.value = ""; });
 const reasonNeeded = computed(() => acting.value === "return" || acting.value === "note" || (acting.value === "void" && voidReasonRequired(status.value)));
 function ask(a: PrAction) {
+  // 送簽與補完送回：畫面先擋沒選使用單位或費用類別的明細（伺服端與資料庫也會擋）。
+  if ((a === "submit" || a === "resubmit") && !billsMasked.value && dimMissing.value.length) { error.value = missingDimensionsMessage(dimMissing.value); return; }
+  if ((a === "submit" || a === "resubmit") && Object.keys(dimEdits.value).length) { error.value = "使用單位或費用類別有修改還沒儲存，請先按「儲存使用單位與費用類別」。"; return; }
+  error.value = "";
   acting.value = a; actReason.value = ""; actRef.value = ""; actCard.value = ""; actPlatform.value = ""; actError.value = ""; actDate.value = taipeiToday(); actMethod.value = "TRANSFER"; actKey.value = newKey();
 }
 const autoCount = computed(() => viewLines.value.length || pr.value?.bill_count || 0);
@@ -282,7 +321,7 @@ async function confirmAct() {
     if (actMethod.value === "ONLINE_PLATFORM" && actPlatform.value.trim()) body.platform = actPlatform.value.trim();
   }
   if (a === "mark_paid") { const prob = paidDateProblem(actDate.value, createdDay.value, taipeiToday()); if (prob) { actError.value = prob; return; } }
-  if (reasonNeeded.value && !actReason.value.trim()) { actError.value = a === "note" ? "請填寫備註內容。" : a === "return" ? "請填寫退回原因。" : "已送出或已付款的請款單作廢必須填寫原因。"; return; }
+  if (reasonNeeded.value && !actReason.value.trim()) { actError.value = a === "note" ? "請填寫備註內容。" : a === "return" ? "退回補件必須填寫原因，才能讓承辦人知道要補什麼。" : "已送簽、已送財會、退回補件或已付款的請款單作廢必須填寫原因。"; return; }
   actBusy.value = true;
   try {
     const res = await api<{ data: PaymentRequest }>(`general-affairs/payment-requests/${pr.value.id}/actions`, { method: "POST", body: JSON.stringify(body) });
@@ -348,7 +387,7 @@ const lineState = (l: UtilityBillLine) => {
       <p class="eyebrow">總務服務中心 / 作業管理</p>
       <h1>{{ creating ? "建立水電話費請款單" : pr ? `請款單 ${pr.pr_no}` : "請款單" }}<span v-if="pr" class="st" :class="PR_STATUS_CLASS[pr.status]" data-testid="pu-status">{{ PR_STATUS_LABELS[pr.status] }}</span><span class="src" data-testid="pu-source">水電話費</span><span v-if="isEmployee" class="src emp" data-testid="pu-kind-employee">同仁代墊</span></h1>
       <p v-if="creating || !pr" class="muted" data-testid="pu-subtitle">繳費單位是公用事業（台電、台水、電信公司等），付款對象預設就是繳費單位；若是同仁先繳，可改選「同仁代墊」，公司再把錢還給同仁。一張請款單只含同一個繳費單位、同一個帳單月份。選好後系統會自動帶入該月可請款的帳單，你可以增減。</p>
-      <p v-else class="muted" data-testid="pu-subtitle">{{ pr.status === "DRAFT" ? "草稿可以增減帳單、儲存或送出；送出後要改請先退回草稿。" : pr.status === "SUBMITTED" ? "已送出，等待會計付款；要修改內容請先退回草稿。" : pr.status === "PAID" ? "已付款，內容已鎖定，只能加備註或作廢。" : "已作廢，內容唯讀。" }}</p>
+      <p v-else class="muted" data-testid="pu-subtitle">{{ pr.status === "DRAFT" ? "草稿可以增減帳單、儲存或送簽；送簽後內容鎖定，要改請先退回補件。" : pr.status === "PENDING_SIGN" ? "待送簽：內容已鎖定；紙本送到財會後按「送財會」，有問題可「退回補件」。" : pr.status === "SENT_TO_FINANCE" ? "已送財會，等待付款；付款後按「標記已付款」，有問題可「退回補件」。" : pr.status === "RETURNED" ? "退回補件：可以增減帳單、修改內容，補完後按「補完送回待送簽」（不能直接回已送財會）。" : pr.status === "PAID" ? "已付款，內容已鎖定，只能加備註、補填分類或作廢。" : "已作廢，內容唯讀。" }}</p>
     </div>
     <div class="head-actions">
       <button v-if="pr" type="button" data-testid="pu-print" @click="printPage">列印請款單</button>
@@ -363,9 +402,10 @@ const lineState = (l: UtilityBillLine) => {
     <p v-if="dropNote" class="notice" role="status" data-testid="pu-drop-note">{{ dropNote }}</p>
     <p v-if="!loading && creating && abilities && !canCreate" class="notice" role="status" data-testid="pu-need-perm">建立水電話費請款單需要「{{ abilities.missingForCreate.join("」與「") }}」權限。</p>
     <p v-else-if="!loading && abilities && !canManage" class="notice" role="status" data-testid="pu-readonly">你只有查看權限，不能處理請款單。</p>
-    <p v-if="pr?.status === 'PAID'" class="notice" role="status" data-testid="pu-locked">已付款，內容鎖定，只能加備註或作廢。</p>
+    <p v-if="pr?.status === 'PAID'" class="notice" role="status" data-testid="pu-locked">已付款，內容鎖定，只能加備註、補填分類或作廢。</p>
     <p v-if="pr?.status === 'VOID'" class="notice" role="status" data-testid="pu-void">已作廢（{{ timeText(pr.voided_at) }}，{{ pr.voided_by_name || "—" }}）：{{ pr.void_reason || "未填原因" }}。帳單已釋放，可以重新請款。</p>
-    <p v-if="pr?.status === 'DRAFT' && pr.last_return_reason" class="notice" role="status" data-testid="pu-returned">上次退回原因：{{ pr.last_return_reason }}（退回時由這張請款單自動標記的帳單已改回待繳）</p>
+    <p v-if="pr?.status === 'RETURNED'" class="notice warn" role="status" data-testid="pu-returned">退回補件原因：{{ pr.return_reason || pr.last_return_reason || "（未填）" }}（{{ timeText(pr.returned_at) }}；由這張請款單自動標記的帳單已改回待繳）。補完內容後按「補完送回待送簽」，系統會重新檢查帳單金額與附件並再標記已繳。</p>
+    <p v-else-if="pr?.status === 'DRAFT' && pr.last_return_reason" class="notice" role="status" data-testid="pu-returned">上次退回原因：{{ pr.last_return_reason }}（退回時由這張請款單自動標記的帳單已改回待繳）</p>
 
     <section v-if="!loading" class="pe-box" data-testid="pu-info">
       <h2>基本資料</h2>
@@ -387,7 +427,7 @@ const lineState = (l: UtilityBillLine) => {
           <p>付款對象：<strong data-testid="pu-payee-name">同仁代墊：{{ payeeName(pr) }}</strong>（同仁先繳，公司把錢還給同仁；繳費單位仍是上面那一家）</p>
           <p v-if="pr.payee_account_masked" class="muted" data-testid="pu-payee-masked">同仁匯款帳戶屬帳務機密，你沒有廠商帳務檢視權限，只顯示末四碼：{{ pr.payee_account_last4 || "（尚未登錄）" }}。</p>
           <p v-else-if="hasPayeeAccount" data-testid="pu-payee-account">同仁匯款帳戶（快照）：{{ payeeBankText(pr.payee_account_snapshot) }}</p>
-          <p v-else class="notice" role="status" data-testid="pu-payee-no-account">這位同仁還沒有登錄匯款帳戶，送出前要先登錄：請同仁到右上角「我的代墊款」登錄，或由會計代為登錄{{ pr.status === "DRAFT" ? "，再按「重抓同仁匯款帳戶」" : "" }}。</p>
+          <p v-else class="notice" role="status" data-testid="pu-payee-no-account">這位同仁還沒有登錄匯款帳戶，送出前要先登錄：請同仁到右上角「我的代墊款」登錄，或由會計代為登錄{{ pr.status === "DRAFT" || pr.status === "RETURNED" ? "，再按「重抓同仁匯款帳戶」" : "" }}。</p>
           <button v-if="canManage && abilities?.vendorVisible && pr.status !== 'VOID'" type="button" data-testid="pu-payee-register" @click="showRegister = true">代同仁登錄匯款帳戶</button>
         </div>
         <p v-if="pr && buyerText" data-testid="pu-buyer-text">買受人抬頭：{{ buyerText }}<span class="muted">（由帳單的買受人決定；要換買受人請改帳單或把帳單移出，系統建立請款單時會依買受人自動分單）</span></p>
@@ -398,17 +438,17 @@ const lineState = (l: UtilityBillLine) => {
           <p v-if="!isEmployee" data-testid="pu-bank">收款帳號（建立時快照）：{{ bankText(pr.bank_snapshot) || "廠商未填寫銀行資料" }}</p>
           <p v-else class="muted" data-testid="pu-bank-hidden">同仁代墊：請依上方「同仁匯款帳戶」付款，這張單不匯給繳費單位，所以不顯示收款帳號。</p>
         </template>
-        <p v-if="pr" class="muted">建立 {{ pr.created_by_name || "—" }} {{ timeText(pr.created_at) }}<template v-if="pr.submitted_at">；送出 {{ pr.submitted_by_name || "—" }} {{ timeText(pr.submitted_at) }}</template><template v-if="pr.paid_at">；付款 {{ pr.paid_by_name || "—" }} {{ timeText(pr.paid_at) }}</template></p>
+        <p v-if="pr" class="muted">建立 {{ pr.created_by_name || "—" }} {{ timeText(pr.created_at) }}<template v-if="pr.submitted_at && pr.status !== 'DRAFT'">；送簽 {{ pr.submitted_by_name || "—" }} {{ timeText(pr.pending_sign_at || pr.submitted_at) }}</template><template v-if="pr.sent_finance_at">；送財會 {{ pr.sent_finance_by_name || "—" }} {{ timeText(pr.sent_finance_at) }}</template><template v-if="pr.paid_at">；付款 {{ pr.paid_by_name || "—" }} {{ timeText(pr.paid_at) }}</template></p>
         <p v-if="pr?.status === 'PAID'" data-testid="pu-paid-info">付款方式 {{ PAY_METHOD_LABELS[pr.pay_method as keyof typeof PAY_METHOD_LABELS] || pr.pay_method }}，付款日 {{ dateText(pr.paid_date) }}<template v-if="pr.paid_ref">，參考號 {{ pr.paid_ref }}</template></p>
-        <p v-if="pr && !editing" data-testid="pu-auto-info">送出後帳單自動標記已繳：<strong>{{ pr.auto_mark_paid ? "是" : "否" }}</strong><template v-if="pr.auto_mark_paid && pr.status !== 'DRAFT'">　已標記 {{ pr.auto_marked_count ?? 0 }} 張</template><template v-if="(pr.auto_reverted_count ?? 0) > 0 && pr.status !== 'SUBMITTED' && pr.status !== 'PAID'">　已回復 {{ pr.auto_reverted_count }} 張</template></p>
+        <p v-if="pr && !editing" data-testid="pu-auto-info">進入待送簽後帳單自動標記已繳：<strong>{{ pr.auto_mark_paid ? "是" : "否" }}</strong><template v-if="pr.auto_mark_paid && holdsBills">　已標記 {{ pr.auto_marked_count ?? 0 }} 張</template><template v-if="(pr.auto_reverted_count ?? 0) > 0 && !holdsBills">　已回復 {{ pr.auto_reverted_count }} 張</template></p>
       </template>
       <PayeeBuyerFields v-if="editing && !loading && abilities" v-model:payee-type="payeeType" v-model:payee-profile-id="payeeProfileId" v-model:payee-name="payeeNameText" v-model:buyer-company-id="buyerCompanyId" :companies="companies" :editing="editing" :show-buyer="false" prefix="pu" @change="dirty" />
       <div class="pe-grid">
         <label>預計付款日<input v-model="expectedPayDate" type="date" :disabled="!editing" data-testid="pu-pay-date" @input="dirty" /><small class="muted">沒填就用這張單帳單最早的繳費期限；到期後系統會自動標記已付款。</small></label>
         <label>備註<input v-model="notes" maxlength="500" :disabled="!editing" data-testid="pu-notes" @input="dirty" /></label>
       </div>
-      <label v-if="editing" class="pu-auto" data-testid="pu-auto-box"><span class="pu-auto-row"><input v-model="autoMark" type="checkbox" data-testid="pu-auto" @change="dirty" />送出後帳單自動標記已繳</span>
-        <small class="muted" data-testid="pu-auto-help">勾選：送出請款單時，這些帳單會標記為已繳（繳費日期＝送出日）；請款單被退回或作廢時，會一併改回待繳。不勾選：帳單維持原狀，請你確認付款後自己到水電帳單標記。</small>
+      <label v-if="editing" class="pu-auto" data-testid="pu-auto-box"><span class="pu-auto-row"><input v-model="autoMark" type="checkbox" data-testid="pu-auto" @change="dirty" />進入待送簽後帳單自動標記已繳</span>
+        <small class="muted" data-testid="pu-auto-help">勾選：請款單進入「待送簽」時，這些帳單會標記為已繳（繳費日期＝送簽日）；請款單被退回補件或作廢時，會一併改回待繳（補完送回待送簽會重新標記）。不勾選：帳單維持原狀，請你確認付款後自己到水電帳單標記。</small>
       </label>
     </section>
 
@@ -448,17 +488,41 @@ const lineState = (l: UtilityBillLine) => {
       <h2>請款明細（帳單）</h2>
       <p v-if="billsMasked || pr.bills_masked" class="muted" data-testid="pu-lines-masked">明細已遮蔽（需要水電帳單檢視權限）。這張請款單共 {{ pr.bill_count ?? 0 }} 張帳單，合計 {{ money(pr.amount_total) }}。</p>
       <table v-else class="pu-table" data-testid="pu-view-bills">
-        <thead><tr><th>#</th><th>門市</th><th>費用類型</th><th>帳單月份</th><th>計費期間</th><th>電號／水號／用戶號碼</th><th class="r">金額</th><th>附件</th><th>帳單狀態</th></tr></thead>
+        <thead><tr><th>#</th><th>門市</th><th>費用類型</th><th>帳單月份</th><th>計費期間</th><th>電號／水號／用戶號碼</th><th class="r">金額</th><th>使用單位</th><th>費用類別</th><th>附件</th><th>帳單狀態</th></tr></thead>
         <tbody>
           <tr v-for="l in viewLines" :key="l.id" data-testid="pu-line">
             <td data-label="#">{{ l.line_no }}</td><td data-label="門市">{{ l.location_name }}</td><td data-label="費用類型">{{ typeText(l.expense_type) }}</td><td data-label="帳單月份">{{ String(l.billing_month).slice(0, 7) }}</td>
             <td data-label="計費期間" data-testid="pu-line-period">{{ periodText(l.service_period_start, l.service_period_end) || "—" }}</td>
             <td data-label="識別號碼">{{ l.identifier || "—" }}</td><td data-label="金額" class="r">{{ money(l.claim_total) }}</td>
+            <td data-label="使用單位" :class="{ miss: !l.usage_unit_id }" data-testid="pu-line-unit">{{ l.usage_unit_label || "（未填）" }}<template v-if="l.usage_note">（{{ l.usage_note }}）</template></td>
+            <td data-label="費用類別" :class="{ miss: !l.expense_category_id }" data-testid="pu-line-category">{{ l.expense_category_name || "（未填）" }}</td>
             <td data-label="附件">{{ l.attachment_count }} 個 <BillScanButton v-if="Number(l.attachment_count) > 0 && !l.bill_deleted" :bill-id="l.bill_id" :label="billLabel(l)" /></td><td data-label="帳單狀態" data-testid="pu-line-state">{{ lineState(l) }}</td>
           </tr>
         </tbody>
       </table>
+      <div v-if="fillMode" class="notice" role="status" data-testid="pu-fill-box">
+        <p>這張請款單（舊單）有明細還沒填使用單位或費用類別。內容已鎖定，不能改金額，但可以補填空白的欄位（已有資料的欄位要改請先退回補件）。</p>
+        <ul class="pu-dim-list">
+          <li v-for="l in activeLines.filter((x) => !x.usage_unit_id || !x.expense_category_id)" :key="l.id" data-testid="pu-fill-row">
+            <strong>#{{ l.line_no }} {{ l.location_name }} {{ typeText(l.expense_type) }}</strong>
+            <LineDimsFields :unit-type="dimOf(l, 'usage_unit_type')" :unit-id="dimOf(l, 'usage_unit_id')" :unit-label="l.usage_unit_label" :note="dimOf(l, 'usage_note')" :category-id="dimOf(l, 'expense_category_id')" :category-name="l.expense_category_name" test-prefix="pu-fill" @change="(v) => setDim(l, v)" />
+          </li>
+        </ul>
+        <button type="button" class="primary" :disabled="dimBusy" data-testid="pu-fill-save" @click="saveDims(true)">{{ dimBusy ? "儲存中…" : "儲存補填" }}</button>
+      </div>
       <p class="pe-total">合計 <strong data-testid="pu-total">{{ money(pr.amount_total) }}</strong>（水電帳單金額視為含稅應繳金額）</p>
+    </section>
+
+    <section v-if="!loading && pr && editing && !billsMasked && activeLines.length" class="pe-box" data-testid="pu-dims">
+      <h2>使用單位與費用類別</h2>
+      <p class="muted">每張帳單都要選使用單位（預設帶帳單的門市，據點不是門市時要手選）與費用類別（依費用類型預設），送簽前一定要填。要分攤給不同單位，請把帳單拆成不同請款單明細。</p>
+      <ul class="pu-dim-list">
+        <li v-for="l in activeLines" :key="l.id" data-testid="pu-dim-row">
+          <strong>#{{ l.line_no }} {{ l.location_name }} {{ typeText(l.expense_type) }} {{ String(l.billing_month).slice(0, 7) }}　{{ money(l.claim_total) }}</strong>
+          <LineDimsFields :unit-type="dimOf(l, 'usage_unit_type')" :unit-id="dimOf(l, 'usage_unit_id')" :unit-label="l.usage_unit_label" :note="dimOf(l, 'usage_note')" :category-id="dimOf(l, 'expense_category_id')" :category-name="l.expense_category_name" required test-prefix="pu-dim" @change="(v) => setDim(l, v)" />
+        </li>
+      </ul>
+      <div><button type="button" class="primary" :disabled="dimBusy || !Object.keys(dimEdits).length" data-testid="pu-dims-save" @click="saveDims(false)">{{ dimBusy ? "儲存中…" : "儲存使用單位與費用類別" }}</button></div>
     </section>
 
     <section v-if="pr?.events?.length" class="pe-box" data-testid="pu-events">
@@ -475,20 +539,24 @@ const lineState = (l: UtilityBillLine) => {
         <button v-if="pr && actions.includes('refresh_bank')" type="button" :disabled="actBusy || saving" data-testid="pu-refresh-bank" @click="quick('refresh_bank')">{{ isEmployee ? "重抓同仁匯款帳戶" : "重抓廠商帳號" }}</button>
         <button type="button" class="primary" :disabled="saving || (creating && !vendorId)" data-testid="pu-save" @click="save">{{ saving ? "儲存中…" : creating ? (splitGroups.length > 1 ? `建立 ${splitGroups.length} 張草稿` : "建立草稿") : "儲存草稿" }}</button>
       </template>
-      <button v-if="actions.includes('submit')" type="button" class="primary" :disabled="actBusy || saving" data-testid="pu-submit" @click="ask('submit')">送出請款</button>
-      <button v-if="actions.includes('return')" type="button" :disabled="actBusy" data-testid="pu-return" @click="ask('return')">退回草稿</button>
+      <button v-if="actions.includes('submit')" type="button" class="primary" :disabled="actBusy || saving" data-testid="pu-submit" @click="ask('submit')">送簽</button>
+      <button v-if="actions.includes('resubmit')" type="button" class="primary" :disabled="actBusy || saving" data-testid="pu-resubmit" @click="ask('resubmit')">補完送回待送簽</button>
+      <button v-if="actions.includes('send_finance')" type="button" class="primary" :disabled="actBusy" data-testid="pu-send-finance" @click="ask('send_finance')">送財會</button>
+      <button v-if="actions.includes('return')" type="button" :disabled="actBusy" data-testid="pu-return" @click="ask('return')">退回補件</button>
       <button v-if="actions.includes('mark_paid')" type="button" class="primary" :disabled="actBusy" data-testid="pu-paid" @click="ask('mark_paid')">標記已付款</button>
       <button v-if="actions.includes('note')" type="button" :disabled="actBusy" data-testid="pu-note" @click="ask('note')">加備註</button>
       <button v-if="actions.includes('void')" type="button" class="danger" :disabled="actBusy" data-testid="pu-void-btn" @click="ask('void')">作廢</button>
     </div>
 
     <Modal v-if="acting" :title="PR_ACTION_LABELS[acting]" :busy="actBusy" @cancel="acting = null">
-      <template v-if="acting === 'submit'">
-        <p>送出後內容不能直接修改（要改請先退回草稿），由會計付款。確定送出請款單 {{ pr?.pr_no }}（{{ money(pr?.amount_total) }}）？</p>
-        <p v-if="pr?.auto_mark_paid" class="notice" data-testid="act-auto-note">送出後，這 {{ autoCount }} 張帳單會標記為已繳（繳費日期＝今天）。</p>
+      <template v-if="acting === 'submit' || acting === 'resubmit'">
+        <p v-if="acting === 'submit'">送簽後狀態變成「待送簽」，內容鎖定（要改請先退回補件）。確定送簽請款單 {{ pr?.pr_no }}（{{ money(pr?.amount_total) }}）？</p>
+        <p v-else>補完內容送回「待送簽」（不能直接回已送財會），會重新檢查帳單金額與附件。確定送回請款單 {{ pr?.pr_no }}（{{ money(pr?.amount_total) }}）？</p>
+        <p v-if="pr?.auto_mark_paid" class="notice" data-testid="act-auto-note">進入待送簽後，這 {{ autoCount }} 張帳單會標記為已繳（繳費日期＝今天）。</p>
         <p v-else class="muted" data-testid="act-auto-note">這張請款單沒有勾選自動標記，帳單維持待繳，付款後請到水電帳單自己標記。</p>
       </template>
-      <p v-else-if="acting === 'return'">退回後變回草稿，總務可以修改再送出。<template v-if="pr?.auto_mark_paid">由這張請款單自動標記已繳的帳單會改回待繳，手動標記的不動。</template></p>
+      <p v-else-if="acting === 'send_finance'">確認紙本請款單已送到財會？狀態會變成「已送財會」，之後才能標記已付款。</p>
+      <p v-else-if="acting === 'return'">退回後狀態變成「退回補件」，總務可以修改內容；補完再「補完送回待送簽」。原因會顯示在操作紀錄。<template v-if="pr?.auto_mark_paid">由這張請款單自動標記已繳的帳單會改回待繳，手動標記的不動。</template></p>
       <template v-else-if="acting === 'void'">
         <p>作廢後帳單釋放，可以重新請款，不能復原。<template v-if="pr?.auto_mark_paid">由這張請款單自動標記已繳的帳單會改回待繳，手動標記的不動。</template></p>
         <p v-if="pr?.status === 'PAID'" class="notice error" role="alert" data-testid="act-void-paid-warning">{{ voidPaidWarning }}</p>
@@ -499,7 +567,7 @@ const lineState = (l: UtilityBillLine) => {
         <p class="muted" data-testid="act-date-hint">付款日期可以比請款單建立日（{{ createdDay }}）早，但最多早 {{ PAID_BACKDATE_DAYS }} 天（最早 {{ paidRange.min }}），不能是未來。標記已付款不會改動帳單的繳費狀態。</p>
         <label>付款參考號（轉帳末五碼、支票號碼等，選填）<input v-model="actRef" maxlength="60" data-testid="act-ref" /></label>
       </template>
-      <label v-if="acting === 'return' || acting === 'void' || acting === 'note'">{{ acting === "return" ? "退回原因" : acting === "void" ? (reasonNeeded ? "作廢原因" : "作廢原因（草稿可不填）") : "備註內容" }}<input v-model="actReason" maxlength="500" data-testid="act-reason" /></label>
+      <label v-if="acting === 'return' || acting === 'void' || acting === 'note'">{{ acting === "return" ? "退回補件原因（必填）" : acting === "void" ? (reasonNeeded ? "作廢原因" : "作廢原因（草稿可不填）") : "備註內容" }}<input v-model="actReason" maxlength="500" data-testid="act-reason" /></label>
       <p v-if="actError" class="field-error" role="alert" data-testid="act-error">{{ actError }}</p>
       <div class="dialog-actions">
         <button type="button" :disabled="actBusy" @click="acting = null">取消</button>
@@ -550,7 +618,13 @@ const lineState = (l: UtilityBillLine) => {
 .pe-actions { flex-wrap: wrap; }
 .head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .st { display: inline-block; margin-left: 10px; border-radius: 10px; padding: 1px 10px; font-size: 13px; font-weight: 600; border: 1px solid var(--line); vertical-align: middle; }
-.st.submitted { color: #8a5a00; border-color: #e0c27a; background: #fff6df; }
+.st.pending { color: #0b5cab; border-color: #9cc3ea; background: #eaf3fc; }
+.st.sent { color: #5b3a9a; border-color: #c2b0e6; background: #f1ecfb; }
+.st.returned { color: #a24100; border-color: #f0b27a; background: #fff0e0; }
+.notice.warn { border-color: #f0b27a; background: #fff0e0; color: #7a3300; }
+.pu-dim-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pu-dim-list li { display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+td.miss { color: #a24100; }
 .st.paid { color: #1b6e3a; border-color: #9fd2b0; background: #e8f6ec; }
 .st.void { color: var(--muted); }
 .src { display: inline-block; margin-left: 8px; border-radius: 6px; padding: 1px 8px; font-size: 12px; font-weight: 600; background: var(--soft); border: 1px solid var(--line); vertical-align: middle; }

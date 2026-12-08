@@ -66,6 +66,8 @@ const cardsTruncated = ref(false);
 const selected = ref<string[]>([]);
 const autoN = ref("");
 const cardKey = ref(newKey());
+// 第一期 A 組：沒有「看設備與財產購入／取得金額」權限時，資料庫不放 price_gross；沒有這個鍵就不顯示單價欄與表頭。
+const showPrice = computed(() => cards.value.some((c) => Object.prototype.hasOwnProperty.call(c, "price_gross")));
 const available = computed(() => cards.value.filter((c) => c.can_issue).length);
 const totalAvailable = computed(() => (pools.value?.card_pools || []).reduce((n, p) => n + (cardLocation.value && p.location_id !== cardLocation.value ? 0 : p.available), 0));
 const shortage = computed(() => shortageHint(totalAvailable.value, remaining.value));
@@ -216,7 +218,7 @@ const fmtDate = (v: string | null) => (v ? String(v).slice(0, 10) : "—");
         <div v-else class="table-wrap">
           <table class="grid-table">
             <caption class="sr-only">可出庫的設備卡</caption>
-            <thead><tr><th>選</th><th>設備卡號</th><th>財產編號</th><th>序號</th><th>入庫日</th><th>含稅單價</th><th>位置</th><th>標籤狀態</th></tr></thead>
+            <thead><tr><th>選</th><th>設備卡號</th><th>財產編號</th><th>序號</th><th>入庫日</th><th v-if="showPrice">含稅單價</th><th>位置</th><th>標籤狀態</th></tr></thead>
             <tbody>
               <tr v-for="c in cards" :key="c.id" :class="{ blocked: !c.can_issue }" data-testid="si-card-row">
                 <td><input type="checkbox" :checked="selected.includes(c.id)" :disabled="busy || !c.can_issue" :aria-label="'選取 ' + (c.asset_code || c.id)" @change="toggle(c)" /></td>
@@ -224,7 +226,7 @@ const fmtDate = (v: string | null) => (v ? String(v).slice(0, 10) : "—");
                 <td>{{ c.property_no || "—" }}</td>
                 <td>{{ c.serial_number || "—" }}</td>
                 <td>{{ fmtDate(c.in_date) }}</td>
-                <td>{{ c.price_gross === null ? "—" : money(c.price_gross) }}</td>
+                <td v-if="showPrice">{{ c.price_gross == null ? "—" : money(c.price_gross) }}</td>
                 <td>{{ c.location_name || "—" }}</td>
                 <td>{{ labelStatusText(c.label_status) }}</td>
               </tr>

@@ -8,11 +8,13 @@ import AutoPayBox from "../../components/ga/AutoPayBox.vue";
 import PrintFieldsBox from "../../components/ga/PrintFieldsBox.vue";
 import PayeeBuyerFields from "../../components/ga/PayeeBuyerFields.vue";
 import PaidFields from "../../components/ga/PaidFields.vue";
+import LineDimsFields from "../../components/ga/LineDimsFields.vue";
 import PayoutAccountDialog from "../../components/ga/PayoutAccountDialog.vue";
 import { openGaPage, useGaGuard } from "../../lib/ga";
+import { categoryIdByCode, loadDims, useDimOptions } from "../../lib/ga-dims";
 import {
   EVENT_LABELS, PAY_METHODS, PAY_METHOD_LABELS, PR_ACTION_LABELS, PR_STATUS_CLASS, PR_STATUS_LABELS, availableActions, bankText, checkClaimLimit, dateText, errorCodeOf, errorText, paidDateProblem, paidDateRange, payErrorText, PAID_BACKDATE_DAYS,
-  holdsQuota, isEditable, lineDiffReasonRequired, money, newKey, timeText, voidReasonRequired, payeeBankText, payeeName, type Candidate, type PayAbilities, type PaymentRequest, type PrAction,
+  holdsQuota, isEditable, lineDiffReasonRequired, money, newKey, timeText, voidReasonRequired, payeeBankText, payeeName, missingDimensionLines, missingDimensionsMessage, defaultExpenseCategoryCode, type Candidate, type PayAbilities, type PaymentRequest, type PrAction, type UsageUnitType,
 } from "../../lib/ga-payments";
 import { prepayAmount, prepaySplit } from "../../../../lib/workspace/general-affairs/payment-request-rules";
 import type { BuyerCompany } from "../../../../lib/workspace/general-affairs/buyer-company-rules";
@@ -21,8 +23,10 @@ import { useWorkspace, type WorkTab } from "../../stores";
 
 // 第 4.5 批 請款單建立、編輯與檢視。只能選「可請款進貨」（有驗收、未作廢、尚有請款額度）；採購單、進貨單、發票逐品項並排。
 // 累計請款超過累計驗入含稅額加尾差會被直接擋下（不能填原因過關）；與發票分攤額相差超過尾差要填差異原因（仍可送出）。
-// 按鈕依狀態與權限：草稿可儲存、送出、重抓廠商帳號、作廢；已送出可退回草稿、標已付款、作廢；已付款鎖定，只剩備註與作廢；已作廢唯讀。
-// 沒有核准關卡；申請人可自己標已付款，每個動作都寫入不可修改的操作紀錄。
+// 六狀態按鈕（依狀態與權限）：草稿可儲存、送簽、重抓廠商帳號、作廢；待送簽可送財會、退回補件、作廢；已送財會可標已付款、退回補件、作廢；
+// 退回補件可修改、補完送回待送簽（不能直接回已送財會）、作廢；已付款鎖定，只剩備註、補填分類與作廢；已作廢唯讀。流程不可跳步。
+// 每列明細要選「使用單位」（門市或總部部門）與「費用類別」才能送簽；舊單鎖定時可用「補填」填空白欄位（不改金額）。
+// 沒有核准關卡；申請人可自己標已付款，每個動作都寫入不可修改的操作紀錄（誰、何時、原因）。
 const props = defineProps<{ tab: WorkTab }>();
 const allowed = useGaGuard(props.tab);
 const work = useWorkspace();
@@ -43,6 +47,8 @@ const isUtility = computed(() => loadedUtility.value || (!prId.value && (props.t
 type FormLine = {
   receipt_id: string; receipt_no: string; po_id: string; po_no: string; tax_rate: number; received_date: string; receipt_total: number; receipt_untaxed: number;
   po_received_total: number; po_claimed_total: number; known: boolean; invoices: Candidate["invoices"]; invoice_id: string; claim_untaxed: string; claim_tax: string; tax_touched: boolean; diff_reason: string; prepay_offset: number; covered: boolean;
+  // 第一期 C 組：使用單位與費用類別（line_id 是已存在明細的 id，補填鎖定單用）
+  line_id: string; usage_unit_type: UsageUnitType | null; usage_unit_id: string | null; usage_unit_label: string | null; usage_note: string | null; expense_category_id: string | null; expense_category_name: string | null;
 };
 const lines = ref<FormLine[]>([]);
 const vendorId = ref("");
@@ -119,6 +125,8 @@ function toFormLine(c: Candidate): FormLine {
     receipt_untaxed: untaxed, po_received_total: Number(c.po_received_total), po_claimed_total: Number(c.po_claimed_total), known: true, invoices: c.invoices,
     invoice_id: okInv.length === 1 ? okInv[0].id : "", claim_untaxed: String(untaxed), claim_tax: offset > 0 ? String(remainingForReceipt - untaxed) : "", tax_touched: offset > 0, diff_reason: "",
     prepay_offset: offset, covered: !!c.prepay_covered,
+    // 採購預設費用類別「設備採購」；使用單位要手選（伺服端若有直送門市，建立時會自動帶，這裡不猜）。
+    line_id: "", usage_unit_type: null, usage_unit_id: null, usage_unit_label: null, usage_note: null, expense_category_id: categoryIdByCode(defaultExpenseCategoryCode("PURCHASE")) || null, expense_category_name: null,
   };
 }
 function fillFrom(r: PaymentRequest) {
@@ -138,6 +146,8 @@ function fillFrom(r: PaymentRequest) {
     invoices: l.invoice_id ? [{ id: l.invoice_id, invoice_no: l.invoice_no, invoice_type: l.invoice_type || "", amount_total: Number(l.invoice_total || 0), allocated_total: Number(l.claim_total), missing_image: l.invoice_missing_image }] : [],
     invoice_id: l.invoice_id || "", claim_untaxed: String(l.claim_untaxed), claim_tax: String(l.claim_tax), tax_touched: true, diff_reason: l.diff_reason || "",
     prepay_offset: Number((l as { prepay_offset?: number }).prepay_offset || 0), covered: false,
+    line_id: l.id, usage_unit_type: l.usage_unit_type ?? null, usage_unit_id: l.usage_unit_id ?? null, usage_unit_label: l.usage_unit_label ?? null, usage_note: l.usage_note ?? null,
+    expense_category_id: l.expense_category_id ?? null, expense_category_name: l.expense_category_name ?? null,
   }));
   props.tab.title = r.pr_no;
 }
@@ -163,6 +173,7 @@ async function loadCandidates() {
 }
 onMounted(async () => {
   if (!allowed.value) { loading.value = false; return; }
+  void loadDims();
   try {
     const st = await api<{ data: { tolerance_amount: number }; permissions: PayAbilities }>("general-affairs/payment-settings");
     tolerance.value = Number(st.data.tolerance_amount ?? 5);
@@ -204,7 +215,42 @@ function payeeBuyerBody(forCreate: boolean) {
 function linesPayload() {
   return lines.value.map((l) => ({
     receipt_id: l.receipt_id, invoice_id: l.invoice_id || null, claim_untaxed: lineUntaxed(l), claim_tax: lineTax(l), diff_reason: opt(l.diff_reason),
+    usage_unit_type: l.usage_unit_type, usage_unit_id: l.usage_unit_id, usage_note: l.usage_note, expense_category_id: l.expense_category_id,
   }));
+}
+function setDims(l: FormLine, v: { usage_unit_type: UsageUnitType | null; usage_unit_id: string | null; usage_note: string | null; expense_category_id: string | null }) {
+  Object.assign(l, v);
+  dirty();
+}
+const { categories: dimCategories } = useDimOptions();
+// 選項載入後，替還沒有類別的新明細補上預設「設備採購」。
+watch(dimCategories, () => { for (const l of lines.value) if (!l.line_id && !l.expense_category_id) l.expense_category_id = categoryIdByCode(defaultExpenseCategoryCode("PURCHASE")) || null; });
+/** 送簽與補完送回前，畫面上每列都要有使用單位與費用類別（伺服端與資料庫也各檢查一次）。 */
+const dimMissing = computed(() => missingDimensionLines(lines.value.map((l, i) => ({ line_no: i + 1, usage_unit_id: l.usage_unit_id, expense_category_id: l.expense_category_id }))));
+// 鎖定的單（待送簽、已送財會、已付款）補填：只列還有空白欄位的明細；補填的值先放在這裡，按「儲存補填」才送出。
+const fillMode = computed(() => !!pr.value && canManage.value && actions.value.includes("set_dimensions") && !isPrepay.value && lines.value.some((l) => !l.usage_unit_id || !l.expense_category_id));
+const filled = ref<Record<string, { usage_unit_type: UsageUnitType | null; usage_unit_id: string | null; usage_note: string | null; expense_category_id: string | null }>>({});
+const fillBusy = ref(false);
+function setFill(l: FormLine, v: { usage_unit_type: UsageUnitType | null; usage_unit_id: string | null; usage_note: string | null; expense_category_id: string | null }) { filled.value = { ...filled.value, [l.line_id]: v }; }
+async function saveFill() {
+  if (!pr.value || fillBusy.value) return;
+  error.value = ""; saved.value = "";
+  const payload = Object.entries(filled.value).map(([line_id, v]) => ({ line_id, ...v }));
+  if (!payload.length) { error.value = "請先選好要補填的使用單位或費用類別。"; return; }
+  fillBusy.value = true;
+  try {
+    const res = await api<{ data: PaymentRequest }>(`general-affairs/payment-requests/${pr.value.id}/actions`, {
+      method: "POST", body: JSON.stringify({ action: "set_dimensions", lines: payload, expected_updated_at: pr.value.updated_at, idempotency_key: newKey() }),
+    });
+    fillFrom(res.data);
+    filled.value = {};
+    saved.value = "已補填使用單位與費用類別。";
+  } catch (e) {
+    error.value = payErrorText(e);
+    if (errorCodeOf(e) === "STALE") await loadRequest().catch(() => {});
+  } finally {
+    fillBusy.value = false;
+  }
 }
 async function save() {
   if (saving.value || !editing.value) return;
@@ -272,6 +318,9 @@ watch([actDate, actMethod, actRef, actReason, actCard, actPlatform], () => { if 
 const actKey = ref(newKey());
 const reasonNeeded = computed(() => acting.value === "return" || acting.value === "note" || (acting.value === "void" && voidReasonRequired(status.value)));
 function ask(a: PrAction) {
+  // 送簽與補完送回：畫面先擋沒選使用單位或費用類別的明細（伺服端也會擋）。
+  if ((a === "submit" || a === "resubmit") && !isPrepay.value && dimMissing.value.length) { error.value = missingDimensionsMessage(dimMissing.value); return; }
+  error.value = "";
   acting.value = a; actReason.value = ""; actRef.value = ""; actCard.value = ""; actPlatform.value = ""; actError.value = ""; actDate.value = taipeiToday(); actMethod.value = "TRANSFER"; actKey.value = newKey();
 }
 async function confirmAct() {
@@ -287,7 +336,7 @@ async function confirmAct() {
     if (actMethod.value === "ONLINE_PLATFORM" && actPlatform.value.trim()) body.platform = actPlatform.value.trim();
   }
   if (a === "mark_paid") { const prob = paidDateProblem(actDate.value, createdDay.value, taipeiToday()); if (prob) { actError.value = prob; return; } }
-  if (reasonNeeded.value && !actReason.value.trim()) { actError.value = a === "note" ? "請填寫備註內容。" : a === "return" ? "請填寫退回原因。" : "已送出或已付款的請款單作廢必須填寫原因。"; return; }
+  if (reasonNeeded.value && !actReason.value.trim()) { actError.value = a === "note" ? "請填寫備註內容。" : a === "return" ? "退回補件必須填寫原因，才能讓承辦人知道要補什麼。" : "已送簽、已送財會、退回補件或已付款的請款單作廢必須填寫原因。"; return; }
   actBusy.value = true;
   try {
     const res = await api<{ data: PaymentRequest }>(`general-affairs/payment-requests/${pr.value.id}/actions`, { method: "POST", body: JSON.stringify(body) });
@@ -365,7 +414,7 @@ function backToList() { openGaPage("ga-payment-requests"); work.remove([props.ta
       <h1>{{ creating ? "建立請款單" : pr ? `請款單 ${pr.pr_no}` : "請款單" }}<span v-if="pr" class="st" :class="PR_STATUS_CLASS[pr.status]" data-testid="pe-status">{{ PR_STATUS_LABELS[pr.status] }}</span><span v-if="isPrepay" class="kind" data-testid="pe-kind">預付款</span><span v-if="isEmployee" class="kind emp" data-testid="pe-kind-employee">同仁代墊</span></h1>
       <p v-if="isPrepay" class="muted" data-testid="pe-prepay-subtitle">預付款：採購單已下訂、貨還沒到就先付的款項。到貨驗入時系統自動核銷在進貨單上，之後一般請款只請差額；預付款被退回或作廢時，已核銷的金額會自動回復。</p>
       <p v-if="creating || !pr" class="muted" data-testid="pe-subtitle">只能選已驗收進貨的項目；累計請款不能超過累計驗收含稅金額（含 {{ money(tolerance) }} 尾差），也不能超過採購單含稅總額（同樣含尾差）。請款不需要核准。</p>
-      <p v-else class="muted" data-testid="pe-subtitle">{{ pr.status === "DRAFT" ? "草稿可以修改明細、儲存或送出；送出後要改請先退回草稿。" : pr.status === "SUBMITTED" ? "已送出，等待會計付款；要修改內容請先退回草稿。" : pr.status === "PAID" ? "已付款，內容已鎖定，只能加備註或作廢。" : "已作廢，內容唯讀。" }}累計請款上限含 {{ money(tolerance) }} 尾差。</p>
+      <p v-else class="muted" data-testid="pe-subtitle">{{ pr.status === "DRAFT" ? "草稿可以修改明細、儲存或送簽；送簽後內容鎖定，要改請先退回補件。" : pr.status === "PENDING_SIGN" ? "待送簽：內容已鎖定；紙本送到財會後按「送財會」，有問題可「退回補件」。" : pr.status === "SENT_TO_FINANCE" ? "已送財會，等待付款；付款後按「標記已付款」，有問題可「退回補件」。" : pr.status === "RETURNED" ? "退回補件：可以修改內容，補完後按「補完送回待送簽」（不能直接回已送財會）。" : pr.status === "PAID" ? "已付款，內容已鎖定，只能加備註、補填分類或作廢。" : "已作廢，內容唯讀。" }}累計請款上限含 {{ money(tolerance) }} 尾差。</p>
     </div>
     <div class="head-actions">
       <button v-if="pr" type="button" data-testid="pe-print" @click="printPage">列印請款單</button>
@@ -380,7 +429,8 @@ function backToList() { openGaPage("ga-payment-requests"); work.remove([props.ta
     <p v-if="!loading && abilities && !canManage" class="notice" role="status" data-testid="pe-readonly">你只有查看權限，不能建立或處理請款單。</p>
     <p v-if="pr?.status === 'PAID'" class="notice" role="status" data-testid="pe-locked">已付款，內容鎖定，只能加備註或作廢。</p>
     <p v-if="pr?.status === 'VOID'" class="notice" role="status" data-testid="pe-void">已作廢（{{ timeText(pr.voided_at) }}，{{ pr.voided_by_name || "—" }}）：{{ pr.void_reason || "未填原因" }}。請款額度已釋放。</p>
-    <p v-if="pr?.status === 'DRAFT' && pr.last_return_reason" class="notice" role="status" data-testid="pe-returned">上次退回原因：{{ pr.last_return_reason }}</p>
+    <p v-if="pr?.status === 'RETURNED'" class="notice warn" role="status" data-testid="pe-returned">退回補件原因：{{ pr.return_reason || pr.last_return_reason || "（未填）" }}（{{ timeText(pr.returned_at) }}）。補完內容後按「補完送回待送簽」。</p>
+    <p v-else-if="pr?.status === 'DRAFT' && pr.last_return_reason" class="notice" role="status" data-testid="pe-returned">上次退回原因：{{ pr.last_return_reason }}</p>
 
     <section v-if="!loading" class="pe-box" data-testid="pe-info">
       <h2>基本資料</h2>
@@ -389,7 +439,7 @@ function backToList() { openGaPage("ga-payment-requests"); work.remove([props.ta
         <p>付款對象：<strong data-testid="pe-payee-name">同仁代墊：{{ payeeName(pr) }}</strong>（公司把錢還給同仁，廠商仍是上面那一家）</p>
         <p v-if="pr.payee_account_masked" class="muted" data-testid="pe-payee-masked">同仁匯款帳戶屬帳務機密，你沒有廠商帳務檢視權限，只顯示末四碼：{{ pr.payee_account_last4 || "（尚未登錄）" }}。</p>
         <p v-else-if="hasPayeeAccount" data-testid="pe-payee-account">同仁匯款帳戶（快照）：{{ payeeBankText(pr.payee_account_snapshot) }}</p>
-        <p v-else class="notice" role="status" data-testid="pe-payee-no-account">這位同仁還沒有登錄匯款帳戶，送出前要先登錄：請同仁到右上角「我的代墊款」登錄，或由會計代為登錄{{ pr.status === "DRAFT" ? "，再按「重抓同仁匯款帳戶」" : "" }}。</p>
+        <p v-else class="notice" role="status" data-testid="pe-payee-no-account">這位同仁還沒有登錄匯款帳戶，送出前要先登錄：請同仁到右上角「我的代墊款」登錄，或由會計代為登錄{{ pr.status === "DRAFT" || pr.status === "RETURNED" ? "，再按「重抓同仁匯款帳戶」" : "" }}。</p>
         <button v-if="canManage && abilities?.vendorVisible && pr.status !== 'VOID'" type="button" data-testid="pe-payee-register" @click="showRegister = true">代同仁登錄匯款帳戶</button>
       </div>
       <p v-if="pr && !editing && buyerText" data-testid="pe-buyer-text">買受人抬頭：{{ buyerText }}</p>
@@ -401,7 +451,7 @@ function backToList() { openGaPage("ga-payment-requests"); work.remove([props.ta
           <p v-if="!isEmployee" data-testid="pe-bank">收款帳號（建立時快照）：{{ bankText(pr.bank_snapshot) || "廠商未填寫銀行資料" }}</p>
           <p v-else class="muted" data-testid="pe-bank-hidden">同仁代墊：請依上方「同仁匯款帳戶」付款，這張單不匯給廠商，所以不顯示廠商收款帳號。</p>
         </template>
-        <p class="muted">建立 {{ pr.created_by_name || "—" }} {{ timeText(pr.created_at) }}<template v-if="pr.submitted_at">；送出 {{ pr.submitted_by_name || "—" }} {{ timeText(pr.submitted_at) }}</template><template v-if="pr.paid_at">；付款 {{ pr.paid_by_name || "—" }} {{ timeText(pr.paid_at) }}</template></p>
+        <p class="muted">建立 {{ pr.created_by_name || "—" }} {{ timeText(pr.created_at) }}<template v-if="pr.submitted_at && pr.status !== 'DRAFT'">；送簽 {{ pr.submitted_by_name || "—" }} {{ timeText(pr.pending_sign_at || pr.submitted_at) }}</template><template v-if="pr.sent_finance_at">；送財會 {{ pr.sent_finance_by_name || "—" }} {{ timeText(pr.sent_finance_at) }}</template><template v-if="pr.paid_at">；付款 {{ pr.paid_by_name || "—" }} {{ timeText(pr.paid_at) }}</template></p>
         <p v-if="pr.status === 'PAID'" data-testid="pe-paid-info">付款方式 {{ PAY_METHOD_LABELS[pr.pay_method as keyof typeof PAY_METHOD_LABELS] || pr.pay_method }}<template v-if="pr.pay_card_last4 || pr.card_last4">（卡號末四碼 {{ pr.pay_card_last4 || pr.card_last4 }}）</template><template v-if="pr.pay_platform || pr.platform">（平台 {{ pr.pay_platform || pr.platform }}）</template>，付款日 {{ dateText(pr.paid_date) }}<template v-if="pr.paid_ref">，參考號 {{ pr.paid_ref }}</template></p>
       </template>
       <div class="pe-grid">
@@ -424,7 +474,7 @@ function backToList() { openGaPage("ga-payment-requests"); work.remove([props.ta
         <li><span>已退款或轉抵</span><strong data-testid="pe-prepay-refund">{{ money(pr.prepay_refund_total || 0) }}</strong></li>
         <li><span>預付餘額</span><strong data-testid="pe-prepay-balance">{{ money(pr.prepay_balance || 0) }}</strong></li>
       </ul>
-      <p v-if="pr.status === 'DRAFT'" class="muted">草稿不核銷；送出後才會依既有進貨與之後到貨自動核銷。</p>
+      <p v-if="pr.status === 'DRAFT' || pr.status === 'RETURNED'" class="muted">草稿與退回補件不核銷；送簽（待送簽）後才會依既有進貨與之後到貨自動核銷。</p>
       <ul v-if="pr.prepay_ledger?.length" class="pe-list" data-testid="pe-prepay-ledger">
         <li v-for="g in pr.prepay_ledger" :key="g.id" class="pe-line" :class="{ gone: g.reversed_at }" data-testid="pe-prepay-ledger-row">
           <span><strong>{{ g.kind === "OFFSET" ? "核銷" : "退款或轉抵" }}</strong>　{{ money(g.amount) }}<template v-if="g.receipt_no">　進貨單 {{ g.receipt_no }}</template><template v-if="g.reason">　{{ g.reason }}</template>　<span class="muted">{{ timeText(g.created_at) }}</span></span>
@@ -443,6 +493,11 @@ function backToList() { openGaPage("ga-payment-requests"); work.remove([props.ta
             <span><strong>{{ l.po_no }}</strong> / <strong data-testid="pe-line-receipt">{{ l.receipt_no }}</strong>（{{ dateText(l.received_date) }}）進貨含稅 {{ money(l.receipt_total) }}</span>
             <button v-if="editing" type="button" class="link" data-testid="pe-remove" @click="removeLine(l.receipt_id)">移除</button>
           </div>
+          <LineDimsFields v-if="editing" :unit-type="l.usage_unit_type" :unit-id="l.usage_unit_id" :unit-label="l.usage_unit_label" :note="l.usage_note" :category-id="l.expense_category_id" :category-name="l.expense_category_name" required test-prefix="pe-line" @change="(v) => setDims(l, v)" />
+          <template v-else>
+            <LineDimsFields v-if="!fillMode || (l.usage_unit_id && l.expense_category_id)" disabled :unit-type="l.usage_unit_type" :unit-id="l.usage_unit_id" :unit-label="l.usage_unit_label" :note="l.usage_note" :category-id="l.expense_category_id" :category-name="l.expense_category_name" test-prefix="pe-line" />
+            <LineDimsFields v-else :unit-type="filled[l.line_id]?.usage_unit_type ?? l.usage_unit_type" :unit-id="filled[l.line_id]?.usage_unit_id ?? l.usage_unit_id" :unit-label="l.usage_unit_label" :note="filled[l.line_id]?.usage_note ?? l.usage_note" :category-id="filled[l.line_id]?.expense_category_id ?? l.expense_category_id" :category-name="l.expense_category_name" test-prefix="pe-fill" @change="(v) => setFill(l, v)" />
+          </template>
           <div v-if="editing" class="pe-grid">
             <label>發票
               <select v-model="l.invoice_id" data-testid="pe-invoice" @change="dirty">
@@ -463,6 +518,10 @@ function backToList() { openGaPage("ga-payment-requests"); work.remove([props.ta
           </table>
         </li>
       </ul>
+      <div v-if="fillMode" class="notice" role="status" data-testid="pe-fill-box">
+        <p>這張請款單（舊單）有明細還沒填使用單位或費用類別。內容已鎖定，不能改金額，但可以補填空白的欄位（已有資料的欄位要改請先退回補件）。</p>
+        <button type="button" class="primary" :disabled="fillBusy" data-testid="pe-fill-save" @click="saveFill">{{ fillBusy ? "儲存中…" : "儲存補填" }}</button>
+      </div>
       <p class="pe-total">合計 <strong data-testid="pe-grand">{{ money(editing ? grandTotal : pr?.amount_total) }}</strong><span v-if="pr && !editing" class="muted">（未稅 {{ money(pr.amount_untaxed) }}、稅額 {{ money(pr.tax_amount) }}）</span></p>
       <p v-for="(m, n) in overLimits" :key="n" class="field-error" role="alert" data-testid="pe-over">{{ m }}</p>
     </section>
@@ -493,16 +552,20 @@ function backToList() { openGaPage("ga-payment-requests"); work.remove([props.ta
         <button v-if="pr && actions.includes('refresh_bank')" type="button" :disabled="actBusy || saving" data-testid="pe-refresh-bank" @click="quick('refresh_bank')">{{ isEmployee ? "重抓同仁匯款帳戶" : "重抓廠商帳號" }}</button>
         <button type="button" class="primary" :disabled="saving" data-testid="pe-save" @click="save">{{ saving ? "儲存中…" : creating ? "建立草稿" : "儲存草稿" }}</button>
       </template>
-      <button v-if="actions.includes('submit')" type="button" class="primary" :disabled="actBusy || saving" data-testid="pe-submit" @click="ask('submit')">送出請款</button>
-      <button v-if="actions.includes('return')" type="button" :disabled="actBusy" data-testid="pe-return" @click="ask('return')">退回草稿</button>
+      <button v-if="actions.includes('submit')" type="button" class="primary" :disabled="actBusy || saving" data-testid="pe-submit" @click="ask('submit')">送簽</button>
+      <button v-if="actions.includes('resubmit')" type="button" class="primary" :disabled="actBusy || saving" data-testid="pe-resubmit" @click="ask('resubmit')">補完送回待送簽</button>
+      <button v-if="actions.includes('send_finance')" type="button" class="primary" :disabled="actBusy" data-testid="pe-send-finance" @click="ask('send_finance')">送財會</button>
+      <button v-if="actions.includes('return')" type="button" :disabled="actBusy" data-testid="pe-return" @click="ask('return')">退回補件</button>
       <button v-if="actions.includes('mark_paid')" type="button" class="primary" :disabled="actBusy" data-testid="pe-paid" @click="ask('mark_paid')">標記已付款</button>
       <button v-if="actions.includes('note')" type="button" :disabled="actBusy" data-testid="pe-note" @click="ask('note')">加備註</button>
       <button v-if="actions.includes('void')" type="button" class="danger" :disabled="actBusy" data-testid="pe-void-btn" @click="ask('void')">作廢</button>
     </div>
 
     <Modal v-if="acting" :title="PR_ACTION_LABELS[acting]" :busy="actBusy" @cancel="acting = null">
-      <p v-if="acting === 'submit'">送出後內容不能直接修改（要改請先退回草稿），由會計付款。確定送出請款單 {{ pr?.pr_no }}（{{ money(pr?.amount_total) }}）？</p>
-      <p v-else-if="acting === 'return'">退回後變回草稿，總務可以修改再送出。</p>
+      <p v-if="acting === 'submit'">送簽後狀態變成「待送簽」，內容鎖定（要改請先退回補件）。確定送簽請款單 {{ pr?.pr_no }}（{{ money(pr?.amount_total) }}）？</p>
+      <p v-else-if="acting === 'resubmit'">補完內容送回「待送簽」（不能直接回已送財會），會重新檢查發票與金額。確定送回請款單 {{ pr?.pr_no }}（{{ money(pr?.amount_total) }}）？</p>
+      <p v-else-if="acting === 'send_finance'">確認紙本請款單已送到財會？狀態會變成「已送財會」，之後才能標記已付款。</p>
+      <p v-else-if="acting === 'return'">退回後狀態變成「退回補件」，總務可以修改內容；補完再「補完送回待送簽」。原因會顯示在操作紀錄。</p>
       <p v-else-if="acting === 'void'">作廢後釋放請款額度，不能復原。<template v-if="pr?.status === 'PAID'">已付款的請款單作廢請確認款項已處理。</template></p>
       <template v-if="acting === 'mark_paid'">
         <PaidFields v-model:method="actMethod" v-model:card="actCard" v-model:platform="actPlatform" :employee="isEmployee" />
@@ -510,7 +573,7 @@ function backToList() { openGaPage("ga-payment-requests"); work.remove([props.ta
         <p class="muted" data-testid="act-date-hint">付款日期可以比請款單建立日（{{ createdDay }}）早，但最多早 {{ PAID_BACKDATE_DAYS }} 天（最早 {{ paidRange.min }}），不能是未來。</p>
         <label>付款參考號（轉帳末五碼、支票號碼等，選填）<input v-model="actRef" maxlength="60" data-testid="act-ref" /></label>
       </template>
-      <label v-if="acting === 'return' || acting === 'void' || acting === 'note'">{{ acting === "return" ? "退回原因" : acting === "void" ? (reasonNeeded ? "作廢原因" : "作廢原因（草稿可不填）") : "備註內容" }}<input v-model="actReason" maxlength="500" data-testid="act-reason" /></label>
+      <label v-if="acting === 'return' || acting === 'void' || acting === 'note'">{{ acting === "return" ? "退回補件原因（必填）" : acting === "void" ? (reasonNeeded ? "作廢原因" : "作廢原因（草稿可不填）") : "備註內容" }}<input v-model="actReason" maxlength="500" data-testid="act-reason" /></label>
       <p v-if="actError" class="field-error" role="alert" data-testid="act-error">{{ actError }}</p>
       <div class="dialog-actions">
         <button type="button" :disabled="actBusy" @click="acting = null">取消</button>
@@ -549,7 +612,10 @@ function backToList() { openGaPage("ga-payment-requests"); work.remove([props.ta
 .pe-actions { flex-wrap: wrap; }
 .head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .st { display: inline-block; margin-left: 10px; border-radius: 10px; padding: 1px 10px; font-size: 13px; font-weight: 600; border: 1px solid var(--line); vertical-align: middle; }
-.st.submitted { color: #8a5a00; border-color: #e0c27a; background: #fff6df; }
+.st.pending { color: #0b5cab; border-color: #9cc3ea; background: #eaf3fc; }
+.st.sent { color: #5b3a9a; border-color: #c2b0e6; background: #f1ecfb; }
+.st.returned { color: #a24100; border-color: #f0b27a; background: #fff0e0; }
+.notice.warn { border-color: #f0b27a; background: #fff0e0; color: #7a3300; }
 .st.paid { color: #1b6e3a; border-color: #9fd2b0; background: #e8f6ec; }
 .st.void { color: var(--muted); }
 .pre { white-space: pre-wrap; }

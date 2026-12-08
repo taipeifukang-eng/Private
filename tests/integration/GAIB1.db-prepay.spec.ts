@@ -127,7 +127,7 @@ test('預付→進貨驗入自動核銷→一般請款只請差額→作廢進�
   expect(pr.lines[0]).toMatchObject({ claim_total: 125, claim_untaxed: 119, claim_tax: 6, prepay_offset: 400 });
   expect(pr.amount_total).toBe(125);
   const sub = okData(await prAct(clerk(), pr, 'submit'));
-  expect(sub.status).toBe('SUBMITTED');
+  expect(sub.status).toBe('PENDING_SIGN');
   // 摘要：累計請款＝一般請款＋核銷
   const sum = okData(await call(clerk(), 'ga_ws_pay_po_summary', { p_po_id: po.id }));
   expect(Number(sum.claimed_total)).toBe(525);
@@ -180,7 +180,7 @@ test('預付晚於進貨送出：補核銷；已被請款的進貨單不核銷�
   expect(ev?.reason).toContain('核銷預付款');
   // 退回 p2：回復 300，補給 p1 的缺口（剩 80 的餘額）
   const back = okData(await prAct(clerk(), s2, 'return', { reason: '測試退回預付單' }));
-  expect(back.status).toBe('DRAFT');
+  expect(back.status).toBe('RETURNED');
   expect(live(await ledger(p2.id))).toHaveLength(0);
   expect(live(await ledger(p1.id)).reduce((a, x) => a + Number(x.amount), 0)).toBe(200);
   expect(Number((await prGet(clerk(), p1.id)).prepay_balance)).toBe(0);
@@ -196,7 +196,7 @@ test('預付晚於進貨送出：補核銷；已被請款的進貨單不核銷�
   // 作廢那張一般請款：釋放出來的進貨單金額再由預付餘額核銷
   okData(await prAct(clerk(), draftReq, 'void'));
   expect(live(await ledger(p3.id)).map((x) => Number(x.amount))).toEqual([300]);
-  expect(s3.status).toBe('SUBMITTED');
+  expect(s3.status).toBe('PENDING_SIGN');
 });
 
 test('一般請款：已被預付完全核銷的進貨單免請款；核銷變動要重新整理（PREPAY_CHANGED）；發票差異含核銷額', async () => {
@@ -221,7 +221,7 @@ test('一般請款：已被預付完全核銷的進貨單免請款；核銷變�
   // 重新整理明細（以原進貨單重建）後可送出
   const fresh = okData(await call(clerk(), 'ga_ws_pay_request_update', { p_id: draft.id, p_payload: { lines: [{ receipt_id: r2.id }] }, p_expected_updated_at: draft.updated_at }));
   expect(fresh.lines[0]).toMatchObject({ claim_total: 525, prepay_offset: 0 });
-  expect(okData(await prAct(clerk(), fresh, 'submit')).status).toBe('SUBMITTED');
+  expect(okData(await prAct(clerk(), fresh, 'submit')).status).toBe('PENDING_SIGN');
   // 發票差異：請款額加核銷額對發票分攤額（525 對 525，不需差異原因）
   const po3 = await mkPo(clerk(), vendor, { notes: 'pre-inv' });
   const p3 = okData(await createPrepay(po3, 200));
@@ -231,7 +231,7 @@ test('一般請款：已被預付完全核銷的進貨單免請款；核銷變�
     vendor_id: vendor.id, amount_untaxed: 525, no_image_reason: '測試資料', receipts: [{ receipt_id: r3.id }] }, p_key: key() }));
   const withInv = okData(await call(clerk(), 'ga_ws_pay_request_create', { p_payload: { vendor_id: vendor.id, lines: [{ receipt_id: r3.id, invoice_id: inv.id }] }, p_key: key() }));
   expect(withInv.lines[0]).toMatchObject({ claim_total: 325, prepay_offset: 200, diff_reason: null });
-  expect(okData(await prAct(clerk(), withInv, 'submit')).status).toBe('SUBMITTED');
+  expect(okData(await prAct(clerk(), withInv, 'submit')).status).toBe('PENDING_SIGN');
 });
 
 test('登記退款或轉抵：金額不超過餘額、必填原因、只有已付款預付單、固定識別、事件', async () => {

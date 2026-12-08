@@ -430,6 +430,9 @@ export async function relocateStore(data: {
   new_manager_name: string | null;
   relocation_date?: string; // YYYY-MM-DD, 預設今日
   note?: string;
+  // P1D：統一編號（選填）。舊版畫面沒有這兩欄，只有帶值時才寫入（正式區補丁 122 套用前資料表沒有這兩欄，所以不帶值時完全不碰）；統編歷史與買受人對照的同步由新版組織管理（workspace_store_mutate）負責。
+  old_tax_id?: string | null;
+  new_tax_id?: string | null;
 }) {
   try {
     const supabase = await createClient();
@@ -502,6 +505,7 @@ export async function relocateStore(data: {
       new_manager_name: data.new_manager_name,
       note: data.note || null,
       created_by: user.id,
+      ...(data.old_tax_id || data.new_tax_id ? { old_tax_id: data.old_tax_id || null, new_tax_id: data.new_tax_id || null } : {}),
     });
 
     revalidatePath('/admin/stores');
@@ -591,6 +595,8 @@ export async function createStoreRelocationHistory(data: {
   new_hr_store_code: string | null;
   new_manager_name: string | null;
   note?: string | null;
+  old_tax_id?: string | null;
+  new_tax_id?: string | null;
 }) {
   try {
     const supabase = await createClient();
@@ -628,6 +634,7 @@ export async function createStoreRelocationHistory(data: {
       new_manager_name: data.new_manager_name,
       note: data.note || null,
       created_by: user.id,
+      ...(data.old_tax_id || data.new_tax_id ? { old_tax_id: data.old_tax_id || null, new_tax_id: data.new_tax_id || null } : {}),
     });
 
     if (error) return { success: false, error: error.message };

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { canManageEquipment } from '@/lib/general-affairs/equipment/access';
+import { LEGACY_BASIC_SELECT, legacyAssetAccess, legacyAttachCost, legacyLoadFull } from '@/lib/general-affairs/equipment/asset-access';
+import { dropCostFromPatch } from '@/lib/workspace/general-affairs/asset-cost-rules';
 import {
   validateDeletionReason,
   validateEquipmentPayload,
@@ -62,20 +64,30 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
     if (!user) return jsonError('未登入', 401);
 
     const id = validateUuid(params.id, '設備 id');
-    const { data, error } = await supabase
-      .from('ga_equipment')
-      .select(`
-        *,
-        store:stores(id, store_code, store_name, short_name),
-        part:ga_parts(id, name, part_code, item_category:ga_item_categories(id, name, code, mgmt_code))
-      `)
-      .eq('id', id)
-      .is('deleted_at', null)
-      .single();
-
-    if (error) throw error;
-    const warnings = await buildEquipmentWarnings(supabase, data);
-    return NextResponse.json({ success: true, data, warnings });
+    // 第一期 A 組：舊版單筆也依權限給欄位。完整層級不能再 select *（資料庫鎖了金額欄），購入金額只有 asset_cost.view 才給；店長只給白名單欄位。
+    const access = await legacyAssetAccess(supabase, user.id);
+    if (!access) return jsonError('沒有設備查看權限', 403);
+    let data: any;
+    if (access.level === 'basic') {
+      const res = await supabase
+        .from('ga_equipment')
+        .select(`
+          ${LEGACY_BASIC_SELECT},
+          store:stores(id, store_code, store_name, short_name),
+          part:ga_parts(id, name, part_code, item_category:ga_item_categories(id, name, code, mgmt_code))
+        `)
+        .eq('id', id)
+        .is('deleted_at', null)
+        .single();
+      if (res.error) throw res.error;
+      data = res.data;
+    } else {
+      data = await legacyLoadFull(supabase, id);
+      if (!data) return jsonError('找不到設備', 404);
+      await legacyAttachCost(supabase, access, [data]);
+    }
+    const warnings = access.level === 'full' ? await buildEquipmentWarnings(supabase, data) : [];
+    return NextResponse.json({ success: true, data, warnings, permissions: { level: access.level, seeCost: access.cost } });
   } catch (error) {
     return jsonError(error);
   }
@@ -96,8 +108,11 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
       const { data: cur } = await supabase.from('ga_equipment').select('status').eq('id', id).is('deleted_at', null).maybeSingle();
       if (cur && cur.status !== 'SCRAPPED') return jsonError('報廢請改用設備報廢單（需使用新版）', 400);
     }
+    // 第一期 A 組：沒有金額權限的人送來的購買金額丟掉（不改金額）。
+    const access = await legacyAssetAccess(supabase, user.id);
+    const canSeeCost = access?.cost === true;
     const payload = {
-      ...normalized,
+      ...dropCostFromPatch(normalized, canSeeCost),
       ...(normalized.has_warranty === false ? { warranty_end_date: null } : {}),
       ...(normalized.status === 'SCRAPPED' ? { qr_token_revoked_at: new Date().toISOString() } : {}),
       updated_by: user.id,
@@ -108,13 +123,17 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
       .update(payload)
       .eq('id', id)
       .is('deleted_at', null)
-      .select('*')
+      .select('id')
       .single();
 
     if (error) throw error;
 
-    const warnings = await buildEquipmentWarnings(supabase, data);
-    return NextResponse.json({ success: true, data, warnings });
+    // 回傳整列（與舊版相同）；資料庫鎖了金額欄，不能對 ga_equipment 用 select *。
+    const full = await legacyLoadFull(supabase, (data as any).id);
+    if (!full) return jsonError('找不到設備', 404);
+    if (access) await legacyAttachCost(supabase, access, [full as any]);
+    const warnings = await buildEquipmentWarnings(supabase, full);
+    return NextResponse.json({ success: true, data: full, warnings });
   } catch (error) {
     return jsonError(error);
   }

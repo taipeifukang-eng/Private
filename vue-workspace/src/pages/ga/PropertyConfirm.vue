@@ -12,7 +12,7 @@ import type { WorkTab } from "../../stores";
 const props = defineProps<{ tab: WorkTab }>();
 const allowed = useGaGuard(props.tab);
 
-type Page = { rows: CatalogRow[]; page: number; pageSize: number; total: number; totalPages: number; draftTotal: number; missingNoTotal: number };
+type Page = { rows: CatalogRow[]; page: number; pageSize: number; total: number; totalPages: number; draftTotal: number; missingNoTotal: number; seeCost?: boolean };
 const ref0 = ref<PropertyRef | null>(null);
 const data = ref<Page | null>(null);
 const loading = ref(false);
@@ -67,6 +67,8 @@ useRefreshOnActivate(props.tab, load);
 onMounted(() => { void loadRef(); void load(); });
 
 const rows = computed(() => data.value?.rows || []);
+// 第一期 A 組：沒有「看設備與財產購入／取得金額」權限時，伺服器不送金額；含稅欄、含稅／未稅輸入框一起拿掉，也不送出金額。
+const seeCost = computed(() => data.value?.seeCost === true);
 const allOnPage = computed(() => rows.value.length > 0 && rows.value.every((r) => selected.value.has(r.id)));
 function toggle(id: string) {
   const s = new Set(selected.value);
@@ -117,7 +119,7 @@ function openEdit(r: CatalogRow) {
   editing.value = r;
   form.value = {
     name: r.name, brand: r.brand || "", model: r.model || "", serial_number: r.serialNumber || "", spec: r.spec || "", purchased_at: r.acquiredAt || "",
-    gross: r.grossAmount === null ? "" : String(r.grossAmount), net: r.netAmount === null ? "" : String(r.netAmount), life: r.usefulLifeYears === null ? "" : String(r.usefulLifeYears),
+    gross: r.grossAmount == null ? "" : String(r.grossAmount), net: r.netAmount == null ? "" : String(r.netAmount), life: r.usefulLifeYears === null ? "" : String(r.usefulLifeYears),
     asset_class_code: r.assetClassCode || "", legacy_property_no: r.legacyPropertyNo || "", notes: r.notes || "", location_detail: r.locationDetail || "",
   };
   holderEdit.value = false;
@@ -148,9 +150,10 @@ async function saveEdit() {
   formError.value = "";
   const patch: Record<string, unknown> = {
     name: form.value.name, brand: form.value.brand, model: form.value.model, serial_number: form.value.serial_number, spec: form.value.spec,
-    purchased_at: form.value.purchased_at, acquisition_amount_gross: form.value.gross, acquisition_amount_net: form.value.net, useful_life_years: form.value.life,
+    purchased_at: form.value.purchased_at, useful_life_years: form.value.life,
     legacy_property_no: form.value.legacy_property_no, notes: form.value.notes, location_detail: form.value.location_detail,
   };
+  if (seeCost.value) { patch.acquisition_amount_gross = form.value.gross; patch.acquisition_amount_net = form.value.net; }
   patch.asset_class_code = form.value.asset_class_code;
   if (holderEdit.value) {
     patch.holder = { kind: holder.value.kind, storeId: holder.value.storeId, departmentId: holder.value.departmentId, locationId: holder.value.locationId, custodianEmployeeId: holder.value.custodianId };
@@ -261,7 +264,7 @@ const typeChoices = [["LEDGER", "列帳"], ["CONTROL", "列管"], ["NONE", "不�
           <caption class="sr-only">待確認的草稿設備</caption>
           <thead><tr>
             <th><input type="checkbox" :checked="allOnPage" aria-label="全選本頁" @change="toggleAll" /></th>
-            <th>設備卡號</th><th>財產編號</th><th>品號</th><th>名稱</th><th>規格型號</th><th>取得日期</th><th class="num">含稅</th><th>判斷</th><th>分類碼</th><th>放在哪裡</th><th>貼標狀態</th><th>廠牌序號</th><th>舊編號</th><th>操作</th>
+            <th>設備卡號</th><th>財產編號</th><th>品號</th><th>名稱</th><th>規格型號</th><th>取得日期</th><th v-if="seeCost" class="num">含稅</th><th>判斷</th><th>分類碼</th><th>放在哪裡</th><th>貼標狀態</th><th>廠牌序號</th><th>舊編號</th><th>操作</th>
           </tr></thead>
           <tbody>
             <tr v-for="r in rows" :key="r.id" :class="{ warn: needsNo(r) }" data-testid="confirm-row">
@@ -272,7 +275,7 @@ const typeChoices = [["LEDGER", "列帳"], ["CONTROL", "列管"], ["NONE", "不�
               <td>{{ r.name }}</td>
               <td>{{ specModelText(r.model, r.spec) || "—" }}</td>
               <td>{{ r.acquiredAt || "—" }}</td>
-              <td class="num">{{ money(r.grossAmount) }}</td>
+              <td v-if="seeCost" class="num">{{ money(r.grossAmount) }}</td>
               <td>{{ propertyTypeText(r.propertyType) }}</td>
               <td>{{ r.assetClassCode || "—" }}</td>
               <td>{{ r.useUnit }}<template v-if="r.custodian">／{{ r.custodian }}</template><template v-if="r.location"><br /><span class="muted">{{ r.location }}</span></template></td>
@@ -281,7 +284,7 @@ const typeChoices = [["LEDGER", "列帳"], ["CONTROL", "列管"], ["NONE", "不�
               <td class="mono">{{ r.legacyPropertyNo || "—" }}</td>
               <td class="ops"><button type="button" :aria-label="`編輯 ${r.name}`" @click="openEdit(r)">編輯</button><button type="button" :aria-label="`改判斷 ${r.name}`" @click="openJudge(r)">改判斷</button></td>
             </tr>
-            <tr v-if="!rows.length && !loading"><td colspan="15" class="empty">{{ error ? "資料載入失敗" : "目前沒有待確認的草稿設備" }}</td></tr>
+            <tr v-if="!rows.length && !loading"><td :colspan="seeCost ? 15 : 14" class="empty">{{ error ? "資料載入失敗" : "目前沒有待確認的草稿設備" }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -311,8 +314,8 @@ const typeChoices = [["LEDGER", "列帳"], ["CONTROL", "列管"], ["NONE", "不�
           <label>型號<input v-model="form.model" maxlength="100" /></label>
           <label>序號<input v-model="form.serial_number" maxlength="100" /></label>
           <label>取得日期<input v-model="form.purchased_at" type="date" /></label>
-          <label>含稅金額（單件）<input v-model="form.gross" inputmode="decimal" /></label>
-          <label>未稅金額（單件）<input v-model="form.net" inputmode="decimal" /></label>
+          <label v-if="seeCost">含稅金額（單件）<input v-model="form.gross" inputmode="decimal" /></label>
+          <label v-if="seeCost">未稅金額（單件）<input v-model="form.net" inputmode="decimal" /></label>
           <label>耐用年數<input v-model="form.life" inputmode="decimal" /></label>
           <label>資產分類碼<select v-model="form.asset_class_code"><option value="">（未指定）</option><option v-for="c in ref0?.assetClasses || []" :key="c.code" :value="c.code">{{ c.code }} {{ c.name }}</option></select></label>
           <label>舊財產編號<input v-model="form.legacy_property_no" maxlength="60" /></label>
@@ -347,7 +350,7 @@ const typeChoices = [["LEDGER", "列帳"], ["CONTROL", "列管"], ["NONE", "不�
 
     <Modal v-if="judging" :title="`改判斷：${judging.name}`" :busy="busy" @cancel="judging = null">
       <form class="form" @submit.prevent="saveJudge">
-        <p>目前：<strong>{{ propertyTypeText(judging.propertyType) }}</strong><template v-if="judging.propertyNo">，財產編號 <span class="mono">{{ judging.propertyNo }}</span></template>；含稅金額 {{ money(judging.grossAmount) }}。</p>
+        <p>目前：<strong>{{ propertyTypeText(judging.propertyType) }}</strong><template v-if="judging.propertyNo">，財產編號 <span class="mono">{{ judging.propertyNo }}</span></template><template v-if="seeCost">；含稅金額 {{ money(judging.grossAmount) }}</template>。</p>
         <label>改成<select v-model="judge.type" data-testid="judge-type"><option v-for="c in typeChoices" :key="c[0]" :value="c[0]">{{ c[1] }}</option></select></label>
         <label v-if="needClass">資產分類碼（改成列帳或列管需要）<select v-model="judge.assetClass" data-testid="judge-class"><option value="">請選擇</option><option v-for="c in ref0?.assetClasses || []" :key="c.code" :value="c.code">{{ c.code }} {{ c.name }}</option></select></label>
         <label>原因（必填）<textarea v-model="judge.reason" rows="3" maxlength="200" required data-testid="judge-reason" /></label>

@@ -1,6 +1,6 @@
 // 請款單「付款日到期自動標記已付款」規則（純函式，無資料庫相依；API、Vue 頁面與單元測試共用）。
 // 與資料庫 ga_pay_auto_pay_date、ga_apply_due_payment_requests、ga_ws_pay_request_cancel_auto_pay 逐條對齊（20261127100000_ga_auto_pay_due.sql）：
-//   付款日 = 預計付款日；沒填時水電用所含帳單最早的繳費期限，採購沒有就不自動。只處理已送出、沒取消過自動付款、付款日 <= 今天（台北）的單。
+//   付款日 = 預計付款日；沒填時水電用所含帳單最早的繳費期限，採購沒有就不自動。只處理已送財會（紙本已送出）、沒取消過自動付款、付款日 <= 今天（台北）的單。
 //   付款方式用單上已有的，沒有記轉帳；paid_date = 付款日（不是執行日）；取消自動付款只限系統自動標記的已付款單，原因必填，取消後這張單不再自動。
 import { isRealDate, taipeiToday } from "./payment-rules";
 
@@ -10,7 +10,7 @@ export const AUTO_PAY_DEFAULT_METHOD = "TRANSFER";
 export const AUTO_PAY_CRON_UTC = "5 16 * * *";
 export const CANCEL_AUTO_PAY_ACTION = "cancel_auto_pay";
 export const CANCEL_AUTO_PAY_LABEL = "取消自動付款";
-export const CANCEL_AUTO_PAY_NOTE = "取消後這張請款單會改回「已送出」，付款日期與付款時間會清除，而且之後系統不會再自動標記這張單；要付款時請用「標記已付款」手動處理。";
+export const CANCEL_AUTO_PAY_NOTE = "取消後這張請款單會改回「已送財會」，付款日期與付款時間會清除，而且之後系統不會再自動標記這張單；要付款時請用「標記已付款」手動處理。";
 
 export type AutoPayInput = {
   status: string;
@@ -44,12 +44,13 @@ export function autoPayDateSource(input: Pick<AutoPayInput, "source" | "expected
 /** 自動標記用的付款方式：單上已有就用，沒有記轉帳。 */
 export const autoPayMethod = (payMethod: string | null | undefined) => String(payMethod ?? "").trim().toUpperCase() || AUTO_PAY_DEFAULT_METHOD;
 
-export type AutoPayPlan = { mark: boolean; paid_date: string | null; pay_method: string | null; reason: string | null; skip: "NOT_SUBMITTED" | "NOT_VENDOR" | "AUTO_OFF" | "NO_DATE" | "NOT_DUE" | null };
+export type AutoPayPlan = { mark: boolean; paid_date: string | null; pay_method: string | null; reason: string | null; skip: "NOT_SENT_TO_FINANCE" | "NOT_VENDOR" | "AUTO_OFF" | "NO_DATE" | "NOT_DUE" | null };
 
 /** 排程判斷：今天（台北）該不該把這張單自動標記為已付款。 */
 export function planAutoPay(input: AutoPayInput, today: string = taipeiToday()): AutoPayPlan {
   const no = (skip: AutoPayPlan["skip"]): AutoPayPlan => ({ mark: false, paid_date: null, pay_method: null, reason: null, skip });
-  if (input.status !== "SUBMITTED") return no("NOT_SUBMITTED");
+  // 第一期 C 組：自動付款只處理「已送財會」的請款單（紙本已送出才算數）；待送簽、退回補件都不自動標記。
+  if (input.status !== "SENT_TO_FINANCE") return no("NOT_SENT_TO_FINANCE");
   if (String(input.payee_type ?? "VENDOR").toUpperCase() !== "VENDOR") return no("NOT_VENDOR");
   if (input.auto_pay_off) return no("AUTO_OFF");
   const date = resolveAutoPayDate(input);
@@ -71,9 +72,9 @@ export function autoPaidLabel(r: { paid_date?: string | null }): string {
   return r.paid_date ? `系統自動標記（付款日 ${slash(String(r.paid_date).slice(0, 10))}）` : "系統自動標記";
 }
 
-/** 已送出的單還沒到期時的提示；已取消自動付款的單說明不會再自動。沒有可顯示的回 null。 */
+/** 已送財會的單還沒到期時的提示；已取消自動付款的單說明不會再自動。沒有可顯示的回 null。 */
 export function autoPayHint(input: AutoPayInput, today: string = taipeiToday()): string | null {
-  if (input.status !== "SUBMITTED") return null;
+  if (input.status !== "SENT_TO_FINANCE") return null;
   if (String(input.payee_type ?? "VENDOR").toUpperCase() !== "VENDOR") return "同仁代墊款需要人工核付，系統不會自動標記已付款。";
   if (input.auto_pay_off) return "已取消自動付款，系統不會再自動標記，請手動標記已付款。";
   const date = resolveAutoPayDate(input);

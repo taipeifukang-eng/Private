@@ -189,8 +189,27 @@ export async function rpcClientFor(accountKey: string): Promise<any> {
   return client;
 }
 
+// 第一期 C 組：請款單送簽時每列都要選使用單位（費用類別採購預設「設備採購」）。既有的採購請款測試與使用單位無關，建立請款單時自動替沒選的明細補上測試門市 VW001；
+// 要測「沒選使用單位被擋」的測試（GAP1C）呼叫 setAutoUsageUnit(false) 關閉。只影響 ga_ws_pay_request_create 的採購明細（預付款沒有明細，不動）。
+let autoUsageUnit = true;
+export function setAutoUsageUnit(on: boolean) { autoUsageUnit = on; }
+let defaultUnitStoreId: string | null = null;
+async function withDefaultUsageUnit(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const payload = args.p_payload as Record<string, unknown> | undefined;
+  const lines = payload?.lines;
+  if (!payload || !Array.isArray(lines) || !lines.length) return args;
+  if (!defaultUnitStoreId) {
+    const r = await adminDb().from('stores').select('id').eq('store_code', 'VW001').maybeSingle();
+    if (r.error || !r.data) return args;
+    defaultUnitStoreId = (r.data as { id: string }).id;
+  }
+  const unitId = defaultUnitStoreId;
+  return { ...args, p_payload: { ...payload, lines: lines.map((l: any) => (l && typeof l === 'object' && !('usage_unit_id' in l) ? { ...l, usage_unit_type: 'STORE', usage_unit_id: unitId } : l)) } };
+}
+
 /** 呼叫 ga_ws_* 函式（回傳 {ok,status,data,error,...} 的 jsonb）；網路層錯誤直接丟出。 */
 export async function callFn(client: any, name: string, args: Record<string, unknown>): Promise<any> {
+  if (autoUsageUnit && name === 'ga_ws_pay_request_create') args = await withDefaultUsageUnit(args);
   const r = await client.rpc(name, args);
   if (r.error) return { ok: false, status: 0, error: r.error.message, code: r.error.code };
   return r.data;

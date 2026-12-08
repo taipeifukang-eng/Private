@@ -26,7 +26,7 @@ type Ref = {
 };
 type Row = {
   rowNo: number; name: string; quantity: number; ok: boolean; errors: string[]; partCode: string | null; partCreated: boolean; propertyType: string | null;
-  firstPropertyNo: string | null; lastPropertyNo: string | null; firstAssetCode: string | null; lastAssetCode: string | null; holderKind: string | null;
+  firstPropertyNo: string | null; lastPropertyNo: string | null; firstAssetCode: string | null; lastAssetCode: string | null; holderKind: string | null; dposWarning?: string | null;
 };
 type Summary = { total: number; okCount: number; errorCount: number; equipmentCount: number; skippedExamples?: number };
 type Result = { dryRun: boolean; committed: boolean; alreadyImported: boolean; batchId: string | null; fileName: string; canCommit: boolean; summary: Summary; rows: Row[]; todoLink?: { linked: boolean; error?: string } };
@@ -290,7 +290,7 @@ const previewRow = computed(() => preview.value?.rows[0] || null);
                     <td class="mono">{{ r.partCode || "—" }}<span v-if="r.partCreated" class="tag">新建</span></td>
                     <td>{{ r.propertyType ? propertyTypeText(r.propertyType) : "—" }}</td>
                     <td class="mono">{{ numberText(r) }}</td><td class="mono">{{ cardText(r) }}</td>
-                    <td><span v-if="r.ok" class="ok">通過</span><ul v-else class="errs"><li v-for="(m, i) in r.errors" :key="i">{{ m }}</li></ul></td>
+                    <td><span v-if="r.ok" class="ok">通過</span><ul v-else class="errs"><li v-for="(m, i) in r.errors" :key="i">{{ m }}</li></ul><p v-if="r.dposWarning" class="dpos-warn" data-testid="import-dpos-warning">警告：{{ r.dposWarning }}</p></td>
                   </tr>
                   <tr v-if="!shownRows.length"><td colspan="8" class="empty">沒有符合的資料列</td></tr>
                 </tbody>
@@ -415,6 +415,7 @@ tr.bad { background: #fdecec; }
 :root[data-theme="dark"] tr.bad { background: #4a1f1f; }
 .ok { color: var(--primary); font-weight: 600; }
 .errs { margin: 0; padding-left: 16px; color: var(--danger); }
+.dpos-warn { margin: 4px 0 0; color: #8a5a00; font-size: 13px; }
 .empty { text-align: center; color: var(--muted); padding: 18px; }
 .mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tag { margin-left: 6px; font-size: 12px; border: 1px solid var(--primary); color: var(--primary); border-radius: 999px; padding: 0 6px; }

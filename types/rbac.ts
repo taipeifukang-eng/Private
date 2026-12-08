@@ -134,6 +134,7 @@ export const FEATURE_NAMES: Record<string, string> = {
   stocktake: '盤點作業', // general_affairs.stocktake.*
   handover: '交接作業', // general_affairs.handover.*
   custody: '保管設備', // general_affairs.custody.view
+  asset_cost: '設備與財產金額', // general_affairs.asset_cost.view（第一期 A 組，補丁 119）
   equipment_trip: '設備出勤紀錄', export: '報表匯出', export_download: '匯出檔案下載',
   export_meal: '膳食費匯出', export_stores: '門市資料匯出', export_support: '支援資料匯出',
   facility: '設施管理',

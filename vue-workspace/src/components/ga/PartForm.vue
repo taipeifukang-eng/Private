@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api } from "../../api";
 import { isNewPartCode, type PartFormValue } from "../../lib/ga-parts";
 import { useSession } from "../../stores";
 import { LABEL_NOTE_MAX } from "../../../../lib/workspace/general-affairs/label-hint-rules";
-import { WARRANTY_REQUIRED_MESSAGE } from "../../../../lib/workspace/general-affairs/item-master-rules";
+import { DPOS_CODE_MAX, WARRANTY_REQUIRED_MESSAGE, dposDuplicateMessage, type DposDuplicate } from "../../../../lib/workspace/general-affairs/item-master-rules";
 import PartMultiPicker, { type PickedPart } from "./PartMultiPicker.vue";
 
 // G03 料件欄位表單（新增頁與列表的編輯視窗共用）。
@@ -153,9 +153,30 @@ async function saveCompat() {
   }
 }
 
+// 第一期 B 組：DPOS 貨號重複提示（只提示、不擋存）。輸入停下 0.4 秒後查一次，排除自己。
+const dposDups = ref<DposDuplicate[]>([]);
+const dposMessage = computed(() => dposDuplicateMessage(dposDups.value));
+let dposTimer: ReturnType<typeof setTimeout> | undefined;
+let dposSeq = 0;
+function checkDpos(delay = 400) {
+  if (dposTimer) clearTimeout(dposTimer);
+  const v = (model.value.dpos_code || "").trim();
+  if (!v) { dposDups.value = []; dposSeq++; return; }
+  dposTimer = setTimeout(async () => {
+    const n = ++dposSeq;
+    try {
+      const r = await api<{ data: DposDuplicate[] }>(`general-affairs/parts/dpos-dup?dpos=${encodeURIComponent(v)}${props.partId ? `&exclude=${props.partId}` : ""}`);
+      if (n === dposSeq) dposDups.value = r.data || [];
+    } catch { if (n === dposSeq) dposDups.value = []; }
+  }, delay);
+}
+watch(() => model.value.dpos_code, () => checkDpos());
+onBeforeUnmount(() => { if (dposTimer) clearTimeout(dposTimer); });
+
 onMounted(() => {
   void loadCategories().then(loadPreview);
   void loadPartExtras();
+  checkDpos(0);
 });
 watch(() => props.partId, () => void loadPartExtras());
 </script>
@@ -195,6 +216,8 @@ watch(() => props.partId, () => void loadPartExtras());
       </template>
     </fieldset>
     <label>條碼<input v-model="model.barcode" maxlength="60" :disabled="disabled" autocomplete="off" /></label>
+    <label><span>DPOS 貨號<small class="hint"> 選填，可以不填</small></span><input v-model="model.dpos_code" :maxlength="DPOS_CODE_MAX" :disabled="disabled" autocomplete="off" data-testid="part-dpos" /><span v-if="errors?.dpos_code" class="field-error">{{ errors.dpos_code }}</span></label>
+    <p v-if="dposMessage" class="notice" role="status" data-testid="part-dpos-dup">{{ dposMessage }}</p>
     <div class="three">
       <label><span>品牌<span v-if="currentCat?.requires_brand" class="required"> 品類要求</span></span><input v-model="model.brand" maxlength="60" :disabled="disabled" /></label>
       <label><span>型號<span v-if="currentCat?.requires_model" class="required"> 品類要求</span></span><input v-model="model.model" maxlength="60" :disabled="disabled" /></label>

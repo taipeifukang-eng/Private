@@ -32,7 +32,7 @@ const RULE_TEXT: Record<string, string> = {
   custodian: "選填（要搭配使用單位）",
 };
 const EXAMPLE_TEXT: Record<string, string> = {
-  part_code: "01MONI001", item_category_code: "MONI", name: "27 吋螢幕", spec: "27 吋 FHD", brand: "華碩", model: "VA27EHE", serial_number: "SN123456（數量 1 才填）",
+  part_code: "01MONI001", dpos_code: "DP-100234", item_category_code: "MONI", name: "27 吋螢幕", spec: "27 吋 FHD", brand: "華碩", model: "VA27EHE", serial_number: "SN123456（數量 1 才填）",
   acquired_at: "2025-03-15", amount_gross: "25000", amount_net: "23810", quantity: "2", asset_class_code: "71", useful_life_years: "5",
   store_code: "ZT01", department: "財務部", custodian: "A0123 或 王小明", location: "WH01", location_detail: "收銀台旁", legacy_property_no: "A-0123",
   status: "使用中", notes: "舊帳號 12 號",
@@ -45,7 +45,7 @@ export function openingGuideSections(): GuideSection[] {
     {
       title: "先看這 6 步",
       bullets: [
-        `1. 到「${OPENING_SHEET_NAME}」分頁填資料。第一列是欄位名稱，請不要改名、不要刪欄或換欄位順序（名稱後面的「*」「△」符號可以留著）。`,
+        `1. 到「${OPENING_SHEET_NAME}」分頁填資料。第一列是欄位名稱，請不要改名（名稱後面的「*」「△」符號可以留著）；匯入時以欄位名稱辨識、不看欄位順序，舊版範本沒有「DPOS 貨號」這一欄也可以照常匯入。`,
         `2. 第 2、3 列是範例，名稱開頭有「${OPENING_EXAMPLE_MARK}」，匯入時會自動略過，可以保留也可以刪掉。你的資料從第 4 列開始，一列填一件設備，或一批同款設備（用「數量」欄）。`,
         "3. 欄位名稱後面有「*」的一定要填；有「△」的是「二擇一」或「三選一」，規則在下面「怎麼填才對」。",
         "4. 有下拉選單的欄位（品類代碼、資產分類碼、門市代碼、使用單位、庫存位置、狀態）可以直接選；選單裡沒有的，請到「代碼對照」分頁確認，或請系統管理員先建立。",
@@ -72,6 +72,7 @@ export function openingGuideSections(): GuideSection[] {
       title: "怎麼填才對",
       bullets: [
         "【品號與品類代碼：二擇一】已經有品號（新品號或舊料號都可以）就填「品號」；沒有品號就填「品類代碼」（4 碼英文，例如 MONI），系統會自動建立新品號。品號還沒有指定品類時，要同時填「品類代碼」，系統會一併改成新品號；品號與品類代碼不一致會報錯。",
+        "【DPOS 貨號：選填】DPOS 系統的貨號，一個品號一格、可以不填，也不要求不重複。新品號會一併記下；已有的品號若主檔還沒有貨號，會補上；主檔已經有不同的貨號時維持原值，預檢會提示。本期不做 DPOS 系統自動對帳。",
         "【放在哪裡：三選一】門市設備填「門市代碼」（保管人由系統帶現任店長，不用填）；總部設備填「使用單位」，可再填「保管人」（員工編號或姓名）；還沒發放、放在倉庫的設備填「庫存位置」（保管人顯示為總務）。三種只能填一種；填了門市代碼就不要再填其他兩種。",
         "【日期】「取得日期」填 YYYY-MM-DD（例如 2025-03-15），或用 Excel 日期格式都可以；系統用它產生設備卡號。",
         `【數量】留空視為 1。同一列填數量 2 以上＝同一批：財產編號共用同一個流水號、每件加 3 碼子編碼（001、002…），並且每件各自建一張設備卡。數量大於 1 時，「序號」與「舊財產編號」要留空（每件不同，請分列填寫）。單一列的數量最多 ${MAX_OPENING_ROW_QUANTITY} 件，超過請分成多列；整份檔案合計仍可到 ${fmt(MAX_OPENING_QUANTITY)} 件。`,
@@ -139,7 +140,7 @@ export function openingExampleRows(ref: OpeningTemplateReference): Array<Record<
   const loc = ref.locations[0];
   const date = (y: number, m: number, d: number) => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
   return [
-    { name: `${OPENING_EXAMPLE_MARK}27 吋螢幕（門市設備、同款 2 台）`, item_category_code: cat1?.code || "MONI", spec: "27 吋 FHD", brand: "華碩", model: "VA27EHE", acquired_at: date(2025, 3, 15),
+    { name: `${OPENING_EXAMPLE_MARK}27 吋螢幕（門市設備、同款 2 台）`, dpos_code: "DP-100234", item_category_code: cat1?.code || "MONI", spec: "27 吋 FHD", brand: "華碩", model: "VA27EHE", acquired_at: date(2025, 3, 15),
       amount_gross: 25000, amount_net: 23810, quantity: 2, asset_class_code: cat1?.default_asset_class_code || "71", useful_life_years: Number(cat1?.default_useful_life_years || 5),
       store_code: store, location_detail: "收銀台旁", status: "使用中", notes: "範例列，匯入時自動略過" },
     { name: `${OPENING_EXAMPLE_MARK}伺服器（倉庫設備、單件列帳）`, item_category_code: cat2?.code || "COMP", spec: "2U 機架式", brand: "Dell", model: "R750", serial_number: "SN-EXAMPLE-01", acquired_at: date(2024, 11, 2),

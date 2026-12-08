@@ -1,6 +1,6 @@
 // 料件（品號）表單 <-> API 欄位轉換（新增頁與列表編輯共用）。
 import { LABEL_NOTE_MAX } from "../../../lib/workspace/general-affairs/label-hint-rules";
-import { WARRANTY_MONTHS_MAX, WARRANTY_REQUIRED_MESSAGE } from "../../../lib/workspace/general-affairs/item-master-rules";
+import { DPOS_CODE_MAX, DPOS_CODE_TOO_LONG_MESSAGE, WARRANTY_MONTHS_MAX, WARRANTY_REQUIRED_MESSAGE } from "../../../lib/workspace/general-affairs/item-master-rules";
 
 export type PartFormValue = {
   name: string; part_code: string; barcode: string; brand: string; model: string; specification: string; description: string;
@@ -14,6 +14,8 @@ export type PartFormValue = {
   item_category_id: string;
   /** 改號前的舊代碼（唯讀顯示）。 */
   legacy_part_code: string;
+  /** DPOS 貨號（選填、不唯一；一個品號一格）。 */
+  dpos_code: string;
 };
 
 /** 新格式品號（管理分類 2 碼 + 品類英文 4 碼 + 流水 3 碼，例 01MONI001）。 */
@@ -23,7 +25,7 @@ export function emptyPart(): PartFormValue {
   return {
     name: "", part_code: "", barcode: "", brand: "", model: "", specification: "", description: "",
     base_unit: "", purchase_unit: "", purchase_to_base_rate: "", minimum_issue_qty: "1",
-    allow_fractional_issue: false, allow_unpacking: false, tags: "", notes: "", is_active: true, default_warranty_months: "", label_position_note: "", item_category_id: "", legacy_part_code: "",
+    allow_fractional_issue: false, allow_unpacking: false, tags: "", notes: "", is_active: true, default_warranty_months: "", label_position_note: "", item_category_id: "", legacy_part_code: "", dpos_code: "",
   };
 }
 
@@ -35,7 +37,7 @@ export function partFromRow(row: Record<string, any>): PartFormValue {
     purchase_unit: s(row.purchase_unit), purchase_to_base_rate: s(row.purchase_to_base_rate), minimum_issue_qty: s(row.minimum_issue_qty || 1),
     allow_fractional_issue: !!row.allow_fractional_issue, allow_unpacking: !!row.allow_unpacking,
     tags: Array.isArray(row.tags) ? row.tags.join(", ") : "", notes: s(row.notes), is_active: row.is_active !== false, default_warranty_months: s(row.default_warranty_months), label_position_note: s(row.label_position_note),
-    item_category_id: s(row.item_category_id), legacy_part_code: s(row.legacy_part_code),
+    item_category_id: s(row.item_category_id), legacy_part_code: s(row.legacy_part_code), dpos_code: s(row.dpos_code),
   };
 }
 
@@ -48,6 +50,7 @@ export function partPayload(v: PartFormValue, opts: { canSeeNotes: boolean; unit
     tags: v.tags.split(/[,，]/).map((t) => t.trim()).filter(Boolean), is_active: v.is_active,
     default_warranty_months: v.default_warranty_months.trim() === "" ? null : Number(v.default_warranty_months),
     label_position_note: v.label_position_note,
+    dpos_code: v.dpos_code,
   };
   // 品號：新增時選了品類就由系統取號（不送代碼）；新格式品號由系統產生，編輯時不送；舊代碼未指定品類前仍可編輯。
   if (opts.creating && v.item_category_id) {
@@ -75,6 +78,7 @@ export function validatePartForm(v: PartFormValue, opts: { creating?: boolean; r
     const n = Number(w);
     if (!Number.isInteger(n) || n < 0 || n > WARRANTY_MONTHS_MAX) errors.default_warranty_months = `預設保固月數請填 0 到 ${WARRANTY_MONTHS_MAX} 的整數`;
   } else if (opts.requiresWarranty) errors.default_warranty_months = WARRANTY_REQUIRED_MESSAGE;
+  if (Array.from(v.dpos_code.trim()).length > DPOS_CODE_MAX) errors.dpos_code = DPOS_CODE_TOO_LONG_MESSAGE;
   if (Array.from(v.label_position_note.trim()).length > LABEL_NOTE_MAX) errors.label_position_note = `貼標位置說明最多 ${LABEL_NOTE_MAX} 字`;
   if (!v.base_unit.trim()) errors.base_unit = "請輸入基本庫存單位";
   if (v.purchase_unit.trim() && v.purchase_unit.trim().toUpperCase() !== v.base_unit.trim().toUpperCase()) {

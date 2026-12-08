@@ -21,9 +21,10 @@ test('總務角色：從全站選單進入服務中心；側欄分組照舊版�
     await expect(side.getByRole('button', { name: '保固管理', exact: true }).first()).toBeVisible();
     await expect(side.getByRole('button', { name: 'QR 標籤列印', exact: true }).first()).toBeVisible();
     await expect(side.getByRole('link', { name: /QR 標籤列印/ })).toHaveCount(0);
-    // 「規劃中」的項目照舊顯示且不可點
+    // 盤點已上線、設施併入設備卡（整併第二批）：庫存管理底下是可點的按鈕，不再有「規劃中」的不可點項目
     await expandGroup(page, '庫存管理');
-    await expect(side.locator('.ga-link.disabled', { hasText: '盤點' }).first()).toBeVisible();
+    await expect(side.getByRole('button', { name: '庫存總覽', exact: true })).toBeVisible();
+    await expect(side.locator('.ga-link.disabled', { hasText: '盤點' })).toHaveCount(0);
     // 入口頁列出可用的新版功能
     await openGaSide(page);
     await page.keyboard.press('Escape');
@@ -34,22 +35,21 @@ test('總務角色：從全站選單進入服務中心；側欄分組照舊版�
   }
 });
 
-test('側欄開啟新版頁籤：分類、料件、型號與適用料件設定都以新頁籤出現；再次點同一項會切回已開的頁籤，不重複開', async ({ browser }, testInfo) => {
+test('側欄開啟新版頁籤：商品主檔設定與料件頁都以新頁籤出現；再次點同一項會切回已開的頁籤，不重複開', async ({ browser }, testInfo) => {
   const { ctx, page, errors } = await pageFor(browser, 'ga_staff', testInfo);
   try {
     await openGaCenter(page);
-    await gaNavTo(page, '設備分類', '設備管理');
-    await expect(page.getByRole('heading', { name: '設備分類', exact: true }).locator('visible=true')).toBeVisible();
-    await gaNavTo(page, '公司設備型號', '設備管理');
-    await expect(page.getByRole('heading', { name: '公司設備型號', exact: true }).locator('visible=true')).toBeVisible();
-    await gaNavTo(page, '適用料件設定', '料件管理');
-    await expect(page.getByRole('heading', { name: '適用料件設定', exact: true }).locator('visible=true')).toBeVisible();
+    // 整併第二批：設備分類、公司設備型號、適用料件設定已退場，分類與品號都在「商品主檔設定」
+    await gaNavTo(page, '商品主檔設定');
+    await expect(page.getByRole('heading', { name: '商品主檔設定', exact: true }).locator('visible=true')).toBeVisible();
+    await gaNavTo(page, '新增料件', '料件管理');
+    await expect(page.getByRole('heading', { name: '新增料件', exact: true }).locator('visible=true')).toBeVisible();
     await gaNavTo(page, '料件列表', '料件管理');
     await expect(page.getByRole('heading', { name: '料件列表', exact: true }).locator('visible=true')).toBeVisible();
     const tabs = await page.locator('[role="tab"]').count();
-    await gaNavTo(page, '適用料件設定', '料件管理'); // 已開著：切過去
+    await gaNavTo(page, '新增料件', '料件管理'); // 已開著：切過去
     expect(await page.locator('[role="tab"]').count()).toBe(tabs);
-    await expect(page.getByRole('heading', { name: '適用料件設定', exact: true }).locator('visible=true')).toBeVisible();
+    await expect(page.getByRole('heading', { name: '新增料件', exact: true }).locator('visible=true')).toBeVisible();
     expect(await noPageOverflow(page)).toBe(true);
     expect(errors).toEqual([]);
   } finally {
@@ -116,9 +116,13 @@ test('舊網址入口仍可用：選單的「服務中心首頁」是新版頁�
   const { ctx, page } = await pageFor(browser, 'ga_staff', testInfo);
   try {
     await openGaCenter(page);
+    await expect(page.getByRole('heading', { name: '新版已可使用', exact: true }).locator('visible=true')).toBeVisible();
+    // 整併第二批後所有項目都已移植，沒有舊頁項目時不再顯示「開啟舊版服務中心首頁」連結；若仍有，必須是另開分頁的舊網址
     const link = page.getByRole('link', { name: /開啟舊版服務中心首頁/ }).locator('visible=true');
-    await expect(link).toHaveAttribute('href', /\/general-affairs$/);
-    await expect(link).toHaveAttribute('target', '_blank');
+    if (await link.count()) {
+      await expect(link).toHaveAttribute('href', /\/general-affairs$/);
+      await expect(link).toHaveAttribute('target', '_blank');
+    }
   } finally {
     await ctx.close();
   }

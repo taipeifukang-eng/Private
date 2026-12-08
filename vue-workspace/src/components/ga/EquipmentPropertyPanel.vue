@@ -8,7 +8,7 @@ import { ASSET_CLASSES, PROPERTY_TYPE_LABELS, type PropertyType } from "../../..
 
 // 設備詳情的「財產與保管」區塊（商品主檔，規格第 0、3、4 節）：品號、財產編號、列帳／列管、資產分類、取得金額、保管人與放置處、安裝於；
 // 以及「改判斷」（必填原因、留紀錄；已建檔確認的設備不能改，要走異動流程）與「安裝於」（加購零件換裝，財產編號不變，留事件）。
-const props = defineProps<{ asset: Record<string, any>; canProperty: boolean; canManage: boolean }>();
+const props = defineProps<{ asset: Record<string, any>; canProperty: boolean; canManage: boolean; /** 沒有金額權限時傳 false：不顯示取得金額（預設顯示；伺服器沒送金額欄位時也自動不顯示） */ showCost?: boolean }>();
 const emit = defineEmits<{ changed: [] }>();
 
 const a = computed(() => props.asset);
@@ -150,7 +150,7 @@ async function submitInstall(detach: boolean) {
       <div><dt>財產編號</dt><dd data-testid="eq-property-no">{{ a.property_no || (a.property_type === "NONE" ? "不編財產編號" : "尚未產生") }}</dd></div>
       <div><dt>財產類別</dt><dd data-testid="eq-property-type">{{ typeLabel }}</dd></div>
       <div><dt>資產分類</dt><dd>{{ a.asset_class ? `${a.asset_class.code} ${a.asset_class.name}` : "—" }}</dd></div>
-      <div><dt>取得金額（含稅／未稅）</dt><dd>{{ formatMoney(a.acquisition_amount_gross) }} / {{ formatMoney(a.acquisition_amount_net) }}</dd></div>
+      <div v-if="showCost !== false && 'acquisition_amount_gross' in a" data-testid="eq-acq-cost"><dt>取得金額（含稅／未稅）</dt><dd>{{ formatMoney(a.acquisition_amount_gross) }} / {{ formatMoney(a.acquisition_amount_net) }}</dd></div>
       <div><dt>耐用年數</dt><dd>{{ a.useful_life_years == null ? "—" : `${Number(a.useful_life_years)} 年` }}</dd></div>
       <div><dt>建檔狀態</dt><dd data-testid="eq-registration">{{ confirmed ? "已建檔確認" : "草稿（確認前可改判斷）" }}</dd></div>
       <div><dt>舊財產編號</dt><dd>{{ a.legacy_property_no || "—" }}</dd></div>

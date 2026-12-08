@@ -25,7 +25,14 @@ const db = () => adminDb();
 const key = () => crypto.randomUUID();
 const j = async (r: any) => ({ status: r.status(), body: await r.json().catch(() => ({})) });
 const get = async (k: string, p: string) => j(await apis[k].get(p));
-const send = async (k: string, method: 'post' | 'patch' | 'put', p: string, data?: unknown) => j(await (apis[k] as any)[method](p, { data: data ?? {} }));
+// 第一期 C 組：送簽時每列都要有使用單位；這支測試與使用單位無關，建立請款單的明細沒選時自動補測試門市 VW001。
+let unitStoreId = '';
+const withUnit = async (p: string, data: any) => {
+  if (!(p === PR && data && Array.isArray(data.lines))) return data;
+  if (!unitStoreId) unitStoreId = ((await adminDb().from('stores').select('id').eq('store_code', 'VW001').single()).data as any).id;
+  return { ...data, lines: data.lines.map((l: any) => (l && typeof l === 'object' && !('usage_unit_id' in l) ? { ...l, usage_unit_type: 'STORE', usage_unit_id: unitStoreId } : l)) };
+};
+const send = async (k: string, method: 'post' | 'patch' | 'put', p: string, data?: unknown) => j(await (apis[k] as any)[method](p, { data: (await withUnit(p, data)) ?? {} }));
 const rpcOk = async (who: Ga45Key, name: string, args: Record<string, unknown>) => {
   const r: any = await callFn(users[who].client, name, args);
   expect(r.ok, JSON.stringify(r)).toBe(true);

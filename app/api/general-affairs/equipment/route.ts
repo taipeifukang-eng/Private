@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { canManageEquipment } from '@/lib/general-affairs/equipment/access';
+import { LEGACY_BASIC_SELECT, legacyAssetAccess, legacyAttachCost } from '@/lib/general-affairs/equipment/asset-access';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +30,6 @@ const EQUIPMENT_LIST_SELECT: string = `
   installed_at,
   purchased_at,
   activated_at,
-  purchase_amount,
   specs,
   tags,
   notes,
@@ -38,6 +38,13 @@ const EQUIPMENT_LIST_SELECT: string = `
   image_path,
   created_at,
   updated_at,
+  store:stores(id, store_code, store_name, short_name),
+  part:ga_parts(id, name, part_code, item_category:ga_item_categories(id, name, code, mgmt_code))
+`;
+
+// 第一期 A 組：店長（沒有設備查看權限）只給白名單欄位；購入金額只有 general_affairs.asset_cost.view 才給（資料庫也鎖了金額欄，見補丁 119）。
+const EQUIPMENT_BASIC_SELECT: string = `
+  ${LEGACY_BASIC_SELECT},
   store:stores(id, store_code, store_name, short_name),
   part:ga_parts(id, name, part_code, item_category:ga_item_categories(id, name, code, mgmt_code))
 `;
@@ -122,6 +129,8 @@ export async function GET(request: NextRequest) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return jsonError('未登入', 401);
+    const access = await legacyAssetAccess(supabase, user.id);
+    if (!access) return jsonError('沒有設備查看權限', 403);
 
     const { searchParams } = new URL(request.url);
     const { page, pageSize, from, to } = getPagination(searchParams);
@@ -136,13 +145,17 @@ export async function GET(request: NextRequest) {
     const onboardingStatus = searchParams.get('onboardingStatus')?.trim();
 
     const runEquipmentQuery = async (includeQrFields: boolean) => {
+      const select = access.level === 'basic' ? EQUIPMENT_BASIC_SELECT : includeQrFields ? EQUIPMENT_QR_SELECT : EQUIPMENT_LIST_SELECT;
       let query = supabase
         .from('ga_equipment')
-        .select(includeQrFields ? EQUIPMENT_QR_SELECT : EQUIPMENT_LIST_SELECT, { count: 'exact' })
+        .select(select, { count: 'exact' })
         .is('deleted_at', null);
 
       if (search) {
-        query = query.or(`name.ilike.%${search}%,asset_code.ilike.%${search}%,barcode.ilike.%${search}%,brand.ilike.%${search}%,model.ilike.%${search}%,serial_number.ilike.%${search}%`);
+        // 基本層級只能用名稱與編號搜尋，避免用序號、品牌型號探測看不到的欄位。
+        query = access.level === 'basic'
+          ? query.or(`name.ilike.%${search}%,asset_code.ilike.%${search}%`)
+          : query.or(`name.ilike.%${search}%,asset_code.ilike.%${search}%,barcode.ilike.%${search}%,brand.ilike.%${search}%,model.ilike.%${search}%,serial_number.ilike.%${search}%`);
       }
       if (storeId) query = query.eq('store_id', storeId);
       if (status) query = query.eq('status', status);
@@ -160,10 +173,12 @@ export async function GET(request: NextRequest) {
 
     if (error) throw error;
     const equipmentRows = (data || []) as unknown as Array<Record<string, unknown> & { qr_token?: string | null }>;
+    await legacyAttachCost(supabase, access, equipmentRows as any);
 
     return NextResponse.json({
       success: true,
       data: equipmentRows.map(withQrScanPath),
+      permissions: { level: access.level, seeCost: access.cost },
       meta: {
         page,
         pageSize,

@@ -12,6 +12,7 @@ import {
   warrantyInput, warrantyRanges, warrantyState, WARRANTY_FILTERS, type AssetKind, type AssetLevel, type WarrantyFilter,
 } from "./asset-fields";
 import { normalizeMovePreview } from "./asset-move";
+import { dropCostFromPatch, mergeCostRows, stripAssetCost } from "./asset-cost-rules";
 import { SCRAP_MESSAGES } from "./scrap-rules";
 import { isUuid, orIlike, pagingMeta, parsePaging } from "./rules";
 import { SIGNED_URL_SECONDS } from "./upload-rules";
@@ -20,11 +21,13 @@ import { hasGaCenterSwitch } from "./members";
 
 const BUCKET = "general-affairs-attachments";
 // 商品主檔與財產編號（2026-12-04）：品號、財產編號、列帳／列管、放置處、安裝於。
-const PROPERTY = "part_id,property_type,property_no,legacy_property_no,asset_class_code,acquisition_amount_gross,acquisition_amount_net,useful_life_years,registration_status,use_department_id,inventory_location_id,custodian_employee_id,installed_in_equipment_id";
+// 第一期 A 組：購入／取得金額三欄（purchase_amount、acquisition_amount_gross、acquisition_amount_net）不在任何一般查詢欄位內；資料庫也對 authenticated 鎖了這三欄。
+// 有 general_affairs.asset_cost.view 的人，另由 ga_ws_equipment_cost 取值再合併（attachCost）。
+const PROPERTY = "part_id,property_type,property_no,legacy_property_no,asset_class_code,useful_life_years,registration_status,use_department_id,inventory_location_id,custodian_employee_id,installed_in_equipment_id";
 const QR = "qr_token,qr_token_issued_at,qr_token_revoked_at";
 const ONBOARDING = "onboarding_status,onboarding_review_note,onboarding_reviewed_at,onboarding_reviewed_by,onboarding_requires_primary_photo,onboarding_requires_label_photo";
 const FULL_SELECT: Record<AssetKind, string> = {
-  equipment: `id,store_id,name,asset_code,barcode,brand,model,serial_number,status,criticality,area,location_detail,purpose,installed_at,purchased_at,activated_at,purchase_amount,specs,tags,notes,has_warranty,warranty_end_date,image_path,created_at,updated_at,${PROPERTY},${ONBOARDING},${QR}`,
+  equipment: `id,store_id,name,asset_code,barcode,brand,model,serial_number,status,criticality,area,location_detail,purpose,installed_at,purchased_at,activated_at,specs,tags,notes,has_warranty,warranty_end_date,image_path,created_at,updated_at,${PROPERTY},${ONBOARDING},${QR}`,
 };
 const BASIC_SELECT: Record<AssetKind, string> = {
   equipment: basicSelect("equipment"),
@@ -45,19 +48,20 @@ const NOUN: Record<AssetKind, string> = { equipment: "設備" };
 /** 設施舊 API 停用說明（整併第二批）。 */
 export const FACILITY_RETIRED_MESSAGE = "設施已併入設備清冊（管理分類 07 設施），請改用設備清冊與期初建檔";
 
-export type AssetAccess = { level: AssetLevel; manage: boolean; storeIds: string[] | null; facilityOnly?: boolean };
+export type AssetAccess = { level: AssetLevel; manage: boolean; storeIds: string[] | null; facilityOnly?: boolean; /** 有 general_affairs.asset_cost.view（只有完整層級可能為 true） */ cost: boolean };
 
 /** 取得登入者對這類資產的存取層級。有查看或管理權限看全部欄位；只有店長名單身分看自己門市的基本欄位；其餘 403。 */
 export async function assetAccess(ctx: Context, kind: AssetKind): Promise<AssetAccess> {
   const manage = dbCan(ctx.permissions, PERMS[kind].manage);
-  if (manage || dbCan(ctx.permissions, PERMS[kind].view)) return { level: "full", manage, storeIds: null };
+  const cost = dbCan(ctx.permissions, GA.assetCostView);
+  if (manage || dbCan(ctx.permissions, PERMS[kind].view)) return { level: "full", manage, storeIds: null, cost };
   // D11：設施查看／管理只能看、改 07 設施卡（範圍由資料庫列級權限限制；非 07 卡讀不到、改不了）。刪除、恢復、更正門市仍要設備管理權限。
-  if (kind === "equipment" && dbCan(ctx.permissions, GA.facilityView, GA.facilityManage)) return { level: "full", manage: dbCan(ctx.permissions, GA.facilityManage), storeIds: null, facilityOnly: true };
+  if (kind === "equipment" && dbCan(ctx.permissions, GA.facilityView, GA.facilityManage)) return { level: "full", manage: dbCan(ctx.permissions, GA.facilityManage), storeIds: null, facilityOnly: true, cost };
   if (!hasGaCenterSwitch(ctx)) throw new GaError(403, `沒有${NOUN[kind]}查看權限`);
   const mine = ((await must(adminClient().from("store_managers").select("store_id").eq("user_id", ctx.user.id))) as any[]) || [];
   const storeIds = Array.from(new Set(mine.map((r) => r.store_id as string)));
   if (!storeIds.length) throw new GaError(403, `沒有${NOUN[kind]}查看權限`);
-  return { level: "basic", manage: false, storeIds };
+  return { level: "basic", manage: false, storeIds, cost: false };
 }
 
 function requireManage(ctx: Context, kind: AssetKind) {
@@ -313,7 +317,7 @@ async function list(ctx: Context, kind: AssetKind, url: URL) {
     .order(sortBy, { ascending }).order("id").range(from, to);
   if (res.error) throw dbError(res.error);
   const rows = ((res.data || []) as any[]).map(({ ga_parts: _join, ...r }) => ({ ...r }));
-  await Promise.all([relations(kind, rows, access.level), thumbnails(kind, rows), access.level === "full" && url.searchParams.get("withWarrantyDocs") === "1" ? warrantyDocuments(kind, rows) : Promise.resolve()]);
+  await Promise.all([relations(kind, rows, access.level), thumbnails(kind, rows), attachCost(ctx, access, rows), access.level === "full" && url.searchParams.get("withWarrantyDocs") === "1" ? warrantyDocuments(kind, rows) : Promise.resolve()]);
 
   // 統計卡（符合目前篩選的精確筆數，不是只算這一頁）
   const count = async (extra?: (q: any) => any) => {
@@ -342,22 +346,38 @@ async function list(ctx: Context, kind: AssetKind, url: URL) {
     warrantyBuckets = Object.fromEntries(counts);
   }
   return respond({
-    data: rows.map((r) => pickAssetFields(kind, r, access.level)),
+    data: rows.map((r) => pickAssetFields(kind, r, access.level, new Date(), access.cost)),
     meta: pagingMeta(page, pageSize, total),
     total,
     stats: { total, attention, warrantyAttention, ...(warrantyBuckets ? { warrantyBuckets } : {}) },
-    permissions: { manage: access.manage, level: access.level, seeFull: access.level === "full", facilityOnly: access.facilityOnly === true },
+    permissions: { manage: access.manage, level: access.level, seeFull: access.level === "full", seeCost: access.cost, facilityOnly: access.facilityOnly === true },
   });
 }
 
 // ---------------------------------------------------------------------------------------- 詳情
+/** 金額欄位：有權限者從資料庫取值函式讀出再合併；沒有權限的人這幾個鍵根本不存在。rows 必須是已通過範圍檢查的資產。 */
+async function attachCost(ctx: Context, access: Pick<AssetAccess, "cost" | "level">, rows: any[]) {
+  if (!access.cost || access.level !== "full" || !rows.length) return;
+  for (let i = 0; i < rows.length; i += 500) {
+    const chunk = rows.slice(i, i + 500);
+    const r = await rpc(ctx, "ga_ws_equipment_cost", { p_ids: chunk.map((x) => x.id) });
+    mergeCostRows(chunk, r.data);
+  }
+}
+
 async function loadOne(ctx: Context, kind: AssetKind, id: string, access: AssetAccess) {
   requireUuid(id, `${NOUN[kind]} id`);
-  let q = (ctx.auth as any).from(ASSET_TABLE[kind]).select(access.level === "full" ? "*" : BASIC_SELECT[kind]).eq("id", id).is("deleted_at", null);
+  // 先用使用者身分確認這張卡「看得到」（列級權限＋店長門市範圍），完整層級再以服務端身分讀整列（資料庫對一般登入身分鎖了金額欄，不能用 select *）並拿掉金額欄。
+  let q = (ctx.auth as any).from(ASSET_TABLE[kind]).select(access.level === "full" ? "id" : BASIC_SELECT[kind]).eq("id", id).is("deleted_at", null);
   if (access.storeIds) q = q.in("store_id", access.storeIds);
   const row = (await must(q.maybeSingle())) as any;
   if (!row) throw new GaError(404, `找不到${NOUN[kind]}`);
-  return { ...row };
+  if (access.level !== "full") return { ...row };
+  const full = (await must((adminClient() as any).from(ASSET_TABLE[kind]).select("*").eq("id", id).is("deleted_at", null).maybeSingle())) as any;
+  if (!full) throw new GaError(404, `找不到${NOUN[kind]}`);
+  const out = stripAssetCost(full);
+  await attachCost(ctx, access, [out]);
+  return out;
 }
 
 async function warnings(ctx: Context, kind: AssetKind, row: Record<string, any>) {
@@ -382,9 +402,9 @@ async function one(ctx: Context, kind: AssetKind, rawId: string) {
     .eq("asset_type", ASSET_TYPE[kind]).eq("asset_id", row.id).in("status", ["PENDING_HANDOVER", "PENDING_RECEIVE"]).maybeSingle();
   row.open_transfer = t.error ? null : t.data || null;
   return respond({
-    data: pickAssetFields(kind, row, access.level),
+    data: pickAssetFields(kind, row, access.level, new Date(), access.cost),
     warnings: access.level === "full" ? await warnings(ctx, kind, row) : [],
-    permissions: { manage: access.manage, level: access.level, seeFull: access.level === "full" },
+    permissions: { manage: access.manage, level: access.level, seeFull: access.level === "full", seeCost: access.cost },
   });
 }
 
@@ -407,11 +427,13 @@ async function update(ctx: Context, kind: AssetKind, request: NextRequest, rawId
   const expected = typeof b.expected_updated_at === "string" ? b.expected_updated_at : "";
   if (!expected) throw new GaError(400, "缺少 expected_updated_at（請先載入資料再儲存）");
   const { expected_updated_at: _drop, ...fields } = b;
-  const normalized = validated(() => validateEquipmentPayload(fields, { partial: true })) as Record<string, any>;
+  // 第一期 A 組：沒有 general_affairs.asset_cost.view 的人送來的金額欄一律丟掉（畫面本來就沒有這個輸入框，也不能靠直接呼叫 API 改金額）。
+  const cost = dbCan(ctx.permissions, GA.assetCostView);
+  const normalized = dropCostFromPatch(validated(() => validateEquipmentPayload(fields, { partial: true })) as Record<string, any>, cost);
   // 保固：舊版整包送 specs: {} 會清空供應商與保固申請方式；改為只送有改的欄位，specs 合併。
-  const select = "*"; // 與舊版相同：整列回傳
-  const current = (await must((ctx.auth as any).from(ASSET_TABLE[kind]).select(select).eq("id", rawId).is("deleted_at", null).maybeSingle())) as any;
-  if (!current) throw new GaError(404, `找不到${NOUN[kind]}`);
+  // 整列回傳（與舊版相同）；金額欄只在有權限時才有（loadOne 內處理），所以不能對 ga_equipment 用 select *。
+  const loadAccess: AssetAccess = { level: "full", manage: true, storeIds: null, cost };
+  const current = (await loadOne(ctx, kind, rawId, loadAccess)) as any;
   delete normalized.onboarding_status; // 貼標進度只能由貼標流程（上傳照片、總務複核）改，不能從編輯畫面直接改
   if (kind === "equipment" && normalized.has_warranty === false) normalized.warranty_end_date = null;
   if (kind === "equipment" && normalized.has_warranty === undefined && normalized.warranty_end_date && current.has_warranty !== true) {
@@ -434,15 +456,16 @@ async function update(ctx: Context, kind: AssetKind, request: NextRequest, rawId
   if (!Object.keys(changed).length) {
     if (current.updated_at !== expected) throw new GaError(409, `這個${NOUN[kind]}已被其他人修改，請重新載入後再儲存`, { code: "STALE" });
     await relations(kind, [current], "full");
-    return respond({ data: pickAssetFields(kind, current, "full"), warnings: await warnings(ctx, kind, current), changedFields: [] });
+    return respond({ data: pickAssetFields(kind, current, "full", new Date(), cost), warnings: await warnings(ctx, kind, current), changedFields: [] });
   }
   if (kind === "equipment") changed.updated_by = ctx.user.id;
-  const row = (await must((ctx.auth as any).from(ASSET_TABLE[kind]).update(changed).eq("id", rawId).eq("updated_at", expected).is("deleted_at", null).select(select).maybeSingle())) as any;
-  if (!row) throw new GaError(409, `這個${NOUN[kind]}已被其他人修改，請重新載入後再儲存`, { code: "STALE" });
+  const updated = (await must((ctx.auth as any).from(ASSET_TABLE[kind]).update(changed).eq("id", rawId).eq("updated_at", expected).is("deleted_at", null).select("id").maybeSingle())) as any;
+  if (!updated) throw new GaError(409, `這個${NOUN[kind]}已被其他人修改，請重新載入後再儲存`, { code: "STALE" });
+  const row = (await loadOne(ctx, kind, rawId, loadAccess)) as any;
   await relations(kind, [row], "full");
   const w = await warnings(ctx, kind, row);
   if (codeChanged) w.push({ code: "LABEL_REPRINT", message: LABEL_REPRINT_MESSAGE });
-  return respond({ data: pickAssetFields(kind, row, "full"), warnings: w, changedFields: Object.keys(changed).filter((k) => !["updated_by", "qr_token_revoked_at"].includes(k)) });
+  return respond({ data: pickAssetFields(kind, row, "full", new Date(), cost), warnings: w, changedFields: Object.keys(changed).filter((k) => !["updated_by", "qr_token_revoked_at"].includes(k)) });
 }
 
 // ---------------------------------------------------------------------------------------- 刪除、更正、恢復、未結案單

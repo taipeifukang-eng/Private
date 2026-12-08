@@ -1,6 +1,7 @@
 // 期初建檔、建檔確認、財產目錄的純規則（無相依，可單元測試）：目錄篩選參數、顯示欄位組合、Excel 匯出欄位、草稿修改欄位白名單、標籤規格分組。
 import { PROPERTY_TYPE_LABELS, type PropertyType } from "./property-rules";
 import { ONBOARDING_LABEL, ONBOARDING_STATUSES } from "./asset-fields";
+import { CATALOG_COST_HEADERS } from "./asset-cost-rules";
 import type { LabelSpec } from "./item-master-rules";
 import type { OpeningMapped } from "./property-import-columns";
 
@@ -72,8 +73,9 @@ export type CatalogRow = {
   model: string | null;
   serialNumber: string | null;
   acquiredAt: string | null;
-  grossAmount: number | null;
-  netAmount: number | null;
+  /** 含稅／未稅取得金額：沒有 general_affairs.asset_cost.view 的人，伺服器不送出這兩個鍵（所以是選填）。 */
+  grossAmount?: number | null;
+  netAmount?: number | null;
   usefulLifeYears: number | null;
   assetClassCode: string | null;
   assetClassName: string | null;
@@ -131,6 +133,10 @@ export const CATALOG_EXPORT_HEADERS = [
   "財產編號", "設備卡號", "品號", "名稱", "規格型號", "取得日期", "含稅金額", "未稅金額", "列帳/列管", "資產分類",
   "使用單位", "保管人", "存放地點", "廠牌序號", "使用狀態", "舊編號", "建檔狀態",
 ] as const;
+/** 匯出欄位：沒有金額權限（canSeeCost = false）就不含「含稅金額」「未稅金額」兩欄。 */
+export function catalogExportHeaders(canSeeCost: boolean): string[] {
+  return CATALOG_EXPORT_HEADERS.filter((h) => canSeeCost || !(CATALOG_COST_HEADERS as readonly string[]).includes(h));
+}
 export function catalogExportRow(r: CatalogRow): Record<(typeof CATALOG_EXPORT_HEADERS)[number], string | number> {
   return {
     財產編號: r.propertyNo || "",
@@ -225,6 +231,8 @@ export function splitAssetCode(code: string | null | undefined): string[] {
 export type OpeningDbRowResult = {
   row_no: number; name: string; quantity: number; part_code: string | null; part_created: boolean; part_changed: boolean; property_type: string;
   first_property_no: string | null; last_property_no: string | null; first_asset_code: string | null; last_asset_code: string | null; holder_kind: string;
+  /** 第一期 B 組：本列 DPOS 貨號與品號主檔已有的貨號不同時的提示（維持原值）；沒有就是 null。 */
+  dpos_warning?: string | null;
 };
 export type OpeningDbResult = { committed: boolean; already_imported?: boolean; batch_id?: string | null; total?: number; equipment_count?: number; errors: { row_no: number; error: string }[]; rows: OpeningDbRowResult[] };
 
@@ -232,6 +240,8 @@ export type OpeningPreviewRow = {
   rowNo: number; name: string; quantity: number; ok: boolean; errors: string[];
   partCode: string | null; partCreated: boolean; propertyType: string | null; firstPropertyNo: string | null; lastPropertyNo: string | null;
   firstAssetCode: string | null; lastAssetCode: string | null; holderKind: string | null;
+  /** 第一期 B 組：DPOS 貨號與品號主檔不同時的警告（不擋匯入）。 */
+  dposWarning?: string | null;
 };
 
 /** 把格式檢查結果與資料庫結果合成逐列預檢資料（純函式，可測）。 */
@@ -246,6 +256,7 @@ export function mergeOpeningResult(mapped: OpeningMapped[], db: OpeningDbResult)
       partCode: d?.part_code ?? null, partCreated: !!d?.part_created, propertyType: d?.property_type ?? null,
       firstPropertyNo: d?.first_property_no ?? null, lastPropertyNo: d?.last_property_no ?? null,
       firstAssetCode: d?.first_asset_code ?? null, lastAssetCode: d?.last_asset_code ?? null, holderKind: d?.holder_kind ?? null,
+      dposWarning: d?.dpos_warning ?? null,
     };
   });
   const errorCount = rows.filter((r) => !r.ok).length;

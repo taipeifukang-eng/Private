@@ -35,8 +35,8 @@ async function submit(confirmDuplicate = false) {
   error.value = "";
   try {
     const body = { ...partPayload(form.value, { canSeeNotes: true, creating: true }), confirm_duplicate: confirmDuplicate };
-    const res = await api<{ data: { part_code?: string | null } }>("general-affairs/parts", { method: "POST", body: JSON.stringify(body) });
-    created.value = form.value.name + (res.data?.part_code ? `（品號 ${res.data.part_code}）` : "");
+    const res = await api<{ data: { part_code?: string | null }; dpos_duplicates?: unknown[] }>("general-affairs/parts", { method: "POST", body: JSON.stringify(body) });
+    created.value = form.value.name + (res.data?.part_code ? `（品號 ${res.data.part_code}）` : "") + (res.dpos_duplicates?.length ? `；提醒：另有 ${res.dpos_duplicates.length} 個品號用了同一個 DPOS 貨號` : "");
     duplicates.value = [];
     props.tab.dirty = false;
     form.value = emptyPart();

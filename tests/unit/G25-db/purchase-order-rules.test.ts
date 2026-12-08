@@ -181,15 +181,17 @@ describe('歷史價（D9）：同料件最近 N 筆已下訂以上', () => {
   ];
   it('只算 ORDERED、PARTIALLY_RECEIVED、RECEIVED、CLOSED；新到舊；其他料件不算', () => {
     const h = priceHistory(rows, P);
-    expect(h.map((r) => r.po_no)).toEqual(['PO-20261114-001', 'PO-20261113-001', 'PO-20261112-001', 'PO-20261111-001']);
+    // 第一期 B 組：預設只留最近 3 筆
+    expect(h.map((r) => r.po_no)).toEqual(['PO-20261114-001', 'PO-20261113-001', 'PO-20261112-001']);
+    expect(priceHistory(rows, P, 10).map((r) => r.po_no)).toEqual(['PO-20261114-001', 'PO-20261113-001', 'PO-20261112-001', 'PO-20261111-001']);
     expect(h.every((r) => (ORDERED_OR_BEYOND as readonly string[]).includes(r.status))).toBe(true);
   });
-  it('筆數上限預設 5、可調 1 到 20；已取消即使有下訂時間也不算', () => {
+  it('筆數上限預設 3、可調 1 到 20;已取消即使有下訂時間也不算', () => {
     const many = Array.from({ length: 8 }, (_, i) => ({ po_no: `PO-20261110-00${i + 1}`, status: 'ORDERED', ordered_at: `2026-11-10T0${i}:00:00Z`, part_id: P, unit_price: 1, quantity: 1 }));
-    expect(priceHistory(many, P)).toHaveLength(5);
-    expect(priceHistory(many, P, 3)).toHaveLength(3);
+    expect(priceHistory(many, P)).toHaveLength(3);
+    expect(priceHistory(many, P, 5)).toHaveLength(5);
     expect(priceHistory(many, P, 99)).toHaveLength(8);
-    expect(priceHistory(many, P, 0)).toHaveLength(5);
+    expect(priceHistory(many, P, 0)).toHaveLength(3);
     expect(priceHistory([{ po_no: 'x', status: 'CANCELED', ordered_at: '2026-11-10T00:00:00Z', part_id: P, unit_price: 1, quantity: 1 }], P)).toEqual([]);
   });
 });

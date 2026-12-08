@@ -39,6 +39,8 @@ const stats = ref({ total: 0, attention: 0, warrantyAttention: 0 });
 const canManage = ref(false);
 const transferring = ref(false);
 const seeFull = ref(false);
+// 第一期 A 組：沒有「看設備與財產購入／取得金額」權限時，伺服器根本不送出金額欄位；看得到欄位才顯示欄位與表頭（不是顯示 ＊＊＊）。
+const hasCost = (row: unknown) => !!row && typeof row === "object" && Object.prototype.hasOwnProperty.call(row, "purchase_amount");
 const facilityOnly = ref(false); // 只有設施權限：沒有品類主檔讀取權，不顯示品類選單
 const search = ref(String(props.tab.payload?.search || ""));
 const debounced = useDebounced(search, 300);
@@ -397,14 +399,14 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
             <div><dt>重要程度</dt><dd>{{ CRITICALITY_LABEL[detail.criticality] || detail.criticality }}</dd></div>
             <div><dt>用途</dt><dd>{{ detail.purpose || "—" }}</dd></div>
             <div><dt>購買日期／安裝日期</dt><dd>{{ formatDate(detail.purchased_at) }} / {{ formatDate(detail.installed_at) }}</dd></div>
-            <div><dt>購買金額</dt><dd>{{ formatMoney(detail.purchase_amount) }}</dd></div>
+            <div v-if="hasCost(detail)" data-testid="eq-cost"><dt>購買金額</dt><dd>{{ formatMoney(detail.purchase_amount) }}</dd></div>
             <div><dt>購買來源／供應商</dt><dd>{{ detail.specs?.purchase_source_supplier || "—" }}</dd></div>
             <div><dt>申請保固方式</dt><dd>{{ claimLabel(detail.specs?.warranty_claim_method) }}<template v-if="detail.specs?.warranty_claim_notes">（{{ detail.specs.warranty_claim_notes }}）</template></dd></div>
             <div><dt>品號</dt><dd>{{ detail.part ? [detail.part.part_code, detail.part.name].filter(Boolean).join(" ") : "—" }}</dd></div>
             <div class="wide"><dt>備註</dt><dd>{{ detail.notes || "—" }}</dd></div>
           </template>
         </dl>
-        <EquipmentPropertyPanel v-if="seeFull" :asset="detail" :can-property="canProperty" :can-manage="canManage" @changed="openDetail(detail!); load()" />
+        <EquipmentPropertyPanel v-if="seeFull" :asset="detail" :show-cost="hasCost(detail)" :can-property="canProperty" :can-manage="canManage" @changed="openDetail(detail!); load()" />
         <div class="onb-box"><AssetOnboardingBar :status="detail.onboarding_status" />
           <p v-if="detail.onboarding_review_note" class="muted">總務複核說明：{{ detail.onboarding_review_note }}</p></div>
         <ResourceAttachmentPanel v-if="seeFull" class="equip-attachments" resource-type="EQUIPMENT" :resource-id="detail.id" title="設備照片與文件" :can-upload="canManage" :can-delete="canManage" />
@@ -430,7 +432,7 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
       </template>
       <form v-else @submit.prevent="save">
         <p class="notice" role="note">所屬門市（{{ storeLabel(detail.store) }}）不能在這裡修改：平常換店請發起「設備轉移單」，建檔選錯門市請用「更正所屬門市」。只會送出你有改的欄位。</p>
-        <EquipmentFormFields v-model="form" mode="edit" :disabled="saving" :errors="errors" :open-transfer-no="detail.open_transfer?.transfer_no || null" />
+        <EquipmentFormFields v-model="form" mode="edit" :show-cost="hasCost(detail)" :disabled="saving" :errors="errors" :open-transfer-no="detail.open_transfer?.transfer_no || null" />
         <p v-if="discardAsk" class="notice" role="alertdialog" aria-label="放棄未儲存的修改">有尚未儲存的修改。要放棄這些修改嗎？
           <button type="button" class="danger" @click="discardAsk = false; mode = 'view'">放棄修改</button>
           <button type="button" @click="discardAsk = false">繼續編輯</button></p>

@@ -181,7 +181,7 @@ test('水電請款單選同仁代墊：自動標已繳照常、缺帳戶擋送�
   expect(upd.body.data.payee_account_snapshot).toMatchObject({ bank_account: ACCT.bank_account });
   const sub = await act('clerk', upd.body.data, 'submit');
   expect(sub.status).toBe(200);
-  expect(sub.body.data.status).toBe('SUBMITTED');
+  expect(sub.body.data.status).toBe('PENDING_SIGN');
   // 帳單自動標已繳（G46 行為不變），付款對象是同仁
   const billAfter = (await adminDb().from('ga_utility_bills').select('paid_at,paid_by_pr_id').eq('id', bill.id).single()).data as any;
   expect(billAfter.paid_at).toBeTruthy();

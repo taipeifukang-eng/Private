@@ -46,9 +46,9 @@ describe('徽章十二項（原九項加第 4.5 批待請款、待付款，驗�
     expect(HOME_ITEMS.po_overdue.payload).toEqual({ overdue: true });
     expect(HOME_ITEMS.po_pending.kind).toBe('ga-purchase-approvals');
     expect(HOME_ITEMS.pay_unclaimed.payload).toEqual({ payUnclaimed: '1' });
-    expect(HOME_ITEMS.pay_submitted.payload).toEqual({ status: 'SUBMITTED' });
+    expect(HOME_ITEMS.pay_submitted.payload).toEqual({ status: 'UNPAID' });
     expect(HOME_ITEMS.pay_stale_draft.payload).toEqual({ stale_draft: 'true' });
-    expect(MENU_PAYLOAD.payment_requests).toEqual({ status: 'SUBMITTED' });
+    expect(MENU_PAYLOAD.payment_requests).toEqual({ status: 'UNPAID' });
     expect(MENU_PAYLOAD.purchase_orders).toEqual({ attention: '1' });
     expect(MENU_PAYLOAD.work_orders).toEqual({ attention: 'store_rejected' });
   });

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
 import { apiForUser } from '../support/cv01-fixtures';
 import { noPageOverflow, openGaCenter, openGaSide, pageForUser, shell, visibleHeading } from '../support/g01-ui';
-import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, stores } from '../support/m7m8-fixtures';
 import { seedGa45Vendor, setupGa45Users, type Ga45Key, type Ga45User } from '../support/m7m8-ga45-fixtures';
 
 // 第 4.5 批 G45-pay.journey-payment（角色接力劇本，桌機與手機各跑一次）：
@@ -73,7 +73,7 @@ test.afterAll(async () => {
   expect(await teardown(), '清除測試帳號').toEqual([]);
 });
 
-test('1. 總務建立請款單並送出：選第一批進貨，資料庫是已送出，操作紀錄有建立與送出', async ({ browser }, testInfo) => {
+test('1. 總務建立請款單、送簽並送財會：選第一批進貨與使用單位，資料庫是已送財會，操作紀錄有建立、送簽與送財會', async ({ browser }, testInfo) => {
   test.setTimeout(240_000);
   const { ctx, page, errors } = await pageForUser(browser, states.clerk, testInfo);
   try {
@@ -85,16 +85,22 @@ test('1. 總務建立請款單並送出：選第一批進貨，資料庫是已�
     await vis(page, 'pe-add-' + rc[0].receipt_no).click();
     await vis(page, 'pe-notes').fill('第一批貨款');
     await expect(vis(page, 'pe-grand')).toContainText('1,050');
+    await vis(page, 'pe-line-unit').selectOption('STORE:' + (await stores()).VW001.id); // 第一期：每列要選使用單位（費用類別預設設備採購）
     await vis(page, 'pe-save').click();
     await expect(vis(page, 'pe-status')).toHaveText('草稿');
     prNo = (await page.locator('h1:visible').first().innerText()).match(/PY-\d{8}-\d{3,}/)![0];
     await vis(page, 'pe-submit').click();
     await vis(page, 'act-confirm').click();
-    await expect(vis(page, 'pe-status')).toHaveText('已送出');
+    await expect(vis(page, 'pe-status')).toHaveText('待送簽');
     const row = await dbPr();
     prId = row.id;
-    expect(row).toMatchObject({ status: 'SUBMITTED', created_by: users.clerk.id, submitted_by: users.clerk.id, amount_total: 1050 });
-    expect((await dbEvents()).map((e) => e.event_type)).toEqual(['create', 'submit']);
+    expect(row).toMatchObject({ status: 'PENDING_SIGN', created_by: users.clerk.id, submitted_by: users.clerk.id, amount_total: 1050 });
+    // 紙本送到財會後，總務按「送財會」
+    await vis(page, 'pe-send-finance').click();
+    await vis(page, 'act-confirm').click();
+    await expect(vis(page, 'pe-status')).toHaveText('已送財會');
+    expect((await dbPr()).status).toBe('SENT_TO_FINANCE');
+    expect((await dbEvents()).map((e) => e.event_type)).toEqual(['create', 'submit', 'send_finance']);
     expect(await noPageOverflow(page)).toBe(true);
     expect(noConsole(errors)).toEqual([]);
   } finally {
@@ -102,7 +108,7 @@ test('1. 總務建立請款單並送出：選第一批進貨，資料庫是已�
   }
 });
 
-test('2. 會計在「待付款」看到這張並退回（必填原因）；總務看到退回原因、修改備註後再送出', async ({ browser }, testInfo) => {
+test('2. 會計在「待付款」看到這張並退回（必填原因）；總務看到退回原因、修改備註後補完送回待送簽', async ({ browser }, testInfo) => {
   test.setTimeout(240_000);
   const acc = await pageForUser(browser, states.accountant, testInfo);
   try {
@@ -110,12 +116,12 @@ test('2. 會計在「待付款」看到這張並退回（必填原因）；總�
     await expect(vis(acc.page, 'pe-bank')).toContainText('123-456-789012');
     await vis(acc.page, 'pe-return').click();
     await vis(acc.page, 'act-confirm').click();
-    await expect(vis(acc.page, 'act-error')).toContainText('退回原因');
-    expect((await dbPr()).status).toBe('SUBMITTED'); // 沒填原因，沒有動作
+    await expect(vis(acc.page, 'act-error')).toContainText('原因');
+    expect((await dbPr()).status).toBe('SENT_TO_FINANCE'); // 沒填原因，沒有動作
     await vis(acc.page, 'act-reason').fill('備註要寫清楚是第一批');
     await vis(acc.page, 'act-confirm').click();
-    await expect(vis(acc.page, 'pe-status')).toHaveText('草稿');
-    expect(await dbPr()).toMatchObject({ status: 'DRAFT', last_return_reason: '備註要寫清楚是第一批' });
+    await expect(vis(acc.page, 'pe-status')).toHaveText('退回補件');
+    expect(await dbPr()).toMatchObject({ status: 'RETURNED', return_reason: '備註要寫清楚是第一批' });
     expect(noConsole(acc.errors)).toEqual([]);
   } finally {
     await acc.ctx.close();
@@ -127,10 +133,10 @@ test('2. 會計在「待付款」看到這張並退回（必填原因）；總�
     await vis(clerk.page, 'pe-notes').fill('第一批貨款（分批到貨之 10 件）');
     await vis(clerk.page, 'pe-save').click();
     await expect(vis(clerk.page, 'pe-saved')).toContainText('已儲存');
-    await vis(clerk.page, 'pe-submit').click();
+    await vis(clerk.page, 'pe-resubmit').click();
     await vis(clerk.page, 'act-confirm').click();
-    await expect(vis(clerk.page, 'pe-status')).toHaveText('已送出');
-    expect((await dbEvents()).map((e) => e.event_type)).toEqual(['create', 'submit', 'return', 'update', 'submit']);
+    await expect(vis(clerk.page, 'pe-status')).toHaveText('待送簽');
+    expect((await dbEvents()).map((e) => e.event_type)).toEqual(['create', 'submit', 'send_finance', 'return', 'update', 'resubmit']);
     expect(noConsole(clerk.errors)).toEqual([]);
   } finally {
     await clerk.ctx.close();
@@ -149,11 +155,10 @@ test('3. 失敗分支：兩個畫面同時操作，後按的人看到白話提�
     await vis(c.page, 'act-reason').fill('已跟廠商確認金額');
     await vis(c.page, 'act-confirm').click();
     await expect(vis(c.page, 'pe-saved')).toContainText('已加備註');
-    await vis(a.page, 'pe-paid').click();
-    await vis(a.page, 'act-ref').fill('00001');
+    await vis(a.page, 'pe-send-finance').click();
     await vis(a.page, 'act-confirm').click();
     await expect(vis(a.page, 'act-error')).toContainText('剛被其他人修改');
-    expect((await dbPr()).status).toBe('SUBMITTED');
+    expect((await dbPr()).status).toBe('PENDING_SIGN');
     // 重新載入後已有最新版本：關掉對話框再按一次即可成功（這裡不付款，留到下一步）
     expect(noConsole(a.errors)).toEqual([]);
   } finally {
@@ -167,6 +172,9 @@ test('4. 會計標已付款（轉帳、參考號）：資料庫記下付款人�
   const acc = await pageForUser(browser, states.accountant, testInfo);
   try {
     await openPr(acc.page, 'pay');
+    await vis(acc.page, 'pe-send-finance').click(); // 待送簽不能直接標已付款：先送財會
+    await vis(acc.page, 'act-confirm').click();
+    await expect(vis(acc.page, 'pe-status')).toHaveText('已送財會');
     await vis(acc.page, 'pe-paid').click();
     await vis(acc.page, 'act-method').selectOption('TRANSFER');
     await vis(acc.page, 'act-ref').fill('12345');
@@ -181,7 +189,7 @@ test('4. 會計標已付款（轉帳、參考號）：資料庫記下付款人�
     expect(row).toMatchObject({ status: 'PAID', pay_method: 'TRANSFER', paid_ref: '12345', paid_by: users.accountant.id, submitted_by: users.clerk.id });
     expect(row.paid_at).toBeTruthy();
     const ev = await dbEvents();
-    expect(ev.at(-1)).toMatchObject({ event_type: 'mark_paid', actor_id: users.accountant.id, from_status: 'SUBMITTED', to_status: 'PAID' });
+    expect(ev.at(-1)).toMatchObject({ event_type: 'mark_paid', actor_id: users.accountant.id, from_status: 'SENT_TO_FINANCE', to_status: 'PAID' });
     // API 也擋：已付款不能改內容
     const patch = await apis.accountant.patch(`${P}/payment-requests/${prId}`, { data: { notes: '想改', expected_updated_at: row.updated_at } });
     expect(patch.status()).toBe(409);

@@ -7,8 +7,8 @@ import {
   type PaymentRequest,
 } from "../../lib/ga-payments";
 
-// 付款日到期自動標記已付款：已送出的單顯示「到期後系統會自動標記」的提示；系統自動標記的已付款單顯示「系統自動標記（付款日 YYYY/MM/DD）」與「取消自動付款」按鈕。
-// 取消需請款管理權限、原因必填；只限系統自動標記的單（人工標記的不顯示按鈕）。取消後這張單改回已送出，且之後系統不會再自動標記。
+// 付款日到期自動標記已付款：已送財會的單顯示「到期後系統會自動標記」的提示；系統自動標記的已付款單顯示「系統自動標記（付款日 YYYY/MM/DD）」與「取消自動付款」按鈕。
+// 取消需請款管理權限、原因必填；只限系統自動標記的單（人工標記的不顯示按鈕）。取消後這張單改回已送財會，且之後系統不會再自動標記。
 const props = defineProps<{ pr: PaymentRequest; canManage: boolean; testPrefix: string }>();
 const emit = defineEmits<{ (e: "updated", pr: PaymentRequest): void; (e: "stale"): void }>();
 const t = (s: string) => `${props.testPrefix}-${s}`;
@@ -38,7 +38,7 @@ async function confirm() {
       method: "POST", body: JSON.stringify({ action: "cancel_auto_pay", reason: reason.value.trim(), expected_updated_at: props.pr.updated_at, idempotency_key: key.value }),
     });
     asking.value = false;
-    done.value = "已取消自動付款，請款單改回「已送出」，系統不會再自動標記。";
+    done.value = "已取消自動付款，請款單改回「已送財會」，系統不會再自動標記。";
     emit("updated", res.data);
   } catch (e) {
     error.value = payErrorText(e);
@@ -49,7 +49,7 @@ async function confirm() {
 }
 </script>
 <template>
-  <section v-if="auto || (pr.status === 'SUBMITTED' && (hint || done))" class="ap-box" :data-testid="t('auto-box')">
+  <section v-if="auto || (pr.status === 'SENT_TO_FINANCE' && (hint || done))" class="ap-box" :data-testid="t('auto-box')">
     <h2>自動付款</h2>
     <template v-if="auto">
       <p class="ap-flag" :data-testid="t('auto-paid')"><strong>{{ autoPaidLabel(pr) }}</strong></p>

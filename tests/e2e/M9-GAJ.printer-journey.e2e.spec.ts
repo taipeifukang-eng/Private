@@ -435,6 +435,7 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
       await vis(w.page, 'pe-search').fill(S.po.no);
       await expect(vis(w.page, `pe-add-${S.receipt.no}`)).toBeVisible();
       await vis(w.page, `pe-add-${S.receipt.no}`).click();
+      await vis(w.page, 'pe-line-unit').selectOption('STORE:' + sid.ZT01); // 第一期：每列選使用單位（費用類別預設設備採購）
       await vis(w.page, 'pe-notes').fill(`${GAJ_PREFIX}MOMO 1111 活動貨款（原價 13,490、特價 11,490 × 10 台）`);
       await expect(vis(w.page, 'pe-grand')).toContainText('120,645');
       await vis(w.page, 'pe-save').click();
@@ -443,11 +444,11 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
       await shot(w.page, '請款單草稿');
       await vis(w.page, 'pe-submit').click();
       await vis(w.page, 'act-confirm').click();
-      await expect(vis(w.page, 'pe-status')).toHaveText('已送出');
-      await shot(w.page, '請款單已送出');
+      await expect(vis(w.page, 'pe-status')).toHaveText('待送簽');
+      await shot(w.page, '請款單待送簽');
       const pr = (await db().from('ga_payment_requests').select('*').eq('pr_no', S.pr.no).single()).data as any;
       S.pr.id = pr.id;
-      expect(pr).toMatchObject({ status: 'SUBMITTED', vendor_id: seed.vendor.id, created_by: users.buyer.id, submitted_by: users.buyer.id });
+      expect(pr).toMatchObject({ status: 'PENDING_SIGN', vendor_id: seed.vendor.id, created_by: users.buyer.id, submitted_by: users.buyer.id });
       expect(Number(pr.amount_total)).toBe(SYS_TOTAL);
       const lines = (await db().from('ga_payment_request_lines').select('*').eq('pr_id', pr.id)).data as any[];
       expect(lines).toHaveLength(1);
@@ -464,7 +465,10 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
       await vis(w.page, 'pr-search').fill(S.pr.no);
       await expect(w.page.locator('[data-testid="pr-card"]:visible')).toHaveCount(1);
       await w.page.locator('[data-testid="pr-card"]:visible').first().getByTestId('open-pr').click();
-      await expect(vis(w.page, 'pe-status')).toHaveText('已送出');
+      await expect(vis(w.page, 'pe-status')).toHaveText('待送簽');
+      await vis(w.page, 'pe-send-finance').click(); // 第一期 C 組：紙本送到財會後才能標已付款
+      await vis(w.page, 'act-confirm').click();
+      await expect(vis(w.page, 'pe-status')).toHaveText('已送財會');
       await expect(vis(w.page, 'pe-bank')).toContainText('123-456-789012');
       await vis(w.page, 'pe-paid').click();
       await vis(w.page, 'act-method').selectOption('TRANSFER');
@@ -474,7 +478,7 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
       await expect(vis(w.page, 'act-error')).toBeVisible();
       note(`付款日填 2038-11-10 被擋，系統訊息：${(await vis(w.page, 'act-error').innerText()).trim().slice(0, 80)}`);
       await shot(w.page, '付款日填2038被擋');
-      expect((await dbPr()).status).toBe('SUBMITTED');
+      expect((await dbPr()).status).toBe('SENT_TO_FINANCE');
       unsupported('付款日不能是未來日期（也不能比請款單建立日早超過 30 天），無法填劇本的 2038/11/10；付款日只能是今天或近 30 天內');
       await vis(w.page, 'act-date').fill(taipeiDay());
       await vis(w.page, 'act-confirm').click();

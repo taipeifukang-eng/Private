@@ -766,7 +766,7 @@ test('歷史價（D9）：只算已下訂以上、新到舊、筆數依設定；
   expect([pending.status, approved.status]).toEqual(['PENDING_APPROVAL', 'APPROVED']);
   const h = await fn('viewer', 'ga_ws_po_price_history', { p_part_id: hp.id });
   expect(h.status).toBe(200);
-  expect(h.limit).toBe(5);
+  expect(h.limit).toBe(3); // 第一期 B 組：預設 3 筆
   expect(h.data.map((x: any) => Number(x.unit_price))).toEqual([103, 102, 101]);
   expect(h.data[0]).toMatchObject({ po_no: o3.po_no, ordered_date: '2038-01-03', vendor_name: vendor.name, quantity: 2, status: 'CLOSED' });
   expect(h.data[1].vendor_name).toBe(vB.name);
@@ -843,7 +843,7 @@ test('清單：每頁最多 100、總數與統計精確（對 DB 核對）、篩
 // ----------------------------------------------------------------------------- 設定
 test('設定（核准門檻、稅率、歷史價筆數）：限核准人調整；版本衝突；驗證範圍；每次變更寫稽核；調整只影響之後送出的單', async () => {
   const get = await fn('viewer', 'ga_ws_po_settings_get', {});
-  expect(get.data).toMatchObject({ approval_enabled: true, approval_threshold: 5000, price_history_limit: 5, request_overdue_confirm_days: 7, can_edit: false });
+  expect(get.data).toMatchObject({ approval_enabled: true, approval_threshold: 5000, price_history_limit: 3, request_overdue_confirm_days: 7, can_edit: false });
   expect(Number(get.data.tax_rate)).toBe(0.05);
   expect((await fn('approver', 'ga_ws_po_settings_get', {})).data.can_edit).toBe(true);
   const set = (who: PoKey, values: Record<string, unknown>, expected: string | null) => fn(who, 'ga_ws_po_settings_set', { p_values: values, p_expected_updated_at: expected });
@@ -861,14 +861,14 @@ test('設定（核准門檻、稅率、歷史價筆數）：限核准人調整�
   // 先送一張 6000 未稅（含稅 6300）的單，快照門檻 5000
   const sub = await step('purchaser', await mk('purchaser', items(part.id, 1, 6000)), 'submit');
   try {
-    const up = await set('approver', { approval_threshold: 8000, tax_rate: 0.1, price_history_limit: 3, approval_enabled: true }, get.data.updated_at);
+    const up = await set('approver', { approval_threshold: 8000, tax_rate: 0.1, price_history_limit: 4, approval_enabled: true }, get.data.updated_at);
     expect(up.status).toBe(200);
-    expect(up.data).toMatchObject({ approval_threshold: 8000, price_history_limit: 3, can_edit: true });
+    expect(up.data).toMatchObject({ approval_threshold: 8000, price_history_limit: 4, can_edit: true });
     expect(Number(up.data.tax_rate)).toBe(0.1);
     // 稽核：每個有變動的鍵一筆（誰、舊值、新值）；沒變動的（啟用核准）不寫
     const events = (await db().from('ga_workflow_setting_events').select('*').eq('actor_id', users.approver.id).order('created_at')).data as any[];
     const changes = events.map((e) => [e.setting_key, Number(e.old_value_num), Number(e.new_value_num)]).sort();
-    expect(changes).toEqual([['po_approval_threshold', 5000, 8000], ['po_price_history_limit', 5, 3], ['po_tax_rate', 0.05, 0.1]].sort());
+    expect(changes).toEqual([['po_approval_threshold', 5000, 8000], ['po_price_history_limit', 3, 4], ['po_tax_rate', 0.05, 0.1]].sort());
     expect(up.data.history.length).toBe(3);
     expect(up.data.history[0]).toMatchObject({ actor_id: users.approver.id });
     expect((await db().from('ga_workflow_settings').select('updated_by').eq('key', 'po_approval_threshold').single()).data.updated_by).toBe(users.approver.id);
@@ -881,7 +881,7 @@ test('設定（核准門檻、稅率、歷史價筆數）：限核准人調整�
     expect((await step('purchaser', fresh, 'place_order')).status).toBe('ORDERED');
     // 歷史價筆數用新設定
     const hist = await fn('viewer', 'ga_ws_po_price_history', { p_part_id: part.id });
-    expect(hist.limit).toBe(3);
+    expect(hist.limit).toBe(4);
     // 關閉核准：再大的單也免核准
     const off = await set('approver', { approval_enabled: false }, up.data.updated_at);
     expect(off.data.approval_enabled).toBe(false);
@@ -979,7 +979,7 @@ test('權限碼與設定的資料庫現況：採購核准權限碼存在、不�
   // 只有測試用角色（m7m8_test_*、DEV 種子角色 vue_workspace_ga_po_approver、角色矩陣的測試管理員角色 vue_workspace_admin、2026-11-25 老闆確認保留核准的 admin 角色、示範資料的示範總務主管角色 ga_demo_boss）掛了這個權限
   expect(codes.every((c) => c.startsWith('m7m8_test_') || c === 'vue_workspace_ga_po_approver' || c === 'vue_workspace_admin' || c === 'admin' || c === 'ga_demo_boss'), JSON.stringify(codes)).toBe(true);
   const settings = Object.fromEntries(originalSettings.map((s: any) => [s.key, Number(s.value_num)]));
-  expect(settings).toMatchObject({ po_approval_enabled: 1, po_approval_threshold: 5000, po_tax_rate: 0.05, request_overdue_confirm_days: 7, po_price_history_limit: 5 });
+  expect(settings).toMatchObject({ po_approval_enabled: 1, po_approval_threshold: 5000, po_tax_rate: 0.05, request_overdue_confirm_days: 7, po_price_history_limit: 3 });
   // 登入者直接呼叫內部設定函式與清除函式被拒（只有 service_role）
   expect((await callFn(users.purchaser.client, 'ga_dev_cleanup_m7m8_purchasing', {})).ok).not.toBe(true);
 });

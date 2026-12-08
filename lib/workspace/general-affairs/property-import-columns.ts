@@ -16,14 +16,15 @@ export const OPENING_EXAMPLE_MARK = "【範例】";
 export const MAX_OPENING_ROWS = 2000;
 export const MAX_OPENING_QUANTITY = 2000;
 export const MAX_OPENING_ROW_QUANTITY = 999;
-// 檔案大小：2,000 列 × 23 欄的 .xlsx 約 0.2～0.5MB，上限抓 4MB（Vercel 函式請求本體上限 4.5MB，再大也送不上來）。
+// 檔案大小：2,000 列 × 24 欄的 .xlsx 約 0.2～0.5MB，上限抓 4MB（Vercel 函式請求本體上限 4.5MB，再大也送不上來）。
 export const MAX_OPENING_BYTES = 4 * 1024 * 1024;
 
 export type OpeningColumn = { key: string; header: string; required?: boolean; hint: string; text?: boolean; date?: boolean };
 
-/** 欄位順序即範本順序；第一列表頭必須與 header 完全相同（缺少必填欄位標題時整個檔案拒收，選填欄位標題可以不放）。 */
+/** 欄位順序即範本順序；第一列表頭必須與 header 完全相同（缺少必填欄位標題時整個檔案拒收，選填欄位標題可以不放）。匯入端以欄名辨識、不依欄位順序，所以舊範本（沒有「DPOS 貨號」欄）照常可用。 */
 export const OPENING_COLUMNS: OpeningColumn[] = [
   { key: "part_code", header: "品號", hint: "已有的品號（例如 01MONI001），舊料號也可以；沒有品號請留空並填「品類代碼」，系統會建立新品號", text: true },
+  { key: "dpos_code", header: "DPOS 貨號", hint: "選填：DPOS 系統的貨號，最長 60 字。新品號會一併記下；品號主檔還沒有貨號時補上，已有不同貨號時維持原值並在預檢提示。舊範本沒有這一欄也可以匯入", text: true },
   { key: "item_category_code", header: "品類代碼", hint: "4 碼英文（例如 MONI 螢幕、設施用 SIGN／AIRC／CNTR／RENO，見「代碼對照」分頁）。沒填品號時必填；同品類、同名稱、同規格、同品牌型號會共用同一個品號。設備卡號由品類 4 碼＋取得日期＋流水 3 碼組成", text: true },
   { key: "name", header: "名稱", required: true, hint: "最長 200 字" },
   { key: "spec", header: "規格", hint: "例如 27 吋、i5/16G/512G；最長 200 字" },
@@ -67,7 +68,7 @@ export const OPENING_STATUS_BY_LABEL: Record<string, string> = { 使用中: "ACT
 
 const LABEL_OF = Object.fromEntries(OPENING_COLUMNS.map((c) => [c.key, c.header])) as Record<string, string>;
 const MAX_LEN: Record<string, number> = {
-  part_code: 60, item_category_code: 10, name: 200, spec: 200, brand: 100, model: 100, serial_number: 100, asset_class_code: 4,
+  part_code: 60, dpos_code: 60, item_category_code: 10, name: 200, spec: 200, brand: 100, model: 100, serial_number: 100, asset_class_code: 4,
   store_code: 30, department: 100, custodian: 100, location: 60, location_detail: 200, legacy_property_no: 60, notes: 1000,
 };
 
@@ -204,7 +205,7 @@ export function mapOpeningRow(raw: OpeningRawRow): OpeningMapped {
   const base = { row_no: raw.row_no, name: c.name, quantity };
   if (errors.length) return { ...base, row: null, errors };
   const row: OpeningDbRow = {
-    row_no: raw.row_no, part_code: c.part_code || null, item_category_code: c.item_category_code || null,
+    row_no: raw.row_no, part_code: c.part_code || null, dpos_code: c.dpos_code || null, item_category_code: c.item_category_code || null,
     name: c.name, spec: c.spec || null, brand: c.brand || null, model: c.model || null, serial_number: c.serial_number || null,
     acquired_at: date, amount_gross: gross, amount_net: net, quantity, asset_class_code: c.asset_class_code || null, useful_life_years: life,
     store_code: c.store_code || null, department: c.department || null, custodian: c.custodian || null,

@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name } from '../../support/m7m8-fixtures';
 import { anonClient } from '../../support/m7m8-po-fixtures';
+import { withDims } from '../../support/gap1c-fixtures';
 import { seedGa45Vendor, setupGa45Users, type Ga45Key, type Ga45User } from '../../support/m7m8-ga45-fixtures';
 
 // 第 4.5 批追加（驗收問卷 2026-11-20）資料庫層：F1 採購單總額上限、F3 付款日期 30 天規則、F6 廠商銀行修改歷程（含可見性）、F7 逾 14 天草稿提醒、尾差調低後送出重驗。
@@ -54,7 +55,8 @@ async function scene() {
   const receipt = await recv(po, [{ po_item_id: itemId(po, 1), delivered_qty: 10 }]);
   return { vendor, po, receipt };
 }
-const create = (vendor: any, lines: any[], extra: Record<string, unknown> = {}) => fn('clerk', 'ga_ws_pay_request_create', { p_payload: { vendor_id: vendor.id, lines, ...extra }, p_key: key() });
+// 第一期 C 組：送簽要有使用單位，建立時替每列補上任一門市（withDims）。
+const create = async (vendor: any, lines: any[], extra: Record<string, unknown> = {}) => fn('clerk', 'ga_ws_pay_request_create', { p_payload: { vendor_id: vendor.id, lines: await withDims(lines), ...extra }, p_key: key() });
 const act = (pr: any, action: string, payload: Record<string, unknown> = {}) =>
   fn('clerk', 'ga_ws_pay_request_action', { p_id: pr.id, p_action: action, p_payload: payload, p_key: key(), p_expected_updated_at: pr.updated_at });
 const dbPr = async (id: string) => (await db().from('ga_payment_requests').select('*').eq('id', id).single()).data as any;
@@ -154,7 +156,8 @@ describe('F3 付款日期：可早於請款單建立日最多 30 天、不可是
   async function submitted() {
     const { vendor, receipt } = await scene();
     const pr = okData(await create(vendor, [{ receipt_id: receipt.id }]));
-    const sub = okData(await act(pr, 'submit'));
+    // 六狀態：送簽 → 送財會後才能標已付款
+    const sub = okData(await act(okData(await act(pr, 'submit')), 'send_finance'));
     const created = taipeiDate(new Date((await dbPr(pr.id)).created_at));
     return { sub, created };
   }
@@ -201,13 +204,13 @@ describe('尾差調低後，未送出的草稿在送出時用新尾差重驗；�
       // 尾差調低到 2 後：新草稿（相差 3 > 2）建立時就要差異原因
       await setTol(2);
       expectErr(await mk(), 400, 'DIFF_REASON_REQUIRED');
-      // d1 已送出，不受尾差調整影響：仍是 SUBMITTED
-      expect((await dbPr(d1.id)).status).toBe('SUBMITTED');
-      // 退回 d1 成草稿，尾差維持 2：送出時重驗擋下；補差異原因（修改草稿）後可送出
+      // d1 已送簽，不受尾差調整影響：仍是 PENDING_SIGN
+      expect((await dbPr(d1.id)).status).toBe('PENDING_SIGN');
+      // 退回補件 d1，尾差維持 2：補完送回時重驗擋下；補差異原因（修改）後可送回待送簽
       const back = okData(await act(d1s, 'return', { reason: '重驗測試' }));
-      expectErr(await act(back, 'submit'), 400, 'DIFF_REASON_REQUIRED');
+      expectErr(await act(back, 'resubmit'), 400, 'DIFF_REASON_REQUIRED');
       const upd = okData(await fn('clerk', 'ga_ws_pay_request_update', { p_id: back.id, p_payload: { lines: [{ receipt_id: receipt.id, invoice_id: inv.id, claim_untaxed: 1000, claim_tax: tax, diff_reason: '運費調整' }] }, p_expected_updated_at: back.updated_at }));
-      okData(await act(upd, 'submit'));
+      okData(await act(upd, 'resubmit'));
     } finally {
       await setTol(originalTol);
     }
@@ -350,7 +353,7 @@ describe('F7 逾 14 天未送出的請款草稿提醒（首頁待辦與列表篩
     expect(await stale('vendor_mgr')).toBeUndefined();
     // 請款管理者（clerk）也看得到
     expect((await stale('clerk'))?.count).toBe(before + 1);
-    // 導覽徽章維持待付款（SUBMITTED）口徑：草稿不計入
+    // 導覽徽章維持待付款（待送簽＋已送財會＋退回補件）口徑：草稿不計入
     const badges = okData(await fn('payonly', 'ga_ws_home_badges', {}));
     const subBefore = Number(badges.payment_requests ?? badges.badges?.payment_requests ?? 0);
     expect(Number.isFinite(subBefore)).toBe(true);
@@ -365,15 +368,15 @@ describe('F7 逾 14 天未送出的請款草稿提醒（首頁待辦與列表篩
     // 送出：不再是草稿
     const sub = okData(await act(pr, 'submit'));
     expect((await stale('payonly'))?.count ?? 0).toBe(before);
-    // 退回：以退回時間重新計算，不是 stale（建立日雖然是 20 天前）
+    // 退回補件：以退回時間重新計算，不是 stale（建立日雖然是 20 天前）
     const back = okData(await act(sub, 'return', { reason: '補資料' }));
-    expect(back.status).toBe('DRAFT');
+    expect(back.status).toBe('RETURNED');
     expect((await stale('payonly'))?.count ?? 0).toBe(before);
     // 把退回時間也往前推 15 天：又算
     expect((await db().from('ga_payment_requests').update({ last_return_at: new Date(Date.now() - 15 * 86_400_000).toISOString() }).eq('id', pr.id)).error).toBeNull();
     expect((await stale('payonly'))?.count).toBe(before + 1);
     // 作廢：不算
-    okData(await act(await dbPr(pr.id), 'void'));
+    okData(await act(await dbPr(pr.id), 'void', { reason: '測試作廢' }));
     expect((await stale('payonly'))?.count ?? 0).toBe(before);
   }, 180_000);
 });

@@ -8,7 +8,7 @@ import UtilityBillForm from "../../components/ga/UtilityBillForm.vue";
 import UtilityPayeeBackfill from "../../components/ga/UtilityPayeeBackfill.vue";
 import { openGaPage, useDebounced, useGaGuard, useLatest, useRefreshOnActivate } from "../../lib/ga";
 import {
-  BILL_STATUS_LABELS, EXPENSE_TYPES, EXPENSE_TYPE_LABELS, dateText, errorText, identifierLabel, isPeriodRequired, money, monthText, periodText, siteOf, storeLabel,
+  BILL_STATUS_LABELS, EXPENSE_TYPES, EXPENSE_TYPE_LABELS, dateText, errorText, identifierLabel, isPeriodRequired, money, monthText, periodText, siteOf, storeOptionLabel,
   type Abilities, type Anomaly, type Bill, type FilterSummary, type GlobalStats, type StoreOption,
 } from "../../lib/ga-utility-bills";
 import type { WorkTab } from "../../stores";
@@ -148,7 +148,7 @@ function startEdit(b: Bill) { saved.value = null; detailId.value = ""; editing.v
 
     <div class="filter-bar">
       <label>帳單月份<input v-model="month" type="month" data-testid="filter-month" /></label>
-      <label>據點<select v-model="storeId" data-testid="filter-store"><option value="">全部據點</option><option v-for="s in stores" :key="s.id" :value="s.id">{{ storeLabel(s) }}</option></select></label>
+      <label>據點<select v-model="storeId" data-testid="filter-store"><option value="">全部據點</option><option v-for="s in stores" :key="s.id" :value="s.id">{{ storeOptionLabel(s) }}</option></select></label>
       <label>費用類型<select v-model="type" data-testid="filter-type"><option value="">全部費用</option><option v-for="t in EXPENSE_TYPES" :key="t" :value="t">{{ EXPENSE_TYPE_LABELS[t] }}</option></select></label>
       <label>狀態<select v-model="status" data-testid="filter-status"><option value="">全部</option><option value="unpaid">待繳費（含逾期）</option><option value="overdue">已逾期</option><option value="paid">已繳費</option><option value="no_due">未填繳費期限</option></select></label>
       <label>請款狀態<select v-model="requestFilter" data-testid="filter-request"><option value="">全部</option><option value="none">未請款</option><option value="in_request">已在請款單</option></select></label>
@@ -162,7 +162,7 @@ function startEdit(b: Bill) { saved.value = null; detailId.value = ""; editing.v
 
     <ul class="bill-list" aria-label="帳單清單">
       <li v-for="b in rows" :key="b.id" class="bill-card" :class="{ overdue: b.status === 'overdue', gone: !!b.deleted_at }" data-testid="bill-card">
-        <div class="card-head"><strong data-testid="bill-site">{{ siteOf(b) }}</strong><span class="st" :data-status="b.status" data-testid="bill-status">{{ BILL_STATUS_LABELS[b.status] }}</span></div>
+        <div class="card-head"><strong data-testid="bill-site">{{ siteOf(b) }}<small v-if="b.store && b.store.is_active === false" class="muted" data-testid="bill-closed">（已閉店）</small></strong><span class="st" :data-status="b.status" data-testid="bill-status">{{ BILL_STATUS_LABELS[b.status] }}</span></div>
         <p class="card-line"><span class="chip">{{ EXPENSE_TYPE_LABELS[b.expense_type] }}</span>　{{ monthText(b.billing_month) }}　<strong data-testid="bill-amount">{{ money(b.amount) }}</strong></p>
         <p class="card-line muted">{{ b.provider_name || "（未填供應商）" }}｜{{ identifierLabel(b.expense_type) }}：{{ b.service_identifier || b.equipment_serial || "—" }}</p>
         <p class="card-line muted" data-testid="bill-period">計費期間：<template v-if="b.service_period_start && b.service_period_end">{{ periodText(b.service_period_start, b.service_period_end) }}</template><span v-else-if="isPeriodRequired(b.expense_type)" class="warn" data-testid="bill-period-missing">未填（編輯時請補填）</span><template v-else>—</template></p>

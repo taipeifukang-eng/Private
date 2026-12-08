@@ -34,7 +34,7 @@ describe('G1 預付款純函式', () => {
   it('餘額：只有已送出與已付款有餘額；扣核銷與退款', () => {
     expect(prepayBalance('DRAFT', 500, 0, 0)).toBe(0);
     expect(prepayBalance('VOID', 500, 0, 0)).toBe(0);
-    expect(prepayBalance('SUBMITTED', 500, 200, 0)).toBe(300);
+    expect(prepayBalance('PENDING_SIGN', 500, 200, 0)).toBe(300);
     expect(prepayBalance('PAID', 500, 200, 100)).toBe(200);
   });
   it('單張核銷額 = min(進貨單含稅額 − 已請款與核銷, 餘額)，不為負', () => {
@@ -108,20 +108,20 @@ describe('G4 付款方式與同仁代墊', () => {
   });
   it('標已付款：信用卡末四碼與平台名稱的互斥與格式', () => {
     const now = new Date('2026-11-25T04:00:00Z');
-    expect(validateActionPayload('mark_paid', 'SUBMITTED', { pay_method: 'credit_card', card_last4: '4321' }, now)).toMatchObject({ pay_method: 'CREDIT_CARD', card_last4: '4321' });
-    expect(validateActionPayload('mark_paid', 'SUBMITTED', { pay_method: 'ONLINE_PLATFORM', platform: '蝦皮' }, now)).toMatchObject({ pay_method: 'ONLINE_PLATFORM', platform: '蝦皮' });
-    expect(validateActionPayload('mark_paid', 'SUBMITTED', { pay_method: 'TRANSFER' }, now)).toEqual({ pay_method: 'TRANSFER', paid_date: null, paid_ref: null });
-    expect(() => validateActionPayload('mark_paid', 'SUBMITTED', { pay_method: 'TRANSFER', card_last4: '1234' }, now)).toThrow('只有信用卡付款可以填卡號末四碼');
-    expect(() => validateActionPayload('mark_paid', 'SUBMITTED', { pay_method: 'CREDIT_CARD', platform: 'x' }, now)).toThrow('只有網購平台');
-    expect(() => validateActionPayload('mark_paid', 'SUBMITTED', { pay_method: 'CREDIT_CARD', card_last4: '12ab' }, now)).toThrow('4 位數字');
-    expect(() => validateActionPayload('mark_paid', 'SUBMITTED', { pay_method: 'CREDIT_CARD', card_last4: '1234567890123456' }, now)).toThrow('4 位數字');
-    expect(() => validateActionPayload('mark_paid', 'SUBMITTED', { pay_method: 'ONLINE_PLATFORM', platform: 'x'.repeat(41) }, now)).toThrow('平台名稱不可超過 40');
-    expect(() => validateActionPayload('mark_paid', 'SUBMITTED', { pay_method: 'BITCOIN' }, now)).toThrow('付款方式只能是');
+    expect(validateActionPayload('mark_paid', 'SENT_TO_FINANCE', { pay_method: 'credit_card', card_last4: '4321' }, now)).toMatchObject({ pay_method: 'CREDIT_CARD', card_last4: '4321' });
+    expect(validateActionPayload('mark_paid', 'SENT_TO_FINANCE', { pay_method: 'ONLINE_PLATFORM', platform: '蝦皮' }, now)).toMatchObject({ pay_method: 'ONLINE_PLATFORM', platform: '蝦皮' });
+    expect(validateActionPayload('mark_paid', 'SENT_TO_FINANCE', { pay_method: 'TRANSFER' }, now)).toEqual({ pay_method: 'TRANSFER', paid_date: null, paid_ref: null });
+    expect(() => validateActionPayload('mark_paid', 'SENT_TO_FINANCE', { pay_method: 'TRANSFER', card_last4: '1234' }, now)).toThrow('只有信用卡付款可以填卡號末四碼');
+    expect(() => validateActionPayload('mark_paid', 'SENT_TO_FINANCE', { pay_method: 'CREDIT_CARD', platform: 'x' }, now)).toThrow('只有網購平台');
+    expect(() => validateActionPayload('mark_paid', 'SENT_TO_FINANCE', { pay_method: 'CREDIT_CARD', card_last4: '12ab' }, now)).toThrow('4 位數字');
+    expect(() => validateActionPayload('mark_paid', 'SENT_TO_FINANCE', { pay_method: 'CREDIT_CARD', card_last4: '1234567890123456' }, now)).toThrow('4 位數字');
+    expect(() => validateActionPayload('mark_paid', 'SENT_TO_FINANCE', { pay_method: 'ONLINE_PLATFORM', platform: 'x'.repeat(41) }, now)).toThrow('平台名稱不可超過 40');
+    expect(() => validateActionPayload('mark_paid', 'SENT_TO_FINANCE', { pay_method: 'BITCOIN' }, now)).toThrow('付款方式只能是');
   });
   it('代墊單：付款方式限制與付款人不可是本人', () => {
     const now = new Date('2026-11-25T04:00:00Z');
-    expect(() => validateActionPayload('mark_paid', 'SUBMITTED', { pay_method: 'CREDIT_CARD' }, now, { payeeType: 'EMPLOYEE' })).toThrow('同仁代墊的款項只能用轉帳、現金或支票');
-    expect(validateActionPayload('mark_paid', 'SUBMITTED', { pay_method: 'CHECK' }, now, { payeeType: 'EMPLOYEE' }).pay_method).toBe('CHECK');
+    expect(() => validateActionPayload('mark_paid', 'SENT_TO_FINANCE', { pay_method: 'CREDIT_CARD' }, now, { payeeType: 'EMPLOYEE' })).toThrow('同仁代墊的款項只能用轉帳、現金或支票');
+    expect(validateActionPayload('mark_paid', 'SENT_TO_FINANCE', { pay_method: 'CHECK' }, now, { payeeType: 'EMPLOYEE' }).pay_method).toBe('CHECK');
     expect(selfPayeeBlocked({ payee_type: 'EMPLOYEE', payee_profile_id: U1 }, U1)).toBe(true);
     expect(selfPayeeBlocked({ payee_type: 'EMPLOYEE', payee_profile_id: U1 }, U2)).toBe(false);
     expect(selfPayeeBlocked({ payee_type: 'VENDOR', payee_profile_id: null }, U1)).toBe(false);

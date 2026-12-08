@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { apiForUser } from '../support/cv01-fixtures';
 import { noPageOverflow, openGaCenter, openGaSide, pageForUser, shell, sideLabels, visibleHeading } from '../support/g01-ui';
-import { assertGaBaseline, callFn, cleanupM7M8, m7Name } from '../support/m7m8-fixtures';
+import { assertGaBaseline, callFn, cleanupM7M8, m7Name, stores } from '../support/m7m8-fixtures';
 import { seedGa45Vendor, setupGa45Users, type Ga45Key, type Ga45User } from '../support/m7m8-ga45-fixtures';
 
 // 第 4.5 批 G45-pay 冒煙層（桌機 1440 與手機 390 由 project viewport 決定）：請款單清單、建立與編輯、狀態按鈕依權限與狀態顯示、超過累計上限被擋、
@@ -81,7 +81,7 @@ test('請款管理（總務）：清單、建立（超過累計上限被擋、�
     await expect(vis(page, 'new-pr')).toBeVisible();
     await vis(page, 'pr-search').fill(seeded.pr_no);
     await expect(cards(page, 'pr-card')).toHaveCount(1);
-    await expect(vis(page, 'pr-status')).toHaveText('已送出');
+    await expect(vis(page, 'pr-status')).toHaveText('待送簽');
     await expect(vis(page, 'pr-total')).toHaveText('共 1 張');
     expect(await noPageOverflow(page)).toBe(true);
     // 待付款頁籤
@@ -95,6 +95,7 @@ test('請款管理（總務）：清單、建立（超過累計上限被擋、�
     await vis(page, 'pe-search').fill(po.po_no);
     await expect(vis(page, 'pe-add-' + rcA.receipt_no)).toBeVisible();
     await vis(page, 'pe-add-' + rcA.receipt_no).click();
+    await vis(page, 'pe-line-unit').selectOption('STORE:' + (await stores()).VW001.id); // 第一期：每列選使用單位
     await expect(cards(page, 'pe-line')).toHaveCount(1);
     await expect(vis(page, 'pe-vendor')).toContainText(vendor.name);
     await expect(vis(page, 'pe-grand')).toContainText('1,050');
@@ -129,22 +130,26 @@ test('請款管理（總務）：清單、建立（超過累計上限被擋、�
     // 送出
     await vis(page, 'pe-submit').click();
     await vis(page, 'act-confirm').click();
-    await expect(vis(page, 'pe-status')).toHaveText('已送出');
+    await expect(vis(page, 'pe-status')).toHaveText('待送簽');
     await expect(vis(page, 'pe-return')).toBeVisible();
-    await expect(vis(page, 'pe-paid')).toBeVisible();
+    await expect(vis(page, 'pe-send-finance')).toBeVisible();
+    await expect(vis(page, 'pe-paid')).toHaveCount(0); // 待送簽要先送財會才能標已付款
     await expect(vis(page, 'pe-submit')).toHaveCount(0);
-    await expect(vis(page, 'pe-save')).toHaveCount(0); // 已送出不能直接改
+    await expect(vis(page, 'pe-save')).toHaveCount(0); // 待送簽不能直接改
     // 退回要原因
     await vis(page, 'pe-return').click();
     await vis(page, 'act-confirm').click();
-    await expect(vis(page, 'act-error')).toContainText('退回原因');
+    await expect(vis(page, 'act-error')).toContainText('原因');
     await vis(page, 'act-reason').fill('請補發票影本');
     await vis(page, 'act-confirm').click();
-    await expect(vis(page, 'pe-status')).toHaveText('草稿');
+    await expect(vis(page, 'pe-status')).toHaveText('退回補件');
     await expect(vis(page, 'pe-returned')).toContainText('請補發票影本');
-    await vis(page, 'pe-submit').click();
+    await vis(page, 'pe-resubmit').click();
     await vis(page, 'act-confirm').click();
-    await expect(vis(page, 'pe-status')).toHaveText('已送出');
+    await expect(vis(page, 'pe-status')).toHaveText('待送簽');
+    await vis(page, 'pe-send-finance').click();
+    await vis(page, 'act-confirm').click();
+    await expect(vis(page, 'pe-status')).toHaveText('已送財會');
     // 標已付款（申請人自己標）
     await vis(page, 'pe-paid').click();
     await vis(page, 'act-method').selectOption('TRANSFER');
@@ -159,7 +164,7 @@ test('請款管理（總務）：清單、建立（超過累計上限被擋、�
     await expect(vis(page, 'pe-note')).toBeVisible();
     await expect(vis(page, 'pe-void-btn')).toBeVisible();
     await expect(cards(page, 'pe-event').first()).toBeVisible();
-    expect(await cards(page, 'pe-event').count()).toBe(5); // 建立、送出、退回、再送出、標已付款
+    expect(await cards(page, 'pe-event').count()).toBe(6); // 建立、送簽、退回補件、補完送回、送財會、標已付款
     expect(await noPageOverflow(page)).toBe(true);
     // 列印頁
     await vis(page, 'pe-print-detail').click();
@@ -257,7 +262,7 @@ test('請款檢視者與無廠商權限的管理者：檢視者唯讀（沒有�
       else await expect(vis(page, 'new-pr')).toBeVisible();
       await expect(page.getByTestId('pr-filter-vendor')).toHaveCount(0); // 沒有廠商權限：沒有廠商篩選
       await cards(page, 'pr-card').first().getByTestId('open-pr').click();
-      await expect(vis(page, 'pe-status')).toHaveText('已送出');
+      await expect(vis(page, 'pe-status')).toHaveText('待送簽');
       await expect(vis(page, 'pe-masked')).toBeVisible();
       await expect(page.getByTestId('pe-bank')).toHaveCount(0);
       await expect(page.getByTestId('pe-tax')).toHaveCount(0);
@@ -265,7 +270,7 @@ test('請款檢視者與無廠商權限的管理者：檢視者唯讀（沒有�
         await expect(vis(page, 'pe-readonly')).toBeVisible();
         for (const id of ['pe-submit', 'pe-return', 'pe-paid', 'pe-void-btn', 'pe-note', 'pe-save']) await expect(page.getByTestId(id), `viewer ${id}`).toHaveCount(0);
       } else {
-        await expect(vis(page, 'pe-paid')).toBeVisible();
+        await expect(vis(page, 'pe-send-finance')).toBeVisible();
       }
       expect(await page.content()).not.toContain('123-456-789012');
       await vis(page, 'pe-print-detail').click();

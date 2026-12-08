@@ -318,8 +318,25 @@ export async function apiForUser(user: CvUser): Promise<APIRequestContext> {
     await ctx.dispose();
     throw new Error(`帳號 ${user.key} 登入失敗（HTTP ${res.status()}）`);
   }
+  // 第一期 C 組：採購請款單送簽時每列都要有使用單位。既有（與使用單位無關的）劇本用 API 建立請款單時沒帶，這裡替沒選的明細自動補測試門市 VW001；
+  // 水電請款單（source=UTILITY）由資料庫依帳單門市自動帶，不動。要測「沒選使用單位被擋」的測試改走資料庫函式（GAP1C）。
+  const origPost = ctx.post.bind(ctx);
+  (ctx as any).post = async (url: string, options?: any) => {
+    const d = options?.data;
+    if (typeof url === 'string' && /\/api\/workspace\/general-affairs\/payment-requests$/.test(url) && d && Array.isArray(d.lines) && d.source !== 'UTILITY') {
+      if (!defaultUnitStoreId) {
+        const r = await (adminDb() as any).from('stores').select('id').eq('store_code', 'VW001').maybeSingle();
+        defaultUnitStoreId = r?.data?.id ?? null;
+      }
+      if (defaultUnitStoreId) {
+        options = { ...options, data: { ...d, lines: d.lines.map((l: any) => (l && typeof l === 'object' && !('usage_unit_id' in l) ? { ...l, usage_unit_type: 'STORE', usage_unit_id: defaultUnitStoreId } : l)) } };
+      }
+    }
+    return origPost(url, options);
+  };
   return ctx;
 }
+let defaultUnitStoreId: string | null = null;
 
 /** 只含本次 fixture 活動的名稱集合（用來過濾列表結果，避免 DEV 既有活動干擾）。 */
 export function fixtureKeysFromNames(fx: Pick<CvFixtures, 'campaigns'>, names: string[]): CampaignKey[] {

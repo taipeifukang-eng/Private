@@ -190,7 +190,7 @@ test('請款預設金額＝進貨單含稅額（含調整列），累計上限�
   expect(Number(pr.lines[0].claim_untaxed)).toBe(1050);
   expect(Number(pr.lines[0].claim_tax)).toBe(53);
   const sub = okData(await prAct(clerk(), pr, 'submit'));
-  expect(sub.status).toBe('SUBMITTED');
+  expect(sub.status).toBe('PENDING_SIGN');
   const paid = okData(await prAct(accountant(), sub, 'mark_paid', { pay_method: 'TRANSFER' }));
   expect(paid.status).toBe('PAID');
   // 候選清單：稅額與含稅額走同一支計算

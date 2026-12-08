@@ -117,9 +117,9 @@ test('審查修正 請款單狀態機與明細守門：直接改表（service ro
   const pr = okData(await create('clerk', vendor, [{ receipt_id: receipt.id }]));
   const upd = (patch: Record<string, unknown>) => db().from('ga_payment_requests').update(patch).eq('id', pr.id);
   // 草稿不能直接跳成已付款或把金額以外的規則破壞；草稿可以直接改備註
-  expect((await upd({ status: 'PAID', pay_method: 'CASH', paid_date: today(), paid_by: users.clerk.id, paid_at: new Date().toISOString() })).error?.message || '').toContain('不能從 DRAFT 改成 PAID');
+  expect((await upd({ status: 'PAID', pay_method: 'CASH', paid_date: today(), paid_by: users.clerk.id, paid_at: new Date().toISOString() })).error?.message || '').toMatch(/不能從.{0,3}草稿.{0,3}改成.{0,3}已付款/);
   expect((await upd({ notes: '草稿可改' })).error).toBeNull();
-  // 已送出：金額、廠商資料鎖定；明細不能新增、修改、刪除
+  // 待送簽：金額、廠商資料鎖定；明細不能新增、修改、刪除
   const sent = okData(await act('clerk', pr, 'submit'));
   expect((await upd({ amount_total: 1, amount_untaxed: 1, tax_amount: 0 })).error?.message || '').toContain('不能修改');
   expect((await upd({ bank_snapshot: { bank_account: '000' } })).error?.message || '').toContain('不能修改');
@@ -128,11 +128,12 @@ test('審查修正 請款單狀態機與明細守門：直接改表（service ro
   const lineUpd = await db().from('ga_payment_request_lines').update({ claim_untaxed: 1, claim_tax: 0, claim_total: 1 }).eq('pr_id', pr.id);
   expect(lineUpd.error?.message || '').toContain('只有草稿');
   expect((await db().from('ga_payment_request_lines').select('id', { count: 'exact', head: true }).eq('pr_id', pr.id)).count).toBe(1);
-  // 已送出不能直接改成不存在的路徑以外的狀態（SUBMITTED→DRAFT 合法但這裡是函式的工作；SUBMITTED→SUBMITTED 無變更可）
-  const paid = okData(await act('clerk', sent, 'mark_paid', { pay_method: 'TRANSFER', paid_date: today(), paid_ref: 'R1' }));
+  // 待送簽、已送財會不能直接跳到非法路徑（流程不可跳步，由函式推進）
+  const fin = okData(await act('clerk', sent, 'send_finance'));
+  const paid = okData(await act('clerk', fin, 'mark_paid', { pay_method: 'TRANSFER', paid_date: today(), paid_ref: 'R1' }));
   expect(paid.status).toBe('PAID');
-  expect((await upd({ status: 'DRAFT' })).error?.message || '').toContain('不能從 PAID 改成 DRAFT');
-  expect((await upd({ status: 'SUBMITTED' })).error?.message || '').toContain('不能從 PAID 改成 SUBMITTED');
+  expect((await upd({ status: 'DRAFT' })).error?.message || '').toMatch(/不能從.{0,3}已付款.{0,3}改成.{0,3}草稿/);
+  expect((await upd({ status: 'PENDING_SIGN' })).error?.message || '').toMatch(/不能從.{0,3}已付款.{0,3}改成.{0,3}待送簽/);
   expect((await upd({ paid_ref: '改過了' })).error?.message || '').toContain('付款資訊');
   // 已作廢：什麼都不能改，也不能復活
   const voided = okData(await act('clerk', paid, 'void', { reason: '測試作廢' }));
@@ -143,7 +144,7 @@ test('審查修正 請款單狀態機與明細守門：直接改表（service ro
   expect(row.status).toBe('VOID');
   expect(row.paid_ref).toBe('R1');
   expect(row.notes).toBe('草稿可改');
-  // 正常流程不受影響：退回草稿再改明細（函式路徑）
+  // 正常流程不受影響：退回補件再改明細（函式路徑）
   const s2 = await scene();
   const pr2 = okData(await create('clerk', s2.vendor, [{ receipt_id: s2.receipt.id }]));
   const sent2 = okData(await act('clerk', pr2, 'submit'));

@@ -94,3 +94,31 @@ export function warrantyDbMessage(message: string | null | undefined): string | 
 
 /** 設施（管理分類 07）設備轉移單目的地只能是門市時的白話訊息（G2 轉移視窗與 DB 錯誤碼 FACILITY_STORE_ONLY 共用）。 */
 export const FACILITY_STORE_ONLY_MESSAGE = "設施只能轉到門市";
+
+// ---- 第一期第一批 B 組：DPOS 貨號（品號主檔選填欄位；不限制唯一，重複時只提示、仍可存；一個品號只有一格）
+/** DPOS 貨號長度上限（與資料庫 ga_parts_dpos_code_check 一致）。 */
+export const DPOS_CODE_MAX = 60;
+export const DPOS_CODE_TOO_LONG_MESSAGE = `DPOS 貨號最多 ${DPOS_CODE_MAX} 個字`;
+
+/** 整理 DPOS 貨號：去前後空白，空白視為沒填（回 null，資料庫存 NULL）；超過 60 字丟白話錯誤。 */
+export function normalizeDposCode(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const text = String(value).trim();
+  if (!text) return null;
+  if (Array.from(text).length > DPOS_CODE_MAX) throw new Error(DPOS_CODE_TOO_LONG_MESSAGE);
+  return text;
+}
+
+/** 與資料庫比對 DPOS 貨號重複時一致：去空白、不分大小寫。 */
+export function dposKey(value: unknown): string {
+  return String(value ?? "").trim().toUpperCase();
+}
+
+export type DposDuplicate = { id: string; part_code: string | null; name: string };
+
+/** 重複提示文字：已有哪些品號用了同一個貨號。沒有重複回 null。 */
+export function dposDuplicateMessage(dups: ReadonlyArray<Pick<DposDuplicate, "part_code" | "name">> | null | undefined): string | null {
+  if (!dups || !dups.length) return null;
+  const list = dups.slice(0, 3).map((d) => `${d.part_code || "（未編品號）"} ${d.name}`).join("、");
+  return `已有 ${dups.length} 個品號用了這個 DPOS 貨號（${list}${dups.length > 3 ? " 等" : ""}），仍可儲存；日後 DPOS 對帳時同一個貨號會對到多個品號。`;
+}

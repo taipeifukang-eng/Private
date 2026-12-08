@@ -129,19 +129,19 @@ describe('帳單鎖定（D7）', () => {
     expect(lockedFields(null)).toEqual([]);
     expect(lockedFields({ status: 'DRAFT', auto_mark_paid: true })).toEqual([]);
     expect(lockedFields({ status: 'VOID', auto_mark_paid: true })).toEqual([]);
-    expect(lockedFields({ status: 'SUBMITTED', auto_mark_paid: false })).toEqual(['amount', 'payee_vendor_id', 'billing_month', 'expense_type', 'location', 'identifier', 'delete', 'buyer_company_id']);
+    expect(lockedFields({ status: 'PENDING_SIGN', auto_mark_paid: false })).toEqual(['amount', 'payee_vendor_id', 'billing_month', 'expense_type', 'location', 'identifier', 'delete', 'buyer_company_id']);
     expect(lockedFields({ status: 'PAID', auto_mark_paid: true })).toContain('paid_at');
-    expect(lockedFields({ status: 'SUBMITTED', auto_mark_paid: false })).not.toContain('paid_at');
+    expect(lockedFields({ status: 'PENDING_SIGN', auto_mark_paid: false })).not.toContain('paid_at');
     expect(isFieldLocked('amount', lockedFields({ status: 'PAID' }))).toBe(true);
     expect(isFieldLocked('notes', lockedFields({ status: 'PAID' }))).toBe(false);
     expect(isFieldLocked('amount', null)).toBe(false);
   });
   it('這次修改碰到的鎖定欄位與訊息；備註與到期日不鎖', () => {
-    const req = { status: 'SUBMITTED', auto_mark_paid: true };
+    const req = { status: 'PENDING_SIGN', auto_mark_paid: true };
     expect(lockedChanges(['amount', 'notes', 'due_date', 'paid_at'], req)).toEqual(['amount', 'paid_at']);
     expect(lockedChanges(['notes', 'due_date', 'reference_no'], req)).toEqual([]);
-    expect(lockedChanges(['paid_at'], { status: 'SUBMITTED', auto_mark_paid: false })).toEqual([]);
-    expect(lockMessage('PY-1', 'SUBMITTED', true, ['amount'])).toBe('這筆帳單已在請款單 PY-1 內（已送出），金額、繳費單位與刪除已鎖定；請先請款單退回或作廢');
+    expect(lockedChanges(['paid_at'], { status: 'PENDING_SIGN', auto_mark_paid: false })).toEqual([]);
+    expect(lockMessage('PY-1', 'PENDING_SIGN', true, ['amount'])).toBe('這筆帳單已在請款單 PY-1 內（待送簽），金額、繳費單位與刪除已鎖定；請先請款單退回或作廢');
     expect(lockMessage('PY-1', 'PAID', true, ['paid_at'])).toContain('繳費狀態由請款單管理');
     expect(lockMessage('PY-1', 'PAID', false, ['paid_at'])).toBeNull();
     expect(lockMessage('PY-1', 'PAID', true, ['notes'])).toBeNull();

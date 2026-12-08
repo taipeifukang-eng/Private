@@ -2,8 +2,12 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { api } from "../../api";
 import Modal from "../Modal.vue";
+import TaxRegistryHint from "./TaxRegistryHint.vue";
+import type { RegistryLookup } from "../../lib/ga-tax-registry";
+import { TAX_ACK_LABEL, TAX_DISSOLVED_MESSAGE } from "../../../../lib/workspace/general-affairs/store-tax-rules";
+import { PR_STATUS_LABELS, type PrStatus } from "../../../../lib/workspace/general-affairs/payment-request-rules";
 import {
-  EXPENSE_TYPES, EXPENSE_TYPE_LABELS, PAID_FIELD_LABELS, errorCodeOf, errorDataOf, errorText, emptyBillForm, formFromBill, formProblem, identifierLabel, money, monthText, payloadFromForm, storeLabel,
+  EXPENSE_TYPES, EXPENSE_TYPE_LABELS, PAID_FIELD_LABELS, errorCodeOf, errorDataOf, errorText, emptyBillForm, formFromBill, formProblem, identifierLabel, money, monthText, payloadFromForm, storeLabel, storeOptionLabel,
   isPeriodRequired, type Anomaly, type Bill, type BillForm, type BuyerOption, type StoreOption,
 } from "../../lib/ga-utility-bills";
 import {
@@ -82,7 +86,7 @@ if (isNew) {
 onBeforeUnmount(() => { if (prevTimer) clearTimeout(prevTimer); });
 watch(() => [form.service_period_start, form.service_period_end], () => { periodAcked.value = false; periodLong.value = false; });
 function onStartInput() { startAuto.value = false; }
-// G46 繳費單位（公用事業分類且合作中的廠商）；帳單已在已送出或已付款的請款單內時，金額、繳費單位、月份、類型、據點、識別號碼鎖定（勾自動標記者繳費日期也鎖定）。
+// G46 繳費單位（公用事業分類且合作中的廠商）；帳單已在待送簽、已送財會或已付款的請款單內時，金額、繳費單位、月份、類型、據點、識別號碼鎖定（勾自動標記者繳費日期也鎖定）。
 type Payee = { id: string; name: string; tax_id?: string | null };
 const payees = ref<Payee[]>([]);
 const payeeError = ref("");
@@ -132,7 +136,7 @@ const defaultBuyer = computed<BuyerLite | null>(() => {
 });
 const storeBuyer = computed<BuyerLite | null>(() => autofill.value?.store_buyer ?? null);
 const buyerOptions = computed(() => {
-  const list = [...buyers.value];
+  const list = closedStore.value ? [...(storeTax.value?.companies ?? [])] : [...buyers.value];
   const own = props.bill;
   if (own?.buyer_company_id && !list.some((b) => b.id === own.buyer_company_id)) list.unshift({ id: own.buyer_company_id, name: `【已停用】${own.buyer_name || "（原買受人）"}`, tax_id: own.buyer_tax_id || "", is_default: false });
   return list;
@@ -167,7 +171,7 @@ const draftBuyerNote = computed(() => (inDraftRequest.value ? draftBuyerLockedTe
 const showEmptyBuyer = computed(() => (!isNew && !props.bill?.buyer_company_id) || !buyerOptions.value.length || (isNew && !form.buyer_company_id && !defaultBuyer.value));
 function pickBuyer() { buyerSource.value = "manual"; }
 function applyBuyerBase() {
-  if (!isNew) return;
+  if (!isNew || closedStore.value) return;
   const next = applyBaseBuyer({ value: form.buyer_company_id, source: buyerSource.value }, storeBuyer.value, defaultBuyer.value, buyerIds.value);
   form.buyer_company_id = next.value;
   buyerSource.value = next.source;
@@ -200,7 +204,8 @@ function applyAutofill() {
   form.payee_vendor_id = next.value;
   payeeSource.value = next.source;
   // 買受人：已由號碼帶出的，號碼不在新清單裡就退回門市預設或公司預設；其餘依門市預設、公司預設（手動選過的不動）。
-  if (buyerSource.value === "ident") {
+  if (closedStore.value) applyClosedBuyer();
+  else if (buyerSource.value === "ident") {
     const nb = applyIdentifierBuyer({ value: form.buyer_company_id, source: buyerSource.value }, currentIdent(), storeBuyer.value, defaultBuyer.value, buyerIds.value);
     form.buyer_company_id = nb.value;
     buyerSource.value = nb.source;
@@ -240,9 +245,11 @@ function pickIdentifier(i: AutofillIdentifier) {
     const next = applyIdentifierPayee({ value: form.payee_vendor_id, source: payeeSource.value }, i, payeeIds.value);
     form.payee_vendor_id = next.value;
     payeeSource.value = next.source;
-    const nb = applyIdentifierBuyer({ value: form.buyer_company_id, source: buyerSource.value }, i, storeBuyer.value, defaultBuyer.value, buyerIds.value);
-    form.buyer_company_id = nb.value;
-    buyerSource.value = nb.source;
+    if (!closedStore.value) {
+      const nb = applyIdentifierBuyer({ value: form.buyer_company_id, source: buyerSource.value }, i, storeBuyer.value, defaultBuyer.value, buyerIds.value);
+      form.buyer_company_id = nb.value;
+      buyerSource.value = nb.source;
+    }
   }
   if (!isLocked("identifier")) {
     const acc = mergeAutoField(form.account_number, autoApplied.account_number, i.account_number);
@@ -265,10 +272,48 @@ function keyOf(f: BillForm) {
 const storeOptions = computed(() => {
   const list = [...props.stores];
   const own = props.bill?.store;
-  if (own && !list.some((s) => s.id === own.id)) list.unshift({ id: own.id, store_code: own.store_code, store_name: own.store_name, short_name: own.short_name });
+  if (own && !list.some((s) => s.id === own.id)) list.unshift({ id: own.id, store_code: own.store_code, store_name: own.store_name, short_name: own.short_name, is_active: own.is_active });
   return list;
 });
 const ownInactive = computed(() => !!props.bill?.store && props.bill.store.is_active === false);
+// P1D 已閉店（停用）門市：可以登錄帳單；買受人只能選這間門市統編歷史對應的公司，儲存時伺服端查統編是否歇業，歇業要勾「我已評估」才存。
+type StoreTax = { rows: Array<{ tax_id: string; buyer_company_id: string | null; company_name: string | null; is_current: boolean }>; companies: BuyerOption[] };
+const storeTax = ref<StoreTax | null>(null);
+const storeTaxError = ref("");
+const closedStore = computed(() => storeOptions.value.find((s) => s.id === form.store_id)?.is_active === false);
+let taxSeq = 0;
+function applyClosedBuyer() {
+  const cs = storeTax.value?.companies ?? [];
+  if (!cs.length) { if (isNew) form.buyer_company_id = ""; return; }
+  if (cs.some((c) => c.id === form.buyer_company_id)) return;
+  if (!isNew && props.bill?.buyer_company_id && form.buyer_company_id === props.bill.buyer_company_id) return; // 編輯時保留原買受人（沒換門市、沒換買受人伺服端不重查）
+  const cur = storeTax.value?.rows.find((r) => r.is_current && r.buyer_company_id && cs.some((c) => c.id === r.buyer_company_id));
+  form.buyer_company_id = cur?.buyer_company_id ?? cs[0].id;
+  buyerSource.value = "store";
+}
+watch(() => form.store_id, async () => {
+  const n = (taxSeq += 1);
+  storeTax.value = null;
+  storeTaxError.value = "";
+  if (!closedStore.value) return;
+  try {
+    const r = await api<{ data: StoreTax }>(`general-affairs/utility-bills/store-tax/${form.store_id}`);
+    if (n !== taxSeq) return;
+    storeTax.value = r.data;
+    applyClosedBuyer();
+  } catch (e) {
+    if (n === taxSeq) storeTaxError.value = errorText(e);
+  }
+}, { immediate: true });
+// 歇業提醒：伺服端查到統編歇業會回 TAX_ID_DISSOLVED；使用者要勾「我已評估」才能儲存（記錄勾選人與時間）。
+const dissolved = ref<{ tax_id: string; summary: string | null; lookup: RegistryLookup | null } | null>(null);
+const dissolvedAck = ref(false);
+let lastConfirm = false;
+function confirmDissolved() {
+  if (!dissolvedAck.value) return;
+  dissolved.value = null;
+  void save(true, lastConfirm, true);
+}
 function pickStore() {
   const s = storeOptions.value.find((x) => x.id === form.store_id);
   if (s) form.location_name = storeLabel(s);
@@ -284,8 +329,9 @@ const origText = (k: string, o: Record<string, any>) => {
   return "";
 };
 
-async function save(ack = false, confirm = false) {
+async function save(ack = false, confirm = false, dissolvedOk = false) {
   if (busy.value) return;
+  lastConfirm = confirm;
   error.value = "";
   existing.value = null;
   const p = formProblem(form, legacyEdit.value, kwhOpts.value);
@@ -295,7 +341,7 @@ async function save(ack = false, confirm = false) {
   busy.value = true;
   try {
     form.provider_name = providerNameFor({ payeeId: form.payee_vendor_id, payeeName: payeeOptions.value.find((x) => x.id === form.payee_vendor_id)?.name ?? null, isNew, originalPayeeId: props.bill?.payee_vendor_id ?? null, originalProvider: props.bill?.provider_name ?? null });
-    const payload = payloadFromForm(form);
+    const payload = { ...payloadFromForm(form), ...(dissolvedOk ? { dissolved_ack: true } : {}) };
     if (!ack && (isNew || JSON.stringify(keyOf(form)) !== initialKey)) {
       const chk = await api<{ data: Anomaly }>("general-affairs/utility-bills/anomaly-check", { method: "POST", body: JSON.stringify({ ...payload, exclude_id: props.bill?.id }) });
       if (chk.data.warn) { anomaly.value = chk.data; return; }
@@ -308,6 +354,7 @@ async function save(ack = false, confirm = false) {
   } catch (e) {
     const code = errorCodeOf(e);
     const d = errorDataOf(e);
+    if (code === "TAX_ID_DISSOLVED") { dissolved.value = { tax_id: String(d.tax_id || ""), summary: d.summary ?? null, lookup: d.lookup ?? null }; dissolvedAck.value = false; return; }
     if (code === "PAID_CHANGE_CONFIRM_REQUIRED") { paidConfirm.value = { original: d.original || {}, fields: d.changed_fields || [] }; return; }
     error.value = errorText(e);
     if (code === "DUPLICATE_BILL" && d.existing?.id) existing.value = d.existing;
@@ -322,7 +369,7 @@ async function save(ack = false, confirm = false) {
     <form class="uf" novalidate data-testid="utility-form" @submit.prevent="save()">
       <p v-if="error" class="notice error" role="alert" data-testid="uf-error">{{ error }}</p>
       <p v-if="existing" class="notice" data-testid="uf-existing">已有的那一筆：{{ monthText(existing.billing_month) }}、{{ money(existing.amount) }}。<button type="button" data-testid="uf-open-existing" @click="emit('open-existing', existing.id)">查看並編輯那一筆</button></p>
-      <p v-if="anyLocked" class="notice" role="status" data-testid="uf-locked-note">這筆帳單已在請款單 {{ bill?.payment_request?.pr_no || "" }} 內（{{ bill?.payment_request?.status === "PAID" ? "已付款" : "已送出" }}），金額、繳費單位、帳單月份、費用類型、據點與識別號碼已鎖定<template v-if="isLocked('paid_at')">，繳費狀態由請款單管理</template>；備註與繳費期限仍可修改。要改鎖定的欄位請先把請款單退回或作廢。</p>
+      <p v-if="anyLocked" class="notice" role="status" data-testid="uf-locked-note">這筆帳單已在請款單 {{ bill?.payment_request?.pr_no || "" }} 內（{{ PR_STATUS_LABELS[bill?.payment_request?.status as PrStatus] || "請款中" }}），金額、繳費單位、帳單月份、費用類型、據點與識別號碼已鎖定<template v-if="isLocked('paid_at')">，繳費狀態由請款單管理</template>；備註與繳費期限仍可修改。要改鎖定的欄位請先把請款單退回或作廢。</p>
       <p v-if="legacyEdit" class="notice" role="status" data-testid="uf-period-legacy">這筆舊帳單沒有計費期間。水費、電費現在必須填計費起日與迄日，儲存前請一併補上。</p>
       <p v-if="kwhLegacyEdit" class="notice" role="status" data-testid="uf-kwh-legacy">這筆舊電費帳單沒有填用電度數。電費現在必須填用電度數，儲存前請一併補上。</p>
       <p v-if="wasPaid" class="notice" data-testid="uf-paid-note">這筆帳單已在 {{ bill?.paid_at?.slice(0, 10) }} 繳費；改金額、據點、類型、月份、繳費單位或識別號碼時會再請你確認一次。</p>
@@ -331,9 +378,9 @@ async function save(ack = false, confirm = false) {
         <label>據點
           <select v-model="form.store_id" :disabled="isLocked('location')" data-testid="uf-store" @change="pickStore">
             <option value="">其他據點（自行輸入名稱）</option>
-            <option v-for="s in storeOptions" :key="s.id" :value="s.id">{{ storeLabel(s) }}</option>
+            <option v-for="s in storeOptions" :key="s.id" :value="s.id">{{ storeOptionLabel(s) }}</option>
           </select>
-          <small v-if="ownInactive" class="muted">這間門市已停用，編輯時保留原門市。</small>
+          <small v-if="closedStore || ownInactive" class="muted" data-testid="uf-closed-store">這間門市已閉店（停用）；仍可登錄帳單，但買受人的統一編號要是這間門市用過的。</small>
         </label>
         <label v-if="!form.store_id">據點名稱（必填）<input v-model="form.location_name" maxlength="120" :readonly="isLocked('location')" placeholder="其他據點的名稱" data-testid="uf-location" /></label>
         <label>費用類型<select v-model="form.expense_type" :disabled="isLocked('expense_type')" data-testid="uf-type"><option v-for="t in EXPENSE_TYPES" :key="t" :value="t">{{ EXPENSE_TYPE_LABELS[t] }}</option></select></label>
@@ -356,6 +403,9 @@ async function save(ack = false, confirm = false) {
           <small v-if="draftBuyerNote" class="muted" role="status" data-testid="uf-buyer-draft-note">{{ draftBuyerNote }}</small>
           <small v-if="identStoreMismatch" class="warn" role="status" data-testid="uf-buyer-ident-mismatch">{{ identStoreMismatch }}<button type="button" class="uf-inline-btn" data-testid="uf-buyer-use-store" @click="useStoreBuyer">改用門市設定的買受人</button></small>
           <small v-if="franchiseUnmapped" class="warn" role="status" data-testid="uf-buyer-franchise-warn">{{ FRANCHISE_UNMAPPED_WARN }}</small>
+          <small v-if="closedStore && storeTax && !storeTax.companies.length" class="warn" role="alert" data-testid="uf-closed-no-buyer">這間已閉店門市的統一編號歷史（{{ storeTax.rows.map((r) => r.tax_id).join("、") || "沒有紀錄" }}）沒有對應的買受人公司。請先到「組織與門市 → 門市沿革」補登舊統編，或到請款設定新增該統編的買受人公司。</small>
+          <small v-if="closedStore" class="muted" data-testid="uf-closed-tax-note">已閉店門市：儲存時會自動查核這個統一編號是否歇業。</small>
+          <small v-if="storeTaxError" class="field-error" role="alert">{{ storeTaxError }}</small>
           <small v-if="buyerError" class="field-error" role="alert">{{ buyerError }}</small>
         </label>
         <label v-if="form.expense_type === 'INTERNET'">線路／數據機名稱<input v-model="form.service_label" maxlength="120" placeholder="例如：POS 主線、監視器網路" data-testid="uf-label" /></label>
@@ -404,9 +454,18 @@ async function save(ack = false, confirm = false) {
         <div class="uf-row"><button type="button" data-testid="uf-paid-confirm-cancel" :disabled="busy" @click="paidConfirm = null">先不要</button><button type="button" class="primary" data-testid="uf-paid-confirm-ok" :disabled="busy" @click="paidConfirm = null; save(true, true)">確認修改</button></div>
       </section>
 
+      <section v-if="dissolved" class="uf-panel" role="alertdialog" aria-label="統一編號歇業提醒" data-testid="uf-dissolved">
+        <strong data-testid="uf-dissolved-message">{{ TAX_DISSOLVED_MESSAGE }}</strong>
+        <p>統一編號：{{ dissolved.tax_id }}</p>
+        <TaxRegistryHint v-if="dissolved.lookup" :state="{ phase: 'done', lookup: dissolved.lookup, ban: dissolved.tax_id }" testid="uf-dissolved-hint" />
+        <p v-else-if="dissolved.summary">{{ dissolved.summary }}</p>
+        <label class="uf-check"><input v-model="dissolvedAck" type="checkbox" data-testid="uf-dissolved-ack" /> {{ TAX_ACK_LABEL }}</label>
+        <div class="uf-row"><button type="button" data-testid="uf-dissolved-back" :disabled="busy" @click="dissolved = null; dissolvedAck = false">返回修改</button><button type="button" class="primary" data-testid="uf-dissolved-ok" :disabled="busy || !dissolvedAck" @click="confirmDissolved">我已評估，仍要儲存</button></div>
+      </section>
+
       <div class="dialog-actions">
         <button type="button" data-testid="uf-cancel" :disabled="busy" @click="emit('close')">取消</button>
-        <button type="submit" class="primary" data-testid="uf-save" :disabled="busy || !!anomaly || !!paidConfirm || periodLong">{{ busy ? "儲存中…" : isNew ? "儲存" : "儲存變更" }}</button>
+        <button type="submit" class="primary" data-testid="uf-save" :disabled="busy || !!anomaly || !!paidConfirm || periodLong || !!dissolved">{{ busy ? "儲存中…" : isNew ? "儲存" : "儲存變更" }}</button>
       </div>
     </form>
   </Modal>
@@ -427,6 +486,7 @@ async function save(ack = false, confirm = false) {
 .uf-ident-list small { color: var(--muted); }
 .warn { color: #b3261e; font-weight: 600; }
 .uf-inline-btn { margin-left: 8px; min-height: 32px; font-weight: 400; }
+.uf-check { display: flex !important; grid-auto-flow: column; align-items: center; gap: 8px; min-height: 36px; }
 .uf-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 @media (max-width: 700px) {
   .uf-grid { grid-template-columns: minmax(0, 1fr); }

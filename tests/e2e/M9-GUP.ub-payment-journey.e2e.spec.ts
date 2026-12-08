@@ -319,11 +319,11 @@ test('M9-GUP 水電話費帳單接進請款單（登錄帳單、台電自動標�
       await expect(vis(w.page, 'act-auto-note')).toContainText('這 3 張帳單會標記為已繳');
       await shot(w.page, '送出確認提醒自動標記');
       await vis(w.page, 'act-confirm').click();
-      await expect(vis(w.page, 'pu-status')).toHaveText('已送出');
+      await expect(vis(w.page, 'pu-status')).toHaveText('待送簽');
       await expect(vis(w.page, 'pu-auto-info')).toContainText('已標記 3 張');
       await expect(cards(w.page, 'pu-line')).toHaveCount(3);
       const api = await apiPr('clerk', S.tpc.id);
-      expect(api.status).toBe('SUBMITTED');
+      expect(api.status).toBe('PENDING_SIGN');
       for (const tag of ['E1', 'E2', 'E3']) {
         const b = await apiBill('clerk', B[tag].id);
         expect(String(b.paid_at).slice(0, 10), `${tag} 繳費日期＝送出日（台北今天）`).toBe(today);
@@ -357,7 +357,10 @@ test('M9-GUP 水電話費帳單接進請款單（登錄帳單、台電自動標�
       await expect(vis(w.page, 'pr-pending')).toBeVisible();
       await shot(w.page, '會計請款單列表待付款');
       await openPr(w.page, S.tpc.no);
-      await expect(vis(w.page, 'pu-status')).toHaveText('已送出');
+      await expect(vis(w.page, 'pu-status')).toHaveText('待送簽');
+      await vis(w.page, 'pu-send-finance').click(); // 第一期 C 組：先送財會才能標已付款
+      await vis(w.page, 'act-confirm').click();
+      await expect(vis(w.page, 'pu-status')).toHaveText('已送財會');
       const before = await Promise.all(['E1', 'E2', 'E3'].map((t) => dbBill(B[t].id)));
       await vis(w.page, 'pu-paid').click();
       await vis(w.page, 'act-method').selectOption('TRANSFER');
@@ -430,9 +433,9 @@ test('M9-GUP 水電話費帳單接進請款單（登錄帳單、台電自動標�
       await openPr(w.page, S.cht.no);
       await vis(w.page, 'pu-submit').click();
       await vis(w.page, 'act-confirm').click();
-      await expect(vis(w.page, 'pu-status')).toHaveText('已送出');
+      await expect(vis(w.page, 'pu-status')).toHaveText('待送簽');
       await expect(vis(w.page, 'pu-auto-info')).toContainText('否');
-      expect((await apiPr('clerk', S.cht.id)).status).toBe('SUBMITTED');
+      expect((await apiPr('clerk', S.cht.id)).status).toBe('PENDING_SIGN');
       for (const t of ['C1', 'C2', 'C3', 'C4']) {
         const b = await apiBill('clerk', B[t].id);
         expect(b.paid_at, `${t} 不勾自動標記：帳單維持待繳`).toBeNull();
@@ -521,7 +524,7 @@ test('M9-GUP 水電話費帳單接進請款單（登錄帳單、台電自動標�
       S.supp = { id: pr.id, no: pr.pr_no };
       await vis(w.page, 'pu-submit').click();
       await vis(w.page, 'act-confirm').click();
-      await expect(vis(w.page, 'pu-status')).toHaveText('已送出');
+      await expect(vis(w.page, 'pu-status')).toHaveText('待送簽');
       for (const t of ['M1', 'M2']) expect((await apiBill('clerk', B[t].id)).paid_at).toBeNull();
       // 總務確認付款後，手動標記 M1 已繳（沿用既有「標記已繳」）
       await openBillList(w.page);
@@ -578,8 +581,8 @@ test('M9-GUP 水電話費帳單接進請款單（登錄帳單、台電自動標�
       await shot(w.page, '請款單列表水電話費來源');
       const want: [string, string, number, string][] = [
         [S.tpc.id, 'PAID', total(['E1', 'E2', 'E3']), MONTH],
-        [S.cht.id, 'SUBMITTED', total(['C1', 'C2', 'C3', 'C4']), MONTH],
-        [S.supp.id, 'SUBMITTED', total(['M1', 'M2']), SUPP_MONTH],
+        [S.cht.id, 'PENDING_SIGN', total(['C1', 'C2', 'C3', 'C4']), MONTH],
+        [S.supp.id, 'PENDING_SIGN', total(['M1', 'M2']), SUPP_MONTH],
       ];
       for (const [id, status, sum, m] of want) {
         const p = await apiPr('accountant', id);

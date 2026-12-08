@@ -197,8 +197,8 @@ test('2. 建請款單：拒收量不可請；只能請該廠商已驗入的進�
   expect(s1.status, JSON.stringify(s1.body)).toBe(200);
   const s2 = await act('accountant', prId, 'submit', ver);
   expect(s2.status).toBe(409);
-  expect(['STALE', 'INVALID_STATE']).toContain(s2.body.code);
-  expect((await dbPr()).status).toBe('SUBMITTED');
+  expect(['STALE', 'BAD_TRANSITION']).toContain(s2.body.code);
+  expect((await dbPr()).status).toBe('PENDING_SIGN');
 });
 
 test('3. 退回→修改→再送→會計標已付款→已付款鎖定；作廢已付款需原因，釋放額度後第二批可請款，第一批可重新請款', async ({ browser }, testInfo) => {
@@ -208,12 +208,15 @@ test('3. 退回→修改→再送→會計標已付款→已付款鎖定；作�
   expect(noReason.status).toBe(400);
   const ret = await act('accountant', prId, 'return', p.updated_at, { reason: '發票日期與送貨單不符' });
   expect(ret.status, JSON.stringify(ret.body)).toBe(200);
-  expect(await dbPr()).toMatchObject({ status: 'DRAFT' });
+  expect(await dbPr()).toMatchObject({ status: 'RETURNED' });
   p = await dbPr();
   const patch = await send('clerk', 'patch', `${PR}/${prId}`, { notes: '已補正發票日期', expected_updated_at: p.updated_at });
   expect(patch.status, JSON.stringify(patch.body)).toBe(200);
-  const s = await act('clerk', prId, 'submit', patch.body.data.updated_at);
-  expect(s.status).toBe(200);
+  const s = await act('clerk', prId, 'resubmit', patch.body.data.updated_at);
+  expect(s.status, JSON.stringify(s.body)).toBe(200);
+  p = await dbPr();
+  const fin = await act('accountant', prId, 'send_finance', p.updated_at);
+  expect(fin.status, JSON.stringify(fin.body)).toBe(200);
   p = await dbPr();
   const early = await act('accountant', prId, 'mark_paid', p.updated_at, { pay_method: 'TRANSFER', paid_date: today(), reference_no: 'E2E-12345' });
   expect(early.status, JSON.stringify(early.body)).toBe(200);
@@ -243,7 +246,7 @@ test('3. 退回→修改→再送→會計標已付款→已付款鎖定；作�
   expect(v.status, JSON.stringify(v.body)).toBe(200);
   expect(await dbPr()).toMatchObject({ status: 'VOID' });
   const ev = await dbEvents();
-  expect(ev.map((e) => e.event_type)).toEqual(expect.arrayContaining(['create', 'submit', 'return', 'submit', 'mark_paid', 'void']));
+  expect(ev.map((e) => e.event_type)).toEqual(expect.arrayContaining(['create', 'submit', 'return', 'resubmit', 'send_finance', 'mark_paid', 'void']));
   expect(ev.at(-1)).toMatchObject({ event_type: 'void', actor_id: users.accountant.id, reason: '重複付款，改開新單' });
   // 事件表不可改刪
   const del = await db().from('ga_payment_request_events').delete().eq('pr_id', prId);
@@ -402,13 +405,15 @@ async function openPrPage(page: Page, no: string) {
 let subId = '';
 let subNo = '';
 
-test('8. F2 對帳 CSV：預設只含已送出與已付款；勾選加入草稿、已作廢（API 與畫面）；手機搜尋框不被擠扁；詳情副標不是建立頁文字', async ({ browser }, testInfo) => {
+test('8. F2 對帳 CSV：預設含待送簽、已送財會與已付款；勾選加入草稿、已作廢（API 與畫面）；手機搜尋框不被擠扁；詳情副標不是建立頁文字', async ({ browser }, testInfo) => {
   test.setTimeout(300_000);
   // 目前：prId 是草稿、voidedNo 是已作廢；再做一張已送出（用配發劇本的進貨，草稿作廢後額度已釋放）
   const c = await send('clerk', 'post', PR, { vendor_id: vendor.id, lines: [{ receipt_id: rcDisp.id }], notes: 'F2 已送出', idempotency_key: key() });
   expect(c.status, JSON.stringify(c.body)).toBe(201);
   const sb = await act('clerk', c.body.data.id, 'submit', c.body.data.updated_at);
   expect(sb.status, JSON.stringify(sb.body)).toBe(200);
+  const sf = await act('accountant', c.body.data.id, 'send_finance', sb.body.data.updated_at); // 已送財會才能標已付款
+  expect(sf.status, JSON.stringify(sf.body)).toBe(200);
   subId = c.body.data.id;
   subNo = c.body.data.pr_no;
   const month = today().slice(0, 7);
@@ -445,7 +450,7 @@ test('8. F2 對帳 CSV：預設只含已送出與已付款；勾選加入草稿�
     await openGaCenter(page);
     await nav(page, '請款單');
     await expect(visibleHeading(page, '請款單')).toBeVisible();
-    await expect(vis(page, 'pr-export-default')).toContainText('預設只含已送出與已付款');
+    await expect(vis(page, 'pr-export-default')).toContainText('預設含待送簽、已送財會與已付款');
     await expect(vis(page, 'pr-export-draft')).not.toBeChecked();
     await expect(vis(page, 'pr-export-void')).not.toBeChecked();
     // (b) 手機版搜尋框：不被擠成一小條
@@ -465,7 +470,7 @@ test('8. F2 對帳 CSV：預設只含已送出與已付款；勾選加入草稿�
     await page.locator('[data-testid="pr-card"]:visible').first().getByTestId('open-pr').click();
     await expect(vis(page, 'pe-status')).toBeVisible();
     await expect(vis(page, 'pe-subtitle')).not.toContainText('只能選已驗收進貨');
-    await expect(vis(page, 'pe-subtitle')).toContainText('已送出');
+    await expect(vis(page, 'pe-subtitle')).toContainText('已送財會');
     expect(await noPageOverflow(page)).toBe(true);
     expect(noConsole(errors)).toEqual([]);
   } finally {
@@ -483,7 +488,7 @@ test('9. F3 補登付款日：可比建立日早最多 30 天、不可是未來�
   expect(JSON.stringify(tooEarly.body)).toContain(addDays(t, -30));
   const future = await act('accountant', subId, 'mark_paid', p.updated_at, { pay_method: 'TRANSFER', paid_date: addDays(t, 1) });
   expect(future.status).toBe(400);
-  expect((await dbPr(subId)).status).toBe('SUBMITTED');
+  expect((await dbPr(subId)).status).toBe('SENT_TO_FINANCE');
   // 畫面：日期選擇器的範圍與提示；超出範圍先在畫面擋下；早 30 天可成功
   const { ctx, page, errors } = await pageForUser(browser, states.accountant, testInfo);
   try {
@@ -495,7 +500,7 @@ test('9. F3 補登付款日：可比建立日早最多 30 天、不可是未來�
     await vis(page, 'act-date').fill(addDays(t, -31));
     await vis(page, 'act-confirm').click();
     await expect(vis(page, 'act-error')).toContainText('超過 30 天');
-    expect((await dbPr(subId)).status).toBe('SUBMITTED');
+    expect((await dbPr(subId)).status).toBe('SENT_TO_FINANCE');
     await vis(page, 'act-date').fill(addDays(t, -30));
     // 改成合法日期後，舊的錯誤訊息要立刻消失（不必等再按確認）
     await expect(page.getByTestId('act-error')).toHaveCount(0);

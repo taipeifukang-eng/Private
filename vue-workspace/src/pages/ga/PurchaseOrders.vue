@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { api } from "../../api";
 import GaShell from "../../components/ga/GaShell.vue";
+import PayLightBadge from "../../components/ga/PayLightBadge.vue";
 import PoDetailDialog from "../../components/ga/PoDetailDialog.vue";
 import PoSettingsDialog from "../../components/ga/PoSettingsDialog.vue";
 import { openGaPage, useDebounced, useGaGuard, useLatest, useRefreshOnActivate } from "../../lib/ga";
@@ -125,6 +126,7 @@ function closeDetail() { detailId.value = ""; }
         <div class="card-head"><strong data-testid="po-no">{{ r.po_no }}</strong><span class="st" :data-status="r.status" data-testid="po-status">{{ PO_STATUS_LABEL[r.status] || r.status_label }}</span></div>
         <p class="card-line">{{ r.vendor_name || "（尚未選供應商）" }}　{{ r.first_item_name }}<template v-if="r.item_count > 1">等 {{ r.item_count }} 項</template></p>
         <p class="card-line muted">含稅 {{ money(r.total_amount) }}　已驗入 {{ num(r.received_qty) }} / {{ num(r.ordered_qty_base) }}</p>
+        <p v-if="r.pay_light" class="card-line" data-testid="po-pay-light-line">請款　<PayLightBadge :light="r.pay_light" :returned="r.has_returned_request" /></p>
         <p class="card-line muted">開單 {{ r.created_by_name }} {{ fmtTime(r.created_at) }}<template v-if="r.expected_delivery_date">　預計到貨 {{ dateText(r.expected_delivery_date) }}</template></p>
         <p v-if="r.ordered_at" class="card-line muted" data-testid="po-ordered-on">下訂日 {{ orderedDay(r) }}<span v-if="orderBackfilled(r)" class="flag soft" data-testid="po-backfill-tag">補登</span></p>
         <p v-if="r.overdue" class="late-tag" data-testid="po-late">逾期未到貨</p>

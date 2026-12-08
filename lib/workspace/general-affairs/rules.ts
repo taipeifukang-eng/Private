@@ -27,7 +27,7 @@ export function pagingMeta(page: number, pageSize: number, total: number) {
 const PART_COLUMNS_BASE = [
   "id", "name", "part_code", "barcode", "brand", "model", "specification", "description",
   "base_unit", "purchase_unit", "purchase_to_base_rate", "minimum_issue_qty", "allow_fractional_issue", "allow_unpacking",
-  "image_path", "specs", "tags", "is_active", "item_category_id", "legacy_part_code", "part_code_assigned_at", "default_warranty_months", "label_position_note", "created_at", "updated_at",
+  "image_path", "specs", "tags", "is_active", "item_category_id", "legacy_part_code", "part_code_assigned_at", "default_warranty_months", "label_position_note", "dpos_code", "created_at", "updated_at",
 ] as const;
 export function partColumns(canSeeNotes: boolean) {
   return (canSeeNotes ? [...PART_COLUMNS_BASE, "notes"] : [...PART_COLUMNS_BASE]).join(",");
@@ -38,7 +38,7 @@ export function stripNotes<T extends Record<string, unknown>>(row: T, canSeeNote
   return rest;
 }
 
-export const PART_SORT_COLUMNS = new Set(["name", "part_code", "barcode", "brand", "model", "updated_at", "created_at"]);
+export const PART_SORT_COLUMNS = new Set(["name", "part_code", "dpos_code", "barcode", "brand", "model", "updated_at", "created_at"]);
 
 /** 單位欄位：有庫存或有過庫存交易後鎖定（Q6）。 */
 export const PART_UNIT_FIELDS = ["base_unit", "purchase_unit", "purchase_to_base_rate"] as const;

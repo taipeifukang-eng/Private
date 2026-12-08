@@ -4,7 +4,7 @@ import { gaNavToIn, noPageOverflow, openGaCenter, pageFor, sideLabels, visibleHe
 // M7/M8 第 2 批 G10 冒煙層：設備與設施的 QR 標籤列印頁（側欄入口、標題、主要 API 200、無 pageerror、無水平溢出、測試環境浮水印說明）、
 // 掃描頁深連結（找不到的 token 顯示友善說明）、店長與無權限者沒有標籤列印入口且 API 403。只讀測試：不建立任何資料。
 
-test('總務：側欄「設備管理 › QR 標籤列印」「設施管理 › QR 標籤列印」開新版頁籤；標籤 API 200；顯示測試環境說明與網址網域；無錯誤、無溢出', async ({ browser }, testInfo) => {
+test('總務：側欄「設備管理 › QR 標籤列印」開新版頁籤；標籤 API 200；顯示測試環境說明與網址網域；無錯誤、無溢出', async ({ browser }, testInfo) => {
   const { ctx, page, errors } = await pageFor(browser, 'ga_works', testInfo);
   try {
     await openGaCenter(page);
@@ -14,12 +14,10 @@ test('總務：側欄「設備管理 › QR 標籤列印」「設施管理 › Q
     await expect(visibleHeading(page, '設備 QR 標籤列印')).toBeVisible();
     await expect(page.getByTestId('label-watermark-note').locator('visible=true')).toContainText('測試環境');
     await expect(page.getByTestId('label-base').locator('visible=true')).toContainText('http://localhost:3002');
-    await gaNavToIn(page, '設施管理', 'QR 標籤列印');
-    await expect(visibleHeading(page, '設施 QR 標籤列印')).toBeVisible();
-    await expect.poll(() => apiCalls.length).toBeGreaterThanOrEqual(2);
+    // 整併第二批：設施併入設備卡，設施標籤入口併進設備標籤列印（沒有獨立的設施 QR 頁）
+    await expect.poll(() => apiCalls.length).toBeGreaterThanOrEqual(1);
     expect(apiCalls.every((c) => c.startsWith('200 '))).toBe(true);
     expect(apiCalls.some((c) => c.includes('type=equipment'))).toBe(true);
-    expect(apiCalls.some((c) => c.includes('type=facility'))).toBe(true);
     expect(await noPageOverflow(page)).toBe(true);
     expect(errors).toEqual([]);
   } finally {
@@ -27,35 +25,26 @@ test('總務：側欄「設備管理 › QR 標籤列印」「設施管理 › Q
   }
 });
 
-test('設備查看者只有設備標籤列印、設施查看者只有設施標籤列印；店長與無權限者沒有入口且 API 403', async ({ browser }, testInfo) => {
+test('設備查看者有設備標籤列印；店長與無權限者沒有入口且 API 403（設施已併入設備卡，沒有獨立設施標籤權限）', async ({ browser }, testInfo) => {
   const eq = await pageFor(browser, 'ga_equipment_view', testInfo);
   try {
     await openGaCenter(eq.page);
     await gaNavToIn(eq.page, '設備管理', 'QR 標籤列印');
     await expect(visibleHeading(eq.page, '設備 QR 標籤列印')).toBeVisible();
     const caps = await eq.page.evaluate(async () => (await (await fetch('/api/workspace/session')).json()).capabilities);
-    expect([caps.gaEquipmentLabels, caps.gaFacilityLabels]).toEqual([true, false]);
-    expect(await eq.page.evaluate(async () => (await fetch('/api/workspace/general-affairs/qr/labels?type=facility')).status)).toBe(403);
-    expect(eq.errors.filter((e) => !/status of 403/.test(e))).toEqual([]); // 刻意打出的 403 會在主控台留一行
+    expect(caps.gaEquipmentLabels).toBe(true);
+    expect(caps.gaFacilityLabels).toBeUndefined();
+    expect(eq.errors).toEqual([]);
   } finally {
     await eq.ctx.close();
-  }
-  const fac = await pageFor(browser, 'ga_facility_view', testInfo);
-  try {
-    await openGaCenter(fac.page);
-    await gaNavToIn(fac.page, '設施管理', 'QR 標籤列印');
-    await expect(visibleHeading(fac.page, '設施 QR 標籤列印')).toBeVisible();
-    expect(await fac.page.evaluate(async () => (await fetch('/api/workspace/general-affairs/qr/labels?type=equipment')).status)).toBe(403);
-  } finally {
-    await fac.ctx.close();
   }
   for (const role of ['store_manager', 'denied']) {
     const s = await pageFor(browser, role, testInfo);
     try {
       await s.page.goto('/workspace/index.html', { waitUntil: 'networkidle' });
       const caps = await s.page.evaluate(async () => (await (await fetch('/api/workspace/session')).json()).capabilities);
-      expect([caps.gaEquipmentLabels, caps.gaFacilityLabels], role).toEqual([false, false]);
-      for (const t of ['equipment', 'facility']) {
+      expect(caps.gaEquipmentLabels, role).toBe(false);
+      for (const t of ['equipment']) {
         expect(await s.page.evaluate(async (type) => (await fetch(`/api/workspace/general-affairs/qr/labels?type=${type}`)).status, t), `${role} ${t}`).toBe(403);
       }
       if (role === 'store_manager') {

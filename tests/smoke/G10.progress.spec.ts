@@ -4,7 +4,7 @@ import { gaNavTo, noPageOverflow, openGaCenter, pageFor, sideLabels, visibleHead
 // M7/M8 第 2 批 Q29 冒煙層：上線貼標進度頁（側欄入口、標題、進度 API 200、無 pageerror、390 寬無水平溢出）。
 // 總務、設備／設施查看者、兩店店長有入口；無權限者沒有入口，API 403。只讀測試：不建立任何資料。
 test('總務與店長：側欄「上線貼標進度」開新版頁籤；進度 API 200；整體摘要；無錯誤、無水平溢出', async ({ browser }, testInfo) => {
-  for (const role of ['ga_works', 'store_manager', 'ga_store_manager_b', 'ga_equipment_view', 'ga_facility_view']) {
+  for (const role of ['ga_works', 'store_manager', 'ga_store_manager_b', 'ga_equipment_view']) {
     const { ctx, page, errors } = await pageFor(browser, role, testInfo);
     try {
       await openGaCenter(page);

@@ -1,4 +1,4 @@
-import { normalizeWarrantyMonths } from '../../workspace/general-affairs/item-master-rules';
+import { normalizeDposCode, normalizeWarrantyMonths } from '../../workspace/general-affairs/item-master-rules';
 import { validateLabelNote } from '../../workspace/general-affairs/label-hint-rules';
 import type { PartPayload } from './types';
 
@@ -159,6 +159,10 @@ export function validatePartPayload(input: any, options: { partial?: boolean } =
   // 第二批：預設保固月數（0～120 整數，空白＝沒填）與貼標位置說明（最多 200 字）。品類勾必填保固時是否必填，由呼叫端依品類檢查。
   if (Object.prototype.hasOwnProperty.call(payload, 'default_warranty_months')) {
     output.default_warranty_months = normalizeWarrantyMonths(payload.default_warranty_months);
+  }
+  // 第一期 B 組：DPOS 貨號（選填、不唯一；空白存 NULL，最多 60 字）
+  if (Object.prototype.hasOwnProperty.call(payload, 'dpos_code')) {
+    output.dpos_code = normalizeDposCode(payload.dpos_code);
   }
   if (Object.prototype.hasOwnProperty.call(payload, 'label_position_note')) {
     output.label_position_note = validateLabelNote(payload.label_position_note);

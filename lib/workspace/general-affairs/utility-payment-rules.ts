@@ -6,7 +6,7 @@ import { isRealDate, taipeiToday } from "./payment-rules";
 import { PAY, paymentAbilities } from "./payment-rules";
 import { UB, UTILITY_BILL_MANAGE_LABEL, utilityBillAbilities, EXPENSE_TYPE_LABELS, identifierLabel, monthStart, type ExpenseType } from "./utility-bill-rules";
 import { BILL_BUYER_MISMATCH_HINT, buyerMismatchMessage } from "./utility-buyer-messages";
-import { PAYEE_BUYER_KEYS, pickPayeeBuyer, buildCsv, csvCell, type CsvColumn, type PayMethod, PAY_METHOD_LABELS, PR_SOURCES, PR_SOURCE_LABELS, PR_STATUS_LABELS, type PrStatus, MONTH_RE } from "./payment-request-rules";
+import { PAYEE_BUYER_KEYS, pickPayeeBuyer, buildCsv, csvCell, type CsvColumn, type PayMethod, PAY_METHOD_LABELS, PR_SOURCES, PR_SOURCE_LABELS, PR_STATUS_LABELS, PR_SUBMITTED_STATUSES, validateLineDims, type PrStatus, MONTH_RE } from "./payment-request-rules";
 
 // ---------------------------------------------------------------- 來源
 export const PR_SOURCE_VALUES = PR_SOURCES;
@@ -145,9 +145,9 @@ export function missingAttachmentMessage(missing: AttachmentRow[]): string | nul
 // ---------------------------------------------------------------- 帳單鎖定（D7）
 export const BILL_LOCK_FIELDS = ["amount", "payee_vendor_id", "billing_month", "expense_type", "location", "identifier", "delete", "buyer_company_id"] as const;
 export type InRequest = { status: string; auto_mark_paid?: boolean } | null | undefined;
-/** 帳單位於已送出或已付款請款單內才鎖；勾自動標記者另鎖繳費日期（paid_at）。草稿內不鎖。 */
+/** 帳單位於待送簽、已送財會或已付款請款單內才鎖；勾自動標記者另鎖繳費日期（paid_at）。草稿與退回補件內不鎖（帳單已釋放）。 */
 export function lockedFields(req: InRequest): string[] {
-  if (!req || (req.status !== "SUBMITTED" && req.status !== "PAID")) return [];
+  if (!req || !(PR_SUBMITTED_STATUSES as readonly string[]).includes(req.status)) return [];
   return req.auto_mark_paid ? [...BILL_LOCK_FIELDS, "paid_at"] : [...BILL_LOCK_FIELDS];
 }
 export const isFieldLocked = (field: string, locked: readonly string[] | null | undefined) => !!locked && locked.includes(field);
@@ -157,7 +157,7 @@ export function lockedChanges(changed: readonly string[], req: InRequest): strin
   return changed.filter((f) => locked.includes(f));
 }
 export function lockMessage(prNo: string, status: string, autoMark: boolean, changed: readonly string[]): string | null {
-  const state = status === "PAID" ? "已付款" : "已送出";
+  const state = PR_STATUS_LABELS[status as PrStatus] ?? status;
   if (changed.some((f) => (BILL_LOCK_FIELDS as readonly string[]).includes(f))) return `這筆帳單已在請款單 ${prNo} 內（${state}），金額、繳費單位與刪除已鎖定；請先請款單退回或作廢`;
   if (autoMark && changed.includes("paid_at")) return `這筆帳單已在請款單 ${prNo} 內（${state}，勾選送出後自動標記已繳），繳費狀態由請款單管理；請先請款單退回或作廢`;
   return null;
@@ -245,7 +245,7 @@ export function validateUtilityCreatePayload(raw: Record<string, any>) {
 }
 export function validateUtilityUpdatePayload(raw: Record<string, any>) {
   const out: Record<string, unknown> = {};
-  for (const k of Object.keys(raw)) if (!["bill_ids", "refresh", "auto_mark_paid", "expected_pay_date", "notes", ...PAYEE_BUYER_KEYS].includes(k)) throw new Error(`不支援的欄位：${k}`);
+  for (const k of Object.keys(raw)) if (!["bill_ids", "refresh", "auto_mark_paid", "expected_pay_date", "notes", "dims", ...PAYEE_BUYER_KEYS].includes(k)) throw new Error(`不支援的欄位：${k}`);
   Object.assign(out, pickPayeeBuyer(raw));
   if ("bill_ids" in raw) out.bill_ids = billIds(raw.bill_ids);
   if ("refresh" in raw) out.refresh = bool(raw.refresh, "重新帶入");
@@ -256,8 +256,21 @@ export function validateUtilityUpdatePayload(raw: Record<string, any>) {
     out.expected_pay_date = pay || null;
   }
   if ("notes" in raw) out.notes = text(raw.notes, 500, "備註");
+  if ("dims" in raw) out.dims = validateDimsPayload(raw.dims);
   if (!Object.keys(out).length) throw new Error("沒有要修改的內容");
   return out;
+}
+/** 水電請款單明細的使用單位與費用類別（草稿與退回補件；依明細 id 設定）。 */
+export function validateDimsPayload(raw: unknown) {
+  if (!Array.isArray(raw) || raw.length === 0) throw new Error("請提供要設定的明細（dims 陣列）");
+  if (raw.length > 300) throw new Error("一次最多設定 300 列");
+  return raw.map((l, i) => {
+    if (!l || typeof l !== "object") throw new Error(`第 ${i + 1} 筆設定格式錯誤`);
+    const o = l as Record<string, unknown>;
+    for (const k of Object.keys(o)) if (!["line_id", "usage_unit_type", "usage_unit_id", "usage_note", "expense_category_id"].includes(k)) throw new Error(`不支援的欄位：${k}`);
+    if (!isUuid(String(o.line_id ?? ""))) throw new Error(`第 ${i + 1} 筆設定的明細格式錯誤`);
+    return { line_id: String(o.line_id), ...validateLineDims(o, `第 ${i + 1} 筆設定`) };
+  });
 }
 export function parseCandidateParams(p: URLSearchParams) {
   const month = normalizeBillMonth(p.get("month"));

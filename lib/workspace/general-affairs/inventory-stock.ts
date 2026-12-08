@@ -84,7 +84,7 @@ async function access(ctx: Context) {
 
 // ---------------------------------------------------------------- 共用：把位置與料件、門市補到列上
 export const LOCATION_PUBLIC = "id,code,name,location_type,store_id,allow_negative_stock,is_default";
-export const PART_PUBLIC = "id,name,part_code,legacy_part_code,barcode,brand,model,specification,base_unit,purchase_unit,purchase_to_base_rate,minimum_issue_qty,allow_fractional_issue,allow_unpacking";
+export const PART_PUBLIC = "id,name,part_code,dpos_code,legacy_part_code,barcode,brand,model,specification,base_unit,purchase_unit,purchase_to_base_rate,minimum_issue_qty,allow_fractional_issue,allow_unpacking";
 
 export async function lookup(table: string, columns: string, ids: string[]) {
   const unique = Array.from(new Set(ids.filter(Boolean)));
@@ -331,7 +331,7 @@ async function options(ctx: Context, url: URL) {
       if (!partIds.length) return respond({ data: [], total: 0, meta: pagingMeta(page, pageSize, 0) });
       q = q.in("id", partIds);
     }
-    if (search) q = q.or(orIlike(catalogAccess ? ["name", "part_code", "legacy_part_code", "barcode", "brand", "model", "specification"] : ["name", "part_code", "brand", "model", "specification"], search));
+    if (search) q = q.or(orIlike(catalogAccess ? ["name", "part_code", "dpos_code", "legacy_part_code", "barcode", "brand", "model", "specification"] : ["name", "part_code", "brand", "model", "specification"], search));
     const res = await q.order("name").order("id").range(from, to);
     if (res.error) throw dbError(res.error);
     const partRows = (res.data as any[]) || [];
@@ -349,7 +349,7 @@ async function options(ctx: Context, url: URL) {
     if (rosterStores && !(loc.location_type === "STORE" && rosterStores.includes(loc.store_id))) throw new GaError(404, "找不到這個庫存位置，或已停用");
     const sel = `id,part_id,safety_stock_qty,reorder_point_qty,maximum_stock_qty,preferred_issue_unit_type,part:ga_parts${search ? "!inner" : ""}(${PART_PUBLIC},is_active)`;
     let q = db.from("ga_inventory_location_parts").select(sel, { count: "exact" }).eq("location_id", locationId).eq("is_active", true).is("deleted_at", null);
-    if (search) q = q.or(orIlike(["name", "part_code", "legacy_part_code", "barcode", "brand", "model", "specification"], search), { foreignTable: "ga_parts" });
+    if (search) q = q.or(orIlike(["name", "part_code", "dpos_code", "legacy_part_code", "barcode", "brand", "model", "specification"], search), { foreignTable: "ga_parts" });
     const res = await q.order("created_at", { ascending: false }).order("id").range(from, to);
     if (res.error) throw dbError(res.error);
     const rows = ((res.data as any[]) || []).filter((r) => r.part && r.part.is_active === true);

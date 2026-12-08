@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { api, ApiError } from "../../api";
 import Modal from "../Modal.vue";
+import PayLightBadge from "./PayLightBadge.vue";
 import PoPaymentPanel from "./PoPaymentPanel.vue";
 import PoReceiptDialog from "./PoReceiptDialog.vue";
 import PrepayCreateDialog from "./PrepayCreateDialog.vue";
@@ -13,6 +14,8 @@ import { backdateRange, isBackfilled, validateOrderedOn } from "../../../../lib/
 import type { CardPreview } from "../../../../lib/workspace/general-affairs/po-card-rules";
 import { receiptVoidBlock } from "../../../../lib/workspace/general-affairs/purchase-receipt-rules";
 import { ADJ_KIND_LABELS, PLACE_ORDER_NO_STOCK_HINT, PO_ACTION_LABEL, PRICE_MODE_LABELS, reasonRequired, type PoAction } from "../../../../lib/workspace/general-affairs/purchase-order-rules";
+// 請款單狀態文字一律用請款規則檔匯出的常數（六狀態由 C 組維護），這裡不寫狀態字串
+import { PR_STATUS_LABELS } from "../../../../lib/workspace/general-affairs/payment-request-rules";
 
 // 採購單詳情與處理（清單頁與待簽核頁共用）：品項、金額、核准資訊、時間軸（每步操作人與時間，D11）、進貨紀錄、配發紀錄，
 // 以及送核准、撤回、核准、駁回（須原因）、撤回核准、下訂、取消、短收結案、結案、登錄到貨（驗入即建設備卡）。舊單的配發紀錄只供唯讀檢視，配發功能已停用。按鈕依伺服端算好的 abilities 顯示；缺權限會說清楚缺哪個。
@@ -89,12 +92,17 @@ const orderedOn = ref("");
 const orderedRange = backdateRange();
 const formError = ref("");
 
+// 第一期 B 組：請款燈號（有請款檢視／管理權限才有）
+const payLight = ref<{ pay_light: string; has_returned_request: boolean; received_total: number; claimed_total: number } | null>(null);
+const payLightHint = computed(() => payLight.value ? `驗入含稅 ${money(payLight.value.received_total)}，有效請款累計 ${money(payLight.value.claimed_total)}` : "");
+
 async function load() {
   loading.value = true;
   error.value = "";
   try {
-    const res = await api<{ data: PoDetail; receiving: Receiving; card_preview?: Record<string, CardPreview> }>(`general-affairs/purchase-orders/${props.id}`);
+    const res = await api<{ data: PoDetail; receiving: Receiving; card_preview?: Record<string, CardPreview>; pay_light?: { pay_light: string; has_returned_request: boolean; received_total: number; claimed_total: number } }>(`general-affairs/purchase-orders/${props.id}`);
     po.value = res.data;
+    payLight.value = res.pay_light ?? null;
     cardPreview.value = res.card_preview || {};
     receiving.value = res.receiving;
     stale.value = false;
@@ -165,6 +173,7 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
       </div>
       <template v-if="po && a">
         <p class="pd-status"><span class="st" :data-status="po.status" data-testid="pd-status">{{ PO_STATUS_LABEL[po.status] || po.status_label }}</span>
+          <PayLightBadge v-if="payLight" :light="payLight.pay_light" :returned="payLight.has_returned_request" :hint="payLightHint" in-detail />
           <strong data-testid="pd-vendor">{{ po.vendor_name || "（尚未選供應商）" }}</strong>
           <span v-if="po.vendor_current_status && po.vendor_current_status !== 'active'" class="muted" data-testid="pd-vendor-status" :title="'廠商目前狀態：' + po.vendor_current_status">{{ po.vendor_current_status === "paused" ? "（暫停）" : "（已停用）" }}</span></p>
         <dl class="pd-meta">
@@ -224,7 +233,7 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
             <p v-if="po.prepay.overdue" class="notice error" role="alert" data-testid="pd-prepay-overdue">已預付 {{ money(po.prepay.balance) }}，超過預計到貨日 {{ po.prepay.overdue_days }} 天仍未到貨，請向廠商催貨或登記退款。</p>
             <p v-if="po.prepay.unsettled" class="notice error" role="alert" data-testid="pd-prepay-unsettled">這張採購單已全部到貨，但預付款還有餘額 {{ money(po.prepay.balance) }} 沒有核銷，請向廠商要求退款，並在預付請款單登記退款或轉抵。</p>
             <ul class="pd-list" data-testid="pd-prepay-requests">
-              <li v-for="q in po.prepay.requests" :key="q.id" data-testid="pd-prepay-req"><button type="button" class="link" @click="openGaPage('ga-payment-request-edit', q.id)">{{ q.pr_no }}</button>　{{ money(q.amount_total) }}　<span class="muted">{{ ({ DRAFT: "草稿", SUBMITTED: "已送出", PAID: "已付款" } as Record<string, string>)[q.status] || q.status }}，餘額 {{ money(q.balance) }}</span></li>
+              <li v-for="q in po.prepay.requests" :key="q.id" data-testid="pd-prepay-req"><button type="button" class="link" @click="openGaPage('ga-payment-request-edit', q.id)">{{ q.pr_no }}</button>　{{ money(q.amount_total) }}　<span class="muted">{{ (PR_STATUS_LABELS as Record<string, string>)[q.status] || q.status }}，餘額 {{ money(q.balance) }}</span></li>
             </ul>
           </template>
           <p v-else class="muted">還沒有預付款。下訂後可以先付訂金或貨款，不必等到貨。</p>
@@ -242,7 +251,7 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
           <tbody>
             <tr v-for="i in po.items" :key="i.id" data-testid="pd-item">
               <td>{{ i.line_no }}</td>
-              <td>{{ i.item_name }}<small v-if="i.spec" class="muted"> {{ i.spec }}</small><small v-if="i.request_no" class="muted">　需求單 {{ i.request_no }}</small><small v-if="i.over_request_reason" class="muted">　超量原因：{{ i.over_request_reason }}</small></td>
+              <td>{{ i.item_name }}<small v-if="i.part_code || i.dpos_code" class="muted dpos-line" data-testid="pd-item-codes">　{{ i.part_code }}<template v-if="i.dpos_code"> · DPOS {{ i.dpos_code }}</template></small><small v-if="i.spec" class="muted"> {{ i.spec }}</small><small v-if="i.request_no" class="muted">　需求單 {{ i.request_no }}</small><small v-if="i.over_request_reason" class="muted">　超量原因：{{ i.over_request_reason }}</small></td>
               <td>{{ num(i.quantity) }} {{ i.unit }}</td><td>{{ po.price_mode === "INCL" && i.unit_price_gross != null ? money(i.unit_price_gross) : money(i.unit_price) }}<small v-if="po.price_mode === 'INCL'" class="muted" data-testid="pd-excl-price">　推算未稅 {{ money(i.unit_price) }}</small></td><td>{{ money(po.price_mode === "INCL" && i.line_gross != null ? i.line_gross : i.line_amount) }}</td>
               <td>{{ FULFIL_TEXT[i.fulfil_mode] }}<small v-if="i.target_store_name" class="muted">　送 {{ i.target_store_name }}</small><small v-if="cardPreview[i.id]" class="muted card-hint" :data-testid="'pd-card-hint-' + i.line_no" :title="cardPreview[i.id].text">{{ cardPreview[i.id].known ? (cardPreview[i.id].needs_card ? '預計建卡：' + cardPreview[i.id].property_label : '不建卡（數量管理）') : '建卡：尚未指定品類' }}</small></td>
               <td data-testid="pd-received">{{ num(i.received_qty) }}</td>

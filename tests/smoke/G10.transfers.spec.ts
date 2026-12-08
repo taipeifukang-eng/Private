@@ -13,7 +13,7 @@ test('總務：側欄「轉移單」開新版頁籤；轉移單 API 200；有發
     page.on('response', (r) => r.url().includes('/api/workspace/general-affairs/transfers') && calls.push(String(r.status())));
     await gaNavTo(page, '設備轉移單');
     await expect(visibleHeading(page, '設備轉移單')).toBeVisible();
-    await expect(page.getByRole('button', { name: '發起轉移單' }).locator('visible=true')).toBeVisible();
+    await expect(page.getByRole('button', { name: '發起設備轉移單' }).locator('visible=true')).toBeVisible();
     await expect(page.getByRole('tab', { name: '進行中' }).locator('visible=true').first()).toHaveAttribute('aria-selected', 'true');
     await expect.poll(() => calls.length).toBeGreaterThanOrEqual(1);
     expect(calls.every((c) => c === '200')).toBe(true);
@@ -33,7 +33,7 @@ test('兩店店長都有轉移單入口與「待我處理」分頁、沒有發�
       await gaNavTo(page, '設備轉移單');
       await expect(visibleHeading(page, '設備轉移單')).toBeVisible();
       await expect(page.getByRole('tab', { name: /待我處理/ }).locator('visible=true').first()).toBeVisible();
-      await expect(page.getByRole('button', { name: '發起轉移單' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: '發起設備轉移單' })).toHaveCount(0);
       expect(await noPageOverflow(page), role).toBe(true);
       expect(errors, role).toEqual([]);
     } finally {

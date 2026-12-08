@@ -76,8 +76,19 @@ export async function receive(u: Client, po: any, lines?: { line: number; qty: n
 }
 export const poGet = async (u: Client, id: string) => okData(await call(u, 'ga_ws_po_get', { p_id: id }));
 export const receiptsGet = async (u: Client, id: string) => okData(await call(u, 'ga_ws_po_receipts_get', { p_po_id: id }));
-export const prAct = (u: Client, pr: any, action: string, payload: Record<string, unknown> = {}) =>
-  call(u, 'ga_ws_pay_request_action', { p_id: pr.id, p_action: action, p_payload: payload, p_key: key(), p_expected_updated_at: pr.updated_at });
+// 第一期 C 組六狀態：待送簽不能直接標已付款（要先送財會）。這個小工具讓「送簽後標已付款」的舊測試維持原意：標已付款時，若請款單還在待送簽，先替它送財會。
+export async function prAct(u: Client, pr: any, action: string, payload: Record<string, unknown> = {}) {
+  let cur = pr;
+  if (action === 'mark_paid') {
+    const g = await call(u, 'ga_ws_pay_request_get', { p_id: pr.id });
+    if (g.ok && g.data.status === 'PENDING_SIGN') {
+      const fin = await call(u, 'ga_ws_pay_request_action', { p_id: pr.id, p_action: 'send_finance', p_payload: {}, p_key: key(), p_expected_updated_at: g.data.updated_at });
+      if (!fin.ok) return fin;
+      cur = fin.data;
+    } else if (g.ok && g.data.status === 'SENT_TO_FINANCE') cur = g.data;
+  }
+  return call(u, 'ga_ws_pay_request_action', { p_id: cur.id, p_action: action, p_payload: payload, p_key: key(), p_expected_updated_at: cur.updated_at });
+}
 export const prGet = async (u: Client, id: string) => okData(await call(u, 'ga_ws_pay_request_get', { p_id: id }));
 /** 請款單詳情的完整回應（含 data 以外的 buyer、can_manage）。 */
 export const prGetRaw = async (u: Client, id: string) => {

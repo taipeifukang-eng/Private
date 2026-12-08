@@ -375,9 +375,9 @@ test('選擇器 options 與歷史價：類型驗證、分頁精確筆數、料�
     expect(o.status).toBe('ORDERED');
   }
   const h = await get('purchaser', `${P}/price-history?partId=${partPlain.id}`);
-  expect(h.body.limit).toBe(5);
-  expect(h.body.data).toHaveLength(5);
-  expect(((h.body.data as any[]).map((r) => Number(r.unit_price))).sort()).toEqual([302, 303, 304, 305, 306]);
+  expect(h.body.limit).toBe(3); // 第一期 B 組：預設顯示 3 筆
+  expect(h.body.data).toHaveLength(3);
+  expect(((h.body.data as any[]).map((r) => Number(r.unit_price))).sort()).toEqual([304, 305, 306]);
   expect(h.body.data[0]).toMatchObject({ vendor_name: vendor.name, po_no: expect.stringMatching(/^PO-/) });
 });
 

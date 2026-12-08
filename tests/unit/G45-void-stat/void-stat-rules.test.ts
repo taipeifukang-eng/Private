@@ -83,14 +83,14 @@ describe('待請款判斷（與資料庫 ga_pay_unclaimed_po_ids 同一口徑）
 describe('首頁與徽章新增兩項', () => {
   it('待請款採購單點進採購單清單的待請款篩選；待付款請款單點進請款單清單的待付款頁籤；都要請款檢視或管理', () => {
     expect(HOME_ITEMS.pay_unclaimed).toMatchObject({ menu: 'purchase_orders', kind: 'ga-purchase-orders', payload: { payUnclaimed: '1' } });
-    expect(HOME_ITEMS.pay_submitted).toMatchObject({ menu: 'payment_requests', kind: 'ga-payment-requests', payload: { status: 'SUBMITTED' } });
+    expect(HOME_ITEMS.pay_submitted).toMatchObject({ menu: 'payment_requests', kind: 'ga-payment-requests', payload: { status: 'UNPAID' } });
     for (const k of ['pay_unclaimed', 'pay_submitted'] as const) {
       expect(HOME_ITEM_KEYS).toContain(k);
       expect(HOME_ITEMS[k].perms).toEqual(['general_affairs.purchase_payment.view', 'general_affairs.purchase_payment.manage']);
     }
     expect(BADGE_MENUS).toContain('payment_requests');
     expect(BADGE_MENU_KIND.payment_requests).toBe('ga-payment-requests');
-    expect(MENU_PAYLOAD.payment_requests).toEqual({ status: 'SUBMITTED' });
+    expect(MENU_PAYLOAD.payment_requests).toEqual({ status: 'UNPAID' });
   });
   it('首頁合計包含新兩項', () => {
     expect(homeTotal({ pay_unclaimed: 4, pay_submitted: 6 })).toBe(10);

@@ -4,7 +4,7 @@ import { Download } from "lucide-vue-next";
 import { api } from "../../api";
 import GaShell from "../../components/ga/GaShell.vue";
 import Modal from "../../components/Modal.vue";
-import { CATALOG_EXPORT_HEADERS, catalogExportRow, type CatalogFilters } from "../../../../lib/workspace/general-affairs/property-register-rules";
+import { catalogExportHeaders, catalogExportRow, type CatalogFilters } from "../../../../lib/workspace/general-affairs/property-register-rules";
 import { useDebounced, useGaGuard, useLatest } from "../../lib/ga";
 import { EQUIPMENT_STATUS_LABELS, EVENT_LABELS, HOLDER_LABELS, REGISTRATION_LABELS, brandSerialText, dateTime, money, propertyTypeText, specModelText, storeText, type CatalogRow, type PropertyEvent, type PropertyRef } from "../../lib/ga-property";
 import { downloadXlsx } from "../../lib/xlsx";
@@ -15,7 +15,7 @@ import type { WorkTab } from "../../stores";
 const props = defineProps<{ tab: WorkTab }>();
 const allowed = useGaGuard(props.tab);
 
-type Page = { rows: CatalogRow[]; page: number; pageSize: number; total: number; totalPages: number };
+type Page = { rows: CatalogRow[]; page: number; pageSize: number; total: number; totalPages: number; seeCost?: boolean };
 const ref0 = ref<PropertyRef | null>(null);
 const data = ref<Page | null>(null);
 const loading = ref(false);
@@ -66,6 +66,8 @@ watch(page, load);
 onMounted(() => { void loadRef(); void load(); });
 
 const rows = computed(() => data.value?.rows || []);
+// 第一期 A 組：沒有「看設備與財產購入／取得金額」權限時，伺服器不送金額；含稅／未稅欄位與表頭一起拿掉（不是顯示 ＊＊＊）。
+const seeCost = computed(() => data.value?.seeCost === true);
 
 async function exportExcel() {
   if (exporting.value) return;
@@ -73,11 +75,11 @@ async function exportExcel() {
   notice.value = "";
   error.value = "";
   try {
-    const res = await api<{ rows: CatalogRow[]; total: number; truncated: boolean; limit: number }>("general-affairs/property/catalog/export?" + params());
+    const res = await api<{ rows: CatalogRow[]; total: number; truncated: boolean; limit: number; seeCost?: boolean }>("general-affairs/property/catalog/export?" + params());
     if (!res.rows.length) { notice.value = "目前條件下沒有資料可以匯出。"; return; }
     const out = res.rows.map((r) => {
       const row = catalogExportRow(r);
-      return Object.fromEntries(CATALOG_EXPORT_HEADERS.map((h) => [h, row[h]]));
+      return Object.fromEntries(catalogExportHeaders(res.seeCost === true).map((h) => [h, (row as Record<string, string | number>)[h]]));
     });
     await downloadXlsx(out, `財產目錄-${new Date().toISOString().slice(0, 10)}`, "財產目錄");
     notice.value = res.truncated ? `符合條件的有 ${res.total} 筆，單次最多匯出 ${res.limit} 筆，只匯出前 ${res.limit} 筆；請縮小篩選範圍後分批匯出。` : `已匯出 ${res.rows.length} 筆。`;
@@ -89,14 +91,14 @@ async function exportExcel() {
 }
 
 // ---- 單件詳細
-const detail = ref<{ item: CatalogRow; events: PropertyEvent[] } | null>(null);
+const detail = ref<{ item: CatalogRow; events: PropertyEvent[]; seeCost?: boolean } | null>(null);
 const detailBusy = ref(false);
 async function openDetail(r: CatalogRow) {
   if (detailBusy.value) return;
   detailBusy.value = true;
   error.value = "";
   try {
-    detail.value = await api<{ item: CatalogRow; events: PropertyEvent[] }>(`general-affairs/property/items/${r.id}`);
+    detail.value = await api<{ item: CatalogRow; events: PropertyEvent[]; seeCost?: boolean }>(`general-affairs/property/items/${r.id}`);
   } catch (e) {
     error.value = (e as Error).message;
   } finally {
@@ -119,7 +121,7 @@ function eventText(e: PropertyEvent) {
     <div>
       <p class="eyebrow">總務服務中心 / 商品與財產</p>
       <h1>財產目錄</h1>
-      <p class="muted">唯讀的財產目錄：財產編號、設備卡號、取得金額（含稅與未稅）、列帳或列管、使用單位與保管人。可依條件篩選並匯出 Excel。</p>
+      <p class="muted">唯讀的財產目錄：財產編號、設備卡號、取得金額（含稅與未稅，需有「看設備與財產購入／取得金額」權限）、列帳或列管、使用單位與保管人。可依條件篩選並匯出 Excel。</p>
     </div>
     <div class="actions">
       <button type="button" class="primary" :disabled="exporting || loading || !rows.length" data-testid="catalog-export" @click="exportExcel"><Download :size="16" /> {{ exporting ? "匯出中…" : "匯出 Excel" }}</button>
@@ -146,7 +148,7 @@ function eventText(e: PropertyEvent) {
       <div class="table-wrap">
         <table class="grid-table" data-testid="catalog-table">
           <caption class="sr-only">財產目錄</caption>
-          <thead><tr><th>財產編號</th><th>設備卡號</th><th>品號</th><th>名稱</th><th>規格型號</th><th>取得日期</th><th class="num">含稅金額</th><th class="num">未稅金額</th><th>列帳/列管</th><th>資產分類</th><th>使用單位</th><th>保管人</th><th>存放地點</th><th>廠牌序號</th><th>使用狀態</th><th>舊編號</th><th>建檔</th></tr></thead>
+          <thead><tr><th>財產編號</th><th>設備卡號</th><th>品號</th><th>名稱</th><th>規格型號</th><th>取得日期</th><th v-if="seeCost" class="num">含稅金額</th><th v-if="seeCost" class="num">未稅金額</th><th>列帳/列管</th><th>資產分類</th><th>使用單位</th><th>保管人</th><th>存放地點</th><th>廠牌序號</th><th>使用狀態</th><th>舊編號</th><th>建檔</th></tr></thead>
           <tbody>
             <tr v-for="r in rows" :key="r.id" class="clickable" data-testid="catalog-row" tabindex="0" @click="openDetail(r)" @keydown.enter="openDetail(r)">
               <td class="mono"><strong>{{ r.propertyNo || "—" }}</strong></td>
@@ -155,8 +157,8 @@ function eventText(e: PropertyEvent) {
               <td>{{ r.name }}</td>
               <td>{{ specModelText(r.model, r.spec) || "—" }}</td>
               <td>{{ r.acquiredAt || "—" }}</td>
-              <td class="num">{{ money(r.grossAmount) }}</td>
-              <td class="num">{{ money(r.netAmount) }}</td>
+              <td v-if="seeCost" class="num">{{ money(r.grossAmount) }}</td>
+              <td v-if="seeCost" class="num">{{ money(r.netAmount) }}</td>
               <td><span class="pill" :class="r.propertyType.toLowerCase()">{{ propertyTypeText(r.propertyType) }}</span></td>
               <td>{{ r.assetClassCode ? `${r.assetClassCode} ${r.assetClassName || ""}` : "—" }}</td>
               <td>{{ r.useUnit }}</td>
@@ -167,7 +169,7 @@ function eventText(e: PropertyEvent) {
               <td class="mono">{{ r.legacyPropertyNo || "—" }}</td>
               <td>{{ r.registrationStatus === "CONFIRMED" ? "已確認" : "草稿" }}</td>
             </tr>
-            <tr v-if="!rows.length && !loading"><td colspan="17" class="empty">{{ error ? "資料載入失敗" : "沒有符合條件的資料" }}</td></tr>
+            <tr v-if="!rows.length && !loading"><td :colspan="seeCost ? 17 : 15" class="empty">{{ error ? "資料載入失敗" : "沒有符合條件的資料" }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -188,8 +190,8 @@ function eventText(e: PropertyEvent) {
         <div><dt>規格型號</dt><dd>{{ specModelText(detail.item.model, detail.item.spec) || "—" }}</dd></div>
         <div><dt>廠牌序號</dt><dd>{{ brandSerialText(detail.item.brand, detail.item.serialNumber) || "—" }}</dd></div>
         <div><dt>取得日期</dt><dd>{{ detail.item.acquiredAt || "—" }}</dd></div>
-        <div><dt>含稅金額</dt><dd>{{ money(detail.item.grossAmount) }}</dd></div>
-        <div><dt>未稅金額</dt><dd>{{ money(detail.item.netAmount) }}</dd></div>
+        <div v-if="detail.seeCost"><dt>含稅金額</dt><dd>{{ money(detail.item.grossAmount) }}</dd></div>
+        <div v-if="detail.seeCost"><dt>未稅金額</dt><dd>{{ money(detail.item.netAmount) }}</dd></div>
         <div><dt>耐用年數</dt><dd>{{ detail.item.usefulLifeYears ?? "—" }}</dd></div>
         <div><dt>列帳/列管</dt><dd>{{ propertyTypeText(detail.item.propertyType) }}</dd></div>
         <div><dt>資產分類</dt><dd>{{ detail.item.assetClassCode ? `${detail.item.assetClassCode} ${detail.item.assetClassName || ""}` : "—" }}</dd></div>

@@ -6,7 +6,7 @@ import { NextRequest } from "next/server";
 import { validateDeletionReason, validatePartPayload } from "../../general-affairs/parts/validation";
 import { adminClient } from "../server";
 import { dbCan, GA } from "./access";
-import { isNewPartCode, partCreateCategoryError, partWarrantyError, warrantyDbMessage } from "./item-master-rules";
+import { dposKey, isNewPartCode, partCreateCategoryError, partWarrantyError, warrantyDbMessage, type DposDuplicate } from "./item-master-rules";
 import { compatGet, compatPut, labelImageClear, labelImageSet, labelNoteSet } from "./part-compat";
 import { partLabelImages } from "./label-hints";
 import {
@@ -44,6 +44,8 @@ export async function partsApi(ctx: Context, request: NextRequest, rest: string[
   const method = request.method;
   const [id, action] = rest;
   if (method === "GET" && !id) return list(ctx, new URL(request.url));
+  // 第一期 B 組：DPOS 貨號重複提示（只提示、不擋存）
+  if (method === "GET" && id === "dpos-dup" && !action) return dposDup(ctx, new URL(request.url));
   if (method === "GET" && id && !action) return one(ctx, id);
   if (method === "GET" && id && action === "usage") return usage(ctx, id);
   // 適用料件（相容性）與貼標位置說明、範例圖（第二批：放在品號）
@@ -67,7 +69,9 @@ async function list(ctx: Context, url: URL) {
   const ascending = url.searchParams.get("sortOrder") === "asc";
   let query = (ctx.auth as any).from("ga_parts").select(partColumns(access.canSeeNotes), { count: "exact" }).is("deleted_at", null);
   const search = (url.searchParams.get("search") || "").trim();
-  if (search) query = query.or(orIlike(["name", "part_code", "legacy_part_code", "barcode", "brand", "model", "specification"], search));
+  if (search) query = query.or(orIlike(["name", "part_code", "dpos_code", "legacy_part_code", "barcode", "brand", "model", "specification"], search));
+  // 缺 DPOS 篩選：讓總務慢慢補貨號（DPOS 選填）
+  if (url.searchParams.get("missingDpos") === "1" || url.searchParams.get("missingDpos") === "true") query = query.is("dpos_code", null);
   // 總務整併 A3：料件列表改用品類／管理分類篩選。
   const itemCategoryId = url.searchParams.get("itemCategoryId") || "";
   const mgmtCode = (url.searchParams.get("mgmtCode") || "").trim();
@@ -94,6 +98,21 @@ async function list(ctx: Context, url: URL) {
   });
 }
 
+/** 同一個 DPOS 貨號已被哪些品號使用（不分大小寫、排除自己與已刪除者；最多 10 筆）。沒有貨號回空陣列。重複只提示、仍可儲存。 */
+async function dposDuplicatesOf(ctx: Context, dpos: unknown, excludeId?: string): Promise<DposDuplicate[]> {
+  if (!dposKey(dpos)) return [];
+  const r = await rpc(ctx, "ga_ws_part_dpos_dup", { p_dpos: String(dpos), p_exclude_part: excludeId && isUuid(excludeId) ? excludeId : null });
+  return ((r.data as DposDuplicate[]) || []);
+}
+
+async function dposDup(ctx: Context, url: URL) {
+  if (!dbCan(ctx.permissions, GA.partView, GA.partManage, GA.itemMasterView, GA.itemMasterManage)) throw new GaError(403, "沒有料件查看權限");
+  const exclude = (url.searchParams.get("exclude") || "").trim();
+  if (exclude && !isUuid(exclude)) throw new GaError(400, "料件 id 格式錯誤");
+  const dpos = (url.searchParams.get("dpos") || "").trim().slice(0, 120);
+  return respond({ data: await dposDuplicatesOf(ctx, dpos, exclude || undefined) });
+}
+
 async function duplicatesOf(ctx: Context, part: Record<string, any>, excludeId?: string) {
   const key = duplicateKey(part);
   if (!key) return [];
@@ -117,7 +136,8 @@ async function one(ctx: Context, rawId: string) {
   const warnings = access.manage ? await duplicatesOf(ctx, row, row.id) : [];
   await attachItemCategories([row]);
   row.label_image = (await partLabelImages([row.id])).get(row.id) ?? null;
-  return respond({ data: stripNotes(row, access.canSeeNotes), duplicates: warnings, permissions: { manage: access.manage, seeNotes: access.canSeeNotes } });
+  const dposDuplicates = access.manage ? await dposDuplicatesOf(ctx, row.dpos_code, row.id) : [];
+  return respond({ data: stripNotes(row, access.canSeeNotes), duplicates: warnings, dpos_duplicates: dposDuplicates, permissions: { manage: access.manage, seeNotes: access.canSeeNotes } });
 }
 
 async function usage(ctx: Context, rawId: string) {
@@ -175,7 +195,7 @@ async function create(ctx: Context, request: NextRequest) {
   }
   row = await must((ctx.auth as any).from("ga_parts").select("*").eq("id", row.id).single());
   await attachItemCategories([row]);
-  return respond({ data: row, duplicates }, 201);
+  return respond({ data: row, duplicates, dpos_duplicates: await dposDuplicatesOf(ctx, row.dpos_code, row.id) }, 201);
 }
 
 /** 既有料件指定品類並改成新品號（舊代碼保存在 legacy_part_code；已經有新品號的料件不能再改品類）。 */
@@ -217,13 +237,13 @@ async function update(ctx: Context, request: NextRequest, rawId: string) {
       if (e instanceof GaError && e.extra?.code === "UNIT_LOCKED") throw new GaError(409, UNIT_LOCK_MESSAGE, { ...e.extra, fields: unitChanges });
       throw e;
     }
-    return respond({ data: r.data, duplicates: await duplicatesOf(ctx, r.data, rawId) });
+    return respond({ data: r.data, duplicates: await duplicatesOf(ctx, r.data, rawId), dpos_duplicates: await dposDuplicatesOf(ctx, r.data?.dpos_code, rawId) });
   }
   let query = (ctx.auth as any).from("ga_parts").update(patch).eq("id", rawId).is("deleted_at", null);
   if (typeof b.expected_updated_at === "string") query = query.eq("updated_at", b.expected_updated_at);
   const row = (await must(query.select("*").maybeSingle()).catch(warrantyInvalid)) as any;
   if (!row) throw new GaError(409, "這個料件已被其他人修改，請重新載入後再儲存", { code: "STALE" });
-  return respond({ data: row, duplicates: await duplicatesOf(ctx, row, rawId) });
+  return respond({ data: row, duplicates: await duplicatesOf(ctx, row, rawId), dpos_duplicates: await dposDuplicatesOf(ctx, row.dpos_code, rawId) });
 }
 
 async function remove(ctx: Context, request: NextRequest, rawId: string) {

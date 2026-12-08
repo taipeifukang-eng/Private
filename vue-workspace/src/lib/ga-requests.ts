@@ -47,7 +47,7 @@ export const isStale = (e: unknown) => e instanceof ApiError && (e.data?.code ==
 
 // ---- 第二批：需求單選卡出庫（ga_ws_req_card_issue 等）
 export type IssueCard = {
-  id: string; asset_code: string | null; property_no: string | null; serial_number: string | null; in_date: string | null; price_gross: number | null;
+  id: string; asset_code: string | null; property_no: string | null; serial_number: string | null; in_date: string | null; /** 沒有金額權限時沒有這個鍵 */ price_gross?: number | null;
   location_id: string; location_name: string | null; label_status: string | null; can_issue: boolean; blocked_reason: string | null;
 };
 export type IssuePools = {

@@ -23,7 +23,14 @@ const db = () => adminDb();
 const key = () => crypto.randomUUID();
 const j = async (r: any) => ({ status: r.status(), body: await r.json().catch(() => ({})) });
 const get = async (k: string, p: string) => j(await apis[k].get(p));
-const send = async (k: string, method: 'post' | 'patch' | 'put', p: string, data?: unknown) => j(await (apis[k] as any)[method](p, { data: data ?? {} }));
+// 第一期 C 組：送簽時每列都要有使用單位；這支測試與使用單位無關，建立請款單的明細沒選時自動補測試門市 VW001。
+let unitStoreId = '';
+const withUnit = async (p: string, data: any) => {
+  if (!(p === PR && data && Array.isArray(data.lines))) return data;
+  if (!unitStoreId) unitStoreId = ((await adminDb().from('stores').select('id').eq('store_code', 'VW001').single()).data as any).id;
+  return { ...data, lines: data.lines.map((l: any) => (l && typeof l === 'object' && !('usage_unit_id' in l) ? { ...l, usage_unit_type: 'STORE', usage_unit_id: unitStoreId } : l)) };
+};
+const send = async (k: string, method: 'post' | 'patch' | 'put', p: string, data?: unknown) => j(await (apis[k] as any)[method](p, { data: (await withUnit(p, data)) ?? {} }));
 const rpcOk = async (who: Ga45Key, name: string, args: Record<string, unknown>) => {
   const r: any = await callFn(users[who].client, name, args);
   expect(r.ok, JSON.stringify(r)).toBe(true);
@@ -84,7 +91,7 @@ async function dbAmounts(tol = 5) {
   return out;
 }
 const unclaimedCount = async (tol = 5) => [...(await dbAmounts(tol)).values()].filter((x) => x.unclaimed).length;
-const submittedCount = async () => ((await db().from('ga_payment_requests').select('id', { count: 'exact', head: true }).eq('status', 'SUBMITTED')).count || 0) as number;
+const submittedCount = async () => ((await db().from('ga_payment_requests').select('id', { count: 'exact', head: true }).in('status', ['PENDING_SIGN', 'SENT_TO_FINANCE', 'RETURNED'])).count || 0) as number;
 const badges = async (who: string) => (await get(who, `${P}/home/badges`)).body.data as any;
 const summary = async (who: string) => (await get(who, `${P}/home/summary`)).body.data as any;
 const poTotal = async (who: string, q: string) => (await get(who, `${PO_API}?pageSize=5&${q}`)).body.total as number;
@@ -187,12 +194,12 @@ test('請款後待請款減少：草稿算已請款；部分請款仍待請款�
   void c2;
 });
 
-test('待付款：送出才算；徽章＝選單徽章＝請款單列表待付款頁籤筆數＝資料庫 SUBMITTED 筆數；標已付款後減少', async () => {
+test('待付款：送簽才算（待送簽、已送財會、退回補件）；徽章＝選單徽章＝請款單列表待付款頁籤筆數＝資料庫未付款筆數；標已付款後減少', async () => {
   const base = await submittedCount();
   const b0 = await badges('accountant');
   expect(b0.items.pay_submitted).toBe(base);
   expect(b0.menu.payment_requests).toBe(base);
-  expect(await prTotal('accountant', 'status=SUBMITTED')).toBe(base);
+  expect(await prTotal('accountant', 'status=UNPAID')).toBe(base);
   const item = ((await summary('accountant')).items as any[]).find((x) => x.key === 'pay_submitted');
   expect(item).toMatchObject({ label: '待付款請款單', menu: 'payment_requests', count: base });
   // 新送出一張
@@ -201,21 +208,25 @@ test('待付款：送出才算；徽章＝選單徽章＝請款單列表待付�
   const sb = (await act(b, 'submit', {})).body.data;
   expect((await badges('accountant')).items.pay_submitted).toBe(base + 1);
   expect((await badges('accountant')).menu.payment_requests).toBe(base + 1);
-  expect(await prTotal('accountant', 'status=SUBMITTED')).toBe(base + 1);
+  expect(await prTotal('accountant', 'status=UNPAID')).toBe(base + 1);
   expect(await submittedCount()).toBe(base + 1);
   // 沒有請款權限者：看不到
   expect((await badges('purchaser')).menu.payment_requests).toBeUndefined();
   // 標已付款（會計）：待付款減少；已付款不算待付款
-  const paid = await act(sb, 'mark_paid', { pay_method: 'TRANSFER', paid_ref: 'QA-STAT' }, 'accountant');
+  const fin = await act(sb, 'send_finance', {}, 'accountant'); // 已送財會仍算待付款
+  expect(fin.status, JSON.stringify(fin.body)).toBe(200);
+  expect((await badges('accountant')).items.pay_submitted).toBe(base + 1);
+  const paid = await act(fin.body.data, 'mark_paid', { pay_method: 'TRANSFER', paid_ref: 'QA-STAT' }, 'accountant');
   expect(paid.status, JSON.stringify(paid.body)).toBe(200);
   expect((await badges('accountant')).items.pay_submitted).toBe(base);
-  expect(await prTotal('accountant', 'status=SUBMITTED')).toBe(base);
-  // 退回草稿也不算待付款
-  const c1 = (await get('clerk', `${PR}?pageSize=50&status=SUBMITTED&vendorId=${vendor.id}`)).body.data as any[];
+  expect(await prTotal('accountant', 'status=UNPAID')).toBe(base);
+  // 退回補件仍算待付款（還沒付）：送簽的那張退回後數量不變
+  const c1 = (await get('clerk', `${PR}?pageSize=50&status=PENDING_SIGN&vendorId=${vendor.id}`)).body.data as any[];
   expect(c1).toHaveLength(1);
-  const back = await act(await fresh(c1[0].id), 'return', { reason: '再確認' }, 'accountant');
+  const fin2 = await act(await fresh(c1[0].id), 'send_finance', {}, 'accountant');
+  const back = await act(fin2.body.data, 'return', { reason: '再確認' }, 'accountant');
   expect(back.status, JSON.stringify(back.body)).toBe(200);
-  expect((await badges('accountant')).items.pay_submitted).toBe(base - 1);
+  expect((await badges('accountant')).items.pay_submitted).toBe(base);
 });
 
 test('尾差邊界：差 5 元不算待請款、差 6 元算；尾差設定調整立即影響徽章；列表筆數同步', async () => {
@@ -291,7 +302,7 @@ test('已作廢進貨不計入統計：作廢後待請款、驗入含稅額、�
 test('採購分析：已請款、已付款、未請款驗入與資料庫逐張比對；沒有請款權限者欄位不存在；原有欄位不變', async () => {
   // 請款：A 全額（PAID）、B 全額（SUBMITTED）、D 全額（DRAFT）；C 沒有驗入
   const a = await mkPr(rcs.A[0].id);
-  const pa = await act(await act(a, 'submit', {}).then((r) => r.body.data), 'mark_paid', { pay_method: 'CASH' }, 'accountant');
+  const pa = await act(await act(await act(a, 'submit', {}).then((r) => r.body.data), 'send_finance', {}, 'accountant').then((r) => r.body.data), 'mark_paid', { pay_method: 'CASH' }, 'accountant');
   expect(pa.status, JSON.stringify(pa.body)).toBe(200);
   const b = await mkPr(rcs.B[0].id);
   expect((await act(b, 'submit', {})).status).toBe(200);

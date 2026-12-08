@@ -5,8 +5,8 @@ import {
 } from '@/lib/workspace/general-affairs/auto-pay-rules';
 
 // 付款日到期自動標記已付款（純函式；與資料庫 ga_pay_auto_pay_date／ga_apply_due_payment_requests／ga_ws_pay_request_cancel_auto_pay 逐條對齊）。
-const util = (extra: Partial<AutoPayInput> = {}): AutoPayInput => ({ status: 'SUBMITTED', source: 'UTILITY', expected_pay_date: null, bill_due_dates: ['2038-03-20', '2038-03-10', '2038-03-31'], auto_pay_off: false, pay_method: null, ...extra });
-const purchase = (extra: Partial<AutoPayInput> = {}): AutoPayInput => ({ status: 'SUBMITTED', source: 'PURCHASE', expected_pay_date: null, ...extra });
+const util = (extra: Partial<AutoPayInput> = {}): AutoPayInput => ({ status: 'SENT_TO_FINANCE', source: 'UTILITY', expected_pay_date: null, bill_due_dates: ['2038-03-20', '2038-03-10', '2038-03-31'], auto_pay_off: false, pay_method: null, ...extra });
+const purchase = (extra: Partial<AutoPayInput> = {}): AutoPayInput => ({ status: 'SENT_TO_FINANCE', source: 'PURCHASE', expected_pay_date: null, ...extra });
 
 describe('日期判定', () => {
   it('有 expected_pay_date 就用它（水電與採購都一樣，不看帳單期限）', () => {
@@ -44,8 +44,8 @@ describe('排程判斷 planAutoPay', () => {
     const p = planAutoPay(util({ expected_pay_date: '2038-03-10' }), '2038-03-15');
     expect(p).toMatchObject({ mark: true, paid_date: '2038-03-10', reason: AUTO_PAY_REASON });
   });
-  it('只處理 SUBMITTED：草稿、已付款、已作廢都不處理', () => {
-    for (const status of ['DRAFT', 'PAID', 'VOID']) expect(planAutoPay(util({ status, expected_pay_date: '2038-03-01' }), '2038-03-10')).toMatchObject({ mark: false, skip: 'NOT_SUBMITTED' });
+  it('只處理已送財會（SENT_TO_FINANCE）：草稿、待送簽、退回補件、已付款、已作廢都不處理', () => {
+    for (const status of ['DRAFT', 'PENDING_SIGN', 'RETURNED', 'PAID', 'VOID']) expect(planAutoPay(util({ status, expected_pay_date: '2038-03-01' }), '2038-03-10')).toMatchObject({ mark: false, skip: 'NOT_SENT_TO_FINANCE' });
   });
   it('採購沒有預計付款日不處理；有預計付款日且到期就處理', () => {
     expect(planAutoPay(purchase(), '2038-12-31')).toMatchObject({ mark: false, skip: 'NO_DATE' });
@@ -85,7 +85,7 @@ describe('取消自動付款', () => {
     expect(canCancelAutoPay({ status: 'PAID', paid_auto: true }, false)).toBe(false);
     expect(canCancelAutoPay({ status: 'PAID', paid_auto: false }, true)).toBe(false);
     expect(canCancelAutoPay({ status: 'PAID' }, true)).toBe(false);
-    expect(canCancelAutoPay({ status: 'SUBMITTED', paid_auto: true }, true)).toBe(false);
+    expect(canCancelAutoPay({ status: 'SENT_TO_FINANCE', paid_auto: true }, true)).toBe(false);
     expect(canCancelAutoPay({ status: 'VOID', paid_auto: true }, true)).toBe(false);
     expect(canCancelAutoPay(null, true)).toBe(false);
     expect(isAutoPaid({ status: 'PAID', paid_auto: true })).toBe(true);
@@ -111,7 +111,7 @@ describe('畫面文字', () => {
     expect(planAutoPay(util({ expected_pay_date: '2038-03-01', payee_type: 'VENDOR' }), '2038-03-05').mark).toBe(true);
     expect(autoPayHint(util({ expected_pay_date: '2038-03-25', payee_type: 'EMPLOYEE' }), '2038-03-01')).toContain('人工核付');
   });
-  it('已送出的單提示：還沒到期、已到期、沒有付款日、已取消', () => {
+  it('已送財會的單提示：還沒到期、已到期、沒有付款日、已取消', () => {
     expect(autoPayHint(util({ expected_pay_date: '2038-03-25' }), '2038-03-01')).toBe('付款日 2038/03/25 到期後，系統會自動標記已付款。');
     expect(autoPayHint(util({ expected_pay_date: '2038-03-01' }), '2038-03-05')).toContain('已到期');
     expect(autoPayHint(purchase(), '2038-03-05')).toContain('沒有預計付款日');

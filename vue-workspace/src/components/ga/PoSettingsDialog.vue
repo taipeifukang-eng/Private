@@ -9,7 +9,7 @@ import { money } from "../../lib/ga-purchase";
 const emit = defineEmits<{ close: [] }>();
 type Settings = { approval_enabled: boolean; approval_threshold: number; tax_rate: number; price_history_limit: number; updated_at: string | null; can_edit: boolean; history: Array<{ setting_key: string; old_value: number | null; new_value: number | null; actor_name: string | null; created_at: string }> };
 const data = ref<Settings | null>(null);
-const f = reactive({ approval_enabled: true, approval_threshold: "5000", tax_rate: "0.05", price_history_limit: "5" });
+const f = reactive({ approval_enabled: true, approval_threshold: "5000", tax_rate: "0.05", price_history_limit: "3" });
 const loading = ref(true);
 const busy = ref(false);
 const error = ref("");
@@ -66,7 +66,7 @@ const KEY: Record<string, string> = { po_approval_enabled: "啟用核准", po_ap
         <label class="ps-check"><input v-model="f.approval_enabled" type="checkbox" data-testid="st-enabled" /> 啟用採購核准</label>
         <label>核准門檻（含稅總額，元）<input v-model="f.approval_threshold" inputmode="decimal" data-testid="st-threshold" /></label>
         <label>稅率（0.05 代表 5%）<input v-model="f.tax_rate" inputmode="decimal" data-testid="st-tax" /></label>
-        <label>歷史價顯示筆數（1 至 20）<input v-model="f.price_history_limit" inputmode="numeric" data-testid="st-history" /></label>
+        <label>歷史價顯示筆數（1 至 20，預設 3）<input v-model="f.price_history_limit" inputmode="numeric" data-testid="st-history" /></label>
         <p v-if="notice" class="notice success" role="status" data-testid="st-notice">{{ notice }}</p>
         <p v-if="error" class="field-error" role="alert" data-testid="st-error">{{ error }}</p>
         <h4>最近調整紀錄</h4>

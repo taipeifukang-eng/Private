@@ -65,7 +65,7 @@ function go(d: number) { page.value += d; void loadRows(); }
       </section>
       <section class="mr-box">
         <h3>我的代墊款</h3>
-        <p class="muted">公司同意還你的代墊款（請款單已送出之後才會出現），可看到金額、狀態與付款日。</p>
+        <p class="muted">公司同意還你的代墊款（請款單送簽之後才會出現），可看到金額、狀態與付款日。</p>
         <p v-if="loading" role="status">載入中…</p>
         <ul class="mr-list" data-testid="mr-list">
           <li v-for="r in rows" :key="r.id" data-testid="mr-row">

@@ -3,7 +3,7 @@ import { CRITICALITY_LABEL, EQUIPMENT_STATUS_LABEL, WARRANTY_CLAIM_METHODS, type
 
 // 設備欄位表單（新增頁與清冊編輯視窗共用）。所屬門市不在這裡：新增時由頁面選擇，編輯時不能改（改走設備轉移單或「更正所屬門市」）。
 const model = defineModel<EquipmentForm>({ required: true });
-defineProps<{ mode: "create" | "edit"; disabled?: boolean; errors?: Record<string, string>; codeHint?: string; openTransferNo?: string | null }>();
+defineProps<{ mode: "create" | "edit"; /** 沒有金額權限時傳 false：不顯示購買金額輸入框（預設顯示） */ showCost?: boolean; disabled?: boolean; errors?: Record<string, string>; codeHint?: string; openTransferNo?: string | null }>();
 </script>
 
 <template>
@@ -38,7 +38,7 @@ defineProps<{ mode: "create" | "edit"; disabled?: boolean; errors?: Record<strin
       <legend>購買與保固</legend>
       <div class="grid3">
         <label>購買日期<input v-model="model.purchased_at" type="date" :disabled="disabled" /></label>
-        <label>購買金額（每台）<input v-model="model.purchase_amount" inputmode="decimal" :disabled="disabled" /><span v-if="errors?.purchase_amount" class="field-error">{{ errors.purchase_amount }}</span></label>
+        <label v-if="showCost !== false">購買金額（每台）<input v-model="model.purchase_amount" inputmode="decimal" :disabled="disabled" /><span v-if="errors?.purchase_amount" class="field-error">{{ errors.purchase_amount }}</span></label>
         <label>購買來源／供應商<input v-model="model.purchase_source_supplier" maxlength="120" :disabled="disabled" placeholder="例如 原廠、經銷商、網購平台" /></label>
       </div>
       <label class="check"><input v-model="model.has_warranty" type="checkbox" :disabled="disabled" /> 有保固</label>

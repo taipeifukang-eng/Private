@@ -106,7 +106,7 @@ test('總務：請款單列表有來源標籤與篩選、水電話費入口可�
     await expect(vis(page, 'pu-warn-missing')).toContainText('還沒有附件');
     // 自動標記選項預設勾選，說明文字完整
     await expect(vis(page, 'pu-auto')).toBeChecked();
-    await expect(vis(page, 'pu-auto-help')).toContainText('勾選：送出請款單時，這些帳單會標記為已繳（繳費日期＝送出日）');
+    await expect(vis(page, 'pu-auto-help')).toContainText('勾選：請款單進入「待送簽」時，這些帳單會標記為已繳（繳費日期＝送簽日）');
     await expect(vis(page, 'pu-auto-help')).toContainText('不勾選：帳單維持原狀');
     // 手動取消再加回
     const boxes = page.locator('[data-testid="pu-bill-check"][aria-label*="W-0002"]:visible');
@@ -152,7 +152,7 @@ test('檢視與列印：來源與帳單月份、水電明細欄位、列印頁�
     await vis(page, 'pr-search').fill(seeded.pr_no);
     await expect(cards(page, 'pr-card')).toHaveCount(1);
     await vis(page, 'open-pr').click();
-    await expect(vis(page, 'pu-status')).toHaveText('已送出');
+    await expect(vis(page, 'pu-status')).toHaveText('待送簽');
     await expect(vis(page, 'pu-source')).toHaveText('水電話費');
     await expect(vis(page, 'pu-auto-info')).toContainText('否');
     await expect(cards(page, 'pu-line')).toHaveCount(1);
@@ -160,7 +160,7 @@ test('檢視與列印：來源與帳單月份、水電明細欄位、列印頁�
     await expect(vis(page, 'pu-tax')).toBeVisible(); // 會計有廠商檢視
     // 會計看得到退回、標已付款、作廢；沒有「送出」（缺水電管理）
     await expect(vis(page, 'pu-return')).toBeVisible();
-    await expect(vis(page, 'pu-paid')).toBeVisible();
+    await expect(vis(page, 'pu-send-finance')).toBeVisible(); // 待送簽先送財會才能標已付款
     await expect(vis(page, 'pu-void-btn')).toBeVisible();
     expect(await noPageOverflow(page)).toBe(true);
     await vis(page, 'pu-print-detail').click();

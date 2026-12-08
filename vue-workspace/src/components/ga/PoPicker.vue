@@ -35,7 +35,7 @@ const textOf = (it: any) => {
 };
 const sub = (it: any) => {
   if (props.kind === "vendor") return [it.tax_id ? "統編 " + it.tax_id : "", it.payment_terms || ""].filter(Boolean).join("　");
-  if (props.kind === "part") return [it.brand, it.model, it.specification, it.item_category?.name ? "品類：" + it.item_category.name : ""].filter(Boolean).join(" / ");
+  if (props.kind === "part") return [it.dpos_code ? "DPOS " + it.dpos_code : "", it.brand, it.model, it.specification, it.item_category?.name ? "品類：" + it.item_category.name : ""].filter(Boolean).join(" / ");
   if (props.kind === "location") return it.is_default ? "預設位置" : "";
   return "";
 };

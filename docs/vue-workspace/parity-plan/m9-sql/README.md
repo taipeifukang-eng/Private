@@ -477,3 +477,69 @@
 - **M7 新選項 `--include-payments-for=PO-…,PO-…`**（使用者 2026-12-07 授權，只限 DEV）：指定採購單「連請款一起刪」——只刪這些採購單範圍內的請款單（含明細、事件）、預付款帳與發票驗收連結，刪前先把這些列備份成 `backups/20261207_dev_ga_b2_reset_payments.backup.json`；請款單若還連到範圍外採購單、水電帳單或水電明細、或有未列入的採購單連到請款，一律停下（`GARESET_STOP`），不擴大範圍；受保護表筆數比對會扣掉這次刪的筆數。`check-ga-b2-m8-readiness.cjs` 現在涵蓋 scripts、tests 並直接擋（exit 1）。
 - **116～118 套用前唯讀核對**：`116-118_precheck.readonly.sql`（`BEGIN READ ONLY … ROLLBACK` 包起來執行；24＋13＋23 個函式的現行 md5、112～115 已套用、116／117 尚未套用、各資料前置筆數）。118 的 `ga_category_table_name`／`ga_category_before_write`／`ga_ws_category_usage` 預期是 116 套用後的版本、7 個範本 RPC 預期是 117 停用版，所以 116、117 還沒套用時那幾列 ok=false 是正常的。
 - **DEV 驗證（116、117）**：兩支各自 apply → rollback → apply → 重跑一次（可重複執行）後，verify 116 共 35 列、117 共 24 列全 true；`node scripts/check-ga-b2-card-no-dev.cjs`（95 項）與 `GAB2.card-issue.sql`（39 項）在 116、117 套用後仍全過；新增 `tests/integration/GAB2.facility-merge.sql`（46 項，交易內整筆回滾：`node scripts/check-ga-b2-card-no-dev.cjs GAB2.facility-merge.sql`）。
+
+## 第一期第一批 120（B 組：DPOS 貨號、歷史價含稅別與 3 筆、採購列表請款燈號；2026-12-08；DEV 已實跑，正式區只寫未套用，等使用者逐次同意；規格 `../ga-phase1-spec.md` 第 2.2 節）
+
+- **120 `ga_p1b_dpos_price_light`**（DEV `20261208110000_ga_p1b_dpos_price_light.sql`，`node scripts/apply-workspace-ga-p1b-dpos-price-light-dev.cjs`，加 `--rollback` 還原；正式區 `120_ga_p1b_dpos_price_light.sql／.rollback.sql／.verify.sql`；前置：第二批 112～117b 已套用，套用順序 119 → 120 → 121 → 122，各補丁彼此無資料依賴）。
+  - **DPOS 貨號**：`ga_parts.dpos_code`（選填、不唯一；空白存 NULL，有值去前後空白、1～60 字的檢查條件）＋非唯一索引（專案沒有 `pg_trgm`，搜尋用 ILIKE）。新函式 `ga_ws_part_dpos_dup(p_dpos, p_exclude_part)`：回傳已使用同一貨號的品號（只提示、不擋存）。`ga_ws_update_part_guarded` 白名單加 `dpos_code`。
+  - **歷史價**：`ga_ws_po_price_history` 每筆多回傳 `price_mode`、`tax_rate`、`unit_price_untaxed`、`unit_price_gross`（採購單本來就存計價方式與稅率，**不加欄位、不回填**；含稅單價在含稅計價單用已存的、未稅計價單用「未稅 × (1＋該單稅率)」）。顯示筆數預設 3：`ga_ws_po_price_history`、`ga_ws_po_settings_get` 的 COALESCE 預設由 5 改 3；設定值 `po_price_history_limit` **只在「值是 5、沒有修改人、沒有任何修改紀錄」時改成 3**，已調整過的不動（`.rollback.sql` 同樣只動沒被改過的）。
+  - **採購列表請款燈號**：內部函式 `ga_pay_po_light_map(uuid[], 尾差)`（一次彙總本頁所有採購單，不逐列查請款）；`ga_ws_po_list` 每列多 `pay_light`（`NONE_RECEIVED`／`UNCLAIMED`／`PARTIAL`／`CLAIMED`）與 `has_returned_request`，只有請款檢視／管理權限者才有這兩個欄位，搜尋也找得到品號的 DPOS 貨號；「待請款」「已預付」篩選條件沒動。有效請款累計＝狀態不是 `VOID` 的請款明細 `claim_total` ＋預付核銷（與 `ga_pay_po_claimed`、`ga_pay_unclaimed_po_ids` 同一條件，`ga_pay_po_claimed` 本身不改）；驗入含稅額與 `ga_pay_po_received` 同一個來源。新 RPC `ga_ws_po_pay_light(uuid)` 給詳情用。`has_returned_request` 用字面值 `RETURNED`（請款六狀態由 121 新增，121 之前永遠是 false）。
+  - **採購明細與詳情**：`ga_po_data` 的品項多 `part_code`、`dpos_code`。
+  - **期初建檔匯入**：`ga_ws_property_opening_import` 認得選填欄 `dpos_code`（匯入端以欄名辨識，舊範本沒有這欄照常可用）。新品號一併寫入；已有品號且主檔 DPOS 為空 → 補上、不覆蓋；與主檔不同 → 維持原值並在回傳多一個 `warnings`（每列 `dpos_warning`）；超過 60 字該列報錯。
+  - **函式備份與還原**：6 個被替換的函式前一版備份在 `ga_m7m8_function_backups`（鍵 `ga_p1b:<簽章>`）；`.rollback.sql` 依備份換回、刪新函式與索引；`ga_parts.dpos_code` 欄位**沒有任何資料才刪**，已有資料就保留欄位（只印提示，避免遺失使用者填的貨號）。
+  - **verify**：`120_ga_p1b_dpos_price_light.verify.sql` 共 24 列（ok 全 true），含「每張採購單的燈號累計請款＝`ga_pay_po_claimed`」與「燈號與待請款篩選一致」兩條資料一致性檢查。
+  - **套用前唯讀核對**：`99-106_precheck.readonly.sql` 檔尾新增 `==== 120 ====` 區塊（6 個被替換函式的現行 md5、前置、尚未套用、歷史價設定現況）。預期 md5 取自 DEV 在 112～117b 之後的值；若正式區某列不符先查原因，補丁的 md5 守衛也會整支中止。
+  - **本期不做** DPOS 系統自動對帳；DPOS 不唯一，日後對帳會一對多（寫在補丁說明與手冊）。
+  - **風險**：舊 `price_history_limit` 若有人在 DEV 手動改回 5 但沒走設定視窗（沒有修改人），套用時會被改成 3（正式區請先看核對區塊的「歷史價筆數設定」那一列）；列表燈號只新增欄位，不改既有篩選；C 組日後若改動額度規則，必須連同 `ga_pay_po_claimed` 與 `ga_pay_po_light_map` 一併處理。
+
+## 第一期第一批 119（A 組：設備與財產購入／取得金額遮罩；2026-12-08；DEV 已實跑，正式區只寫未套用，等使用者逐次同意；規格 `../ga-phase1-spec.md` 第 2.1 節）
+
+- **119 `ga_p1a_cost_mask`**（DEV `20261208100000_ga_p1a_cost_mask.sql`，`node scripts/apply-workspace-ga-p1a-cost-mask-dev.cjs`，加 `--rollback` 還原；前置：整併第二批 112～117b 已套用，118 前後皆可）：
+  - **新權限碼** `general_affairs.asset_cost.view`（顯示名稱「看設備與財產購入／取得金額」）。沒有這個權限，新舊版設備清冊與詳情、財產目錄與匯出、建檔確認、需求單選卡出庫的金額欄位，由伺服器連鍵都不送出；畫面看不到欄位就不顯示欄位與表頭。
+  - **資料庫端鎖欄位**：`ga_equipment` 的 `purchase_amount`、`acquisition_amount_gross`、`acquisition_amount_net` 對 `anon`、`authenticated` 撤銷讀取（撤銷整表 SELECT，再逐欄授權其餘欄位；寫入授權不變）。金額改由 `ga_ws_equipment_cost(uuid[])`（SECURITY DEFINER、內部檢查權限與可見範圍）取值。**盤點結果**：資料庫內讀 `ga_equipment` 的函式全是 SECURITY DEFINER（只有 `ga_custody_held_employees`、`ga_revoke_asset_qr_on_terminal_status` 是 INVOKER，且不碰金額欄），所以不受影響；唯一會出現 `select *` 問題的是舊版 Next 的 `app/api/general-affairs/equipment/**` 與新版 `assets.ts` 的詳情／編輯回傳，已改成「先用使用者身分確認看得到，再用服務端身分讀整列並拿掉金額欄」。
+  - **兩個回傳金額的函式**：`ga_ws_req_issuable_cards`（`cards[].price_gross`）、`ga_po_dispatch_data`（`equipment[].purchase_amount`）改成沒有權限就不放這個鍵（字串替換，找不到預期字串就整個中止；備份鍵 `ga_p1a:<簽章>`；還原用反向字串替換）。
+  - **跨組規則**：之後任何補丁替 `ga_equipment` 新增欄位，最後必須呼叫 `SELECT public.ga_equipment_sync_select_grants()`，否則 `authenticated` 讀不到新欄位（單元測試與 verify 第 10 列會抓到漏授權）。
+  - **授權（套用前請使用者確認名單）**：admin 角色，加上套用當下持有 `equipment.manage` 或 `property.manage` 的角色；**不補**只有 view 的角色（督導、人資主管唯讀、店長；以及只有 `property.view` 的會計）。**要看金額的會計／總務角色若只有 view，請使用者在權限勾選頁自行補勾**。名單查詢在 `99-106_precheck.readonly.sql` 檔尾 `==== 119（A 組）====` 區塊（會被勾到／不會被勾到兩列）。DEV 實際結果：會被勾到的是 `dev_full_admin`、`dev_ga_category_manage`、`ga_demo_buyer`、`ga_demo_ga_staff`、`manager`、`vue_workspace_admin`、`vue_workspace_ga_equipment_edit`、`vue_workspace_ga_staff`、`vue_workspace_ga_works`、`vue_workspace_ga6_ga_all` 與 `admin`。
+  - **正式區語意**：`has_permission` 不檢查 `roles.is_active`、沒有 admin 放行；本補丁明確把權限寫進 admin 角色與上列角色，伺服器端也以「資料庫語意」判斷（無管理員後備）。
+  - **套用前加查（審查補）**：precheck 119 區塊另有 4 列風險核對——(1) 非 SECURITY DEFINER 且原始碼引用金額欄的函式，預期 0 個（有就會在鎖欄位後 permission denied，先改再套用）；(2) 引用 ga_equipment 的檢視表且含金額欄，預期沒有（DEV 只有 `ga_equipment_custody_v`，不含金額、以擁有者權限執行）；(3) 持有管理員類角色代碼（`system_admin` 等）但不是 `admin` 的角色，不會被自動勾選；(4) `profiles.role = admin` 但沒有 admin 角色指派的人數。(3)(4) 因資料庫端 `has_permission` 沒有管理員後備，套用後金額會消失，請使用者決定是否補勾或指派。
+  - **RPC 範圍**：`ga_ws_equipment_cost` 只對「有金額權限，且有設備／財產查看管理或設施權限」者回金額；只靠店長身分（`store_managers`）的人即使被勾金額權限也拿不到（店長只給白名單欄位）。
+  - **切換 SOP（同日完成）**：119 套用當天，必須同時由使用者在權限勾選頁把 `general_affairs.service_center.access`（進入總務服務中心）勾給需要的角色（含店長身分的角色）。舊版 `/general-affairs/*` 整個（含店長用的需求單、掃 QR 頁）都會檢查這個入口開關；正式區目前沒有任何角色勾，沒勾的話「回舊版」退路對只靠店長身分的人會被擋。
+  - **verify**：`119_ga_p1a_cost_mask.verify.sql` 共 17 列（ok 全 true；第 4 列比對套用當下的授權名單，套用後請立即執行）。
+  - **套用前唯讀核對**：`99-106_precheck.readonly.sql` 檔尾新增 `==== 119（A 組）====` 區塊（前置、尚未套用、會被勾到／不會被勾到的角色名單）。
+  - **舊版入口**：`app/general-affairs/layout.tsx` 補「進入總務服務中心」入口檢查（有 `service_center.access` 或任一服務中心入口權限，管理員類角色放行）；只靠店長／名單身分進來、又沒勾入口開關的人會被擋下。**正式區目前沒有任何角色勾入口開關**，所以只靠店長身分的人本來就進不去新版，舊版現在也一樣；原本就有總務權限的人不受影響。
+  - **風險**：欄位層級鎖定後，任何用登入身分直接 `select('*')` 讀 `ga_equipment` 的程式（含腳本、測試夾具）會得到「permission denied」，請改用服務端身分或明列欄位；漏補授權的總務角色會突然看不到金額。
+
+## 第一期第一批 122（D 組：閉店門市帳單不擋、門市統編歷史、歇業提醒；2026-12-08；DEV 已實跑，正式區只寫未套用，等使用者逐次同意；規格 `../ga-phase1-spec.md` 第 2.4 節）
+
+- **122 `ga_p1d_store_tax_history`**（DEV `20261208130000_ga_p1d_store_tax_history.sql`，`node scripts/apply-workspace-ga-p1d-store-tax-history-dev.cjs`，加 `--rollback` 還原；正式區 `122_ga_p1d_store_tax_history.sql／.rollback.sql／.verify.sql`；前置：水電帳單、買受人拆單（`ga_ub_buyer_split`）、組織門市（`vue_stores`）已套用；**不依賴也不引用第二批 118 刪的舊表**；與 119～121 彼此無資料依賴）：
+  - **門市統編歷史**：新表 `ga_store_tax_ids`（一間門市同一統編一筆區間、一間門市最多一筆「使用中」；來源 `RELOCATION`／`BUYER_MAP`／`MANUAL`；RLS：水電檢視／管理或組織管理者可讀，寫入走函式）。**回填**：現行 `ga_buyer_company_stores` → 使用中的區間；`ga_buyer_company_store_events` 的移轉／清除事件 → 已結束區間（事件記錄不到的舊統編，verify 的 info 列列出「已閉店且沒有統編歷史的門市數」，要人工補登）；回填只在表是空的時候做一次。之後買受人對照有任何異動，由觸發器 `trg_ga_store_tax_sync` 自動同步（不必改對照儲存函式）。
+  - **搬遷（`workspace_store_mutate` 整函式替換）**：搬遷紀錄新增 `old_tax_id`、`new_tax_id`（8 碼數字＋檢查碼）。`relocate` 填新統編 → 同一交易內結束目前統編區間、新增新統編區間、依統編找啟用中的買受人公司（找不到要同時填新公司名稱，系統新增公司並留公司事件）、更新門市預設買受人對照（寫對照變更事件）；沒填新統編就完全不動統編與對照；只改統編不改門市資料也算有變更。`history-add`（補建沿革）可補舊／新統編，**只補歷史區間，不改目前門市主檔與對照**。新增 `tax-add`（補登舊統編）與 `tax-delete`（只能刪手動補登的）。**更新對照只影響之後新建的帳單與請款單，已建立的不回頭改**（畫面有提示）。
+  - **水電帳單（`ga_ws_ub_save` 整函式替換）**：拿掉「已停用門市不能新選」。已閉店門市在「新增、換門市、換買受人」時：買受人統編必須在該門市統編歷史內（`TAX_ID_NOT_STORE_HISTORY`）；伺服端 API 先送一次、資料庫回 `TAX_CHECK_NEEDED`（不寫入）才呼叫 `lookupTaxRegistry` 查歇業，再帶 `tax_check` 送第二次；查得歇業且沒勾評估回 `TAX_ID_DISSOLVED`「此統一編號已經歇業，請評估是否使用」；勾了才存並記錄 `dissolved_ack_by／at／tax_id` 與 `dissolved_check_status／summary／checked_at`；查無資料或暫時無法查核只回提醒、不擋。使用中門市、其他據點完全不變；原本就存在的閉店帳單改其他欄位不重查。`ga_ws_ub_stores` 回傳含已閉店門市（附 `is_active`）；`ga_ub_json` 附歇業評估欄位；新函式 `ga_ws_store_tax_history`、`ga_ws_store_tax_add`。水電報表／矩陣原本就會顯示有帳單的已閉店門市（停用門市只是不補「沒帳單的列」），不需修改（測試已涵蓋）。
+  - **函式備份與還原**：4 個被替換的函式（`ga_ws_ub_save`、`ga_ws_ub_stores`、`ga_ub_json`、`workspace_store_mutate`）前一版備份在 `ga_m7m8_function_backups`（鍵 `ga_p1d:<簽章>`）；`.rollback.sql` 依備份換回、刪新物件；已有歇業評估或統編歷史資料時預設中止（`SET LOCAL ga.p1d_force_rollback = 'on'` 才丟）。md5 守衛接受「前一版」與「本版」，可重複套用。
+  - **verify**：`122_ga_p1d_store_tax_history.verify.sql` 共 19 列檢查（ok 全 true）＋4 列 info。
+  - **套用前唯讀核對**：`99-106_precheck.readonly.sql` 檔尾新增「==== 122（D 組）====」區塊（4 個被替換函式的現行 md5＝DEV 前一版值、前置、尚未套用、現況筆數）。
+  - **權限**：不新增權限碼。登錄帳單沿用 `utility_bill.manage`；查看統編歷史沿用 `utility_bill.view`（或組織管理）；補登舊統編沿用組織管理門市沿革維護權限（`store.store.clone`／`store.manage`）；`canUseTaxRegistry` 加入水電話網費管理者（仍受每人每分鐘 30 次節流，節流或政府站連不上都當作「暫時無法查核」不擋存檔）。
+  - **舊版（M9 退路）**：舊 Next 頁面與 `app/api/general-affairs/utility-bills` 的門市清單仍只列啟用中門市，**不支援閉店門市帳單**；舊版組織管理的搬遷與補建沿革只多接兩個選填欄位（有帶才寫入），不同步統編歷史與買受人對照。
+  - **風險**：舊門市查不到過去統編時，閉店帳單會被「統編不在歷史」擋住，要先在組織管理的門市沿革補登舊統編（手冊已寫明）；政府站可能擋 Vercel 印度主機，降級為「暫時無法查核」不擋；搬遷自動改買受人對照會影響之後新建的水電拆單與請款抬頭。
+  - **審查後修正（同號 122，DEV 已重套）**：`tax-delete` 除手動補登外，補建沿革補上、已有結束日的歷史區間（`RELOCATION`）填錯時也可刪（使用中區間與買受人對照產生的不能刪）；補建沿革的新統編一律記成「沿革日結束」的歷史區間，不再可能變成使用中；搬遷時統編沒變，搬遷紀錄的舊／新統編都留空。`workspace_store_mutate` 守衛新增本版 md5 `0b758088b672daaa66ca0228101d65b0`（仍接受第一版 `f6e1af05...`），verify 改比對新值。
+  - **已知偏離規格 2.4（請知悉）**：①「已看到歇業提醒」事件改記在帳單欄位（`dissolved_ack_by／at／tax_id`），因為帳單目前沒有事件表；②`lib/store/historical.ts` 沒有補統編欄位，因為目前沒有用到統編的需求。
+  - **軟提醒說明**：`ga_ws_ub_save` 對登入者開放，有水電管理權限的人若直接呼叫資料庫函式，可自行帶 `tax_check` 略過歇業查核；因為「我已評估」本來就由使用者自行勾選，視為軟提醒，不是安全邊界。日後若要鎖死，改成只開給 `service_role`、由 API 轉呼叫。
+
+## 第一期第一批 121（C 組：請款單六狀態、使用單位與費用類別；2026-12-08；DEV 已實跑，正式區只寫未套用，等使用者逐次同意；規格 `../ga-phase1-spec.md` 第 1.2、1.3、2.3 節）
+
+- **121 `ga_p1c_payment_six_status`**（DEV `20261208120000_ga_p1c_payment_six_status.sql`，`node scripts/apply-workspace-ga-p1c-payment-six-status-dev.cjs`，加 `--rollback` 還原；正式區 `121_ga_p1c_payment_six_status.sql／.rollback.sql／.verify.sql`；前置：第二批 112～118 已套用；套用順序 119 → 120 → 121 → 122，彼此無資料相依，但請款相關函式只有 121 會替換）
+  - **六狀態**：草稿 `DRAFT`、待送簽 `PENDING_SIGN`、已送財會 `SENT_TO_FINANCE`、退回補件 `RETURNED`、已付款 `PAID`、已作廢 `VOID`。流程不可跳步：`DRAFT→PENDING_SIGN→SENT_TO_FINANCE→PAID`；待送簽、已送財會可退回補件（原因必填）；補完送回待送簽（不能直接回已送財會）；除已作廢外都可作廢（草稿以外必填原因）。守衛函式 `ga_pay_request_guard` 內建轉換表，直接改資料庫的跳步一樣被擋。新動作 `send_finance`、`resubmit`、`set_dimensions`；`return` 改義為退回補件；`mark_paid` 只能從已送財會；錯誤碼 `BAD_TRANSITION`（附目前狀態與可做的動作）、`RETURN_REASON_REQUIRED`、`DIMENSION_REQUIRED`、`DIMENSION_LOCKED`、`CATEGORY_IN_USE`。每次狀態變更寫不可修改的事件（誰、何時、原因）。
+  - **舊資料轉換**：`SUBMITTED → PENDING_SIGN`（`DRAFT／PAID／VOID` 不變）。順序：先替換守衛與觸發器 → 放寬檢查 → 暫停使用者觸發器並以交易內旗標 `ga.pr_status_migrate` 轉換 → 恢復觸發器 → 收緊檢查。轉換前後的請款單筆數、金額合計、水電已標已繳帳單數必須相等，不相等整支中止。上線後由人手動把待送簽推進到已送財會（自動付款只處理已送財會）。
+  - **額度占用**：語意不變，只有已作廢釋放；草稿、待送簽、已送財會、退回補件、已付款都占用。`ga_pay_po_claimed`（唯一的「有效請款累計」）**沒有修改**。預付款「已送出」的範圍改為待送簽、已送財會、已付款（退回補件與草稿一樣不算，沿用原本「退回草稿釋放核銷」的行為）。
+  - **水電帳單**：送出時標已繳的時點改為進入待送簽（`trg_ga_pay_ub_submit_check` 改在「草稿或退回補件 → 待送簽」執行；`ga_pay_ub_sync` 重寫）；退回補件與作廢只回復 `paid_by_pr_id` = 該請款單的帳單，手動標記或手動改過的不動；補完送回待送簽時重跑送出前檢查（帳單金額快照、附件、可請款）並重新標記。帳單鎖定（`ga_pay_ub_bill_lock_check`、最後附件、掃描狀態、買受人重算等）改為待送簽、已送財會、已付款；退回補件與草稿一樣不鎖。
+  - **自動付款**：`ga_apply_due_payment_requests` 只處理已送財會；取消自動付款改回已送財會。
+  - **使用單位與費用類別**：新表 `ga_expense_categories`（9 筆系統預設：房租、水費、電費、瓦斯、電話網路、設備採購、維修、耗材、其他；可增修停用，系統預設不可刪，已被使用的只能停用；以 `code` 為穩定鍵，改名只改顯示；RLS 開啟、只走 RPC）。兩張請款明細表（`ga_payment_request_lines`、`ga_payment_request_bill_lines`）加 `usage_unit_type`（STORE／DEPARTMENT／DORM 預留）、`usage_unit_id`、`usage_unit_label`（送簽時快照）、`usage_note`（≤ 40 字）、`expense_category_id`；`print_units` 列印覆寫保留不動。水電明細建立時自動帶帳單門市與費用類別（水→水費、電→電費、電話／網路→電話網路）；採購預設「設備採購」、直送同一間門市時自動帶門市。送簽與補完送回時每列必填（守衛觸發器、動作函式、API、畫面各檢查一次）；舊單鎖定時用 `set_dimensions` 只補空白欄位、不改金額、寫事件。
+  - **新增 RPC**：`ga_ws_pay_usage_units`（門市含已閉店者標已閉店＋總部部門，不含宿舍）、`ga_ws_expense_category_list／save／set_active／delete`（權限沿用請款檢視／管理）。`ga_ws_pay_request_list` 支援 `status=UNPAID`（待送簽＋已送財會＋退回補件）與使用單位、費用類別篩選，統計改回 `unpaid_count／unpaid_amount／pending_sign_count／sent_finance_count／returned_count`；首頁「待付款請款單」涵蓋待送簽＋已送財會＋退回補件。
+  - **函式備份與還原**：40 個被替換的函式（清單見檔頭 md5 守衛）前一版備份在 `ga_m7m8_function_backups`（鍵 `ga_p1c:<簽章>`）；`.rollback.sql` 把狀態轉回舊四種（待送簽、已送財會→SUBMITTED，退回補件→DRAFT）、依備份換回函式與觸發器、移除新欄位與費用類別表（費用類別與使用單位資料會消失；事件表不可改刪，新事件類型保留、舊檢查以 NOT VALID 還原）。md5 守衛接受「前一版」與「本版」，可重複套用；正式區若函式與 DEV 不同會整支中止並指出是哪一支。
+  - **verify**：`121_ga_p1c_payment_six_status.verify.sql` 共 23 列檢查（ok 全 true，含 public 內舊 SUBMITTED 字面值盲點掃描）＋2 列資訊。
+  - **套用前唯讀核對**：`99-106_precheck.readonly.sql` 檔尾新增「==== 121（第一期 C 組…）====」區塊（40 個被替換函式的現行 md5＝DEV 前一版值、前置、尚未套用，以及各狀態筆數、總筆數與金額、已標已繳帳單數等轉換前基準）。
+  - **權限**：不新增權限碼；沿用 `purchase_payment.view／manage`（水電請款另需水電話網費管理，與現行一致）。申請人可自己標已付款（P4）與「付款對象本人不可標已付款」（`SELF_PAYEE`）維持；不加雙人覆核。
+  - **舊版（M9 退路）**：舊 Next 頁面與 `app/api/general-affairs` 沒有請款功能（已確認沒有請款狀態寫入），不受影響。
+  - **風險**：舊請款單的使用單位與費用類別是空白（畫面顯示空白，可編輯狀態直接補選，鎖定的舊單用「補填」）；上線當天所有「已送出」變成待送簽，需要人手動推進到已送財會，推進前不會自動付款；所有列表、手冊、截圖、測試期望值要同步改（已更新）；第二批 F 組（工單請款）要在本補丁之後取最新函式定義，並沿用兩張明細表的新欄位與六狀態。
+  - **審查後追加（121 同檔修正）**：(1) 多替換 `ga_ws_pay_my_reimbursements`（我的代墊款不列退回補件的單，與草稿一致；共 40 個函式）；(2) 退回補件不再清掉 `auto_pay_off`，先前人工取消自動付款的決定會保留；(3) 修改採購明細換發票時，使用單位與費用類別退回以驗入單比對沿用，不會被重設；(4) verify 的額度檢查改為語意檢查（只排除 VOID、不含 SUBMITTED），並加 public 盲點掃描；precheck 同步加 `ga_ws_pay_my_reimbursements`、`ga_pay_po_claimed` 的 md5 與盲點掃描列。
+  - **上線當天推進 SOP（負責人：總務；用「批次送財會」按鈕）**：所有舊「已送出」會轉成待送簽，自動付款只處理「已送財會」，推進前不會自動付款。步驟：①先跑 precheck 的「待自動付款的 SUBMITTED 單」筆數，記下預期張數；②補丁 121 套用後，總務登入新版 →「請款單」列表 → 切到「全部」並把狀態篩選設為「待送簽」；③核對畫面「共 N 張」與步驟 ① 的張數一致（含不要推進的單先確認或退回）；④勾選要推進的請款單（本頁全選或逐張勾；一次最多 200 張，超過就分批，每頁 20 張，可翻頁後繼續勾選）；⑤按「批次送財會」，確認視窗會寫出張數，確認後逐張處理（與單張「送財會」相同的狀態檢查與事件紀錄，每張各自一個交易）；⑥結果視窗會列出成功與略過張數及各自原因（例如別人剛改過、狀態已不是待送簽），略過的單重新整理後再按一次；⑦完成後列表「待送簽」應為 0 張（或只剩刻意保留的單）。此功能是 API 迴圈呼叫既有單張動作，**不需要新增資料庫補丁（沒有補丁 123）**。

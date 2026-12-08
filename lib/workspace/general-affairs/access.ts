@@ -36,6 +36,8 @@ export const GA = {
   handoverManage: "general_affairs.handover.manage",
   handoverSign: "general_affairs.handover.sign",
   custodyView: "general_affairs.custody.view",
+  /** 第一期 A 組（補丁 119）：看設備與財產的購入／取得金額。沒有這個權限，設備清冊、詳情、財產目錄、匯出與列印都由伺服器不送出金額欄位。 */
+  assetCostView: "general_affairs.asset_cost.view",
 } as const;
 
 /** 2026-12-04 商品主檔與財產編號的新權限碼（規格第 8 節），權限勾選頁與角色說明用同一份。 */
@@ -47,6 +49,9 @@ export const GA_ITEM_MASTER_CODES: readonly string[] = [
 
 /** 2026-12-06 新增的「交接唯讀」權限（補丁 108）；不在 2026-12-04 那 11 個之內，另外列。 */
 export const GA_HANDOVER_VIEW_CODES: readonly string[] = [GA.handoverView];
+
+/** 2026-12-08 新增的「看設備與財產購入／取得金額」權限（補丁 119）。它不是服務中心入口碼：只有這個權限進不了總務服務中心。 */
+export const GA_ASSET_COST_CODES: readonly string[] = [GA.assetCostView];
 
 /** 服務中心首頁入口（與舊 Navbar 的 GA 首頁項目相同的條件，再加上店長與維修／工單／廠商類權限）。 */
 export const GA_CENTER_CODES: readonly string[] = [

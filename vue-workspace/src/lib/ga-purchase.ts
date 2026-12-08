@@ -1,6 +1,6 @@
 // G25 採購單：頁面用的型別與小工具（規則在 lib/workspace/general-affairs/purchase-order-rules.ts，伺服端與頁面共用）。
 import { ApiError } from "../api";
-import type { PoAbilities } from "../../../lib/workspace/general-affairs/purchase-order-rules";
+import type { PayLight, PoAbilities } from "../../../lib/workspace/general-affairs/purchase-order-rules";
 import { isBackfilled, taipeiDateOf } from "../../../lib/workspace/general-affairs/backdate-rules";
 export { PO_STATUS_LABEL, isStale, money, newKey, num, storeText } from "./ga-requests";
 
@@ -12,9 +12,12 @@ export type PoListRow = {
   prepay_balance?: number; prepaid?: number; prepay_overdue?: boolean; prepay_overdue_days?: number | null; created_by: string | null; created_by_name: string | null; created_at: string; updated_at: string; ordered_at: string | null;
   /** F1 實際下訂日（YYYY-MM-DD；補登可早於建單日，沒有補登＝下訂當天） */
   ordered_on?: string | null;
+  /** 第一期 B 組：請款燈號與「有退回補件的請款單」提醒（只有請款檢視／管理權限者才有這兩個欄位） */
+  pay_light?: PayLight;
+  has_returned_request?: boolean;
 };
 export type PoItem = {
-  id: string; line_no: number; part_id: string | null; part_name: string | null; item_name: string; spec: string | null; unit: string | null; quantity: number; quantity_base: number; base_unit: string | null;
+  id: string; line_no: number; part_id: string | null; part_name: string | null; part_code?: string | null; dpos_code?: string | null; item_name: string; spec: string | null; unit: string | null; quantity: number; quantity_base: number; base_unit: string | null;
   unit_price: number; line_amount: number; unit_price_gross?: number | null; line_gross?: number | null; request_id: string | null; request_no: string | null; fulfil_mode: "STOCK" | "DIRECT_ASSET" | "NO_STOCK"; target_store_id: string | null;
   target_store_name: string | null; needs_card?: boolean; over_request_reason: string | null; received_qty: number; dispatched_qty: number; notes: string | null;
 };
@@ -35,6 +38,11 @@ export type PoDetail = {
   // ga-improve-b1：計價方式（G2）、調整列（G3）、買受人抬頭（G11）、預付摘要（G1，有請款檢視權限且有預付單才有）
   price_mode?: "EXCL" | "INCL"; adjustments?: PoAdjustment[]; adjustment_total?: number; buyer_company_id?: string | null; buyer_company_name?: string | null; buyer_company_tax_id?: string | null;
   prepay?: PoPrepay | null;
+};
+/** 歷史價一筆（資料庫 ga_ws_po_price_history）：同時有未稅與含稅單價，含稅別與稅率是該單當時的。 */
+export type PriceHistoryRow = {
+  po_id: string; po_no: string; ordered_date: string; backfilled?: boolean; vendor_name: string | null; unit_price: number; unit_price_untaxed?: number; unit_price_gross?: number;
+  price_mode?: "EXCL" | "INCL"; tax_rate?: number; quantity: number; unit: string | null; status: string;
 };
 /** 驗收建出的設備卡（資料庫 ga_po_receipt_data 的 equipment）：倉庫卡狀態 IN_STOCK，直送門市為 ACTIVE。 */
 export type ReceiptCard = { id: string; asset_code: string | null; name: string; serial_number: string | null; status?: string | null; inventory_location_id?: string | null; property_type?: string | null; property_no?: string | null };

@@ -5,7 +5,7 @@ import { errorText, type PaymentRequest } from "../../lib/ga-payments";
 import { PRINT_FIELD_LIMITS, UNIT_MAX_LEN, buildPaperPrint } from "../../../../lib/workspace/general-affairs/payment-print-rules";
 
 // 請款單紙本列印欄位（申請部門、申請人、檢附單據、申請事由）：獨立儲存，不影響請款單草稿的版本。
-// 需請款管理權限；除了已作廢，已送出與已付款也能改（只影響列印字樣，不動金額與狀態）。欄位留白＝列印時用系統預設值。
+// 需請款管理權限；除了已作廢，待送簽、已送財會與已付款也能改（只影響列印字樣，不動金額與狀態）。欄位留白＝列印時用系統預設值。
 const props = defineProps<{ pr: PaymentRequest; canManage: boolean; testPrefix: string }>();
 const emit = defineEmits<{ (e: "saved", pr: PaymentRequest): void }>();
 const dept = ref("");
@@ -74,7 +74,7 @@ const tid = (s: string) => `${props.testPrefix}-pf-${s}`;
 <template>
   <section class="pf-box" :data-testid="tid('box')">
     <h2>列印欄位</h2>
-    <p class="muted">「列印請款單」紙本表頭會印這些欄位；留白就用系統預設值。{{ editable ? "已送出或已付款也能修改，修改只影響列印字樣，並記錄在操作紀錄。" : "" }}</p>
+    <p class="muted">「列印請款單」紙本表頭會印這些欄位；留白就用系統預設值。{{ editable ? "待送簽、已送財會、已付款也能修改，修改只影響列印字樣，並記錄在操作紀錄。" : "" }}</p>
     <div class="pf-grid">
       <label>申請部門<input v-model="dept" :maxlength="PRINT_FIELD_LIMITS.applicant_dept" :disabled="!editable" :placeholder="'留白＝建立人所屬部門'" :data-testid="tid('dept')" /></label>
       <label>申請人<input v-model="name" :maxlength="PRINT_FIELD_LIMITS.applicant_name" :disabled="!editable" :placeholder="'留白＝建立人（' + (pr.created_by_name || '—') + '）'" :data-testid="tid('name')" /></label>

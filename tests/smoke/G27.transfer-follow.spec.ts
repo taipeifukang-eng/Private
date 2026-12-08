@@ -58,7 +58,7 @@ test('發起轉移：選設備後確認視窗告知「進行中的單會一起�
   try {
     await openGaCenter(page);
     await gaNavTo(page, '設備轉移單');
-    await page.getByRole('button', { name: '發起轉移單' }).click();
+    await page.getByRole('button', { name: '發起設備轉移單' }).click();
     await dialog(page).getByRole('searchbox', { name: '搜尋要轉移的資產' }).fill(eq.name);
     await dialog(page).getByRole('button', { name: `選擇 ${eq.name}` }).click();
     const note = dialog(page).getByTestId('move-follow-notice');

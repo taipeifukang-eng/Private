@@ -21,7 +21,9 @@ describe('Q5 欄位挑選：店長只看基本欄位', () => {
     expect(JSON.stringify(out)).not.toMatch(/12345|某供應商|內部備註|SN-1|abcdefghijklmnopqrstuvwx/);
   });
   it('full 層級保留全部欄位並加上保固狀態與 QR 掃描路徑', () => {
-    const out = pickAssetFields('equipment', equipment, 'full');
+    // 第一期 A 組：預設不含金額；有 asset_cost.view 的呼叫端明確傳 canSeeCost = true
+    expect(pickAssetFields('equipment', equipment, 'full')).not.toHaveProperty('purchase_amount');
+    const out = pickAssetFields('equipment', equipment, 'full', new Date(), true);
     expect(out.purchase_amount).toBe(12345);
     expect(out.warranty.state).toBeTruthy();
     expect(out.qr_scan_path).toBe('/general-affairs/assets/scan/abcdefghijklmnopqrstuvwx');

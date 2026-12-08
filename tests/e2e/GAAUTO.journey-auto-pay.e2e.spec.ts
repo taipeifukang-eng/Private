@@ -58,6 +58,10 @@ async function mkRequest(payee: any, st: any, o: { dues: Array<string | null>; e
     const s = await apis.clerk.post(`${P}/payment-requests/${pr.id}/actions`, { data: { action: 'submit', expected_updated_at: pr.updated_at, idempotency_key: key() } });
     expect(s.status(), await s.text()).toBe(200);
     pr = (await s.json()).data;
+    // 第一期 C 組六狀態：自動付款只處理「已送財會」，所以送簽後接著送財會
+    const f = await apis.clerk.post(`${P}/payment-requests/${pr.id}/actions`, { data: { action: 'send_finance', expected_updated_at: pr.updated_at, idempotency_key: key() } });
+    expect(f.status(), await f.text()).toBe(200);
+    pr = (await f.json()).data;
   }
   return pr as any;
 }
@@ -114,10 +118,10 @@ test('劇本 1 排程判定與取消自動付款：日期判定、只處理已�
   expect(a1.paid_at).not.toBeNull();
   const ev1 = (await events(r1.id)).filter((e) => e.event_type === 'mark_paid');
   expect(ev1).toHaveLength(1);
-  expect(ev1[0]).toMatchObject({ actor_id: null, from_status: 'SUBMITTED', to_status: 'PAID', reason: '付款日到期，系統自動標記已付款' });
+  expect(ev1[0]).toMatchObject({ actor_id: null, from_status: 'SENT_TO_FINANCE', to_status: 'PAID', reason: '付款日到期，系統自動標記已付款' });
   expect(ev1[0].payload).toMatchObject({ auto: true, paid_date: '2038-03-10', pay_method: 'TRANSFER', pay_method_defaulted: true, date_source: 'bill_due_date', as_of: '2038-04-01' });
-  expect((await dbPr(r2.id)).status).toBe('SUBMITTED');
-  expect((await dbPr(r3.id)).status).toBe('SUBMITTED');
+  expect((await dbPr(r2.id)).status).toBe('SENT_TO_FINANCE');
+  expect((await dbPr(r3.id)).status).toBe('SENT_TO_FINANCE');
   expect((await dbPr(r4.id)).status).toBe('DRAFT');
   const m5 = await dbPr(r5.id);
   expect(m5).toMatchObject({ status: 'PAID', pay_method: 'CASH', paid_auto: false });
@@ -133,13 +137,13 @@ test('劇本 1 排程判定與取消自動付款：日期判定、只處理已�
   expect((await events(r2.id)).find((e) => e.event_type === 'mark_paid')?.payload).toMatchObject({ date_source: 'expected_pay_date' });
   // 沒有日期的單、草稿永遠不處理
   expect(await runCron(all, '2099-01-01')).toMatchObject({ marked: 0 });
-  expect((await dbPr(r3.id)).status).toBe('SUBMITTED');
+  expect((await dbPr(r3.id)).status).toBe('SENT_TO_FINANCE');
   expect((await dbPr(r4.id)).status).toBe('DRAFT');
 
   // 守門：直接改表不能設自動付款標記、不能把自動標記的已付款單改回已送出、不能清掉自動標記
   const forge = await db().from('ga_payment_requests').update({ paid_auto: true }).eq('id', r3.id);
   expect(forge.error?.message || '').toContain('只有付款日到期的自動排程可以標記自動付款');
-  const back = await db().from('ga_payment_requests').update({ status: 'SUBMITTED' }).eq('id', r1.id);
+  const back = await db().from('ga_payment_requests').update({ status: 'SENT_TO_FINANCE' }).eq('id', r1.id);
   expect(back.error?.message || '').toContain('請款單狀態不能從');
   const clear = await db().from('ga_payment_requests').update({ paid_auto: false }).eq('id', r1.id);
   expect(clear.error?.message || '').toMatch(/已付款的請款單，付款資訊不能修改|只能用「取消自動付款」清除/);
@@ -165,18 +169,18 @@ test('劇本 1 排程判定與取消自動付款：日期判定、只處理已�
   const ok = await apis.clerk.post(`${P}/payment-requests/${r1.id}/actions`, { data: { action: 'cancel_auto_pay', reason: '實際還沒匯款', expected_updated_at: cur1.updated_at, idempotency_key: k } });
   expect(ok.status(), await ok.text()).toBe(200);
   const okBody = await ok.json();
-  expect(okBody.data).toMatchObject({ status: 'SUBMITTED', paid_auto: false, auto_pay_off: true, paid_date: null, paid_at: null, paid_by: null });
+  expect(okBody.data).toMatchObject({ status: 'SENT_TO_FINANCE', paid_auto: false, auto_pay_off: true, paid_date: null, paid_at: null, paid_by: null });
   const replay = await apis.clerk.post(`${P}/payment-requests/${r1.id}/actions`, { data: { action: 'cancel_auto_pay', reason: '實際還沒匯款', expected_updated_at: cur1.updated_at, idempotency_key: k } });
   expect(replay.status()).toBe(200);
   expect((await replay.json()).replay).toBe(true);
   const after = await dbPr(r1.id);
-  expect(after).toMatchObject({ status: 'SUBMITTED', paid_auto: false, auto_pay_off: true, paid_date: null, paid_ref: null, paid_by: null, paid_at: null, pay_method: null });
+  expect(after).toMatchObject({ status: 'SENT_TO_FINANCE', paid_auto: false, auto_pay_off: true, paid_date: null, paid_ref: null, paid_by: null, paid_at: null, pay_method: null });
   const cancelEv = (await events(r1.id)).filter((e) => e.event_type === 'cancel_auto_pay');
   expect(cancelEv).toHaveLength(1);
-  expect(cancelEv[0]).toMatchObject({ from_status: 'PAID', to_status: 'SUBMITTED', reason: '實際還沒匯款', actor_id: users.clerk.id });
+  expect(cancelEv[0]).toMatchObject({ from_status: 'PAID', to_status: 'SENT_TO_FINANCE', reason: '實際還沒匯款', actor_id: users.clerk.id });
   // 取消後付款日早就過了，排程也不會再標回（就算再跑好幾次）
   for (const asOf of ['2038-04-02', '2038-12-31', '2099-01-01']) expect(await runCron(all, asOf)).toMatchObject({ marked: 0, ids: [] });
-  expect((await dbPr(r1.id)).status).toBe('SUBMITTED');
+  expect((await dbPr(r1.id)).status).toBe('SENT_TO_FINANCE');
   // 已經是已送出，不能再取消
   const twice = await act('clerk', r1.id, { action: 'cancel_auto_pay', reason: '再取消', expected_updated_at: after.updated_at });
   expect(twice.status()).toBe(409);
@@ -210,7 +214,7 @@ test('劇本 2 畫面：送出前提示→排程後顯示「系統自動標記�
     // 還沒到期：詳情提示到期後會自動標記
     await vis(page, 'pr-search').fill(late.pr_no);
     await vis(page, 'open-pr').click();
-    await expect(vis(page, 'pu-status')).toHaveText('已送出');
+    await expect(vis(page, 'pu-status')).toHaveText('已送財會');
     await expect(vis(page, 'pu-auto-hint')).toContainText('付款日 2038/09/30 到期後，系統會自動標記已付款');
     await expect(vis(page, 'pu-cancel-auto')).toHaveCount(0);
     await shot(testInfo, page, '01-送出後提示');
@@ -246,16 +250,16 @@ test('劇本 2 畫面：送出前提示→排程後顯示「系統自動標記�
     await shot(testInfo, page, '04-取消對話框');
     await vis(page, 'pu-cancel-reason').fill('實際還沒匯款');
     await vis(page, 'pu-cancel-confirm').click();
-    await expect(vis(page, 'pu-status')).toHaveText('已送出');
+    await expect(vis(page, 'pu-status')).toHaveText('已送財會');
     await expect(vis(page, 'pu-auto-cancelled')).toContainText('系統不會再自動標記');
     await expect(vis(page, 'pu-auto-hint')).toContainText('已取消自動付款');
     await expect(vis(page, 'pu-events')).toContainText('取消自動付款');
     await expect(vis(page, 'pu-events')).toContainText('實際還沒匯款');
     await shot(testInfo, page, '05-取消後');
-    expect(await dbPr(early.id)).toMatchObject({ status: 'SUBMITTED', auto_pay_off: true, paid_auto: false, paid_date: null });
+    expect(await dbPr(early.id)).toMatchObject({ status: 'SENT_TO_FINANCE', auto_pay_off: true, paid_auto: false, paid_date: null });
     // 再跑排程也不會標回
     expect(await runCron([early.id, late.id], '2038-12-31')).toMatchObject({ marked: 1, ids: [late.id] });
-    expect((await dbPr(early.id)).status).toBe('SUBMITTED');
+    expect((await dbPr(early.id)).status).toBe('SENT_TO_FINANCE');
     expect(real(errors), errors.join('\n')).toEqual([]);
   } finally {
     await ctx.close();
@@ -274,15 +278,17 @@ test('劇本 3 過期付款日與退回草稿：過期日照付款日標記並�
   // 取消自動付款 → 不再自動
   const c = await act('clerk', r.id, { action: 'cancel_auto_pay', reason: '測試取消', expected_updated_at: (await dbPr(r.id)).updated_at });
   expect(c.status(), await c.text()).toBe(200);
-  expect(await dbPr(r.id)).toMatchObject({ status: 'SUBMITTED', auto_pay_off: true });
+  expect(await dbPr(r.id)).toMatchObject({ status: 'SENT_TO_FINANCE', auto_pay_off: true });
   expect(await runCron([r.id], '2038-04-02')).toMatchObject({ marked: 0 });
-  // 退回草稿：取消旗標清除；重新送出後排程又會處理
+  // 退回補件：人工取消自動付款的決定保留（第一期 C 組）；補完送回待送簽、再送財會後，排程又會處理——但取消旗標還在，所以先清掉旗標的情境不在這裡測
   const ret = await act('accountant', r.id, { action: 'return', reason: '測試退回', expected_updated_at: (await dbPr(r.id)).updated_at });
   expect(ret.status(), await ret.text()).toBe(200);
-  expect(await dbPr(r.id)).toMatchObject({ status: 'DRAFT', auto_pay_off: false });
-  const sub = await act('clerk', r.id, { action: 'submit', expected_updated_at: (await dbPr(r.id)).updated_at });
+  expect(await dbPr(r.id)).toMatchObject({ status: 'RETURNED', auto_pay_off: true });
+  const sub = await act('clerk', r.id, { action: 'resubmit', expected_updated_at: (await dbPr(r.id)).updated_at });
   expect(sub.status(), await sub.text()).toBe(200);
-  expect(await runCron([r.id], '2038-04-03')).toMatchObject({ marked: 1, ids: [r.id] });
+  const fin = await act('clerk', r.id, { action: 'send_finance', expected_updated_at: (await dbPr(r.id)).updated_at });
+  expect(fin.status(), await fin.text()).toBe(200);
+  expect(await runCron([r.id], '2038-04-03')).toMatchObject({ marked: 0 }); // 取消旗標仍在，不會再自動標記
   // 同仁代墊款不自動：排程篩選條件只收廠商（沒有同仁單時至少確認不影響廠商單）
   expect((await dbPr(r.id)).payee_type).toBe('VENDOR');
 });

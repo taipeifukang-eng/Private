@@ -126,7 +126,7 @@ test('劇本 1 主劇本：總務建立→缺附件被擋→送出（自動標�
     await expect(vis(cp, 'pu-status')).toHaveText('草稿');
     await vis(cp, 'pu-submit').click();
     await vis(cp, 'act-confirm').click();
-    await expect(vis(cp, 'pu-status')).toHaveText('已送出');
+    await expect(vis(cp, 'pu-status')).toHaveText('待送簽');
     for (const b of bills) {
       const row = await dbBill(b.id);
       expect(row.paid_at, '繳費日期＝送出日（台北今天）').toBe(todayIso());
@@ -140,15 +140,15 @@ test('劇本 1 主劇本：總務建立→缺附件被擋→送出（自動標�
     await nav(ap, '請款單');
     await vis(ap, 'pr-search').fill(prNo!.pr_no);
     await vis(ap, 'open-pr').click();
-    await expect(vis(ap, 'pu-status')).toHaveText('已送出');
+    await expect(vis(ap, 'pu-status')).toHaveText('待送簽');
     await expect(cards(ap, 'pu-line')).toHaveCount(3);
     await expect(vis(ap, 'pu-submit')).toHaveCount(0);
     await vis(ap, 'pu-return').click();
     await vis(ap, 'act-confirm').click();
-    await expect(vis(ap, 'act-error')).toContainText('退回原因');
+    await expect(vis(ap, 'act-error')).toContainText('原因');
     await vis(ap, 'act-reason').fill('金額要再確認');
     await vis(ap, 'act-confirm').click();
-    await expect(vis(ap, 'pu-status')).toHaveText('草稿');
+    await expect(vis(ap, 'pu-status')).toHaveText('退回補件');
     for (const b of bills) {
       const row = await dbBill(b.id);
       expect(row.paid_at).toBeNull();
@@ -160,14 +160,17 @@ test('劇本 1 主劇本：總務建立→缺附件被擋→送出（自動標�
     await vis(cp, 'pr-search').fill(prNo!.pr_no);
     await vis(cp, 'open-pr').click();
     await expect(vis(cp, 'pu-returned')).toContainText('金額要再確認');
-    await vis(cp, 'pu-submit').click();
+    await vis(cp, 'pu-resubmit').click();
     await vis(cp, 'act-confirm').click();
-    await expect(vis(cp, 'pu-status')).toHaveText('已送出');
+    await expect(vis(cp, 'pu-status')).toHaveText('待送簽');
     // ---- 會計：標已付款（帳單不變）
     await fresh(ap);
     await vis(ap, 'pr-search').fill(prNo!.pr_no);
     await vis(ap, 'open-pr').click();
-    await expect(vis(ap, 'pu-status')).toHaveText('已送出');
+    await expect(vis(ap, 'pu-status')).toHaveText('待送簽');
+    await vis(ap, 'pu-send-finance').click();
+    await vis(ap, 'act-confirm').click();
+    await expect(vis(ap, 'pu-status')).toHaveText('已送財會');
     const before = await Promise.all(bills.map((b) => dbBill(b.id)));
     await vis(ap, 'pu-paid').click();
     await vis(ap, 'act-confirm').click();
@@ -223,7 +226,7 @@ test('劇本 2 不勾自動標記：送出後帳單維持待繳，總務手動�
     await vis(page, 'pu-submit').click();
     await expect(vis(page, 'act-auto-note')).toContainText('沒有勾選自動標記');
     await vis(page, 'act-confirm').click();
-    await expect(vis(page, 'pu-status')).toHaveText('已送出');
+    await expect(vis(page, 'pu-status')).toHaveText('待送簽');
     expect((await dbBill(manual.id)).paid_at, '不勾自動標記：帳單維持待繳').toBeNull();
     // 總務手動標已繳（既有標記已繳功能）
     const mb = await dbBill(manual.id);
@@ -315,7 +318,7 @@ test('劇本 4 採購與水電並存：同一個列表、來源標籤與篩選�
   const d = await rpc('ga_ws_po_create', { p_header: { notes: m7Name('J4'), vendor_id: vendor.id }, p_items: [{ item_name: 'QA-GAUP 採購品', unit: '個', quantity: 10, unit_price: 100 }], p_create_key: key() });
   const po = await rpc('ga_ws_po_action', { p_id: d.id, p_action: 'place_order', p_expected_updated_at: d.updated_at, p_note: null });
   const rc = await rpc('ga_ws_po_receive', { p_po_id: po.id, p_header: {}, p_lines: [{ po_item_id: po.items.find((i: any) => i.line_no === 1).id, delivered_qty: 10 }], p_key: key() });
-  const cp = await apis.ga45_clerk.post(`${P}/payment-requests`, { data: { vendor_id: vendor.id, lines: [{ receipt_id: rc.id }], idempotency_key: key() } });
+  const cp = await apis.ga45_clerk.post(`${P}/payment-requests`, { data: { vendor_id: vendor.id, lines: [{ receipt_id: rc.id, usage_unit_type: 'STORE', usage_unit_id: st.VW001.id }], idempotency_key: key() } });
   expect(cp.status(), await cp.text()).toBe(201);
   const purchase = (await cp.json()).data;
   expect(purchase.source).toBe('PURCHASE');

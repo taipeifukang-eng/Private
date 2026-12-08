@@ -4,13 +4,14 @@
 //   沒有核准流程、沒有 approve／pay 權限碼（P3、P4）；申請人可自己標已付款，每個動作都寫入操作紀錄（誰、何時）。
 //   廠商統編與銀行帳號屬帳務機密：沒有廠商檢視／管理權限者回空（資料庫函式遮蔽，本檔再以 maskRequest 做第二道保險）。
 // 共通：非 GET 檢查 Origin（runGa）、未登入 401、建立與動作帶 idempotency_key、修改與動作帶 expected_updated_at（缺少 400、不符 409 STALE）、無 DELETE。
+import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
 import {
   buildUtilityExportCsv, maskUtilityRequest, parseCandidateParams, parseSourceParam, utilityExportFileName, utilityPaymentAbilities, validateUtilityCreatePayload, validateUtilityUpdatePayload,
 } from "./utility-payment-rules";
 import {
-  buildExportCsv, exportFileName, isPrAction, maskRequest, parseExportStatuses, parseRequestFilters, validateActionPayload, validateCreatePayload, validatePrepayCreatePayload, validatePrepaySettlePayload, validateSettings, validateUpdatePayload,
-  MONTH_RE,
+  buildExportCsv, exportFileName, isPrAction, maskRequest, parseExportStatuses, parseRequestFilters, validateActionPayload, validateCreatePayload, validateExpenseCategoryPayload, validatePrepayCreatePayload, validatePrepaySettlePayload, validateSettings, validateUpdatePayload,
+  MONTH_RE, PR_STATUS_LABELS, validateBatchSendFinancePayload, type BatchSendFinanceResult, type BatchSkip, type PrStatus,
 } from "./payment-request-rules";
 import { validatePrintFieldsPayload } from "./payment-print-rules";
 import { CANCEL_AUTO_PAY_ACTION, validateCancelAutoPayPayload } from "./auto-pay-rules";
@@ -64,6 +65,14 @@ export async function paymentRequestsApi(ctx: Context, request: NextRequest, res
     if (b && m === "GET") return prepayOverview(ctx, b);
     throw new GaError(405, "不支援的操作");
   }
+  if (a === "usage-units" && !b) {
+    // 使用單位選項（門市含已閉店者並標已閉店＋總部部門；宿舍資料結構預留、不出現）。
+    if (m !== "GET") throw new GaError(405, "不支援的操作");
+    needView(ctx, "查看使用單位");
+    const r = await rpc(ctx, "ga_ws_pay_usage_units", {});
+    return respond({ data: r.data ?? { stores: [], departments: [] } });
+  }
+  if (a === "expense-categories") return expenseCategories(ctx, request, b, rest[2]);
   if (a === "utility-batch" && !b) {
     // 拆單：依帳單買受人一次建立多張水電請款單（一個交易，全成功或全失敗）。
     if (m !== "POST") throw new GaError(405, "不支援的操作");
@@ -76,6 +85,11 @@ export async function paymentRequestsApi(ctx: Context, request: NextRequest, res
   if (a === "candidates" && !b) {
     if (m !== "GET") throw new GaError(405, "不支援的操作");
     return candidates(ctx, new URL(request.url));
+  }
+  if (a === "batch-send-finance" && !b) {
+    // 批次送財會：勾選多張待送簽請款單一次推進到已送財會；逐張套用單張「送財會」的同一個資料庫動作，各自原子、失敗的略過。
+    if (m !== "POST") throw new GaError(405, "不支援的操作");
+    return batchSendFinance(ctx, request);
   }
   if (a === "export" && !b) {
     if (m !== "GET") throw new GaError(405, "不支援的操作");
@@ -175,7 +189,7 @@ async function update(ctx: Context, request: NextRequest, id: string) {
   const b = await body(request);
   const { expected_updated_at, ...raw } = b;
   // 水電話費請款單的修改欄位（bill_ids、refresh、auto_mark_paid）與採購的 lines 不能混用；資料庫依請款單來源分流，來源不符回 SOURCE_MISMATCH。
-  const utilityKeys = ["bill_ids", "refresh", "auto_mark_paid"].filter((k) => k in raw);
+  const utilityKeys = ["bill_ids", "refresh", "auto_mark_paid", "dims"].filter((k) => k in raw);
   if (utilityKeys.length && "lines" in raw) throw new GaError(400, "不能同時修改採購明細（lines）與水電帳單（bill_ids）");
   const ab = utilityKeys.length ? needUtilityManage(ctx, "修改水電話費請款單") : needManage(ctx, "修改請款單");
   const expected = validated(() => parseExpectedUpdatedAt(expected_updated_at));
@@ -205,12 +219,113 @@ async function action(ctx: Context, request: NextRequest, id: string) {
     const c = await rpc(ctx, "ga_ws_pay_request_cancel_auto_pay", { p_id: id, p_reason: reason, p_key: keyOf(idempotency_key), p_expected_updated_at: expectedAt });
     return respond({ data: shape(c.data, ab, ctx.user.id), replay: !!c.replay });
   }
-  if (!isPrAction(name)) throw new GaError(400, "不支援的操作（submit、return、mark_paid、void、note、refresh_bank、cancel_auto_pay）");
+  if (!isPrAction(name)) throw new GaError(400, "不支援的操作（submit、send_finance、return、resubmit、mark_paid、void、note、refresh_bank、set_dimensions、cancel_auto_pay）");
   // 狀態相關的必填原因（作廢）由資料庫判斷；這裡只驗格式與長度。void 沒填原因時交給資料庫依當時狀態決定。
   const payload = validated(() => validateActionPayload(name, null, raw));
   const expected = validated(() => parseExpectedUpdatedAt(expected_updated_at));
   const r = await rpc(ctx, "ga_ws_pay_request_action", { p_id: id, p_action: name, p_payload: payload, p_key: keyOf(idempotency_key), p_expected_updated_at: expected });
   return respond({ data: shape(r.data, ab, ctx.user.id), replay: !!r.replay });
+}
+
+/**
+ * 批次送財會：權限與單張「送財會」完全相同（請款管理）；上限 200 張（rules 驗證）。
+ * 每張各自呼叫 ga_ws_pay_request_action(send_finance)（狀態檢查、鎖列、版本檢查、事件紀錄、副作用都在資料庫函式內，每張自身原子）；
+ * 版本衝突（STALE）、狀態不符（BAD_TRANSITION）或任何單張失敗只略過該張並回報原因，其餘照做，不整批回滾。
+ * 防重複識別碼：每張由「批次識別碼＋請款單 id」雜湊產生，同一批重送只會處理一次（資料庫回 replay）。小併發處理，超過時間預算的單標為略過請再按一次。
+ */
+const BATCH_CONCURRENCY = 5;
+const BATCH_BUDGET_MS = 45_000;
+async function batchSendFinance(ctx: Context, request: NextRequest) {
+  const ab = needManage(ctx, "批次送財會");
+  const b = await body(request);
+  const { items } = validated(() => validateBatchSendFinancePayload(b));
+  const batchKey = String(b.idempotency_key ?? "").trim();
+  if (!batchKey || batchKey.length > 64) throw new GaError(400, "缺少防重複識別碼（idempotency_key），請重新整理畫面後再送出");
+  const started = Date.now();
+  const results: Array<{ ok: true; row: any } | { ok: false; skip: BatchSkip }> = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const i = next++;
+      if (i >= items.length) return;
+      const it = items[i];
+      const remaining = BATCH_BUDGET_MS - (Date.now() - started);
+      const timeoutSkip = (): BatchSkip => ({ id: it.id, status: 503, code: "BATCH_TIMEOUT", reason: "這批一次處理的時間不夠，這張可能還沒處理完，請重新整理確認狀態後再按一次" });
+      if (remaining <= 0) { results[i] = { ok: false, skip: timeoutSkip() }; continue; }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const key = "bsf-" + createHash("sha256").update(`${batchKey}:${it.id}`).digest("hex").slice(0, 40);
+        // 單張呼叫也受時間預算限制：卡住的呼叫不會拖到超過函式執行上限（重送時防重複識別碼會擋掉已處理的）。
+        const TIMED_OUT = Symbol("timeout");
+        const r: any = await Promise.race([
+          rpc(ctx, "ga_ws_pay_request_action", { p_id: it.id, p_action: "send_finance", p_payload: {}, p_key: key, p_expected_updated_at: it.expected_updated_at }),
+          new Promise((resolve) => { timer = setTimeout(() => resolve(TIMED_OUT), remaining); }),
+        ]);
+        if (r === TIMED_OUT) { results[i] = { ok: false, skip: timeoutSkip() }; continue; }
+        results[i] = { ok: true, row: shape(r.data, ab, ctx.user.id) };
+      } catch (e) {
+        const ge = e instanceof GaError ? e : null;
+        const status = ge?.status ?? (e as any)?.status ?? 500;
+        const code = ge && typeof ge.extra?.code === "string" ? (ge.extra.code as string) : status === 409 ? "CONFLICT" : null;
+        let reason = Number(status) >= 500 ? "系統忙碌或發生錯誤，這張沒有處理，請稍後再試" : e instanceof Error && e.message ? e.message : "處理失敗";
+        if (code === "STALE") {
+          // 版本不符時多看一眼目前狀態：已經不是待送簽（例如別人剛送財會）就講清楚，不要只說「被修改」。
+          try {
+            const cur = await rpc(ctx, "ga_ws_pay_request_get", { p_id: it.id });
+            const st = String(cur.data?.status ?? "");
+            if (st && st !== "PENDING_SIGN") reason = `這張目前是「${PR_STATUS_LABELS[st as PrStatus] ?? st}」，不是待送簽，已略過`;
+          } catch { /* 讀不到就沿用原本的版本衝突說明 */ }
+        }
+        results[i] = { ok: false, skip: { id: it.id, status: Number(status) || 500, code, reason } };
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(BATCH_CONCURRENCY, items.length) }, worker));
+  const out: BatchSendFinanceResult = { requested: items.length, succeeded: [], skipped: [] };
+  for (const r of results) {
+    if (r.ok) out.succeeded.push({ id: r.row.id, pr_no: r.row.pr_no ?? null, status: r.row.status, updated_at: r.row.updated_at ?? null });
+    else out.skipped.push(r.skip);
+  }
+  return respond({ data: out });
+}
+
+/**
+ * 費用類別管理（請款設定的「費用類別」分頁）：GET 列表（請款檢視／管理）；POST 新增或修改（有 id 是修改；系統預設只能改名與停用）；
+ * POST :id/active { is_active } 啟用或停用；POST :id/delete 刪除（系統預設與已被請款明細使用的不能刪，用停用）。需請款管理權限。
+ */
+async function expenseCategories(ctx: Context, request: NextRequest, a: string | undefined, b: string | undefined) {
+  const m = request.method;
+  if (!a) {
+    if (m === "GET") {
+      const ab = needView(ctx, "查看費用類別");
+      const r = await rpc(ctx, "ga_ws_expense_category_list", {});
+      return respond({ data: r.data ?? [], permissions: { ...ab, canEdit: ab.canManage && r.can_edit !== false } });
+    }
+    if (m === "POST") {
+      needManage(ctx, "調整費用類別");
+      const raw = await body(request);
+      const payload = validated(() => validateExpenseCategoryPayload(raw));
+      const r = await rpc(ctx, "ga_ws_expense_category_save", { p_payload: payload });
+      return respond({ data: r.data ?? [], id: r.id ?? null }, 200);
+    }
+    throw new GaError(405, "不支援的操作");
+  }
+  if (!isUuid(a)) throw new GaError(400, "費用類別 id 格式錯誤");
+  if (b === "active" && m === "POST") {
+    needManage(ctx, "調整費用類別");
+    const raw = await body(request);
+    if (typeof raw.is_active !== "boolean") throw new GaError(400, "請指定要啟用或停用（is_active）");
+    const r = await rpc(ctx, "ga_ws_expense_category_set_active", { p_id: a, p_active: raw.is_active });
+    return respond({ data: r.data ?? [] });
+  }
+  if (b === "delete" && m === "POST") {
+    needManage(ctx, "刪除費用類別");
+    const r = await rpc(ctx, "ga_ws_expense_category_delete", { p_id: a });
+    return respond({ data: r.data ?? [] });
+  }
+  throw new GaError(b ? 404 : 405, b ? "找不到這個功能" : "不支援的操作（已被使用的類別不能刪除，請用「停用」）");
 }
 
 /** G1 建立預付請款單：採購單已下訂（ORDERED／PARTIALLY_RECEIVED）才能開；金額是含稅額；需請款管理＋採購評估檢視（資料庫判斷）。 */

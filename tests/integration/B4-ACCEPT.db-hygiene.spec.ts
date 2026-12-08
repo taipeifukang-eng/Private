@@ -13,14 +13,14 @@ test('連的是 DEV（專案代碼 mjpd 開頭）', async () => {
   expect(fs.readFileSync('supabase/.temp/project-ref', 'utf8').trim().startsWith('mjpd')).toBe(true);
 });
 
-test('採購核准權限碼存在；持有它的角色只可能是 DEV 種子角色、測試用角色或 admin 角色（老闆 2026-11-25 確認 admin 保留核准；不是任何門市或總務的正式角色）', async () => {
+test('採購核准權限碼存在；持有它的角色只可能是 DEV 種子角色、測試用角色、示範資料的示範總務主管角色 ga_demo_boss 或 admin 角色（老闆 2026-11-25 確認 admin 保留核准；不是任何門市或總務的正式角色）', async () => {
   const perm = (await db().from('permissions').select('id, code').eq('code', 'general_affairs.purchase_order.approve').single()).data as any;
   expect(perm?.code).toBe('general_affairs.purchase_order.approve');
   const rp = ((await db().from('role_permissions').select('role_id, is_allowed').eq('permission_id', perm.id)).data || []) as any[];
   const ids = rp.filter((r) => r.is_allowed).map((r) => r.role_id);
   if (ids.length) {
     const roles = ((await db().from('roles').select('id, name, code').in('id', ids)).data || []) as any[];
-    for (const r of roles) expect(/^(vue_workspace_|m7m8_test_)|測試/.test(r.name) || r.code === 'admin', `角色 ${r.name} 不該持有採購核准`).toBe(true);
+    for (const r of roles) expect(/^(vue_workspace_|m7m8_test_)|測試/.test(r.name) || r.code === 'admin' || r.code === 'ga_demo_boss', `角色 ${r.name} 不該持有採購核准`).toBe(true);
   }
 });
 
@@ -30,7 +30,7 @@ test('流程設定預設值：門檻 5000、稅率 0.05、逾期 7 天、歷史�
   expect(m.po_approval_threshold).toBe(5000);
   expect(m.po_tax_rate).toBe(0.05);
   expect(m.request_overdue_confirm_days).toBe(7);
-  expect(m.po_price_history_limit).toBe(5);
+  expect(m.po_price_history_limit).toBe(3); // 第一期 B 組：歷史價預設 3 筆
 });
 
 test('採購相關資料表都在；事件表不可更新與刪除', async () => {

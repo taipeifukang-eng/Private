@@ -19,6 +19,7 @@ export type PartPayload = {
   notes?: string | null;
   default_warranty_months?: number | null;
   label_position_note?: string | null;
+  dpos_code?: string | null;
 };
 
 export type PartWarning = {

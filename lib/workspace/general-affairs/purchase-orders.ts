@@ -145,7 +145,9 @@ async function detail(ctx: Context, id: string) {
   const rc = await rpc(ctx, "ga_ws_po_receipts_get", { p_po_id: id });
   // 商品主檔：每個品項「預計是否建卡、列帳／列管／不編號」的唯讀提示（key = 品項 id）；算不出來不影響採購單本身。
   const card = await cardDataForPo(id).catch(() => ({ preview: {}, parts: {} }));
-  return respond({ data: shape(r.data, who), receiving: rc.data, card_preview: card.preview, card_parts: card.parts });
+  // 第一期 B 組：請款燈號（只有請款檢視／管理權限者才有；算不出來不影響採購單本身）
+  const payLight = paymentAbilities(ctx.permissions).canView ? await rpc(ctx, "ga_ws_po_pay_light", { p_po_id: id }).then((x) => x.data).catch(() => null) : null;
+  return respond({ data: shape(r.data, who), receiving: rc.data, card_preview: card.preview, card_parts: card.parts, ...(payLight ? { pay_light: payLight } : {}) });
 }
 
 /** 採購單的發票與請款摘要（進貨憑證狀態、已連發票、累計驗入含稅、已請款、已付款、尚可請款額）；需請款檢視＋採購評估檢視（資料庫判斷）。 */
@@ -329,8 +331,8 @@ async function options(ctx: Context, url: URL) {
     return done(await q.order("is_default", { ascending: false }).order("code").range(from, to));
   }
   if (type === "part") {
-    let q = admin.from("ga_parts").select("id,name,part_code,brand,model,specification,base_unit,purchase_unit,purchase_to_base_rate,item_category_id", { count: "exact" }).eq("is_active", true).is("deleted_at", null);
-    if (search) q = q.or(orIlike(["name", "part_code", "legacy_part_code", "barcode", "brand", "model", "specification"], search));
+    let q = admin.from("ga_parts").select("id,name,part_code,dpos_code,brand,model,specification,base_unit,purchase_unit,purchase_to_base_rate,item_category_id", { count: "exact" }).eq("is_active", true).is("deleted_at", null);
+    if (search) q = q.or(orIlike(["name", "part_code", "dpos_code", "legacy_part_code", "barcode", "brand", "model", "specification"], search));
     const res = await q.order("name").order("id").range(from, to);
     if (res.error) throw dbError(res.error);
     const catIds = Array.from(new Set(((res.data as any[]) || []).map((r) => r.item_category_id).filter(Boolean)));

@@ -5,7 +5,9 @@ import GaShell from "../../components/ga/GaShell.vue";
 import PoPicker from "../../components/ga/PoPicker.vue";
 import { openGaPage, useGaGuard } from "../../lib/ga";
 import { FULFIL_TEXT, dateText, money, newKey, num, type PoDetail } from "../../lib/ga-purchase";
-import { ADJ_KIND_LABELS, ADJ_KINDS, EQUIPMENT_PURCHASE_HINT, MAX_ADJUSTMENTS, PRICE_MODE_LABELS, computeTotalsV2, needsApproval, validateHeader, validateItems, type AdjKind, type PriceMode } from "../../../../lib/workspace/general-affairs/purchase-order-rules";
+// 歷史價要比單價，保留 2 位小數（共用的 money() 會四捨五入成整數）
+const money2 = (v: number | string | null | undefined) => "$" + Number(v ?? 0).toLocaleString("zh-TW", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+import { ADJ_KIND_LABELS, ADJ_KINDS, EQUIPMENT_PURCHASE_HINT, MAX_ADJUSTMENTS, PRICE_MODE_LABELS, computeTotalsV2, historyPrices, needsApproval, validateHeader, validateItems, type AdjKind, type PriceMode } from "../../../../lib/workspace/general-affairs/purchase-order-rules";
 import { directAssetNotCardMessage, grossBaseFromInput, noStockBlockMessage, previewCardForItem, type CardCategory, type CardPreview } from "../../../../lib/workspace/general-affairs/po-card-rules";
 import { DEFAULT_PROPERTY_THRESHOLDS, type PropertyThresholds } from "../../../../lib/workspace/general-affairs/property-rules";
 import { selectableCompanies, type BuyerCompany } from "../../../../lib/workspace/general-affairs/buyer-company-rules";
@@ -103,7 +105,7 @@ function fill(d: PoDetail) {
   }));
   items.value = d.items.length
     ? d.items.map((i) => ({
-        key: i.id, mode: i.part_id ? "part" : "free", part: i.part_id ? { id: i.part_id, name: i.part_name || i.item_name, part_code: null } : null, part_id: i.part_id || "", item_name: i.item_name, spec: i.spec || "", unit: i.unit || "",
+        key: i.id, mode: i.part_id ? "part" : "free", part: i.part_id ? { id: i.part_id, name: i.part_name || i.item_name, part_code: i.part_code ?? null, dpos_code: i.dpos_code ?? null } : null, part_id: i.part_id || "", item_name: i.item_name, spec: i.spec || "", unit: i.unit || "",
         quantity: String(i.quantity), unit_price: String(d.price_mode === "INCL" && i.unit_price_gross != null ? i.unit_price_gross : i.unit_price), fulfil_mode: i.fulfil_mode, target_store_id: i.target_store_id || "",
         store: i.target_store_id ? { id: i.target_store_id, store_name: i.target_store_name || "（門市）", store_code: "" } : null, over_request_reason: i.over_request_reason || "", notes: i.notes || "",
         request_id: i.request_id || "", request_no: i.request_no || "", history: null, info: i.part_id ? cardParts.value[i.part_id] ?? null : null,
@@ -307,6 +309,7 @@ const overRequired = (i: Item) => !!i.request_id;
               <button v-if="!readOnlyBody && items.length > 1" type="button" class="link" :data-testid="'pe-remove-' + idx" @click="removeItem(idx)">移除此項</button>
             </div>
             <PoPicker v-if="it.mode === 'part'" v-model="it.part_id" kind="part" label="料件" required :testid="'pe-part-' + idx" :disabled="readOnlyBody" :initial="it.part" @pick="(p: any) => onPart(it, p)" />
+            <p v-if="it.mode === 'part' && it.part?.dpos_code" class="muted" :data-testid="'pe-dpos-' + idx">DPOS 貨號 {{ it.part.dpos_code }}</p>
             <p v-if="it.mode === 'free'" class="muted" :data-testid="'pe-free-note-' + idx">自由品名只能用在「只登錄到貨」（例如運費、安裝費、服務費）；要入庫或建設備卡請改選「選料件」，從商品主檔選品號。</p>
             <div class="pe-grid">
               <label>品名<input v-model="it.item_name" maxlength="200" :disabled="readOnlyBody" :data-testid="'pe-name-' + idx" @input="dirty" /></label>
@@ -317,7 +320,7 @@ const overRequired = (i: Item) => !!i.request_id;
             </div>
             <div v-if="it.history" class="pe-history" :data-testid="'pe-history-' + idx">
               <strong>歷史價（最近已下訂的採購）</strong>
-              <ul v-if="it.history.length"><li v-for="h in it.history" :key="h.po_id" data-testid="pe-history-row">{{ h.ordered_date }}<span v-if="h.backfilled" class="muted" data-testid="pe-history-backfill">（補登）</span>　{{ h.vendor_name }}　{{ money(h.unit_price) }} × {{ num(h.quantity) }} {{ h.unit }}（{{ h.po_no }}）</li></ul>
+              <ul v-if="it.history.length"><li v-for="h in it.history" :key="h.po_id" data-testid="pe-history-row">{{ h.ordered_date }}<span v-if="h.backfilled" class="muted" data-testid="pe-history-backfill">（補登）</span>　{{ h.vendor_name }}　<span data-testid="pe-history-untaxed">未稅 {{ money2(historyPrices(h).untaxed) }}</span> ／ <span data-testid="pe-history-gross">含稅 {{ money2(historyPrices(h).gross) }}</span> × {{ num(h.quantity) }} {{ h.unit }}（{{ h.po_no }}；{{ historyPrices(h).mode === "INCL" ? "含稅計價" : "未稅計價" }}，稅率 {{ Math.round(historyPrices(h).rate * 10000) / 100 }}%）</li></ul>
               <p v-else class="muted" data-testid="pe-history-empty">這個料件還沒有已下訂的採購紀錄。</p>
             </div>
             <label>到貨後怎麼處理
