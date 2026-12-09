@@ -56,6 +56,9 @@ BEGIN
   SELECT id INTO s2 FROM stores WHERE is_active AND id <> s1 ORDER BY store_code LIMIT 1;
   SELECT id INTO l1 FROM ga_inventory_locations WHERE deleted_at IS NULL AND is_active ORDER BY code LIMIT 1;
   SELECT id INTO l2 FROM ga_inventory_locations WHERE deleted_at IS NULL AND is_active AND id <> l1 ORDER BY code LIMIT 1;
+  -- DEV 清空（M7）後可能只剩一個庫存位置：不夠就在這個（整筆回滾的）交易內臨時補一個，不留資料。
+  IF l1 IS NULL THEN INSERT INTO ga_inventory_locations (code, name, location_type, description) VALUES ('GAB2-TMP-WH1', '[GAB2]臨時倉1', 'CENTRAL_WAREHOUSE', 'GAB2 整合測試臨時倉庫（交易回滾）') RETURNING id INTO l1; END IF;
+  IF l2 IS NULL THEN INSERT INTO ga_inventory_locations (code, name, location_type, description) VALUES ('GAB2-TMP-WH2', '[GAB2]臨時倉2', 'CENTRAL_WAREHOUSE', 'GAB2 整合測試臨時倉庫（交易回滾）') RETURNING id INTO l2; END IF;
   SELECT id INTO c_moni FROM ga_item_categories WHERE code = 'MONI';
   SELECT id INTO c_prnt FROM ga_item_categories WHERE code = 'PRNT';
   SELECT id INTO c_papr FROM ga_item_categories WHERE code = 'PAPR';
@@ -113,7 +116,7 @@ BEGIN
   INSERT INTO ga_equipment (store_id, name, part_id, asset_code) VALUES (s1, '[GAB2]指定卡號', p_moni, 'KEEP20260101001') RETURNING id INTO eid2;
   PERFORM pg_temp.chk('B5 自己指定卡號就不取號', (SELECT asset_code FROM ga_equipment WHERE id = eid2) = 'KEEP20260101001', NULL);
   INSERT INTO ga_equipment (store_id, name) VALUES (s1, '[GAB2]沒有品號的卡') RETURNING id INTO eid2;
-  PERFORM pg_temp.chk('B6 part_id 為空：不用分類也能建、不取號', (SELECT asset_code IS NULL AND category_id IS NULL FROM ga_equipment WHERE id = eid2), NULL);
+  PERFORM pg_temp.chk('B6 part_id 為空：不用分類也能建、不取號（category_id 欄位 M8 後已刪，用 to_jsonb 讀取）', (SELECT asset_code IS NULL AND to_jsonb(e) ->> 'category_id' IS NULL FROM ga_equipment e WHERE e.id = eid2), NULL);
   UPDATE ga_item_categories SET requires_serial_number = true WHERE id = c_moni;
   msg := pg_temp.err(format($e$INSERT INTO ga_equipment (store_id, name, part_id, status) VALUES (%L, 'x', %L, 'ACTIVE')$e$, s1, p_moni));
   PERFORM pg_temp.chk('B7 品類要序號：使用中的卡沒序號被擋', msg LIKE '%序號%', msg);
@@ -178,7 +181,7 @@ BEGIN
   PERFORM pg_temp.chk('D6 影印紙只有數量庫存（沒有卡）', NOT EXISTS (SELECT 1 FROM ga_equipment WHERE source_po_item_id = i_papr) AND COALESCE((SELECT quantity_base FROM ga_inventory_balances WHERE location_id = l1 AND part_id = p_papr), 0) = 5, NULL);
   PERFORM pg_temp.chk('D7 HDMI A 批（300 元）只有數量庫存 10', NOT EXISTS (SELECT 1 FROM ga_equipment WHERE source_po_item_id = i_hdmi_a) AND COALESCE((SELECT quantity_base FROM ga_inventory_balances WHERE location_id = l1 AND part_id = p_hdmi_a), 0) = 10, NULL);
   PERFORM pg_temp.chk('D8 HDMI B 批（25,000 元）建 2 張卡並給財產編號', (SELECT count(*) = 2 AND bool_and(status = 'IN_STOCK' AND property_type <> 'NONE' AND property_no IS NOT NULL AND asset_code ~ '^HDMI[0-9]{11}$') FROM ga_equipment WHERE source_po_item_id = i_hdmi_b), (SELECT string_agg(property_type || ':' || COALESCE(property_no, '-'), ',') FROM ga_equipment WHERE source_po_item_id = i_hdmi_b));
-  PERFORM pg_temp.chk('D9 直送門市的招牌：ACTIVE、掛門市、沒有庫存位置', (SELECT count(*) = 1 AND bool_and(status = 'ACTIVE' AND store_id = s1 AND inventory_location_id IS NULL AND asset_code ~ '^SIGN[0-9]{11}$' AND property_no IS NOT NULL) FROM ga_equipment WHERE source_po_item_id = i_sign), (SELECT property_type || ':' || COALESCE(property_no, '-') FROM ga_equipment WHERE source_po_item_id = i_sign LIMIT 1));
+  PERFORM pg_temp.chk('D9 直送門市的招牌：掛門市、沒有庫存位置（ACTIVE；125 之後是 IN_STOCK 待門市確認）', (SELECT count(*) = 1 AND bool_and(status IN ('ACTIVE', 'IN_STOCK') AND store_id = s1 AND inventory_location_id IS NULL AND asset_code ~ '^SIGN[0-9]{11}$' AND property_no IS NOT NULL) FROM ga_equipment WHERE source_po_item_id = i_sign), (SELECT property_type || ':' || COALESCE(property_no, '-') FROM ga_equipment WHERE source_po_item_id = i_sign LIMIT 1));
   PERFORM pg_temp.chk('D10 建卡行不入數量庫存（驗收明細沒有庫存交易）；數量行有', (SELECT bool_and((inventory_transaction_id IS NULL) = (po_item_id IN (i_prnt, i_scis, i_hdmi_b, i_sign))) FROM ga_purchase_receipt_items WHERE receipt_id = rcpt_id), NULL);
   PERFORM pg_temp.chk('D11 印表機沒有數量庫存列', COALESCE((SELECT sum(quantity_base) FROM ga_inventory_balances WHERE part_id = p_prnt), 0) = 0, NULL);
   PERFORM pg_temp.chk('D12 每張卡都寫了 CARD_CREATED 事件（共 8 件）', (SELECT count(*) FROM ga_asset_events WHERE event_type = 'CARD_CREATED' AND asset_id IN (SELECT id FROM ga_equipment WHERE source_purchase_order_id = po1)) = 8, NULL);
@@ -223,7 +226,7 @@ BEGIN
   r := ga_ws_po_receive(po3, '{}'::jsonb, jsonb_build_array(jsonb_build_object('po_item_id', i_sign, 'delivered_qty', 1, 'serials', jsonb_build_array('GAB2-DUP'))), 'gab2-key-8');
   PERFORM pg_temp.chk('D28 序號與同品號其他設備重複被擋 SERIAL_DUPLICATE', r->>'code' = 'SERIAL_DUPLICATE', r::text);
   r := ga_ws_po_receive(po3, '{}'::jsonb, jsonb_build_array(jsonb_build_object('po_item_id', i_sign, 'delivered_qty', 1, 'serials', jsonb_build_array('GAB2-OK-1'))), 'gab2-key-9');
-  PERFORM pg_temp.chk('D29 品類要序號：填了序號的直送門市卡可以建', (r->>'ok')::boolean AND (SELECT count(*) = 1 FROM ga_equipment WHERE source_po_item_id = i_sign AND serial_number = 'GAB2-OK-1' AND status = 'ACTIVE'), r::text);
+  PERFORM pg_temp.chk('D29 品類要序號：填了序號的直送門市卡可以建（ACTIVE 或待門市確認的 IN_STOCK）', (r->>'ok')::boolean AND (SELECT count(*) = 1 FROM ga_equipment WHERE source_po_item_id = i_sign AND serial_number = 'GAB2-OK-1' AND status IN ('ACTIVE', 'IN_STOCK')), r::text);
   UPDATE ga_item_categories SET requires_serial_number = false WHERE id = c_sign;
 
   -- ================================================================ E. 庫存護欄

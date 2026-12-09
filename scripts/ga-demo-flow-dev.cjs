@@ -168,7 +168,7 @@ async function seedFlow({ env, db, storeId, loc, accounts }) {
 const SCOPE_DECL = `
   v_dpo uuid[]; v_dreq uuid[]; v_dparts uuid[]; v_cis uuid[]; v_dbal uuid[];`;
 const SCOPE_COMPUTE = `
-  v_dpo := ARRAY(SELECT id FROM ga_purchase_orders WHERE notes LIKE '[示範]%');
+  v_dpo := ARRAY(SELECT id FROM ga_purchase_orders WHERE notes LIKE '[示範]%' OR vendor_id IN (SELECT id FROM ga_vendors WHERE name = '大安辦公設備行'));
   v_dreq := ARRAY(SELECT id FROM ga_service_requests WHERE store_id = ANY (v_store) OR description LIKE '[示範]%');
   v_dparts := ARRAY(SELECT id FROM ga_parts WHERE notes LIKE '[示範]%');`;
 const RB_PRE = `
@@ -179,7 +179,9 @@ const RB_PRE = `
   DELETE FROM ga_service_requests WHERE id = ANY (v_dreq);
   ALTER TABLE ga_asset_events DISABLE TRIGGER trg_ga_asset_events_immutable;
   DELETE FROM ga_asset_events WHERE asset_id = ANY (v_eq);
-  ALTER TABLE ga_asset_events ENABLE TRIGGER trg_ga_asset_events_immutable;`;
+  ALTER TABLE ga_asset_events ENABLE TRIGGER trg_ga_asset_events_immutable;
+  -- 設備轉移單（手冊示範：退回倉庫、設施轉門市）：照片會連帶刪除
+  DELETE FROM ga_asset_transfers WHERE asset_id = ANY (v_eq) OR from_store_id = ANY (v_store) OR to_store_id = ANY (v_store);`;
 const RB_POST = `
   -- 示範流程資料：採購單（連驗收）、庫存、品號、廠商
   ALTER TABLE ga_purchase_order_events DISABLE TRIGGER trg_ga_po_events_immutable;

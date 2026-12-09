@@ -49,6 +49,9 @@ BEGIN
   SELECT id INTO s1 FROM stores WHERE is_active ORDER BY store_code LIMIT 1;
   SELECT id, name INTO l1, ln1 FROM ga_inventory_locations WHERE deleted_at IS NULL AND is_active ORDER BY code LIMIT 1;
   SELECT id INTO l2 FROM ga_inventory_locations WHERE deleted_at IS NULL AND is_active AND id <> l1 ORDER BY code LIMIT 1;
+  -- DEV 清空（M7）後可能只剩一個庫存位置：不夠就在這個（整筆回滾的）交易內臨時補一個，不留資料。
+  IF l1 IS NULL THEN INSERT INTO ga_inventory_locations (code, name, location_type, description) VALUES ('GAB2-TMP-WH1', '[GAB2]臨時倉1', 'CENTRAL_WAREHOUSE', 'GAB2 整合測試臨時倉庫（交易回滾）') RETURNING id INTO l1; END IF;
+  IF l2 IS NULL THEN INSERT INTO ga_inventory_locations (code, name, location_type, description) VALUES ('GAB2-TMP-WH2', '[GAB2]臨時倉2', 'CENTRAL_WAREHOUSE', 'GAB2 整合測試臨時倉庫（交易回滾）') RETURNING id INTO l2; END IF;
   SELECT id INTO c_scis FROM ga_item_categories WHERE code = 'SCIS';
   IF u_ga IS NULL OR u_m1 IS NULL OR s1 IS NULL OR l1 IS NULL OR l2 IS NULL OR c_scis IS NULL THEN
     PERFORM pg_temp.chk('準備：DEV 有足夠的帳號、門市、庫存位置與品類', false, format('u_ga=%s m1=%s s1=%s l1=%s l2=%s', u_ga, u_m1, s1, l1, l2));

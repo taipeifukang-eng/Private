@@ -35,7 +35,19 @@ const inclArg = args.find((a) => a.startsWith("--include-payments-for="));
 const inclPos = inclArg ? inclArg.split("=")[1].split(",").map((x) => x.trim()).filter(Boolean) : [];
 for (const p of inclPos) if (!/^PO-\d{8}-\d{3}$/.test(p)) throw Error("--include-payments-for 的採購單號格式不對：" + p);
 const poArray = "ARRAY[" + inclPos.map((p) => "'" + p + "'").join(", ") + "]::text[]";
-const backupFile = path.join(root, "docs/vue-workspace/parity-plan/m9-sql/backups/20261207_dev_ga_b2_reset_payments.backup.json");
+// 使用者 2026-12-09 授權（只限 DEV）：--include-script-residue 把「劇本倉庫（ZTJ-HQ-WH、ZTK-HQ-WH）底下的新模型殘料」也納入清空：
+// 收貨倉是劇本倉庫的採購單（連驗收、配發、事件、請款一併處理，請款仍須列在 --include-payments-for）、這些採購單產生的設備卡、掛在劇本倉庫的設備卡，
+// 以及劇本倉庫的庫存餘額、位置料件、庫存交易。品號（商品主檔）本身不刪。
+const resid = args.includes("--include-script-residue");
+const RES = resid ? "true" : "false";
+// --skip-script-warehouse-if-referenced：劇本倉庫清完後仍被引用時，不停下、改成「保留劇本倉庫（與引用它的資料）、其餘照刪」；用在殘料還不在授權範圍、要先清其他舊資料的時候。
+const skipWh = args.includes("--skip-script-warehouse-if-referenced");
+// 備份檔名帶時間戳與採購單清單雜湊，重跑不會覆寫舊備份。
+const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+const poHash = require("crypto").createHash("sha1").update(inclPos.slice().sort().join(",") + (resid ? "|residue" : "")).digest("hex").slice(0, 8);
+const backupDir = path.join(root, "docs/vue-workspace/parity-plan/m9-sql/backups");
+const backupFile = path.join(backupDir, `${stamp}_dev_ga_b2_reset_payments_${poHash}.backup.json`);
+const fullBackupFile = path.join(backupDir, `${stamp}_dev_ga_b2_reset_full_${poHash}.backup.json`);
 
 // 環境守衛只解析 .env.development.local（不讀 .env.local），並確認 supabase CLI 連結的專案是 DEV。
 const { env } = assertDevEnvironment({ root });
@@ -92,6 +104,49 @@ function parseOut(out, marker) {
   return { kind: "error", text: out.slice(0, 2000) };
 }
 
+// 與刪除步驟相同的子範圍（備份在刪除前執行，那時 v_so／v_tr／v_bal 還沒算，所以直接寫子查詢）
+const SCRAP_SCOPE = "SELECT so.id FROM public.ga_equipment_scrap_orders so WHERE so.equipment_id = ANY(v_eq) OR so.replacement_equipment_id = ANY(v_eq) OR so.request_id = ANY(v_req)";
+const TRANSFER_SCOPE = "SELECT t.id FROM public.ga_asset_transfers t WHERE t.asset_id = ANY(v_eq) OR t.asset_type <> 'EQUIPMENT'";
+const CIS_SCOPE = "SELECT ci.id FROM public.ga_card_issues ci WHERE ci.request_id = ANY(v_req) OR NOT EXISTS (SELECT 1 FROM public.ga_card_issue_items y WHERE y.issue_id = ci.id AND NOT (y.equipment_id = ANY(v_eq) OR y.part_id = ANY(v_parts)))";
+const BAL_SCOPE = `SELECT b.id FROM public.ga_inventory_balances b WHERE b.part_id = ANY(v_parts) OR (${RES} AND b.location_id = ANY(v_wh))`;
+
+// 完整備份清單：[表, 範圍條件]（條件用交易內的範圍變數；備份只讀）。
+const BK = [
+  ["ga_equipment", "x.id = ANY(v_eq)"], ["ga_parts", "x.id = ANY(v_parts)"],
+  ["ga_purchase_orders", "x.id = ANY(v_po)"], ["ga_purchase_order_items", "x.po_id = ANY(v_po)"], ["ga_purchase_order_events", "x.po_id = ANY(v_po)"],
+  ["ga_purchase_receipts", "x.po_id = ANY(v_po)"], ["ga_purchase_receipt_items", "x.receipt_id = ANY(v_rc)"],
+  ["ga_stock_dispatches", "x.po_item_id IN (SELECT id FROM public.ga_purchase_order_items WHERE po_id = ANY(v_po))"],
+  ["ga_service_requests", "x.id = ANY(v_req)"], ["maintenance_requests", "x.id = ANY(v_wo)"],
+  ["ga_inventory_balances", `x.part_id = ANY(v_parts) OR (${resid ? "true" : "false"} AND x.location_id = ANY(v_wh))`],
+  ["ga_inventory_location_parts", `x.part_id = ANY(v_parts) OR (${resid ? "true" : "false"} AND x.location_id = ANY(v_wh))`],
+  ["ga_inventory_transactions", `x.part_id = ANY(v_parts) OR (${resid ? "true" : "false"} AND x.location_id = ANY(v_wh))`],
+  ["ga_card_issues", `x.id IN (${CIS_SCOPE})`], ["ga_card_issue_items", `x.equipment_id = ANY(v_eq) OR x.part_id = ANY(v_parts) OR x.issue_id IN (${CIS_SCOPE})`],
+  ["ga_asset_events", `x.asset_id = ANY(v_eq) OR x.transfer_id IN (${TRANSFER_SCOPE})`], ["ga_asset_transfers", `x.id IN (${TRANSFER_SCOPE})`], ["ga_property_events", "x.equipment_id = ANY(v_eq)"],
+  ["ga_resource_attachments", "(x.resource_type = 'EQUIPMENT' AND x.resource_id = ANY(v_eq)) OR (x.resource_type = 'PURCHASE_RECEIPT' AND x.resource_id = ANY(v_rc))"],
+  ["ga_facilities", "true"], ["ga_inventory_locations", "x.id = ANY(v_wh)"],
+  // 盤點、交接、暫管、報廢（與步驟 1 的刪除範圍相同）
+  ["ga_stocktake_card_todos", "x.equipment_id = ANY(v_eq)"], ["ga_stocktake_events", "x.equipment_id = ANY(v_eq)"],
+  ["ga_stocktake_items", "x.equipment_id = ANY(v_eq) OR x.part_id = ANY(v_parts)"],
+  ["ga_handover_items", "x.equipment_id = ANY(v_eq)"], ["ga_custody_handover_items", "x.equipment_id = ANY(v_eq)"],
+  ["ga_custody_holding_items", "x.equipment_id = ANY(v_eq)"], ["ga_custody_events", "x.equipment_id = ANY(v_eq)"],
+  ["ga_equipment_scrap_orders", `x.id IN (${SCRAP_SCOPE})`], ["ga_equipment_scrap_photos", `x.order_id IN (${SCRAP_SCOPE})`],
+  ["ga_equipment_scrap_events", `x.order_id IN (${SCRAP_SCOPE})`],
+  // 設備轉移單（刪除範圍含非設備的舊設施轉移單）
+  ["ga_asset_transfer_moved_requests", `x.transfer_id IN (${TRANSFER_SCOPE}) OR x.request_id = ANY(v_req) OR x.asset_id = ANY(v_eq)`],
+  ["ga_asset_transfer_photos", `x.transfer_id IN (${TRANSFER_SCOPE})`],
+  // 庫存暫扣、調撥、品號附屬
+  ["ga_inventory_holding_events", `x.balance_id IN (${BAL_SCOPE})`], ["ga_inventory_holding_allocations", `x.balance_id IN (${BAL_SCOPE})`],
+  ["ga_inventory_transfer_items", "x.part_id = ANY(v_parts)"],
+  ["ga_inventory_transfer_events", "x.transfer_id IN (SELECT i.transfer_id FROM public.ga_inventory_transfer_items i WHERE i.part_id = ANY(v_parts))"],
+  ["ga_inventory_transfers", "x.id IN (SELECT i.transfer_id FROM public.ga_inventory_transfer_items i WHERE i.part_id = ANY(v_parts))"],
+  ["ga_part_label_images", "x.part_id = ANY(v_parts)"],
+  ["ga_part_target_compatibilities", "x.part_id = ANY(v_parts) OR x.target_id = ANY(v_parts)"],
+  // 整張清空的流水與財產編號殘留（全部備份）
+  ["ga_facility_templates", "true"], ["ga_card_no_seq", "true"], ["ga_property_batches", "true"], ["ga_property_import_batches", "true"], ["ga_property_serials", "true"],
+];
+// 舊表：118（M8）會刪掉，表存在才備份（用動態 SQL，否則 M8 之後整支備份會因表不存在而失敗）
+const BK_LEGACY = ["ga_equipment_templates", "ga_equipment_template_label_images", "ga_asset_code_sequences"];
+
 // ---------------------------------------------------------------- 清空本體（交易內的 DO 區塊）
 function step(key, sql) {
   return `  ${sql};\n  GET DIAGNOSTICS n = ROW_COUNT; v_res := v_res || jsonb_build_object('${key}', n);`;
@@ -111,8 +166,8 @@ SET LOCAL statement_timeout = '300s';
 DO $reset$
 DECLARE
   v_apply boolean := ${isApply ? "true" : "false"};
-  v_parts uuid[]; v_eq uuid[]; v_po uuid[]; v_rc uuid[]; v_req uuid[]; v_wo uuid[]; v_so uuid[]; v_tr uuid[]; v_cis uuid[]; v_bal uuid[]; v_wh uuid[];
-  v_res jsonb := '{}'::jsonb; v_before jsonb; v_after jsonb; v_scope jsonb;
+  v_parts uuid[]; v_eq uuid[]; v_po uuid[]; v_rc uuid[]; v_req uuid[]; v_wo uuid[]; v_so uuid[]; v_po_res uuid[]; v_tr uuid[]; v_cis uuid[]; v_bal uuid[]; v_wh uuid[];
+  v_backup jsonb; v_bk_t text; v_bk_rows jsonb; v_res jsonb := '{}'::jsonb; v_before jsonb; v_after jsonb; v_scope jsonb;
   v_paths jsonb := '[]'::jsonb; v_n_pay integer; v_incl uuid[]; v_rc_incl uuid[]; v_pr uuid[]; v_pr_expected uuid[] := ${expectedPrArray}; v_pay jsonb := '{}'::jsonb; v_expected jsonb; v_n_mixed integer; v_n_ref integer;
   n integer;
 BEGIN
@@ -132,10 +187,15 @@ BEGIN
 
   -- ===== 範圍
   SELECT COALESCE(array_agg(id), '{}') INTO v_parts FROM ga_parts WHERE part_code IS NULL;
-  SELECT COALESCE(array_agg(id), '{}') INTO v_eq FROM ga_equipment WHERE part_id IS NULL OR part_id = ANY(v_parts);
+  -- 劇本倉庫殘料（--include-script-residue）：收貨倉是劇本倉庫的採購單、劇本倉庫上的設備卡
+  SELECT COALESCE(array_agg(id), '{}') INTO v_wh FROM ga_inventory_locations WHERE code IN ('ZTJ-HQ-WH', 'ZTK-HQ-WH');
+  SELECT COALESCE(array_agg(id), '{}') INTO v_po_res FROM ga_purchase_orders WHERE ${resid ? "true" : "false"} AND receiving_location_id = ANY(v_wh);
+  SELECT COALESCE(array_agg(id), '{}') INTO v_eq FROM ga_equipment WHERE part_id IS NULL OR part_id = ANY(v_parts)
+     OR (${resid ? "true" : "false"} AND (inventory_location_id = ANY(v_wh) OR source_purchase_order_id = ANY(v_po_res)));
   SELECT COALESCE(array_agg(DISTINCT s.po), '{}') INTO v_po FROM (
       SELECT i.po_id AS po FROM ga_purchase_order_items i WHERE i.part_id IS NULL OR i.part_id = ANY(v_parts)
-      UNION SELECT e.source_purchase_order_id FROM ga_equipment e WHERE e.id = ANY(v_eq) AND e.source_purchase_order_id IS NOT NULL) s;
+      UNION SELECT e.source_purchase_order_id FROM ga_equipment e WHERE e.id = ANY(v_eq) AND e.source_purchase_order_id IS NOT NULL
+      UNION SELECT x FROM unnest(v_po_res) x) s;
   SELECT COALESCE(array_agg(id), '{}') INTO v_rc FROM ga_purchase_receipts WHERE po_id = ANY(v_po);
   SELECT COALESCE(array_agg(DISTINCT r), '{}') INTO v_req FROM (
       SELECT id AS r FROM ga_service_requests WHERE equipment_id = ANY(v_eq) OR part_id = ANY(v_parts)
@@ -143,7 +203,7 @@ BEGIN
       UNION SELECT source_request_id FROM ga_purchase_orders WHERE id = ANY(v_po) AND source_request_id IS NOT NULL) s;
   SELECT COALESCE(array_agg(id), '{}') INTO v_wo FROM maintenance_requests WHERE ga_service_request_id = ANY(v_req);
   v_scope := jsonb_build_object('parts', cardinality(v_parts), 'equipment', cardinality(v_eq), 'purchase_orders', cardinality(v_po), 'receipts', cardinality(v_rc),
-                                'service_requests', cardinality(v_req), 'work_orders', cardinality(v_wo));
+                                'service_requests', cardinality(v_req), 'work_orders', cardinality(v_wo), 'residue_purchase_orders', cardinality(v_po_res), 'script_warehouses', cardinality(v_wh));
 
   -- ===== 停下來問的情況（不刪任何東西）
   SELECT COALESCE(array_agg(id), '{}') INTO v_incl FROM ga_purchase_orders WHERE po_no = ANY(${poArray});
@@ -176,7 +236,7 @@ BEGIN
   IF v_pr_expected IS DISTINCT FROM ARRAY(SELECT x FROM unnest(v_pr) x ORDER BY x) THEN
     RAISE EXCEPTION 'GARESET_STOP:要刪的請款單與備份檔不一致（備份 % 張、現在 % 張），請重新備份', cardinality(v_pr_expected), cardinality(v_pr);
   END IF;
-  SELECT count(*) INTO v_n_mixed FROM ga_purchase_order_items i WHERE i.po_id = ANY(v_po) AND i.part_id IS NOT NULL AND NOT (i.part_id = ANY(v_parts));
+  SELECT count(*) INTO v_n_mixed FROM ga_purchase_order_items i WHERE i.po_id = ANY(v_po) AND i.part_id IS NOT NULL AND NOT (i.part_id = ANY(v_parts)) AND NOT (i.po_id = ANY(v_po_res));
   IF v_n_mixed > 0 THEN
     RAISE EXCEPTION 'GARESET_STOP:範圍內的採購單還有 % 個範圍外（有品號編碼）的品項，整張刪除會誤傷，未刪任何資料', v_n_mixed;
   END IF;
@@ -184,6 +244,16 @@ BEGIN
     EXECUTE 'SELECT count(*) FROM ga_equipment WHERE NOT (id = ANY($1)) AND template_id IS NOT NULL' INTO v_n_ref USING v_eq;
     IF v_n_ref > 0 THEN RAISE EXCEPTION 'GARESET_STOP:範圍外還有 % 張設備卡引用舊型號範本，未刪任何資料', v_n_ref; END IF;
   END IF;
+
+  -- ===== 0. 完整備份（模擬時帶回給腳本寫成 JSON 檔；--apply 前腳本一定先跑一次模擬並存檔）
+  v_backup := jsonb_build_object(
+${BK.map(([t, w]) => `    '${t}', (SELECT COALESCE(jsonb_agg(to_jsonb(x)), '[]'::jsonb) FROM public.${t} x WHERE ${w})`).join(",\n")});
+  FOREACH v_bk_t IN ARRAY ARRAY[${BK_LEGACY.map((t) => `'${t}'`).join(", ")}] LOOP
+    IF to_regclass('public.' || v_bk_t) IS NOT NULL THEN
+      EXECUTE format('SELECT COALESCE(jsonb_agg(to_jsonb(x)), ''[]''::jsonb) FROM public.%I x', v_bk_t) INTO v_bk_rows;
+      v_backup := v_backup || jsonb_build_object(v_bk_t, v_bk_rows);
+    END IF;
+  END LOOP;
 
   -- ===== 1. 盤點、交接、暫管、報廢
 ${step("stocktake_card_todos", "DELETE FROM ga_stocktake_card_todos WHERE equipment_id = ANY(v_eq)")}
@@ -252,16 +322,16 @@ ${step("equipment", "DELETE FROM ga_equipment WHERE id = ANY(v_eq)")}
 ${step("facilities", "DELETE FROM ga_facilities")}
 
   -- ===== 7. 庫存（餘額先刪，再位置設定、庫存調撥明細，最後不可改刪的交易）
-  SELECT COALESCE(array_agg(id), '{}') INTO v_bal FROM ga_inventory_balances WHERE part_id = ANY(v_parts);
+  SELECT COALESCE(array_agg(id), '{}') INTO v_bal FROM ga_inventory_balances WHERE part_id = ANY(v_parts) OR (${resid ? "true" : "false"} AND location_id = ANY(v_wh));
 ${step("holding_events", "DELETE FROM ga_inventory_holding_events WHERE balance_id = ANY(v_bal)")}
 ${step("holding_allocations", "DELETE FROM ga_inventory_holding_allocations WHERE balance_id = ANY(v_bal)")}
 ${step("inventory_balances", "DELETE FROM ga_inventory_balances WHERE id = ANY(v_bal)")}
-${step("inventory_location_parts", "DELETE FROM ga_inventory_location_parts WHERE part_id = ANY(v_parts)")}
+${step("inventory_location_parts", `DELETE FROM ga_inventory_location_parts WHERE part_id = ANY(v_parts) OR (${RES} AND location_id = ANY(v_wh))`)}
   SELECT COALESCE(array_agg(DISTINCT transfer_id), '{}') INTO v_tr FROM ga_inventory_transfer_items WHERE part_id = ANY(v_parts);
 ${step("inventory_transfer_items", "DELETE FROM ga_inventory_transfer_items WHERE part_id = ANY(v_parts)")}
 ${step("inventory_transfer_events", "DELETE FROM ga_inventory_transfer_events WHERE transfer_id = ANY(v_tr) AND NOT EXISTS (SELECT 1 FROM ga_inventory_transfer_items i WHERE i.transfer_id = ga_inventory_transfer_events.transfer_id)")}
 ${step("inventory_transfers", "DELETE FROM ga_inventory_transfers t WHERE t.id = ANY(v_tr) AND NOT EXISTS (SELECT 1 FROM ga_inventory_transfer_items i WHERE i.transfer_id = t.id)")}
-${immutableDelete("inventory_transactions", "ga_inventory_transactions", "trg_ga_inventory_transactions_immutable", "DELETE FROM ga_inventory_transactions WHERE part_id = ANY(v_parts)")}
+${immutableDelete("inventory_transactions", "ga_inventory_transactions", "trg_ga_inventory_transactions_immutable", `DELETE FROM ga_inventory_transactions WHERE part_id = ANY(v_parts) OR (${RES} AND location_id = ANY(v_wh))`)}
 
   -- ===== 8. 料件、型號範本、舊卡號流水
 ${step("part_label_images", "DELETE FROM ga_part_label_images WHERE part_id = ANY(v_parts)")}
@@ -298,8 +368,12 @@ ${step("property_serials", "DELETE FROM ga_property_serials")}
        + (SELECT count(*) FROM ga_inventory_transfers WHERE source_location_id = ANY(v_wh) OR destination_location_id = ANY(v_wh))
        + (SELECT count(*) FROM ga_asset_transfers WHERE from_location_id = ANY(v_wh) OR to_location_id = ANY(v_wh))
        + (SELECT count(*) FROM ga_card_issue_items WHERE from_location_id = ANY(v_wh)) INTO v_n_ref;
-  IF v_n_ref > 0 THEN RAISE EXCEPTION 'GARESET_STOP:劇本倉庫（ZTJ-HQ-WH／ZTK-HQ-WH）清完後還被 % 筆資料引用，未提交任何變更', v_n_ref; END IF;
+  IF v_n_ref > 0 AND ${skipWh ? "false" : "true"} THEN RAISE EXCEPTION 'GARESET_STOP:劇本倉庫（ZTJ-HQ-WH／ZTK-HQ-WH）清完後還被 % 筆資料引用，未提交任何變更', v_n_ref; END IF;
+  IF v_n_ref > 0 THEN
+    v_res := v_res || jsonb_build_object('script_warehouses_kept_refs', v_n_ref);
+  ELSE
 ${step("script_warehouses", "DELETE FROM ga_inventory_locations WHERE id = ANY(v_wh)")}
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM ga_inventory_locations WHERE location_type = 'CENTRAL_WAREHOUSE' AND deleted_at IS NULL AND is_active) THEN
     INSERT INTO ga_inventory_locations (code, name, location_type, store_id, description, is_active, allow_negative_stock, is_default)
     VALUES ('HQ-WH', '總部中央倉', 'CENTRAL_WAREHOUSE', NULL, 'DEV 清空後重建的標準總部中央倉', true, false, NOT EXISTS (SELECT 1 FROM ga_inventory_locations WHERE is_default AND deleted_at IS NULL));
@@ -330,6 +404,7 @@ ${step("script_warehouses", "DELETE FROM ga_inventory_locations WHERE id = ANY(v
   IF v_apply THEN
     PERFORM set_config('ga_reset.result', v_res::text, false);
   ELSE
+    v_res := v_res || jsonb_build_object('backup', v_backup);
     RAISE EXCEPTION 'GARESET_RESULT:%', v_res;
   END IF;
 END $reset$;
@@ -435,6 +510,20 @@ if (inclPos.length && mode !== "verify") {
   console.log("請款備份已寫入 " + backupFile + "；請款單 " + expectedPrIds.length + " 張，" + ["ga_payment_request_lines", "ga_payment_request_events", "ga_payment_prepay_ledger", "ga_purchase_invoice_receipts"].map((k) => k.replace("ga_", "") + " " + d[k].length).join("、"));
 }
 console.log(`模式：${mode}${mode === "dry-run" ? "（不會改任何資料）" : "（真的刪除 DEV 資料）"}`);
+// 完整備份：先跑一次模擬（整筆回滾）把「範圍內所有會被刪的資料列」帶回來寫成 JSON；apply 一定先備份成功才刪。
+function writeFullBackup() {
+  const dry = runSql(buildReset(false, expectedPrIds), "ga-reset-backup-dry-run.sql");
+  const st = parseOut(dry, "GARESET_STOP:");
+  if (st.kind === "stop") { console.error("停下來了（沒有刪任何資料）：" + st.text); process.exit(3); }
+  const r0 = parseOut(dry, "GARESET_RESULT:");
+  if (r0.kind !== "result") { console.error("備份用模擬失敗：" + (r0.text || JSON.stringify(r0)).slice(0, 2000)); process.exit(2); }
+  const res0 = JSON.parse(r0.text);
+  fs.mkdirSync(backupDir, { recursive: true });
+  fs.writeFileSync(fullBackupFile, JSON.stringify({ backed_up_at: new Date().toISOString(), note: "DEV 專用：M7 清空前的完整備份（範圍內所有會被刪的資料列）", scope: res0.scope, rows: res0.backup, storage_note: "附件檔案本身（Storage）不在備份內" }, null, 1), "utf8");
+  console.log("完整備份已寫入 " + fullBackupFile + "：" + Object.entries(res0.backup).filter(([, v]) => v.length).map(([k, v]) => k + " " + v.length).join("、"));
+  return res0;
+}
+if (apply) writeFullBackup();
 const out = runSql(buildReset(apply, expectedPrIds), apply ? "ga-reset-apply.sql" : "ga-reset-dry-run.sql");
 const stop = parseOut(out, "GARESET_STOP:");
 if (stop.kind === "stop") {
@@ -453,6 +542,7 @@ if (apply) {
   const r = parseOut(out, "GARESET_RESULT:");
   if (r.kind !== "result") { console.error("模擬失敗：" + (r.text || JSON.stringify(r)).slice(0, 2000)); process.exit(2); }
   const res = JSON.parse(r.text);
+  delete res.backup;
   printDeleted(res);
   saveSnapshot({ dryRun: { at: new Date().toISOString(), ...res } });
   console.log("以上是模擬結果（整筆已回滾，資料沒有任何變動）。確定要刪再加 --apply --yes。快照：" + snapFile);

@@ -509,39 +509,53 @@ describe('GAB2 M6 內容（117 型號範本與相容性併入品號）', () => {
   });
 });
 
-describe('GAB2 M8（118 刪舊表）：只寫未跑', () => {
+describe('GAB2 M8（118 刪舊表）：DEV 2026-12-09 已演練；正式區只寫未套用', () => {
   const DEV = 'supabase/workspace-dev/20261207160000_ga_b2_drop_legacy';
   const PROD = 'docs/vue-workspace/parity-plan/m9-sql/118_ga_b2_drop_legacy';
   const t = read(`${DEV}.sql`);
   const p = read(`${PROD}.sql`);
-  it('五個檔案都存在、LF；沒有 DEV 套用腳本（寫好但未執行，等 M7 與使用者同意）', () => {
+  it('五個檔案都存在、LF；有 DEV 套用腳本（apply／--rollback／--verify）；正式區檔頭註明 117b 前置與 ga_parts 不再要求 0 筆', () => {
     for (const f of [`${DEV}.sql`, `${DEV}.rollback.sql`, `${PROD}.sql`, `${PROD}.rollback.sql`, `${PROD}.verify.sql`]) {
       const x = read(f);
       expect(x.length, f).toBeGreaterThan(200);
       expect(x.includes('\r'), `${f} 含 CR`).toBe(false);
     }
-    expect(fs.existsSync(path.join(root, 'scripts/apply-workspace-ga-b2-drop-legacy-dev.cjs'))).toBe(false);
-    expect(t).toContain('寫好未執行');
+    const apply = read('scripts/apply-workspace-ga-b2-drop-legacy-dev.cjs');
+    expect(apply).toContain('assertDevEnvironment');
+    expect(apply).toContain('startsWith("mjpd")');
+    expect(apply).toContain('--rollback');
+    expect(apply).toContain('--verify');
+    expect(t).toContain('DEV 於 2026-12-09 M7 清空後演練');
+    expect(p).toContain('前置 112～117 與 117b');
+    expect(p).toContain('不再要求 ga_parts 為 0 筆');
     expect(p).toContain('原計畫編號 119');
     expect(p).toContain('原 118 正式區清理已於 2026-12-06 手動完成而取消');
   });
-  it('正式區本體與 DEV 只差「資料守衛」的嚴格度：正式區要求 ga_parts、設備分類 0 筆、OPENING-EQUIP 未被引用', () => {
+  it('正式區本體與 DEV 只差：資料守衛的嚴格度（設備分類 0 筆、OPENING-EQUIP 未被引用；不再要求 ga_parts 0 筆）與 DEV 專用函式 ga_dev_cleanup_m7m8_purchasing（正式區完全不碰）', () => {
     const afterGuard = (x: string) => x.slice(x.indexOf('-- 備份將被刪除的函式'));
-    expect(afterGuard(p).replace(/\s+/g, ' ')).toBe(afterGuard(t).replace(/\s+/g, ' '));
+    // DEV 版去掉 DEV 專用函式的整段替換後，備份起的本體必須與正式區一字不差。
+    const stripDev = (x: string) => x.slice(0, x.indexOf('CREATE OR REPLACE FUNCTION public.ga_dev_cleanup_m7m8_purchasing')) + x.slice(x.lastIndexOf('COMMIT;'));
+    expect(afterGuard(p).replace(/\s+/g, ' ')).toBe(afterGuard(stripDev(t)).replace(/\s+/g, ' '));
+    expect(code(p)).not.toContain('ga_dev_cleanup_m7m8_purchasing');
+    expect(code(t)).toContain('ga_dev_cleanup_m7m8_purchasing');
     expect(p).toContain("'ga_equipment_categories'");
-    expect(p).toContain('ga_parts 還有 % 筆（預期 0 筆）');
     expect(p).toContain('OPENING-EQUIP 還被 % 個品號引用');
-    expect(t).not.toContain('ga_parts 還有 % 筆（預期 0 筆）');
+    expect(p).not.toContain('ga_parts 還有 % 筆');
+    expect(t).not.toContain('ga_parts 還有 % 筆');
     expect(t).toContain('DEV：舊料件分類是系統種子資料');
     for (const x of [t, p]) {
       for (const tb of ['ga_equipment_templates', 'ga_equipment_template_label_images', 'ga_part_compatibilities', 'ga_asset_code_sequences']) expect(x).toContain(`'${tb}'`);
       expect(x).toContain('Missing prerequisite');
+      // 117b 前置：沒套 117b 就中止
+      expect(x).toContain("to_regprocedure('public.ga_part_is_facility(uuid)') IS NULL");
+      expect(x).toContain('idx_ga_equipment_asset_code_prefix');
+      expect(x).toContain('需要先套用 117b');
     }
   });
   it('刪的東西：6 個欄位、6 張表（子表先刪）、16 個函式、8 個權限碼；不碰設施三表', () => {
     for (const c of ['ga_equipment DROP COLUMN IF EXISTS category_id', 'ga_equipment DROP COLUMN IF EXISTS template_id', 'ga_parts DROP COLUMN IF EXISTS equipment_template_id', 'ga_parts DROP COLUMN IF EXISTS category_id',
       'ga_purchase_order_items DROP COLUMN IF EXISTS equipment_template_id', 'ga_stock_dispatches DROP COLUMN IF EXISTS equipment_template_id']) expect(t).toContain(`ALTER TABLE public.${c}`);
-    const order = ['ga_equipment_template_label_images', 'ga_equipment_templates', 'ga_equipment_categories', 'ga_part_compatibilities', 'ga_part_categories', 'ga_asset_code_sequences'].map((n) => t.indexOf(`DROP TABLE IF EXISTS public.${n};`));
+    const order = ['ga_equipment_template_label_images', 'ga_part_compatibilities', 'ga_equipment_templates', 'ga_equipment_categories', 'ga_part_categories', 'ga_asset_code_sequences'].map((n) => t.indexOf(`DROP TABLE IF EXISTS public.${n};`));
     expect(order.every((i) => i > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect((t.match(/DROP FUNCTION IF EXISTS public\./g) || []).length).toBe(16);
@@ -552,14 +566,26 @@ describe('GAB2 M8（118 刪舊表）：只寫未跑', () => {
     // 審查修正：M8 不再自動把 item_master 權限補給 facility_category.* 的持有者（不在使用者決定範圍，會無意間升權）。
     expect(t).not.toContain("'general_affairs.item_master.view'");
     expect(t).not.toMatch(/INSERT INTO public\.role_permissions/);
+    // 刪權限碼之前先備份「角色代碼、權限碼、is_allowed」；rollback 依備份補回授權
+    expect(t).toContain('ga_m7m8_role_permission_backups');
+    expect(t.indexOf('INSERT INTO public.ga_m7m8_role_permission_backups')).toBeGreaterThan(0);
+    expect(t.indexOf('INSERT INTO public.ga_m7m8_role_permission_backups')).toBeLessThan(t.indexOf('DELETE FROM public.role_permissions'));
     expect(t).not.toMatch(/DROP TABLE[^;]*ga_facilit/);
     expect(t).not.toMatch(/DROP (TYPE|COLUMN IF EXISTS)[^;]*(ga_category_kind|facility)/);
   });
-  it('被替換的函式：分類表函式一律拒絕、ga_po_make_card 不寫 category_id、清理函式改用 ga_card_no_seq；md5 守衛接受前一版與本版', () => {
+  it('被替換的函式：分類表函式一律拒絕、ga_po_make_card（10 與 12 參數版）不寫 category_id、DEV 清理函式改用 ga_card_no_seq；md5 守衛接受前一版與本版', () => {
     expect(fnBody(t, 'ga_category_table_name')).toContain('分類表已停用');
     expect(fnBody(t, 'ga_category_before_write')).toContain('分類表已停用');
     for (const fn of ['ga_ws_category_usage', 'ga_ws_set_category_active', 'ga_ws_delete_category']) expect(fnBody(t, fn), fn).toContain('CATEGORY_RETIRED');
     expect(fnBody(t, 'ga_po_make_card')).not.toContain('inventory_location_id, category_id');
+    // 125 之後的 12 參數版：用「取代兩處字串」改寫現行定義，守衛接受 125 版與改寫後版本
+    for (const x of [t, p]) {
+      expect(x).toContain("'inventory_location_id, category_id, name,', 'inventory_location_id, name,'");
+      expect(x).toContain("'p_store_id, p_location_id, NULL, v_part.name', 'p_store_id, p_location_id, v_part.name'");
+      expect(x).toContain('0959146ab1ea29e2738635a79d251829');
+      expect(x).toContain('d6193e3e331f82c2f6f91363c09e107e');
+      expect(x).toContain("to_regprocedure('public.ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid)') IS NOT NULL THEN");
+    }
     const c = fnBody(t, 'ga_dev_cleanup_m7m8_purchasing');
     expect(c).toContain('ga_card_no_seq');
     expect(c).not.toContain('ga_asset_code_sequences');
@@ -568,20 +594,29 @@ describe('GAB2 M8（118 刪舊表）：只寫未跑', () => {
     const v = read(`${PROD}.verify.sql`);
     for (const [fn, h] of Object.entries(bodies)) {
       expect(t, `${fn} 守衛`).toContain(`'${h}'`);
-      expect(v, `${fn} verify`).toContain(`'${h}'`);
+      if (fn !== 'ga_dev_cleanup_m7m8_purchasing') expect(v, `${fn} verify`).toContain(`'${h}'`);
     }
+    expect(v).toContain("'6e3f390557b4f1caa34b2c734934b891'"); // DEV 專用函式在 verify 裡是「沒有這支也算 ok」
     expect((t.match(/v NOT IN \(/g) || []).length).toBe(7);
-    expect((t.match(/INSERT INTO public\.ga_m7m8_function_backups/g) || []).length).toBe(7 + 16);
+    expect((p.match(/v NOT IN \(/g) || []).length).toBe(6);
+    expect((t.match(/INSERT INTO public\.ga_m7m8_function_backups/g) || []).length).toBe(7 + 1 + 16);
+    expect((p.match(/INSERT INTO public\.ga_m7m8_function_backups/g) || []).length).toBe(6 + 1 + 16);
     expect(t).toContain("'ga_b2m8:");
   });
-  it('rollback：重建 6 張空表、欄位、外鍵、索引、觸發器、政策與 8 個權限碼，函式從備份換回；註明資料無法還原', () => {
+  it('rollback：重建 6 張空表、欄位、外鍵、索引、觸發器、政策與 8 個權限碼，函式從備份換回；授權依備份補回、註明舊表資料不還原', () => {
     const r = read(`${DEV}.rollback.sql`);
     for (const n of ['ga_equipment_categories', 'ga_part_categories', 'ga_equipment_templates', 'ga_equipment_template_label_images', 'ga_part_compatibilities', 'ga_asset_code_sequences']) expect(r).toContain(`CREATE TABLE public.${n}`);
     expect(r).toContain('ADD COLUMN IF NOT EXISTS category_id uuid');
     expect(r).toContain('CREATE TRIGGER trg_ga_parts_check_equipment_template');
     expect(r).toContain('ON CONFLICT (code) DO NOTHING');
-    expect((r.match(/EXECUTE d;/g) || []).length).toBe(7 + 16);
-    expect(r).toContain('資料無法還原');
+    expect((r.match(/EXECUTE d;/g) || []).length).toBe(7 + 1 + 16);
+    expect(r).toContain('舊表資料');
+    expect(r).toContain('不還原');
+    expect(r).toContain('INSERT INTO public.role_permissions');
+    expect(r).toContain('ga_m7m8_role_permission_backups');
+    const rp = read(`${PROD}.rollback.sql`);
+    expect(code(rp)).not.toContain('ga_dev_cleanup_m7m8_purchasing');
+    expect((rp.match(/EXECUTE d;/g) || []).length).toBe(6 + 1 + 16);
   });
   it('verify 只讀', () => {
     const v = code(read(`${PROD}.verify.sql`));
@@ -644,9 +679,16 @@ describe('GAB2 116-118 precheck 與 README', () => {
     expect(code(p)).not.toMatch(WRITE);
     expect((p.match(/^ \('116 /gm) || []).length).toBe(24);
     expect((p.match(/^ \('117 /gm) || []).length).toBe(13);
-    expect((p.match(/^ \('118 /gm) || []).length).toBe(23);
-    expect(p).toContain('ga_parts（預期 0）');
+    expect((p.match(/^ \('118 /gm) || []).length).toBe(24);
+    expect(p).not.toContain('ga_parts（預期 0）');
     expect(p).toContain('OPENING-EQUIP 被品號引用');
+    expect(p).toContain('ga_parts.equipment_template_id 有值的品號');
+    // DEV 專用函式與 125 之後才有的 12 參數版：沒有就略過（optional）
+    expect(p).toContain('WITH fn(label, sig, expect, optional) AS');
+    expect(p).toMatch(/ga_dev_cleanup_m7m8_purchasing（DEV 專用；正式區沒有就略過）[^\n]*, true\)/);
+    // 117b 已套用的前置列
+    expect(p).toContain('117b 已套用');
+    expect(p).toContain('idx_ga_equipment_asset_code_prefix');
   });
   it('README 有 116、117、118 段落，註明 118 是原 119、正式區清理已手動完成、設施只能轉門市（D10）', () => {
     const r = read('docs/vue-workspace/parity-plan/m9-sql/README.md');
@@ -658,6 +700,10 @@ describe('GAB2 116-118 precheck 與 README', () => {
     expect(r).toContain('設施只能轉到門市');
     expect(r).toContain('116-118_precheck.readonly.sql');
     expect(r).toContain('reset-ga-nopart-dev.cjs');
+    expect(r).toContain('112 → 113 → 114 → 115 → 116 → 117 → 117b → 118');
+    expect(r).toContain('117b verify 14 列說明');
+    expect(r).toContain('ga_m7m8_role_permission_backups');
+    expect(r).toContain('不還原舊表資料');
   });
 });
 

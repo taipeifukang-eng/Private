@@ -1,6 +1,6 @@
 -- 還原 M8（刪除舊分類、型號範本與卡號流水；DEV 20261207160000_ga_b2_drop_legacy.sql／正式區 118）。
 -- 還原 M8（舊欄位、舊表、舊函式與 8 個權限碼）：只重建空的表與欄位、外鍵、索引、觸發器、政策，函式從備份換回（ga_m7m8_function_backups，鍵 ga_b2m8:）。
--- 資料無法還原（舊分類、型號、相容性、舊卡號流水、各角色對 8 個權限碼的勾選）。可重複還原。
+-- 只還原結構與授權（各角色對 8 個權限碼的勾選依備份表 ga_m7m8_role_permission_backups 補回）；舊表資料（舊分類、型號、相容性、舊卡號流水）不還原。可重複還原。
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
@@ -9,7 +9,7 @@ BEGIN
   IF to_regclass('public.ga_card_no_seq') IS NULL THEN RAISE EXCEPTION '新卡號流水表不存在，不應還原 M8（請先確認狀態），已中止'; END IF;
 END $rbpre$;
 
--- 還原結構（只重建空表與欄位；資料與權限勾選無法還原，見檔頭）。
+-- 還原結構（只重建空表與欄位；舊表資料不還原，見檔頭）。
 DO $rbt$
 BEGIN
   IF to_regclass('public.ga_equipment_categories') IS NULL THEN
@@ -250,10 +250,17 @@ BEGIN
     EXECUTE d;
   END IF;
   SELECT md5(replace(prosrc, E'\r', '')) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid)');
-  IF v IS NULL OR v NOT IN ('0ed2ec94f3fe252f2261070ea41a6e42', 'b3134fcad471df475767943e059331eb') THEN RAISE EXCEPTION 'ga_po_make_card 不是預期版本（目前 md5 = %），不要還原，請先回報', v; END IF;
+  IF v IS NOT NULL AND v NOT IN ('0ed2ec94f3fe252f2261070ea41a6e42', 'b3134fcad471df475767943e059331eb') THEN RAISE EXCEPTION 'ga_po_make_card（10 參數版）不是預期版本（目前 md5 = %），不要還原，請先回報', v; END IF;
   IF v = 'b3134fcad471df475767943e059331eb' THEN
     SELECT definition INTO d FROM public.ga_m7m8_function_backups WHERE name = 'ga_b2m8:ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid)';
-    IF d IS NULL THEN RAISE EXCEPTION '找不到 ga_po_make_card 的備份（ga_m7m8_function_backups），不要還原，請先回報'; END IF;
+    IF d IS NULL THEN RAISE EXCEPTION '找不到 ga_po_make_card（10 參數版）的備份（ga_m7m8_function_backups），不要還原，請先回報'; END IF;
+    EXECUTE d;
+  END IF;
+  SELECT md5(replace(prosrc, E'\r', '')) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid,uuid,uuid)');
+  IF v IS NOT NULL AND v NOT IN ('0959146ab1ea29e2738635a79d251829', 'd6193e3e331f82c2f6f91363c09e107e') THEN RAISE EXCEPTION 'ga_po_make_card（12 參數版）不是預期版本（目前 md5 = %），不要還原，請先回報', v; END IF;
+  IF v = 'd6193e3e331f82c2f6f91363c09e107e' THEN
+    SELECT definition INTO d FROM public.ga_m7m8_function_backups WHERE name = 'ga_b2m8:ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid,uuid,uuid)';
+    IF d IS NULL THEN RAISE EXCEPTION '找不到 ga_po_make_card（12 參數版）的備份（ga_m7m8_function_backups），不要還原，請先回報'; END IF;
     EXECUTE d;
   END IF;
   SELECT md5(replace(prosrc, E'\r', '')) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.ga_dev_cleanup_m7m8_purchasing(text)');
@@ -382,7 +389,7 @@ BEGIN
 
 END $rbp$;
 
--- 8 個權限碼（角色勾選無法還原）
+-- 8 個權限碼與角色勾選（依備份表補回）
 INSERT INTO public.permissions (module, feature, code, action, description) VALUES
   ('general_affairs', 'equipment_category', 'general_affairs.equipment_category.manage', 'manage', '可管理總務設備分類'),
   ('general_affairs', 'equipment_category', 'general_affairs.equipment_category.view', 'view', '可查看總務設備分類'),
@@ -393,4 +400,12 @@ INSERT INTO public.permissions (module, feature, code, action, description) VALU
   ('general_affairs', 'part_category', 'general_affairs.part_category.manage', 'manage', '可管理總務料件分類'),
   ('general_affairs', 'part_category', 'general_affairs.part_category.view', 'view', '可查看總務料件分類')
 ON CONFLICT (code) DO NOTHING;
+
+-- 角色授權：依 ga_m7m8_role_permission_backups 補回（沒有備份就略過；已存在的授權不覆蓋）。
+INSERT INTO public.role_permissions (role_id, permission_id, is_allowed)
+SELECT r.id, p.id, b.is_allowed
+  FROM public.ga_m7m8_role_permission_backups b
+  JOIN public.roles r ON r.code = b.role_code
+  JOIN public.permissions p ON p.code = b.permission_code
+ WHERE NOT EXISTS (SELECT 1 FROM public.role_permissions x WHERE x.role_id = r.id AND x.permission_id = p.id);
 COMMIT;

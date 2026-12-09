@@ -28,9 +28,6 @@ export const PERM = {
   // 第二批整併：商品主檔（品號、品類、貼標位置說明與範例圖、適用料件）
   itemMasterManage: 'general_affairs.item_master.manage',
   itemMasterView: 'general_affairs.item_master.view',
-  // ga-s2 F3：設備型號（貼標位置說明與範例圖）
-  equipmentTemplateManage: 'general_affairs.equipment_template.manage',
-  equipmentTemplateView: 'general_affairs.equipment_template.view',
   // 第 4 批 G14 至 G17：需求單與料件處理單
   serviceAccess: 'general_affairs.service_center.access',
   requestCreate: 'general_affairs.request.create',
@@ -57,9 +54,7 @@ export const PERM = {
   forceClose: 'general_affairs.service_center.force_close',
   // ga-s2 F4：設備報廢確認
   scrapApprove: 'general_affairs.equipment_scrap.approve',
-  // ga-s2 劇本 2（GAS2.printer-journey）：分類管理、請款
-  equipmentCategoryManage: 'general_affairs.equipment_category.manage',
-  equipmentCategoryView: 'general_affairs.equipment_category.view',
+  // ga-s2 劇本 2（GAS2.printer-journey）：請款（設備分類、型號範本權限碼已於 M8 刪除）
   payView: 'general_affairs.purchase_payment.view',
   payManage: 'general_affairs.purchase_payment.manage',
 } as const;
@@ -105,9 +100,9 @@ export const PO_ACCOUNTS = {
   scrap_both: [PERM.equipmentManage, PERM.equipmentView, PERM.scrapApprove, PERM.serviceAccess],
   scrap_admin: [PERM.equipmentManage, PERM.equipmentView, PERM.scrapApprove, PERM.serviceAccess],
   scrap_view: [PERM.equipmentView, PERM.serviceAccess],
-  // ga-s2 劇本 2：總務豪豪（設備分類與型號管理、設備管理、需求單與採購三權限、請款、同時持有採購核准與報廢確認，用來驗證開單人不能自己核准）、
+  // ga-s2 劇本 2：總務豪豪（商品主檔管理、設備管理、需求單與採購三權限、請款、同時持有採購核准與報廢確認，用來驗證開單人不能自己核准）、
   // 人資主管崴崴（只有採購核准與報廢確認）、會計（只處理請款付款）
-  s2j_ga: [PERM.equipmentCategoryManage, PERM.equipmentCategoryView, PERM.equipmentTemplateManage, PERM.equipmentTemplateView, PERM.equipmentManage, PERM.equipmentView, PERM.serviceAccess,
+  s2j_ga: [PERM.itemMasterManage, PERM.itemMasterView, PERM.equipmentManage, PERM.equipmentView, PERM.serviceAccess,
     PERM.requestManage, PERM.requestViewAll, PERM.requestViewOwn, PERM.requestCreate, PERM.fulfillManage, PERM.fulfillView, ...THREE, PERM.reviewView, PERM.vendorView,
     PERM.payManage, PERM.payView, PERM.approve, PERM.scrapApprove],
   s2j_boss: [PERM.approve, PERM.reviewView, PERM.scrapApprove, PERM.serviceAccess],

@@ -109,6 +109,6 @@ export async function seedGajMaster(): Promise<GajSeed> {
   // 相容舊欄位：tpl 現在就是品號本身（型號範本已退役），舊程式讀 tpl.id／name／brand／model 仍有值。
   const tpl = part;
   const loc = must(await db.from('ga_inventory_locations').insert({ code: 'ZTJ-HQ-WH', name: `${GAJ_PREFIX}總部倉`, location_type: 'CENTRAL_WAREHOUSE', description: 'M9-GAJ 劇本用總部庫存位置' }).select('*').single(), '建立庫存位置') as any;
-  must(await db.from('ga_inventory_location_parts').insert({ location_id: loc.id, part_id: part.id }), '位置料件設定');
+  // 卡品號（印表機）走設備卡，不寫 ga_inventory_location_parts（那是數量庫存的位置料件設定）。
   return { vendor, tpl, part, loc };
 }

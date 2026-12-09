@@ -160,17 +160,37 @@ BEGIN
   msg := pg_temp.err(format($e$UPDATE ga_parts SET is_active = false WHERE id = %L$e$, p_w));
   PERFORM pg_temp.chk('C9 其他欄位修改（停用）不受保固檢查影響', msg IS NULL, msg);
 
-  -- ================================================================ D. 範本 RPC 已停用
-  r := ga_ws_save_template('equipment', NULL, '{}'::jsonb, NULL, NULL, NULL);
-  PERFORM pg_temp.chk('D1 ga_ws_save_template 回 410 TEMPLATE_RETIRED', (r->>'status')::int = 410 AND r->>'code' = 'TEMPLATE_RETIRED', r::text);
-  r := ga_ws_delete_template('equipment', gen_random_uuid(), '測試');
-  PERFORM pg_temp.chk('D2 ga_ws_delete_template 回 410', (r->>'status')::int = 410, r::text);
-  r := ga_ws_template_label_note_set(gen_random_uuid(), '測試', NULL);
-  PERFORM pg_temp.chk('D3 ga_ws_template_label_note_set 回 410', (r->>'status')::int = 410, r::text);
-  r := ga_ws_link_equipment_to_template(gen_random_uuid(), '[]'::jsonb, NULL);
-  PERFORM pg_temp.chk('D4 ga_ws_link_equipment_to_template 回 410', (r->>'status')::int = 410, r::text);
-  r := ga_soft_delete_equipment_template(gen_random_uuid(), '測試');
-  PERFORM pg_temp.chk('D5 ga_soft_delete_equipment_template 回 410', (r->>'status')::int = 410, r::text);
+  -- ================================================================ D. 範本 RPC 已停用（117 回 410；M8（118）之後函式已刪除，兩種狀態都算通過）
+  IF to_regprocedure('public.ga_ws_save_template(text,uuid,jsonb,uuid[],timestamp with time zone,text)') IS NULL THEN
+    PERFORM pg_temp.chk('D1 ga_ws_save_template 已於 M8 刪除（函式不存在）', true, NULL);
+  ELSE
+    r := ga_ws_save_template('equipment', NULL, '{}'::jsonb, NULL, NULL, NULL);
+    PERFORM pg_temp.chk('D1 ga_ws_save_template 回 410', (r->>'status')::int = 410 AND r->>'code' = 'TEMPLATE_RETIRED', r::text);
+  END IF;
+  IF to_regprocedure('public.ga_ws_delete_template(text,uuid,text)') IS NULL THEN
+    PERFORM pg_temp.chk('D2 ga_ws_delete_template 已於 M8 刪除（函式不存在）', true, NULL);
+  ELSE
+    r := ga_ws_delete_template('equipment', gen_random_uuid(), '測試');
+    PERFORM pg_temp.chk('D2 ga_ws_delete_template 回 410', (r->>'status')::int = 410, r::text);
+  END IF;
+  IF to_regprocedure('public.ga_ws_template_label_note_set(uuid,text,timestamp with time zone)') IS NULL THEN
+    PERFORM pg_temp.chk('D3 ga_ws_template_label_note_set 已於 M8 刪除（函式不存在）', true, NULL);
+  ELSE
+    r := ga_ws_template_label_note_set(gen_random_uuid(), '測試', NULL);
+    PERFORM pg_temp.chk('D3 ga_ws_template_label_note_set 回 410', (r->>'status')::int = 410, r::text);
+  END IF;
+  IF to_regprocedure('public.ga_ws_link_equipment_to_template(uuid,jsonb,timestamp with time zone)') IS NULL THEN
+    PERFORM pg_temp.chk('D4 ga_ws_link_equipment_to_template 已於 M8 刪除（函式不存在）', true, NULL);
+  ELSE
+    r := ga_ws_link_equipment_to_template(gen_random_uuid(), '[]'::jsonb, NULL);
+    PERFORM pg_temp.chk('D4 ga_ws_link_equipment_to_template 回 410', (r->>'status')::int = 410, r::text);
+  END IF;
+  IF to_regprocedure('public.ga_soft_delete_equipment_template(uuid,text)') IS NULL THEN
+    PERFORM pg_temp.chk('D5 ga_soft_delete_equipment_template 已於 M8 刪除（函式不存在）', true, NULL);
+  ELSE
+    r := ga_soft_delete_equipment_template(gen_random_uuid(), '測試');
+    PERFORM pg_temp.chk('D5 ga_soft_delete_equipment_template 回 410', (r->>'status')::int = 410, r::text);
+  END IF;
 
   RAISE EXCEPTION 'GAB2_RESULT:%', (SELECT jsonb_agg(jsonb_build_object('item', item, 'ok', ok, 'detail', CASE WHEN ok THEN NULL ELSE left(detail, 300) END) ORDER BY n) FROM t_res);
 END $$;

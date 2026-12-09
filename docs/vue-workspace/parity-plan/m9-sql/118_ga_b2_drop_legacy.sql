@@ -1,10 +1,10 @@
--- 總務整併第二批 M8「刪除舊分類、型號範本與卡號流水」（正式區補丁 118，原計畫編號 119；原 118 正式區清理已於 2026-12-06 手動完成而取消；只寫未套用，等使用者同意；對應 DEV 20261207160000_ga_b2_drop_legacy.sql；還原檔 118_ga_b2_drop_legacy.rollback.sql；驗證檔 118_ga_b2_drop_legacy.verify.sql；前置 112～117；正式區前置查核：ga_equipment_categories、ga_equipment_templates、ga_asset_code_sequences 0 筆、OPENING-EQUIP 未被引用、ga_parts 0 筆，不符就停）。
--- 白話：收尾，把第二批用不到的舊東西一次刪掉。必須最後才跑：等 M7 清空完成、所有開發組都切到新流程、全劇本通過之後。這支寫好但在使用者同意前不要執行（DEV 要等 M7）；rollback 只能重建空表與函式，資料與角色勾選無法還原。
+-- 總務整併第二批 M8「刪除舊分類、型號範本與卡號流水」（正式區補丁 118，原計畫編號 119；原 118 正式區清理已於 2026-12-06 手動完成而取消；只寫未套用，等使用者同意；對應 DEV 20261207160000_ga_b2_drop_legacy.sql（DEV 版另外替換 DEV 專用函式 ga_dev_cleanup_m7m8_purchasing，正式區版不碰）；還原檔 118_ga_b2_drop_legacy.rollback.sql；驗證檔 118_ga_b2_drop_legacy.verify.sql；前置 112～117 與 117b；正式區前置查核：ga_equipment_categories、ga_equipment_templates、ga_asset_code_sequences 0 筆、OPENING-EQUIP 未被引用、設備卡與品號沒有舊分類／舊型號值，不符就停；不再要求 ga_parts 為 0 筆，使用者 2026-12-09 決定）。
+-- 白話：收尾，把第二批用不到的舊東西一次刪掉。必須最後才跑：等所有開發組都切到新流程、全劇本通過之後。這支寫好但在使用者同意前不要執行；rollback 只還原結構（空的舊表、欄位、函式、權限碼）與角色授權（依備份表 ga_m7m8_role_permission_backups），不還原舊表資料。
 --   1. 刪欄位：ga_equipment.category_id、template_id；ga_parts.equipment_template_id（連同 trg_ga_parts_check_equipment_template）、category_id；ga_purchase_order_items.equipment_template_id；ga_stock_dispatches.equipment_template_id（連同外鍵與索引）。ga_facilities 的欄位與三張舊設施表不動（批次 3 再刪）。
 --   2. 刪表：ga_equipment_template_label_images、ga_equipment_templates、ga_equipment_categories、ga_part_compatibilities、ga_part_categories（含系統分類 OPENING-EQUIP）、ga_asset_code_sequences（卡號流水已改用 ga_card_no_seq）。
 --   3. 刪函式（先備份在 ga_m7m8_function_backups，鍵 ga_b2m8:<簽章>）：ga_next_equipment_asset_code、ga_equipment_level2_category_code、ga_po_make_equipment、ga_validate_equipment_template、ga_parts_check_equipment_template、ga_is_active_equipment_category、ga_is_active_part_category、ga_validate_part_compatibility、ga_soft_delete_part_compatibility，以及 7 個已停用的範本 RPC。
---   4. 整函式替換：ga_category_table_name、ga_category_before_write（一律拒絕：分類表已停用）、ga_ws_category_usage／ga_ws_set_category_active／ga_ws_delete_category（回 410 CATEGORY_RETIRED）、ga_po_make_card（INSERT 不再寫 category_id）、ga_dev_cleanup_m7m8_purchasing（卡號流水改用 ga_card_no_seq）。
---   5. 權限碼：general_affairs.equipment_category.*、equipment_template.*、part_category.*、facility_category.* 共 8 個刪除（role_permissions 一併刪）。審查修正：不自動補 item_master 權限給 facility_category.* 的持有者（由使用者看持有者名單後決定）。ga_category_kind 列舉不動。
+--   4. 整函式替換：ga_category_table_name、ga_category_before_write（一律拒絕：分類表已停用）、ga_ws_category_usage／ga_ws_set_category_active／ga_ws_delete_category（回 410 CATEGORY_RETIRED）、ga_po_make_card（INSERT 不再寫 category_id）。DEV 專用函式 ga_dev_cleanup_m7m8_purchasing 正式區版不處理。
+--   5. 權限碼：general_affairs.equipment_category.*、equipment_template.*、part_category.*、facility_category.* 共 8 個刪除（role_permissions 一併刪；刪之前先把「角色代碼、權限碼、is_allowed」備份到 ga_m7m8_role_permission_backups）。審查修正：不自動補 item_master 權限給 facility_category.* 的持有者（由使用者看持有者名單後決定）。ga_category_kind 列舉不動。
 -- 守衛：新卡號流水與範本停用已就緒；範本、範例圖、舊相容性、舊卡號流水必須 0 筆；沒有未刪除的設備卡、品號、採購品項、配發單還指著舊分類或舊型號；被替換函式 md5 必須是前一版或本版；將刪除的函式必須是已知版本。可重複執行。
 BEGIN;
 SET LOCAL lock_timeout = '10s';
@@ -15,6 +15,10 @@ DECLARE v_n integer; t text;
 BEGIN
   IF to_regclass('public.ga_card_no_seq') IS NULL OR to_regprocedure('public.ga_next_card_no(uuid,date)') IS NULL THEN
     RAISE EXCEPTION 'Missing prerequisite: 需要先套用 112～117（新卡號流水與取號函式不存在）';
+  END IF;
+  IF to_regprocedure('public.ga_part_is_facility(uuid)') IS NULL
+     OR NOT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'ga_equipment' AND indexname = 'idx_ga_equipment_asset_code_prefix') THEN
+    RAISE EXCEPTION 'Missing prerequisite: 需要先套用 117b（ga_part_is_facility 或 idx_ga_equipment_asset_code_prefix 不存在），已中止、未做任何修改';
   END IF;
   IF to_regprocedure('public.ga_ws_save_template(text,uuid,jsonb,uuid[],timestamp with time zone,text)') IS NOT NULL
      AND position('TEMPLATE_RETIRED' IN (SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure('public.ga_ws_save_template(text,uuid,jsonb,uuid[],timestamp with time zone,text)'))) = 0 THEN
@@ -46,11 +50,6 @@ BEGIN
     EXECUTE 'SELECT count(*) FROM public.ga_stock_dispatches WHERE equipment_template_id IS NOT NULL' INTO v_n;
     IF v_n > 0 THEN RAISE EXCEPTION '還有 % 筆配發單選了舊設備型號，已中止、未做任何修改', v_n; END IF;
   END IF;
-  -- 正式區額外條件（使用者決定）：品號也必須是 0 筆（正式區清理已手動完成）。
-  IF to_regclass('public.ga_parts') IS NOT NULL THEN
-    SELECT count(*) INTO v_n FROM public.ga_parts;
-    IF v_n > 0 THEN RAISE EXCEPTION 'ga_parts 還有 % 筆（預期 0 筆），已中止、未做任何修改', v_n; END IF;
-  END IF;
   IF to_regclass('public.ga_part_categories') IS NOT NULL AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ga_parts' AND column_name = 'category_id') THEN
     EXECUTE 'SELECT count(*) FROM public.ga_parts p JOIN public.ga_part_categories c ON c.id = p.category_id WHERE c.code = ''OPENING-EQUIP''' INTO v_n;
     IF v_n > 0 THEN RAISE EXCEPTION 'OPENING-EQUIP 還被 % 個品號引用，已中止、未做任何修改', v_n; END IF;
@@ -59,7 +58,7 @@ END $data$;
 
 -- md5 守衛：被替換函式的現行本文（忽略 CR）必須是「前一版」或「本版」，否則整支中止、不改任何東西（可重複執行）。
 DO $guard$
-DECLARE v text;
+DECLARE v text; v2 text;
 BEGIN
   SELECT md5(replace(prosrc, E'\r', '')) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.ga_category_table_name(ga_category_kind)');
   IF v IS NULL OR v NOT IN ('350cec3580f168ff8e2e2b35e9e6042a', 'da7312194fa0bed8e5b04094ff551e1c') THEN RAISE EXCEPTION 'ga_category_table_name 不是預期版本（目前 md5 = %），已中止、未做任何修改', v; END IF;
@@ -72,9 +71,11 @@ BEGIN
   SELECT md5(replace(prosrc, E'\r', '')) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.ga_ws_delete_category(ga_category_kind,uuid)');
   IF v IS NULL OR v NOT IN ('62943c9ec39dce63036f71202cdbdcf8', '5bbe0de2a1328e77e5e31c22689d5a9d') THEN RAISE EXCEPTION 'ga_ws_delete_category 不是預期版本（目前 md5 = %），已中止、未做任何修改', v; END IF;
   SELECT md5(replace(prosrc, E'\r', '')) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid)');
-  IF v IS NULL OR v NOT IN ('0ed2ec94f3fe252f2261070ea41a6e42', 'b3134fcad471df475767943e059331eb') THEN RAISE EXCEPTION 'ga_po_make_card 不是預期版本（目前 md5 = %），已中止、未做任何修改', v; END IF;
-  SELECT md5(replace(prosrc, E'\r', '')) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.ga_dev_cleanup_m7m8_purchasing(text)');
-  IF v IS NULL OR v NOT IN ('ba9120d3f1aa6ee576a5686de890bbf2', '6e3f390557b4f1caa34b2c734934b891') THEN RAISE EXCEPTION 'ga_dev_cleanup_m7m8_purchasing 不是預期版本（目前 md5 = %），已中止、未做任何修改', v; END IF;
+  IF v IS NOT NULL AND v NOT IN ('0ed2ec94f3fe252f2261070ea41a6e42', 'b3134fcad471df475767943e059331eb') THEN RAISE EXCEPTION 'ga_po_make_card（10 參數版）不是預期版本（目前 md5 = %），已中止、未做任何修改', v; END IF;
+  -- 第一期 G 組（125）把 ga_po_make_card 改成 12 參數版（加部門、確認單）；兩種簽章擇一存在，M8 都要處理（拿掉 category_id 欄位）。
+  SELECT md5(replace(prosrc, E'\r', '')) INTO v2 FROM pg_proc WHERE oid = to_regprocedure('public.ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid,uuid,uuid)');
+  IF v2 IS NOT NULL AND v2 NOT IN ('0959146ab1ea29e2738635a79d251829', 'd6193e3e331f82c2f6f91363c09e107e') THEN RAISE EXCEPTION 'ga_po_make_card（12 參數版）不是預期版本（目前 md5 = %），已中止、未做任何修改', v2; END IF;
+  IF v IS NULL AND v2 IS NULL THEN RAISE EXCEPTION 'ga_po_make_card 不存在，已中止、未做任何修改'; END IF;
 END $guard$;
 
 -- 備份前一版函式定義（只在現行是前一版時備份；已有備份就保留最初那份）。
@@ -101,10 +102,10 @@ INSERT INTO public.ga_m7m8_function_backups (name, definition)
 SELECT 'ga_b2m8:ga_ws_delete_category(ga_category_kind,uuid)', pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.oid = to_regprocedure('public.ga_ws_delete_category(ga_category_kind,uuid)') AND md5(replace(p.prosrc, E'\r', '')) IN ('62943c9ec39dce63036f71202cdbdcf8')
 ON CONFLICT (name) DO NOTHING;
 INSERT INTO public.ga_m7m8_function_backups (name, definition)
-SELECT 'ga_b2m8:ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid)', pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.oid = to_regprocedure('public.ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid)') AND md5(replace(p.prosrc, E'\r', '')) IN ('0ed2ec94f3fe252f2261070ea41a6e42')
+SELECT 'ga_b2m8:ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid,uuid,uuid)', pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.oid = to_regprocedure('public.ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid,uuid,uuid)') AND md5(replace(p.prosrc, E'\r', '')) = '0959146ab1ea29e2738635a79d251829'
 ON CONFLICT (name) DO NOTHING;
 INSERT INTO public.ga_m7m8_function_backups (name, definition)
-SELECT 'ga_b2m8:ga_dev_cleanup_m7m8_purchasing(text)', pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.oid = to_regprocedure('public.ga_dev_cleanup_m7m8_purchasing(text)') AND md5(replace(p.prosrc, E'\r', '')) IN ('ba9120d3f1aa6ee576a5686de890bbf2')
+SELECT 'ga_b2m8:ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid)', pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.oid = to_regprocedure('public.ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid)') AND md5(replace(p.prosrc, E'\r', '')) IN ('0ed2ec94f3fe252f2261070ea41a6e42')
 ON CONFLICT (name) DO NOTHING;
 
 -- 備份將被刪除的函式（現行本文必須是已知版本）。
@@ -238,11 +239,11 @@ ALTER TABLE public.ga_parts DROP COLUMN IF EXISTS category_id;
 ALTER TABLE public.ga_purchase_order_items DROP COLUMN IF EXISTS equipment_template_id;
 ALTER TABLE public.ga_stock_dispatches DROP COLUMN IF EXISTS equipment_template_id;
 
--- 2. 舊表（子表先刪）：型號範例圖、型號範本、設備分類、舊相容性、舊料件分類、舊卡號流水（含 OPENING-EQUIP 種子分類）
+-- 2. 舊表（子表先刪；舊相容性的外鍵指向型號範本，所以排在型號範本前）：型號範例圖、舊相容性、型號範本、設備分類、舊料件分類、舊卡號流水（含 OPENING-EQUIP 種子分類）
 DROP TABLE IF EXISTS public.ga_equipment_template_label_images;
+DROP TABLE IF EXISTS public.ga_part_compatibilities;
 DROP TABLE IF EXISTS public.ga_equipment_templates;
 DROP TABLE IF EXISTS public.ga_equipment_categories;
-DROP TABLE IF EXISTS public.ga_part_compatibilities;
 DROP TABLE IF EXISTS public.ga_part_categories;
 DROP TABLE IF EXISTS public.ga_asset_code_sequences;
 
@@ -263,6 +264,24 @@ DROP FUNCTION IF EXISTS public.ga_soft_delete_equipment_template(uuid,text);
 DROP FUNCTION IF EXISTS public.ga_ws_template_label_note_set(uuid,text,timestamp with time zone);
 DROP FUNCTION IF EXISTS public.ga_ws_template_label_image_set(uuid,text,text,text,bigint);
 DROP FUNCTION IF EXISTS public.ga_ws_template_label_image_clear(uuid);
+
+-- 備份將被刪除權限碼的角色授權（rollback 依此補回授權；已有備份就保留最初那份）。
+CREATE TABLE IF NOT EXISTS public.ga_m7m8_role_permission_backups (
+  role_code text NOT NULL,
+  permission_code text NOT NULL,
+  is_allowed boolean NOT NULL,
+  backed_up_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (role_code, permission_code)
+);
+ALTER TABLE public.ga_m7m8_role_permission_backups ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.ga_m7m8_role_permission_backups FROM PUBLIC, anon, authenticated;
+INSERT INTO public.ga_m7m8_role_permission_backups (role_code, permission_code, is_allowed)
+SELECT r.code, p.code, rp.is_allowed
+  FROM public.role_permissions rp
+  JOIN public.roles r ON r.id = rp.role_id
+  JOIN public.permissions p ON p.id = rp.permission_id
+ WHERE p.code IN ('general_affairs.equipment_category.manage', 'general_affairs.equipment_category.view', 'general_affairs.equipment_template.manage', 'general_affairs.equipment_template.view', 'general_affairs.facility_category.manage', 'general_affairs.facility_category.view', 'general_affairs.part_category.manage', 'general_affairs.part_category.view')
+ON CONFLICT (role_code, permission_code) DO NOTHING;
 
 -- 4. 權限碼：刪掉 8 個舊碼（role_permissions 一併刪）。審查修正：不再自動把 item_master.view／manage 補給 facility_category.* 的持有者（那會把「設施分類管理」升級成整個商品主檔的查看與管理，也不在使用者決定範圍內）；要不要補，先看 116-118 前置核對的持有者名單、由使用者決定。
 DELETE FROM public.role_permissions WHERE permission_id IN (SELECT id FROM public.permissions WHERE code IN ('general_affairs.equipment_category.manage', 'general_affairs.equipment_category.view', 'general_affairs.equipment_template.manage', 'general_affairs.equipment_template.view', 'general_affairs.facility_category.manage', 'general_affairs.facility_category.view', 'general_affairs.part_category.manage', 'general_affairs.part_category.view'));
@@ -322,6 +341,11 @@ BEGIN
 END;
 $function$;
 
+-- 10 參數版（125 之前）：存在才替換（不再寫 category_id）。
+DO $mk10$
+BEGIN
+  IF to_regprocedure('public.ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid)') IS NOT NULL THEN
+    EXECUTE $mkf$
 CREATE OR REPLACE FUNCTION public.ga_po_make_card(p_part_id uuid, p_store_id uuid, p_location_id uuid, p_serial text, p_receipt_date date, p_unit_price numeric, p_po_id uuid, p_po_item_id uuid, p_receipt_item_id uuid, p_request_id uuid)
  RETURNS uuid
  LANGUAGE plpgsql
@@ -403,68 +427,21 @@ BEGIN
   RETURN v_id;
 END;
 $function$;
+$mkf$;
+  END IF;
+END $mk10$;
 
-CREATE OR REPLACE FUNCTION public.ga_dev_cleanup_m7m8_purchasing(p_marker text DEFAULT '[自動測試]M7M8 T%'::text)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-DECLARE
-  v_po uuid[];
-  v_n integer := 0;
-  v_vendors integer := 0;
-  v_settings integer := 0;
-  v_tests uuid[];
-  v_codes jsonb := '[]'::jsonb;
-  v_c jsonb;
-  v_eq integer := 0;
+-- 12 參數版（125 之後）：把現行定義裡的 category_id 欄位與對應的 NULL 值拿掉再重建（只在還有 category_id 時動手）。
+DO $mk12$
+DECLARE d text; d2 text;
 BEGIN
-  IF p_marker IS NULL OR left(p_marker, 12) <> '[自動測試]M7M8 T' THEN
-    RAISE EXCEPTION '只能清除帶 [自動測試]M7M8 T 標記的測試資料';
+  IF to_regprocedure('public.ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid,uuid,uuid)') IS NOT NULL
+     AND position('inventory_location_id, category_id, name,' IN (SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure('public.ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid,uuid,uuid)'))) > 0 THEN
+    SELECT pg_get_functiondef(oid) INTO d FROM pg_proc WHERE oid = to_regprocedure('public.ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid,uuid,uuid)');
+    d2 := replace(replace(d, 'inventory_location_id, category_id, name,', 'inventory_location_id, name,'), 'p_store_id, p_location_id, NULL, v_part.name', 'p_store_id, p_location_id, v_part.name');
+    IF d2 = d OR position('inventory_location_id, category_id, name,' IN d2) > 0 OR position('p_location_id, NULL, v_part.name' IN d2) > 0 THEN RAISE EXCEPTION 'ga_po_make_card（12 參數版）改寫失敗（定義內容與預期不同），已中止、未做任何修改'; END IF;
+    EXECUTE d2;
   END IF;
-  IF to_regclass('public.ga_purchase_orders') IS NULL THEN RETURN jsonb_build_object('purchase_orders', 0); END IF;
-  SELECT COALESCE(array_agg(id), '{}') INTO v_tests FROM public.profiles WHERE email LIKE 'm7m8-test-%@example.test';
-  SELECT COALESCE(array_agg(DISTINCT o.id), '{}') INTO v_po
-    FROM public.ga_purchase_orders o
-   WHERE o.notes LIKE p_marker
-      OR o.vendor_name_snapshot LIKE p_marker
-      OR o.created_by = ANY (v_tests)
-      OR EXISTS (SELECT 1 FROM public.ga_vendors v WHERE v.id = o.vendor_id AND v.name LIKE p_marker)
-      OR EXISTS (SELECT 1 FROM public.ga_purchase_order_items i LEFT JOIN public.ga_parts p ON p.id = i.part_id
-                  WHERE i.po_id = o.id AND (i.item_name LIKE p_marker OR p.name LIKE p_marker));
-  IF COALESCE(array_length(v_po, 1), 0) > 0 THEN
-    -- 第 4 批 C（到貨驗入與配發）建立的資料表與欄位：存在才處理（動態 SQL，避免函式在 C 套用前就綁死不存在的物件）。
-    IF to_regclass('public.ga_stock_dispatches') IS NOT NULL THEN
-      -- 配發與直接到貨建立的設備（來源是這些採購單，屬測試資料）：先記下它們用掉的資產編號流水，刪設備與附件紀錄，再清掉沒有設備使用的編號流水。
-      EXECUTE 'SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(''c'', left(asset_code, 4), ''d'', purchased_at)), ''[]''::jsonb) FROM public.ga_equipment WHERE source_purchase_order_id = ANY ($1) AND asset_code IS NOT NULL AND purchased_at IS NOT NULL' INTO v_codes USING v_po;
-      EXECUTE 'DELETE FROM public.ga_resource_attachments WHERE resource_id IN (SELECT id FROM public.ga_equipment WHERE source_purchase_order_id = ANY ($1))' USING v_po;
-      EXECUTE 'ALTER TABLE public.ga_property_events DISABLE TRIGGER trg_ga_property_events_immutable'; EXECUTE 'DELETE FROM public.ga_property_events WHERE equipment_id IN (SELECT id FROM public.ga_equipment WHERE source_purchase_order_id = ANY ($1))' USING v_po; EXECUTE 'ALTER TABLE public.ga_property_events ENABLE TRIGGER trg_ga_property_events_immutable'; EXECUTE 'DELETE FROM public.ga_equipment WHERE source_purchase_order_id = ANY ($1)' USING v_po;
-      GET DIAGNOSTICS v_eq = ROW_COUNT;
-      FOR v_c IN SELECT value FROM jsonb_array_elements(v_codes) LOOP
-        DELETE FROM public.ga_card_no_seq s USING public.ga_item_categories ic WHERE ic.id = s.item_category_id AND ic.code = v_c->>'c' AND s.acquired_on = (v_c->>'d')::date
-          AND NOT EXISTS (SELECT 1 FROM public.ga_equipment e WHERE e.deleted_at IS NULL AND e.asset_code LIKE (v_c->>'c') || to_char((v_c->>'d')::date, 'YYYYMMDD') || '%');
-      END LOOP;
-      EXECUTE 'DELETE FROM public.ga_stock_dispatches WHERE po_item_id IN (SELECT id FROM public.ga_purchase_order_items WHERE po_id = ANY ($1))' USING v_po;
-    END IF;
-    IF to_regclass('public.ga_purchase_receipts') IS NOT NULL THEN
-      EXECUTE 'DELETE FROM public.ga_purchase_receipt_items WHERE receipt_id IN (SELECT id FROM public.ga_purchase_receipts WHERE po_id = ANY ($1))' USING v_po;
-      EXECUTE 'DELETE FROM public.ga_purchase_receipts WHERE po_id = ANY ($1)' USING v_po;
-    END IF;
-    ALTER TABLE public.ga_purchase_order_events DISABLE TRIGGER trg_ga_po_events_immutable;
-    DELETE FROM public.ga_purchase_orders WHERE id = ANY (v_po);
-    GET DIAGNOSTICS v_n = ROW_COUNT;
-    ALTER TABLE public.ga_purchase_order_events ENABLE TRIGGER trg_ga_po_events_immutable;
-  END IF;
-  DELETE FROM public.ga_vendors WHERE name LIKE p_marker AND NOT EXISTS (SELECT 1 FROM public.ga_purchase_orders o WHERE o.vendor_id = ga_vendors.id);
-  GET DIAGNOSTICS v_vendors = ROW_COUNT;
-  IF to_regclass('public.ga_workflow_setting_events') IS NOT NULL THEN
-    DELETE FROM public.ga_workflow_setting_events WHERE actor_id = ANY (v_tests);
-    GET DIAGNOSTICS v_settings = ROW_COUNT;
-  END IF;
-  RETURN jsonb_build_object('purchase_orders', v_n, 'vendors', v_vendors, 'setting_events', v_settings, 'equipment', v_eq);
-END;
-$function$;
-
+END $mk12$;
 
 COMMIT;

@@ -30,6 +30,8 @@ const CRED_FILE = path.join(root, '.tmp-check', 'ga-demo-accounts.json');
 const SNAP_FILE = path.join(root, '.tmp-check', 'ga-demo-snapshot.json');
 const MARK = '[示範]';
 const STORE = { store_code: 'DEMO1', store_name: '示範中山店', short_name: '中山店', address: '台北市中山區示範路 100 號', is_active: true };
+// 第二店：只給手冊示範「設施轉到另一家門市」「設備轉移單」用
+const STORE2 = { store_code: 'DEMO2', store_name: '示範大安店', short_name: '大安店', address: '台北市大安區示範路 200 號', is_active: true };
 const ORGS = [
   { code: 'DEMO-ADM', name: '行政部', type: 'department', sort_order: 9001 },
   { code: 'DEMO-FIN', name: '財務部', type: 'department', sort_order: 9002 },
@@ -49,6 +51,11 @@ const PERSONAS = [
       'general_affairs.service_center.access', 'general_affairs.item_master.view', 'general_affairs.item_master.manage',
       'general_affairs.property.manage', 'general_affairs.property.view', 'general_affairs.stocktake.manage', 'general_affairs.stocktake.view',
       'general_affairs.handover.manage', 'general_affairs.equipment.view', 'general_affairs.equipment.manage',
+      // 第二批（採購入庫即建卡、需求單選卡出庫、設備轉移單、設施）
+      'general_affairs.part.view', 'general_affairs.part.manage', 'general_affairs.purchase_review.manage', 'general_affairs.purchase_review.view',
+      'general_affairs.inventory_transaction.manage', 'general_affairs.inventory_location.manage', 'general_affairs.vendor.view',
+      'general_affairs.request.manage', 'general_affairs.request.view_all', 'general_affairs.part_fulfillment.manage', 'general_affairs.part_fulfillment.view',
+      'general_affairs.facility.view', 'general_affairs.facility.manage',
     ],
   },
   {
@@ -64,6 +71,11 @@ const PERSONAS = [
 ];
 
 PERSONAS.push(
+  {
+    key: 'smb', email: 'ga-demo-smb@example.test', fullName: '示範大安店長', jobTitle: '店長', department: null, manages: 'DEMO2',
+    role: { code: 'ga_demo_store_manager', name: '店長（示範）' },
+    perms: ['general_affairs.service_center.access', 'general_affairs.stocktake.count', 'general_affairs.handover.sign'],
+  },
   {
     key: 'buyer', email: 'ga-demo-buyer@example.test', fullName: '示範採購', jobTitle: '採購專員', department: '總務部',
     role: { code: 'ga_demo_buyer', name: '採購人員（示範）' },
@@ -106,7 +118,7 @@ function runSql(sql) {
 
 // 示範資料範圍的 SQL 片段（清除與查核共用）
 const SCOPE = `
-  v_store uuid[] := ARRAY(SELECT id FROM stores WHERE store_code = 'DEMO1');
+  v_store uuid[] := ARRAY(SELECT id FROM stores WHERE store_code IN ('DEMO1', 'DEMO2'));
   v_org uuid[] := ARRAY(SELECT id FROM organization_units WHERE code LIKE 'DEMO-%');
   v_loc uuid[] := ARRAY(SELECT id FROM ga_inventory_locations WHERE code = 'DEMOWH');
   v_emp uuid[] := ARRAY(SELECT id FROM store_employees WHERE employee_code LIKE 'DEMO0%');
@@ -290,7 +302,7 @@ async function ensurePersona(db, p, ids) {
   ok(await db.from('user_roles').insert({ user_id: u.id, role_id: roleId, is_active: true }), '綁角色');
   if (p.manages) {
     ok(await db.from('store_managers').delete().eq('user_id', u.id), '重設店長綁定');
-    ok(await db.from('store_managers').insert({ user_id: u.id, store_id: ids.storeId, role_type: 'store_manager', is_primary: true }), '綁店長');
+    ok(await db.from('store_managers').insert({ user_id: u.id, store_id: p.manages === 'DEMO2' ? ids.store2Id : ids.storeId, role_type: 'store_manager', is_primary: true }), '綁店長');
   }
   return { key: p.key, email: p.email, password, id: u.id, name: p.fullName };
 }
@@ -309,6 +321,8 @@ async function seed(env) {
   }
   let store = ok(await db.from('stores').select('id').eq('store_code', STORE.store_code).maybeSingle(), '查門市');
   if (!store) store = ok(await db.from('stores').insert(STORE).select('id').single(), '建門市');
+  let store2 = ok(await db.from('stores').select('id').eq('store_code', STORE2.store_code).maybeSingle(), '查第二門市');
+  if (!store2) store2 = ok(await db.from('stores').insert(STORE2).select('id').single(), '建第二門市');
   for (const o of ORGS) {
     const ex = ok(await db.from('organization_units').select('id').eq('code', o.code).maybeSingle(), '查組織');
     if (!ex) ok(await db.from('organization_units').insert({ ...o, status: 'active' }), `建組織 ${o.code}`);
@@ -320,7 +334,7 @@ async function seed(env) {
     if (!ex) ok(await db.from('store_employees').insert({ ...e, store_id: null, employment_type: 'full_time', is_active: true, start_date: '2023-04-01' }), `建員工 ${e.employee_code}`);
   }
   const accounts = {};
-  for (const p of PERSONAS) accounts[p.key] = await ensurePersona(db, p, { storeId: store.id });
+  for (const p of PERSONAS) accounts[p.key] = await ensurePersona(db, p, { storeId: store.id, store2Id: store2.id });
   // 人資主管示範角色與帳號：沿用既有腳本
   const hr = spawnSync(process.execPath, [path.join(__dirname, 'seed-ga-demo-hr-role-dev.cjs'), '--with-account'], { cwd: root, encoding: 'utf8' });
   if (hr.status) throw new Error(`人資示範角色建立失敗：${hr.stderr || hr.stdout}`);

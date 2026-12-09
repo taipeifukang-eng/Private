@@ -51,7 +51,7 @@ test('逐筆：只含報修類需求單（添購不算）、設施卡（07）與
   expect(titles).toEqual([m7Name('H-r1'), m7Name('H-r2'), m7Name('H-r3')].sort()); // 設施卡 H-FAC 的 r3 也在內
   const row1 = e.body.data.find((r: any) => r.id === r1.id);
   expect(row1).toMatchObject({ main_status: 'IN_PROGRESS', asset_id: eq.id, asset_name: eq.name, store_code: 'ZT01', work_order: { status: 'PROCESSING', assignee_name: '王處理' } });
-  expect(e.body.permissions).toEqual({ seeAll: true, seeAssignee: true });
+  expect(e.body.permissions).toEqual({ seeAll: true, seeAssignee: true, seeCost: true }); // seeCost：第一期 A 組（119）成本遮罩新增的欄位，總務有 asset_cost.view
   expect(e.body.total).toBe(3);
   // 舊參數 type=facility 等同 equipment（設施併入設備卡，不再單獨分類）
   const f = await get('ga_works', `history?type=facility&${q}`);
