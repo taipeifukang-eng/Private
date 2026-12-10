@@ -171,7 +171,7 @@ async function candidatesFor(ctx: Context, manage: boolean): Promise<{ stores: S
     if (!storeIds.length) return { stores: [], employees: [] };
   }
   let sq: any = ctx.admin.from("stores").select("id, store_code, store_name, short_name").eq("is_active", true).limit(1000);
-  let eq: any = ctx.admin.from("store_employees").select("id, store_id, employee_code, employee_name, current_position, position").eq("is_active", true).limit(800);
+  let eq: any = ctx.admin.from("store_employees").select("id, store_id, employee_code, employee_name, current_position, position").eq("is_active", true).neq("staff_type", "hq").limit(800);
   if (storeIds) {
     sq = sq.in("id", storeIds);
     eq = eq.in("store_id", storeIds);

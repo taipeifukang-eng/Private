@@ -148,7 +148,7 @@ async function loadOnboarding(ctx: Context, storeIds: string[], today: ReturnTyp
 async function loadBirthdays(ctx: Context, flags: ReturnType<typeof homeFlags>, managedStoreIds: string[], today: ReturnType<typeof taipeiDate>) {
   if (!flags.canViewBirthdays) return { visible: false, rows: [] as BirthdayRow[] };
   let rows: BirthdayRow[] = [];
-  const base = () => ctx.admin.from("store_employees").select("employee_code,employee_name,birthday").eq("is_active", true).not("birthday", "is", null);
+  const base = () => ctx.admin.from("store_employees").select("employee_code,employee_name,birthday").eq("is_active", true).neq("staff_type", "hq").not("birthday", "is", null);
   if (flags.isManagerOrAdmin) rows = await all<BirthdayRow>(base);
   else if (managedStoreIds.length) {
     for (const part of chunks(managedStoreIds)) rows.push(...(await all<BirthdayRow>(() => base().in("store_id", part))));

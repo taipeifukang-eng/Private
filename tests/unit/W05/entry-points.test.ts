@@ -57,6 +57,34 @@ describe('員工匯入（E.1、F.1）', () => {
   });
 });
 
+const HQ = { id: '22222222-2222-4222-8222-222222222222', store_code: '0000', store_name: '總部' };
+const UNIT = { id: '33333333-3333-4333-8333-333333333333', code: 'HR01004', name: '總務組', type: 'team' };
+function hqBook(header: string[], rows: unknown[][]): Buffer {
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([header, ...rows]), '員工資料');
+  return Buffer.from(XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }));
+}
+const HQ_HEAD = ['員編', '姓名', '職位', '到職日期', '單位代碼'];
+describe('總部人員範本匯入', () => {
+  it('合法列：放 0000、單位代碼不分大小寫、可留空', () => {
+    const r = parseEmployeeImport(hqBook(HQ_HEAD, [['1234', '甲', '專員', '2026-10-01', 'hr01004'], ['1235', '乙', '專員', '2026-10-01', '']]), [STORE, HQ], 'hq', [UNIT]);
+    expect(r.errors).toEqual([]);
+    expect(r.rows[0]).toMatchObject({ staff_type: 'hq', store_id: HQ.id, store_code: '0000', org_unit_code: 'HR01004', org_unit_name: '總務組' });
+    expect(r.rows[1].org_unit_code).toBe('');
+  });
+  it('沒有單位代碼欄也能匯入', () => {
+    expect(parseEmployeeImport(hqBook(HQ_HEAD.slice(0, 4), [['1234', '甲', '專員', '2026-10-01']]), [HQ], 'hq', []).errors).toEqual([]);
+  });
+  it('單位代碼不存在、缺欄位、找不到總部都白話報錯', () => {
+    const r = parseEmployeeImport(hqBook(HQ_HEAD, [['1234', '甲', '專員', '2026-10-01', 'XX01'], ['1235', '', '專員', '2026-10-01', '']]), [HQ], 'hq', [UNIT]);
+    expect(r.errors).toEqual([{ row: 2, message: '單位代碼 XX01 不存在或已停用' }, { row: 3, message: '缺少姓名' }]);
+    expect(parseEmployeeImport(hqBook(HQ_HEAD, [['1234', '甲', '專員', '2026-10-01', '']]), [STORE], 'hq', []).errors[0].message).toContain('總部');
+  });
+  it('缺少必要欄位標題時整份拒收', () => {
+    expect(() => parseEmployeeImport(hqBook(['姓名', '職位', '到職日期'], []), [HQ], 'hq', [])).toThrow('總部人員範本');
+  });
+});
+
 describe('生日匯入（E.1，只比對既有員編）', () => {
   it('合規員編通過、FKI 與格式錯誤在預覽標示', () => {
     const r = parseBirthdayCsv('員編,姓名,生日\nfk1234,甲,1990-01-05\nFKI001,乙,1990-01-05\nFK12,丙,1990-01-05\nFKPT123,丁,1990/2/3\n', '2026-11-05');
