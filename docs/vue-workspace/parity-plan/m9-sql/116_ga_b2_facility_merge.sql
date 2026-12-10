@@ -1,4 +1,5 @@
 -- 總務整併第二批 M5「設施併入設備卡」（正式區補丁 116，只寫未套用，等使用者同意；對應 DEV 20261207140000_ga_b2_facility_merge.sql；還原檔 116_ga_b2_facility_merge.rollback.sql；驗證檔 116_ga_b2_facility_merge.verify.sql；計畫 ga-consolidation-batch2-plan.md 第 2.2 節 M5；使用者定稿 D3、D9、D10、D11；前置 112、113）。
+-- 2026-12-10 正式區套用前發現：正式區的 ga_resource_attachment_can_read／can_manage 只差空白行（部署時空白行被去掉），邏輯與 DEV 原版相同，所以守衛與備份另外接受正式區 md5 cafff944…／9fed2ce6…。
 -- 白話：設施併入設備卡（管理分類 07）之後，把「設施」這個獨立資產類型從資料庫收掉。舊設施三張表（ga_facilities、ga_facility_categories、ga_facility_templates）與其中資料保留，只是停止新增（批次 3 才 DROP）。
 --   1. 需求單 ga_service_requests：移除 facility_id 欄位（連同外鍵與索引）；resource_type 不再允許 FACILITY；報修標的檢查改成只認設備卡。
 --   2. ga_asset_events、ga_asset_transfers、ga_asset_transfer_moved_requests 的 asset_type 只剩 EQUIPMENT；ga_resource_attachments 的 resource_type 拿掉 FACILITY；移除 ga_asset_transfers_facility_store_only 約束（D10：改由 M2 的 trg_ga_asset_transfers_facility_card_store_only 觸發器與 ga_ws_transfer_create 依「卡的品號屬管理分類 07」判斷，設施卡轉移單 to_kind 必須是 STORE，訊息「設施只能轉到門市」；入庫建卡掛倉庫、需求單出庫轉門市不受此限）。
@@ -47,9 +48,9 @@ BEGIN
   SELECT md5(replace(prosrc, E'\r', '')) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.ga_category_table_name(ga_category_kind)');
   IF v IS NULL OR v NOT IN ('849d9bfac718b5973002c610aa07ace4', '350cec3580f168ff8e2e2b35e9e6042a') THEN RAISE EXCEPTION 'ga_category_table_name 不是預期版本（目前 md5 = %），已中止、未做任何修改', v; END IF;
   SELECT md5(replace(prosrc, E'\r', '')) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.ga_resource_attachment_can_read(text,uuid)');
-  IF v IS NULL OR v NOT IN ('5983577266c262d0234609e224d3b468', '05a6288c320aef2aa1111f7478690edc') THEN RAISE EXCEPTION 'ga_resource_attachment_can_read 不是預期版本（目前 md5 = %），已中止、未做任何修改', v; END IF;
+  IF v IS NULL OR v NOT IN ('5983577266c262d0234609e224d3b468', 'cafff9444cc039fcc73a8486ad9d26a9', '05a6288c320aef2aa1111f7478690edc') THEN RAISE EXCEPTION 'ga_resource_attachment_can_read 不是預期版本（目前 md5 = %），已中止、未做任何修改', v; END IF;
   SELECT md5(replace(prosrc, E'\r', '')) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.ga_resource_attachment_can_manage(text,uuid)');
-  IF v IS NULL OR v NOT IN ('0720165ac9513c31c0b1a607c227d951', 'f5857edbcd1692fa7fb61fe00c088696') THEN RAISE EXCEPTION 'ga_resource_attachment_can_manage 不是預期版本（目前 md5 = %），已中止、未做任何修改', v; END IF;
+  IF v IS NULL OR v NOT IN ('0720165ac9513c31c0b1a607c227d951', '9fed2ce6962082dbd994d34eacb0ce70', 'f5857edbcd1692fa7fb61fe00c088696') THEN RAISE EXCEPTION 'ga_resource_attachment_can_manage 不是預期版本（目前 md5 = %），已中止、未做任何修改', v; END IF;
   SELECT md5(replace(prosrc, E'\r', '')) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.ga_revoke_asset_qr_on_terminal_status()');
   IF v IS NULL OR v NOT IN ('990a9925dc6d6592fc03f1cc60e1d048', '18961074e0ae2e7dae163dfcd4f0a03b') THEN RAISE EXCEPTION 'ga_revoke_asset_qr_on_terminal_status 不是預期版本（目前 md5 = %），已中止、未做任何修改', v; END IF;
   SELECT md5(replace(prosrc, E'\r', '')) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.ga_wo_row(uuid,boolean)');
@@ -107,10 +108,10 @@ INSERT INTO public.ga_m7m8_function_backups (name, definition)
 SELECT 'ga_b2m5:ga_category_table_name(ga_category_kind)', pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.oid = to_regprocedure('public.ga_category_table_name(ga_category_kind)') AND md5(replace(p.prosrc, E'\r', '')) IN ('849d9bfac718b5973002c610aa07ace4')
 ON CONFLICT (name) DO NOTHING;
 INSERT INTO public.ga_m7m8_function_backups (name, definition)
-SELECT 'ga_b2m5:ga_resource_attachment_can_read(text,uuid)', pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.oid = to_regprocedure('public.ga_resource_attachment_can_read(text,uuid)') AND md5(replace(p.prosrc, E'\r', '')) IN ('5983577266c262d0234609e224d3b468')
+SELECT 'ga_b2m5:ga_resource_attachment_can_read(text,uuid)', pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.oid = to_regprocedure('public.ga_resource_attachment_can_read(text,uuid)') AND md5(replace(p.prosrc, E'\r', '')) IN ('5983577266c262d0234609e224d3b468', 'cafff9444cc039fcc73a8486ad9d26a9')
 ON CONFLICT (name) DO NOTHING;
 INSERT INTO public.ga_m7m8_function_backups (name, definition)
-SELECT 'ga_b2m5:ga_resource_attachment_can_manage(text,uuid)', pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.oid = to_regprocedure('public.ga_resource_attachment_can_manage(text,uuid)') AND md5(replace(p.prosrc, E'\r', '')) IN ('0720165ac9513c31c0b1a607c227d951')
+SELECT 'ga_b2m5:ga_resource_attachment_can_manage(text,uuid)', pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.oid = to_regprocedure('public.ga_resource_attachment_can_manage(text,uuid)') AND md5(replace(p.prosrc, E'\r', '')) IN ('0720165ac9513c31c0b1a607c227d951', '9fed2ce6962082dbd994d34eacb0ce70')
 ON CONFLICT (name) DO NOTHING;
 INSERT INTO public.ga_m7m8_function_backups (name, definition)
 SELECT 'ga_b2m5:ga_revoke_asset_qr_on_terminal_status()', pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.oid = to_regprocedure('public.ga_revoke_asset_qr_on_terminal_status()') AND md5(replace(p.prosrc, E'\r', '')) IN ('990a9925dc6d6592fc03f1cc60e1d048')

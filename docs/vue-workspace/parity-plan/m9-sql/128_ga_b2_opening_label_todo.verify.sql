@@ -1,0 +1,6 @@
+-- 唯讀驗證 128_ga_b2_opening_label_todo.sql（只有 SELECT）。共 4 列，每列 ok 應為 true。
+SELECT '函式存在' AS item, to_regprocedure('public.ga_ws_property_opening_import(jsonb,text,text,boolean)') IS NOT NULL AS ok
+UNION ALL SELECT '新片段恰好一處（倉庫卡與有門市的卡出貼標待辦）', COALESCE((SELECT (length(prosrc) - length(replace(prosrc, $n$onboarding = CASE WHEN c.label_spec = 'NONE' THEN 'COMPLETED' WHEN o.holder = 'WAREHOUSE' OR o.store_id IS NOT NULL THEN 'NEEDS_EQUIPMENT_PHOTO' ELSE 'COMPLETED' END$n$, ''))) / length($n$onboarding = CASE WHEN c.label_spec = 'NONE' THEN 'COMPLETED' WHEN o.holder = 'WAREHOUSE' OR o.store_id IS NOT NULL THEN 'NEEDS_EQUIPMENT_PHOTO' ELSE 'COMPLETED' END$n$) = 1 FROM pg_proc WHERE oid = to_regprocedure('public.ga_ws_property_opening_import(jsonb,text,text,boolean)')), false)
+UNION ALL SELECT '舊片段不存在（沒有「無門市就 COMPLETED」的舊規則）', COALESCE((SELECT position($o$onboarding = CASE WHEN c.label_spec = 'NONE' OR o.store_id IS NULL THEN 'COMPLETED'$o$ IN prosrc) = 0 FROM pg_proc WHERE oid = to_regprocedure('public.ga_ws_property_opening_import(jsonb,text,text,boolean)')), false)
+UNION ALL SELECT '函式可執行：空陣列在權限檢查前後都回得出結果（不丟例外）', (SELECT public.ga_ws_property_opening_import('[]'::jsonb, 'verify.xlsx', NULL, true) IS NOT NULL)
+;

@@ -23,7 +23,7 @@ DECLARE
   u_prop uuid; u_none uuid; role_prop uuid; perm_pm uuid;
   v_store text; v_cat text; v_cat2 text; v_loc text; v_part_legacy uuid; v_c3 uuid;
   base jsonb; r jsonb; rows jsonb; v_fp0 text; v_fp1 text; n0 integer; n1 integer; codes text[]; v_key text := 'gaim-' || md5(random()::text);
-  v_src text; v_bad integer; v_cat_id uuid; v_serials integer; v_subs integer[]; v_ids integer;
+  v_src text; v_dept text; v_bad integer; v_cat_id uuid; v_serials integer; v_subs integer[]; v_ids integer;
 BEGIN
   SELECT id INTO u_prop FROM profiles ORDER BY id LIMIT 1;
   SELECT id INTO u_none FROM profiles ORDER BY id OFFSET 1 LIMIT 1;
@@ -168,6 +168,26 @@ BEGIN
   r := public.ga_ws_import_assets(jsonb_build_array('{"kind":"EQUIPMENT","row_no":2,"name":"[GAIM]舊匯入"}'::jsonb, '{"kind":"FACILITY","row_no":3,"name":"[GAIM]舊匯入設施"}'::jsonb), 'x.xlsx', 'gaim-old-' || md5(random()::text), false);
   PERFORM pg_temp.chk('舊 Excel 匯入全部拒收：每列回「已停用」、不寫入', (r->>'ok')::boolean AND NOT (r#>>'{data,committed}')::boolean AND jsonb_array_length(r#>'{data,errors}') = 2 AND (r#>>'{data,errors,0,error}') LIKE '%已停用%'
     AND NOT EXISTS (SELECT 1 FROM ga_equipment WHERE name LIKE '[GAIM]舊匯入%') AND NOT EXISTS (SELECT 1 FROM ga_facilities WHERE name LIKE '[GAIM]舊匯入%'), r::text);
+
+  -- ---------------------------------------------------------------- 補丁 128（2026-12-10）：期初建檔的倉庫卡也要出貼標待辦
+  -- 規則：標籤規格 NONE → COMPLETED；庫存位置（倉庫）→ NEEDS_EQUIPMENT_PHOTO；門市 → NEEDS_EQUIPMENT_PHOTO；總部使用單位 → COMPLETED
+  SELECT code INTO v_dept FROM organization_units WHERE status = 'active' ORDER BY code LIMIT 1;
+  r := pg_temp.imp(u_prop, jsonb_build_array(base || '{"row_no":2,"name":"[GAIM]貼標門市"}', (base - 'store_code') || jsonb_build_object('row_no', 3, 'name', '[GAIM]貼標倉庫', 'location', v_loc)), 'gaim-lbl-' || md5(random()::text), false);
+  PERFORM pg_temp.chk('貼標待辦：期初匯入成功（門市卡＋倉庫卡）', (r->>'ok')::boolean AND (r#>>'{data,committed}')::boolean, r::text);
+  PERFORM pg_temp.chk('貼標待辦：倉庫卡（IN_STOCK）→ NEEDS_EQUIPMENT_PHOTO', EXISTS (SELECT 1 FROM ga_equipment WHERE name = '[GAIM]貼標倉庫' AND status = 'IN_STOCK' AND onboarding_status = 'NEEDS_EQUIPMENT_PHOTO'), (SELECT onboarding_status FROM ga_equipment WHERE name = '[GAIM]貼標倉庫'));
+  PERFORM pg_temp.chk('貼標待辦：門市卡 → NEEDS_EQUIPMENT_PHOTO', EXISTS (SELECT 1 FROM ga_equipment WHERE name = '[GAIM]貼標門市' AND onboarding_status = 'NEEDS_EQUIPMENT_PHOTO'), (SELECT onboarding_status FROM ga_equipment WHERE name = '[GAIM]貼標門市'));
+  PERFORM pg_temp.chk('貼標待辦：兩張卡都在待辦資料來源（onboarding_status 非 COMPLETED）', (SELECT count(*) FROM ga_equipment WHERE name LIKE '[GAIM]貼標%' AND onboarding_status <> 'COMPLETED' AND deleted_at IS NULL) = 2, NULL);
+  UPDATE ga_item_categories SET label_spec = 'NONE' WHERE code = v_cat2;
+  r := pg_temp.imp(u_prop, jsonb_build_array((base || jsonb_build_object('item_category_code', v_cat2, 'row_no', 2, 'name', '[GAIM]免貼標門市')),
+                                              (base - 'store_code') || jsonb_build_object('item_category_code', v_cat2, 'row_no', 3, 'name', '[GAIM]免貼標倉庫', 'location', v_loc)), 'gaim-lbl2-' || md5(random()::text), false);
+  PERFORM pg_temp.chk('貼標待辦：標籤規格 NONE 的卡（門市與倉庫）→ COMPLETED', (r->>'ok')::boolean AND (SELECT count(*) FROM ga_equipment WHERE name LIKE '[GAIM]免貼標%' AND onboarding_status = 'COMPLETED') = 2, r::text);
+  IF v_dept IS NOT NULL THEN
+    r := pg_temp.imp(u_prop, jsonb_build_array((base - 'store_code') || jsonb_build_object('row_no', 2, 'name', '[GAIM]貼標總部', 'department', v_dept)), 'gaim-lbl3-' || md5(random()::text), false);
+    PERFORM pg_temp.chk('貼標待辦：總部使用單位的卡 → COMPLETED', (r->>'ok')::boolean AND EXISTS (SELECT 1 FROM ga_equipment WHERE name = '[GAIM]貼標總部' AND use_department_id IS NOT NULL AND onboarding_status = 'COMPLETED'), r::text);
+  ELSE
+    PERFORM pg_temp.chk('貼標待辦：總部使用單位的卡 → COMPLETED（DEV 沒有可用組織單位，略過）', true, NULL);
+  END IF;
+  PERFORM pg_temp.chk('貼標待辦：函式本文含 128 的新規則', (SELECT position($q$WHEN o.holder = 'WAREHOUSE' OR o.store_id IS NOT NULL THEN 'NEEDS_EQUIPMENT_PHOTO'$q$ IN prosrc) > 0 FROM pg_proc WHERE oid = to_regprocedure('public.ga_ws_property_opening_import(jsonb,text,text,boolean)')), NULL);
 
   RAISE EXCEPTION 'GAIM_RESULT:%', (SELECT jsonb_agg(jsonb_build_object('item', item, 'ok', ok, 'detail', CASE WHEN ok THEN NULL ELSE left(detail, 400) END) ORDER BY n) FROM t_res);
 END $$;

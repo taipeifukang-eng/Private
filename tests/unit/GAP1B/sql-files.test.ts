@@ -63,13 +63,20 @@ describe('GAP1B md5 守衛', () => {
   const sql = read(`${DEV}.sql`);
   const bodies = functionBodies(sql);
   it('6 個被替換函式：守衛接受「前一版」與「本版」，本版 md5 與檔內函式本文一致', () => {
-    for (const fn of REPLACED) {
+    for (const fn of REPLACED.filter((x) => x !== 'ga_ws_property_opening_import')) {
       expect(bodies[fn], `${fn} 本文`).toBeTruthy();
       const guard = sql.match(new RegExp(`IF v IS NULL OR v NOT IN \\('([0-9a-f]{32})', '([0-9a-f]{32})'\\) THEN RAISE EXCEPTION '${fn} 不是預期版本`));
       expect(guard, `${fn} 守衛`).toBeTruthy();
       expect(guard![1], `${fn} 前一版`).toBe(PREV_MD5[fn]);
       expect(guard![2], `${fn} 本版`).toBe(bodies[fn]);
     }
+  });
+  it('ga_ws_property_opening_import：守衛接受 115 版、115 版套 128 後、120 舊版、本版（含 128 貼標規則）；本版 md5 與檔內本文一致', () => {
+    const body = bodies.ga_ws_property_opening_import;
+    expect(body).toBe('f5b8bb8e75acad5c8b0541fc10841621');
+    expect(sql).toContain("IF v IS NULL OR v NOT IN ('b7260399c35c43530ef6f19c9c25e8f2', 'd135c2bfa5465be0ec80e284978407b4', '26a843e6541d2daa75b039080666e75d', 'f5b8bb8e75acad5c8b0541fc10841621') THEN RAISE EXCEPTION 'ga_ws_property_opening_import 不是預期版本");
+    expect(sql).toContain("WHEN o.holder = 'WAREHOUSE' OR o.store_id IS NOT NULL THEN 'NEEDS_EQUIPMENT_PHOTO' ELSE 'COMPLETED' END");
+    expect(sql).not.toContain("OR o.store_id IS NULL THEN 'COMPLETED'");
   });
   it('備份先於替換：6 個函式都備份到 ga_m7m8_function_backups（鍵 ga_p1b:）且只備份前一版', () => {
     const idxBackup = sql.indexOf("INSERT INTO public.ga_m7m8_function_backups");

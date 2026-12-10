@@ -57,6 +57,7 @@ SELECT 'count', '採購品項 DIRECT_ASSET 筆數', (SELECT count(*)::text FROM 
 UNION ALL
 SELECT 'count', '總部組織單位 FK-HQ', (SELECT count(*)::text FROM organization_units WHERE code = 'FK-HQ'), '1', true;
 
+-- 【順序註記】正式區順序 109→118→128→119→…→125：120 套用前 128 已套用，ga_ws_property_opening_import 的現行 md5 會是「115 版套 128 後」d135c2bf…（本核對的 ok 兩者都接受）；120 的 md5 守衛同樣接受 b7260399…（115 版）與 d135c2bf…（115 版套 128 後）。
 -- ==== 120（第一期 B 組：DPOS 貨號、歷史價含稅別與 3 筆、採購列表請款燈號）套用前唯讀核對（只有 SELECT；與上面的核對分開執行，同樣用 BEGIN READ ONLY … ROLLBACK 包起來）====
 -- 預期值是 DEV 在第二批 112～117b 之後這 6 個函式的本文 md5（2026-12-08 於 DEV 取得，忽略 CR）。正式區套用 120 前必須實測：
 --   任何一列 ok 為 false，就先查原因，不要硬套（補丁的 md5 守衛也會整支中止）。120 套用後重跑，這些列會顯示 ok=false（已是新版，請改看 120_ga_p1b_dpos_price_light.verify.sql）。
@@ -69,7 +70,7 @@ WITH fn(label, sig, expect) AS (VALUES
  ('120 ga_ws_update_part_guarded', 'public.ga_ws_update_part_guarded(uuid,jsonb,timestamp with time zone)', '1a5e1a314b9aa0a742d919a25d155fbd'),
  ('120 ga_ws_property_opening_import', 'public.ga_ws_property_opening_import(jsonb,text,text,boolean)', 'b7260399c35c43530ef6f19c9c25e8f2')
 )
-SELECT 'md5' AS kind, fn.label AS item, COALESCE(md5(replace(p.prosrc, E'\r', '')), '(函式不存在)') AS got, fn.expect AS expect, COALESCE(md5(replace(p.prosrc, E'\r', '')) = fn.expect, false) AS ok
+SELECT 'md5' AS kind, fn.label AS item, COALESCE(md5(replace(p.prosrc, E'\r', '')), '(函式不存在)') AS got, fn.expect AS expect, COALESCE(md5(replace(p.prosrc, E'\r', '')) = fn.expect OR (fn.label = '120 ga_ws_property_opening_import' AND md5(replace(p.prosrc, E'\r', '')) = 'd135c2bfa5465be0ec80e284978407b4'), false) AS ok
   FROM fn LEFT JOIN pg_proc p ON p.oid = to_regprocedure(fn.sig)
 UNION ALL SELECT 'prereq', '120 前置：ga_parts.label_position_note 存在（112～117b 已套用）', (SELECT count(*)::text FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ga_parts' AND column_name = 'label_position_note'), '1', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ga_parts' AND column_name = 'label_position_note')
 UNION ALL SELECT 'prereq', '120 前置：採購單有 price_mode、稅率欄位', (SELECT count(*)::text FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ga_purchase_orders' AND column_name IN ('price_mode', 'tax_rate')), '2', (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ga_purchase_orders' AND column_name IN ('price_mode', 'tax_rate')) = 2

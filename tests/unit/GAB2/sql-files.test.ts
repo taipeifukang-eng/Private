@@ -755,3 +755,51 @@ describe('GAB2 審查修正（117b）', () => {
     expect(read('docs/vue-workspace/parity-plan/m9-sql/113_ga_b2_card_from_part.verify.sql')).toContain("IN ('aec5baa93adf4f1b5cb979cc2a687f7b', '20bf3b680c02fca247a22b21f753a6b5', 'afe6f1d2a47e218e4815b4d1c7447c67')");
   });
 });
+
+describe('GAB2 補丁 128（期初建檔倉庫卡也出貼標待辦）', () => {
+  const dev = 'supabase/workspace-dev/20261210100000_ga_b2_opening_label_todo';
+  const prod = 'docs/vue-workspace/parity-plan/m9-sql/128_ga_b2_opening_label_todo';
+  const OLD = "onboarding = CASE WHEN c.label_spec = 'NONE' OR o.store_id IS NULL THEN 'COMPLETED' ELSE 'NEEDS_EQUIPMENT_PHOTO' END";
+  const NEW = "onboarding = CASE WHEN c.label_spec = 'NONE' THEN 'COMPLETED' WHEN o.holder = 'WAREHOUSE' OR o.store_id IS NOT NULL THEN 'NEEDS_EQUIPMENT_PHOTO' ELSE 'COMPLETED' END";
+  const count = (s: string, sub: string) => s.split(sub).length - 1;
+  it('五個檔案與套用腳本都存在、LF、無 NUL；套用腳本有環境守衛與 rollback 開關', () => {
+    for (const f of [`${dev}.sql`, `${dev}.rollback.sql`, `${prod}.sql`, `${prod}.rollback.sql`, `${prod}.verify.sql`]) {
+      const t = read(f);
+      expect(t.length, f).toBeGreaterThan(200);
+      expect(t.includes('\r'), `${f} 含 CR`).toBe(false);
+      expect(t.includes('\0'), `${f} 含 NUL`).toBe(false);
+    }
+    const s = read('scripts/apply-workspace-ga-b2-opening-label-todo-dev.cjs');
+    expect(s).toContain('assertDevEnvironment');
+    expect(s).toContain('startsWith("mjpd")');
+    expect(s).toContain('--rollback');
+    expect(s).toContain('20261210100000_ga_b2_opening_label_todo');
+  });
+  it('正式區與 DEV 本體一致；交易包起來；舊片段恰好一次才替換、已套用不動、備份鍵 ga_b2_128', () => {
+    const body = (t: string) => t.slice(t.indexOf('BEGIN;')).replace(/\s+/g, ' ');
+    expect(body(read(`${prod}.sql`))).toBe(body(read(`${dev}.sql`)));
+    expect(body(read(`${prod}.rollback.sql`))).toBe(body(read(`${dev}.rollback.sql`)));
+    const t = read(`${prod}.sql`);
+    expect(t).toMatch(/BEGIN;\nSET LOCAL lock_timeout = '10s';/);
+    expect(t.trimEnd().endsWith('COMMIT;')).toBe(true);
+    expect(t).toContain(OLD);
+    expect(t).toContain(NEW);
+    expect(t).toContain('pg_get_functiondef');
+    expect(t).toContain('n_old <> 1 OR n_new <> 0');
+    expect(t).toContain("'ga_b2_128:ga_ws_property_opening_import(jsonb,text,text,boolean)'");
+    expect(t).toContain('ga_m7m8_function_backups');
+  });
+  it('115 檔恰好含一次舊片段（不被改動）；120 檔已內含 128 的新規則（正式區順序 128 先於 120，120 不得把規則蓋回舊版）', () => {
+    expect(count(read('supabase/workspace-dev/20261207130000_ga_b2_opening_import_v3.sql'), OLD)).toBe(1);
+    expect(count(read('supabase/workspace-dev/20261208110000_ga_p1b_dpos_price_light.sql'), OLD)).toBe(0);
+    expect(count(read('supabase/workspace-dev/20261208110000_ga_p1b_dpos_price_light.sql'), NEW)).toBe(1);
+    expect(count(read('docs/vue-workspace/parity-plan/m9-sql/120_ga_p1b_dpos_price_light.sql'), NEW)).toBe(1);
+  });
+  it('規則：NONE 不出待辦、倉庫與門市出待辦、其餘（總部使用單位）不出待辦；verify 唯讀', () => {
+    expect(NEW).toMatch(/label_spec = 'NONE' THEN 'COMPLETED' WHEN o\.holder = 'WAREHOUSE' OR o\.store_id IS NOT NULL THEN 'NEEDS_EQUIPMENT_PHOTO' ELSE 'COMPLETED'/);
+    const v = read(`${prod}.verify.sql`);
+    expect(v).not.toMatch(WRITE);
+    expect(v).toContain(NEW);
+    expect(read(`${prod}.rollback.sql`)).toContain('DELETE FROM public.ga_m7m8_function_backups');
+  });
+});

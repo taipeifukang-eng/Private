@@ -41,7 +41,7 @@ BEGIN
   SELECT md5(replace(prosrc, E'\r', '')) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.ga_ws_update_part_guarded(uuid,jsonb,timestamp with time zone)');
   IF v IS NULL OR v NOT IN ('1a5e1a314b9aa0a742d919a25d155fbd', '5cfd2a42d1610f3359620ee0ff6c783b') THEN RAISE EXCEPTION 'ga_ws_update_part_guarded 不是預期版本（目前 md5 = %），已中止、未做任何修改', v; END IF;
   SELECT md5(replace(prosrc, E'\r', '')) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.ga_ws_property_opening_import(jsonb,text,text,boolean)');
-  IF v IS NULL OR v NOT IN ('b7260399c35c43530ef6f19c9c25e8f2', '26a843e6541d2daa75b039080666e75d') THEN RAISE EXCEPTION 'ga_ws_property_opening_import 不是預期版本（目前 md5 = %），已中止、未做任何修改', v; END IF;
+  IF v IS NULL OR v NOT IN ('b7260399c35c43530ef6f19c9c25e8f2', 'd135c2bfa5465be0ec80e284978407b4', '26a843e6541d2daa75b039080666e75d', 'f5b8bb8e75acad5c8b0541fc10841621') THEN RAISE EXCEPTION 'ga_ws_property_opening_import 不是預期版本（目前 md5 = %），已中止、未做任何修改', v; END IF;
 END $guard$;
 
 -- 備份前一版函式定義（只在現行是前一版時備份；已有備份就保留最初那份）。
@@ -68,7 +68,7 @@ INSERT INTO public.ga_m7m8_function_backups (name, definition)
 SELECT 'ga_p1b:ga_ws_update_part_guarded(uuid,jsonb,timestamp with time zone)', pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.oid = to_regprocedure('public.ga_ws_update_part_guarded(uuid,jsonb,timestamp with time zone)') AND md5(replace(p.prosrc, E'\r', '')) = '1a5e1a314b9aa0a742d919a25d155fbd'
 ON CONFLICT (name) DO NOTHING;
 INSERT INTO public.ga_m7m8_function_backups (name, definition)
-SELECT 'ga_p1b:ga_ws_property_opening_import(jsonb,text,text,boolean)', pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.oid = to_regprocedure('public.ga_ws_property_opening_import(jsonb,text,text,boolean)') AND md5(replace(p.prosrc, E'\r', '')) = 'b7260399c35c43530ef6f19c9c25e8f2'
+SELECT 'ga_p1b:ga_ws_property_opening_import(jsonb,text,text,boolean)', pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.oid = to_regprocedure('public.ga_ws_property_opening_import(jsonb,text,text,boolean)') AND md5(replace(p.prosrc, E'\r', '')) IN ('b7260399c35c43530ef6f19c9c25e8f2', 'd135c2bfa5465be0ec80e284978407b4')
 ON CONFLICT (name) DO NOTHING;
 
 -- ================================================================ 1. DPOS 貨號欄位
@@ -687,7 +687,7 @@ BEGIN
     -- 財產判斷（列帳／列管／不編號）、使用年限、資產分類碼
     UPDATE pg_temp._ga_oi o SET plife = COALESCE(o.life, c.default_useful_life_years), pclass = COALESCE(o.class, c.default_asset_class_code),
                         ptype = ga_property_judge(o.gross, COALESCE(o.life, c.default_useful_life_years), COALESCE(c.is_info_storage, false), v_ledger, v_control, v_minlife),
-                        onboarding = CASE WHEN c.label_spec = 'NONE' OR o.store_id IS NULL THEN 'COMPLETED' ELSE 'NEEDS_EQUIPMENT_PHOTO' END
+                        onboarding = CASE WHEN c.label_spec = 'NONE' THEN 'COMPLETED' WHEN o.holder = 'WAREHOUSE' OR o.store_id IS NOT NULL THEN 'NEEDS_EQUIPMENT_PHOTO' ELSE 'COMPLETED' END
       FROM ga_item_categories c WHERE o.err IS NULL AND c.id = o.eff_cat;
     UPDATE pg_temp._ga_oi SET err = '需要財產編號但沒有資產分類碼，請選擇資產分類碼' WHERE err IS NULL AND ptype <> 'NONE' AND pclass IS NULL;
     UPDATE pg_temp._ga_oi SET err = format('找不到資產分類碼「%s」（11 到 91）', pclass) WHERE err IS NULL AND ptype <> 'NONE' AND NOT EXISTS (SELECT 1 FROM ga_asset_classes a WHERE a.code = pclass);

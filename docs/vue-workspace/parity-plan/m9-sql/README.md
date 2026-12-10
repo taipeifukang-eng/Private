@@ -481,6 +481,8 @@
 
 ## 第一期第一批 120（B 組：DPOS 貨號、歷史價含稅別與 3 筆、採購列表請款燈號；2026-12-08；DEV 已實跑，正式區只寫未套用，等使用者逐次同意；規格 `../ga-phase1-spec.md` 第 2.2 節）
 
+- **套用順序與前置（2026-12-10 相容調整）**：前置為 112～118、128 已套用；正式區順序 109→…→117→117b→118→128→119→120→121→122→123→124→125。 本補丁的 `ga_ws_property_opening_import` 本文已含 128 的貼標規則（`label_spec=NONE`→完成；倉庫卡或有門市→待拍設備照；其餘總部使用單位→完成），本版 md5 `f5b8bb8e75acad5c8b0541fc10841621`（＝DEV 現況）；md5 守衛接受 115 版 `b7260399…`、115 版套 128 後 `d135c2bf…`、120 舊版 `26a843e6…`、本版 `f5b8bb8e…`；備份在現行是 `b7260399…`／`d135c2bf…` 時才做。verify 的本版 md5 已改 `f5b8bb8e…`。
+
 - **120 `ga_p1b_dpos_price_light`**（DEV `20261208110000_ga_p1b_dpos_price_light.sql`，`node scripts/apply-workspace-ga-p1b-dpos-price-light-dev.cjs`，加 `--rollback` 還原；正式區 `120_ga_p1b_dpos_price_light.sql／.rollback.sql／.verify.sql`；前置：第二批 112～117b 已套用，套用順序 119 → 120 → 121 → 122，各補丁彼此無資料依賴）。
   - **DPOS 貨號**：`ga_parts.dpos_code`（選填、不唯一；空白存 NULL，有值去前後空白、1～60 字的檢查條件）＋非唯一索引（專案沒有 `pg_trgm`，搜尋用 ILIKE）。新函式 `ga_ws_part_dpos_dup(p_dpos, p_exclude_part)`：回傳已使用同一貨號的品號（只提示、不擋存）。`ga_ws_update_part_guarded` 白名單加 `dpos_code`。
   - **歷史價**：`ga_ws_po_price_history` 每筆多回傳 `price_mode`、`tax_rate`、`unit_price_untaxed`、`unit_price_gross`（採購單本來就存計價方式與稅率，**不加欄位、不回填**；含稅單價在含稅計價單用已存的、未稅計價單用「未稅 × (1＋該單稅率)」）。顯示筆數預設 3：`ga_ws_po_price_history`、`ga_ws_po_settings_get` 的 COALESCE 預設由 5 改 3；設定值 `po_price_history_limit` **只在「值是 5、沒有修改人、沒有任何修改紀錄」時改成 3**，已調整過的不動（`.rollback.sql` 同樣只動沒被改過的）。
@@ -494,6 +496,8 @@
   - **風險**：舊 `price_history_limit` 若有人在 DEV 手動改回 5 但沒走設定視窗（沒有修改人），套用時會被改成 3（正式區請先看核對區塊的「歷史價筆數設定」那一列）；列表燈號只新增欄位，不改既有篩選；C 組日後若改動額度規則，必須連同 `ga_pay_po_claimed` 與 `ga_pay_po_light_map` 一併處理。
 
 ## 第一期第一批 119（A 組：設備與財產購入／取得金額遮罩；2026-12-08；DEV 已實跑，正式區只寫未套用，等使用者逐次同意；規格 `../ga-phase1-spec.md` 第 2.1 節）
+
+- **套用順序與前置（2026-12-10 相容調整）**：前置為 112～118、128 已套用；正式區順序 109→…→117→117b→118→128→119→120→121→122→123→124→125。 119 不碰 118 刪除的欄位或表，也不與 118／128 改寫的函式重疊，無需調整。
 
 - **119 `ga_p1a_cost_mask`**（DEV `20261208100000_ga_p1a_cost_mask.sql`，`node scripts/apply-workspace-ga-p1a-cost-mask-dev.cjs`，加 `--rollback` 還原；前置：整併第二批 112～117b 已套用，118 前後皆可）：
   - **新權限碼** `general_affairs.asset_cost.view`（顯示名稱「看設備與財產購入／取得金額」）。沒有這個權限，新舊版設備清冊與詳情、財產目錄與匯出、建檔確認、需求單選卡出庫的金額欄位，由伺服器連鍵都不送出；畫面看不到欄位就不顯示欄位與表頭。
@@ -512,6 +516,8 @@
 
 ## 第一期第一批 122（D 組：閉店門市帳單不擋、門市統編歷史、歇業提醒；2026-12-08；DEV 已實跑，正式區只寫未套用，等使用者逐次同意；規格 `../ga-phase1-spec.md` 第 2.4 節）
 
+- **套用順序與前置（2026-12-10 相容調整）**：前置為 112～118、128 已套用；正式區順序 109→…→117→117b→118→128→119→120→121→122→123→124→125。 不引用 118 刪除的欄位或表，也不與 118／128 改寫的函式重疊，無需調整。
+
 - **122 `ga_p1d_store_tax_history`**（DEV `20261208130000_ga_p1d_store_tax_history.sql`，`node scripts/apply-workspace-ga-p1d-store-tax-history-dev.cjs`，加 `--rollback` 還原；正式區 `122_ga_p1d_store_tax_history.sql／.rollback.sql／.verify.sql`；前置：水電帳單、買受人拆單（`ga_ub_buyer_split`）、組織門市（`vue_stores`）已套用；**不依賴也不引用第二批 118 刪的舊表**；與 119～121 彼此無資料依賴）：
   - **門市統編歷史**：新表 `ga_store_tax_ids`（一間門市同一統編一筆區間、一間門市最多一筆「使用中」；來源 `RELOCATION`／`BUYER_MAP`／`MANUAL`；RLS：水電檢視／管理或組織管理者可讀，寫入走函式）。**回填**：現行 `ga_buyer_company_stores` → 使用中的區間；`ga_buyer_company_store_events` 的移轉／清除事件 → 已結束區間（事件記錄不到的舊統編，verify 的 info 列列出「已閉店且沒有統編歷史的門市數」，要人工補登）；回填只在表是空的時候做一次。之後買受人對照有任何異動，由觸發器 `trg_ga_store_tax_sync` 自動同步（不必改對照儲存函式）。
   - **搬遷（`workspace_store_mutate` 整函式替換）**：搬遷紀錄新增 `old_tax_id`、`new_tax_id`（8 碼數字＋檢查碼）。`relocate` 填新統編 → 同一交易內結束目前統編區間、新增新統編區間、依統編找啟用中的買受人公司（找不到要同時填新公司名稱，系統新增公司並留公司事件）、更新門市預設買受人對照（寫對照變更事件）；沒填新統編就完全不動統編與對照；只改統編不改門市資料也算有變更。`history-add`（補建沿革）可補舊／新統編，**只補歷史區間，不改目前門市主檔與對照**。新增 `tax-add`（補登舊統編）與 `tax-delete`（只能刪手動補登的）。**更新對照只影響之後新建的帳單與請款單，已建立的不回頭改**（畫面有提示）。
@@ -527,6 +533,8 @@
   - **軟提醒說明**：`ga_ws_ub_save` 對登入者開放，有水電管理權限的人若直接呼叫資料庫函式，可自行帶 `tax_check` 略過歇業查核；因為「我已評估」本來就由使用者自行勾選，視為軟提醒，不是安全邊界。日後若要鎖死，改成只開給 `service_role`、由 API 轉呼叫。
 
 ## 第一期第一批 121（C 組：請款單六狀態、使用單位與費用類別；2026-12-08；DEV 已實跑，正式區只寫未套用，等使用者逐次同意；規格 `../ga-phase1-spec.md` 第 1.2、1.3、2.3 節）
+
+- **套用順序與前置（2026-12-10 相容調整）**：前置為 112～118、128 已套用；正式區順序 109→…→117→117b→118→128→119→120→121→122→123→124→125。 不引用 118 刪除的欄位或表，也不與 118／128 改寫的函式重疊，無需調整。
 
 - **121 `ga_p1c_payment_six_status`**（DEV `20261208120000_ga_p1c_payment_six_status.sql`，`node scripts/apply-workspace-ga-p1c-payment-six-status-dev.cjs`，加 `--rollback` 還原；正式區 `121_ga_p1c_payment_six_status.sql／.rollback.sql／.verify.sql`；前置：第二批 112～118 已套用；套用順序 119 → 120 → 121 → 122，彼此無資料相依，但請款相關函式只有 121 會替換）
   - **六狀態**：草稿 `DRAFT`、待送簽 `PENDING_SIGN`、已送財會 `SENT_TO_FINANCE`、退回補件 `RETURNED`、已付款 `PAID`、已作廢 `VOID`。流程不可跳步：`DRAFT→PENDING_SIGN→SENT_TO_FINANCE→PAID`；待送簽、已送財會可退回補件（原因必填）；補完送回待送簽（不能直接回已送財會）；除已作廢外都可作廢（草稿以外必填原因）。守衛函式 `ga_pay_request_guard` 內建轉換表，直接改資料庫的跳步一樣被擋。新動作 `send_finance`、`resubmit`、`set_dimensions`；`return` 改義為退回補件；`mark_paid` 只能從已送財會；錯誤碼 `BAD_TRANSITION`（附目前狀態與可做的動作）、`RETURN_REASON_REQUIRED`、`DIMENSION_REQUIRED`、`DIMENSION_LOCKED`、`CATEGORY_IN_USE`。每次狀態變更寫不可修改的事件（誰、何時、原因）。
@@ -562,3 +570,11 @@
 ## 127：周伊黛（FK0309）員工主檔修正（2026-12-10 使用者確認後已套用到正式區）
 
 - `m9-sql/127_fk0309_record_fix.sql`：停用沒有門市的舊「督導」列；0044B 通河那筆職位從「新人」改為「店長」（她 2026-10-01 起任 0044B 店長）。以 id 指定並守衛原狀態，還原敘述寫在檔頭。只改資料，不動結構。
+
+## 128：期初建檔匯入的倉庫卡也出貼標待辦（2026-12-10 使用者決定，推翻 D17 補充「期初倉庫卡不出待辦」；DEV 已套用，正式區未套用）
+
+- 檔案：`m9-sql/128_ga_b2_opening_label_todo.sql`、`.rollback.sql`、`.verify.sql`；DEV `supabase/workspace-dev/20261210100000_ga_b2_opening_label_todo.sql`（含 rollback）；套用腳本 `node scripts/apply-workspace-ga-b2-opening-label-todo-dev.cjs [--rollback|--verify]`。
+- 規則：`ga_ws_property_opening_import` 的初始貼標狀態——標籤規格 NONE → COMPLETED；保管在庫存位置（holder = WAREHOUSE）或有門市 → NEEDS_EQUIPMENT_PHOTO；總部使用單位等其餘 → COMPLETED。
+- 做法：字串替換，不整支重寫。讀 `pg_get_functiondef`，舊片段必須恰好出現一次才替換，已含新片段就不動（可重複執行），兩者都不是就中止；替換前備份到 `ga_m7m8_function_backups`（鍵 `ga_b2_128:<簽章>`）；rollback 用反向字串替換並清掉備份。
+- 前置：115 已套用。與 120 的關係：115 版與 120 版都含這一段，所以 128 可在 120 之前或之後套；**若在 128 之後才套 120，120 必須已改成含同樣規則**（否則 120 會蓋回舊規則，且 120 的 md5 守衛會因本文不同而中止），下一階段處理。128 套用後函式本文 md5 會變：115 版 → `d135c2bfa5465be0ec80e284978407b4`；120 版 → `f5b8bb8e75acad5c8b0541fc10841621`（120 verify 與 115 verify 的「是本版」md5 列需接受這兩個新值）。
+- **正式區套用紀錄（2026-12-10～11，使用者同意「照建議套、可配合 125」並選擇往前部署）**：依序套用 109→110→111→112→113→114→115→116→117→117b→118→128→119→120→121→122，每支套完跑 verify 全 true；分段核對（112-113、114-115、116-118、99-106 內 119～122 段）。116 套用前發現正式區 `ga_resource_attachment_can_read／can_manage` 只差空白行（md5 cafff944…／9fed2ce6…），已讓 116 守衛與備份接受；121 前後請款單 4 筆、合計 36,420、狀態 DRAFT=2／PAID=2、被請款單標已繳的水電帳單 4 筆皆不變；套完確認總務防刪觸發器都是啟用（O）。123～125 仍未套用。
