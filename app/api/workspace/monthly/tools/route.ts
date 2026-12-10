@@ -39,9 +39,13 @@ export async function GET(request: Request) {
       const q = (p.get('q') || '').trim().slice(0,60).replace(/[%_,().]/g, '');
       if (!q) return respond({ records: [] });
       // Only a temporary, minimal picker; never expose the personnel master record.
-      const records = checked(await ctx.admin.from('store_employees').select('employee_code,employee_name,position,is_pharmacist').or(`employee_code.ilike.%${q}%,employee_name.ilike.%${q}%`).order('employee_code').limit(30));
+      const records = checked(await ctx.admin.from('store_employees').select('employee_code,employee_name,position,is_pharmacist').neq('staff_type','hq').or(`employee_code.ilike.%${q}%,employee_name.ilike.%${q}%`).order('employee_code').limit(30));
       const manual = checked(await ctx.admin.from('monthly_staff_status').select('employee_code,employee_name,position,is_pharmacist').eq('is_manually_added',true).or(`employee_code.ilike.%${q}%,employee_name.ilike.%${q}%`).limit(30)) || [];
-      const byCode = new Map(); for (const r of [...(records || []),...manual]) if(r.employee_code && !byCode.has(r.employee_code)) byCode.set(r.employee_code,r);
+      // 總部人員（staff_type='hq'）不進月結手動加人：手動列若員編屬於總部主檔、且沒有門市主檔列，一併排除。
+      const manualCodes = (manual as any[]).map(r => r.employee_code).filter(Boolean);
+      const hqCodes = new Set<string>(manualCodes.length ? (checked(await ctx.admin.from('store_employees').select('employee_code').eq('staff_type','hq').in('employee_code',manualCodes)) || []).map((r:any)=>r.employee_code) : []);
+      const storeCodes = new Set<string>((records || []).map((r:any)=>r.employee_code));
+      const byCode = new Map(); for (const r of [...(records || []),...(manual as any[]).filter(r => !hqCodes.has(r.employee_code) || storeCodes.has(r.employee_code))]) if(r.employee_code && !byCode.has(r.employee_code)) byCode.set(r.employee_code,r);
       return respond({ records: Array.from(byCode.values()).slice(0,30) });
     }
     if (op === 'allowance') {

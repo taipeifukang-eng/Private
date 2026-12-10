@@ -10,6 +10,12 @@ type EmployeeSource = {
   last_movement_date: string | null;
   /** H.4：員工主檔階段（新人／行政才有值），跟著升職異動自動更新。 */
   newbie_level?: string | null;
+  /** 人員類別：store 門市人員／hq 總部人員；舊資料或沒有此欄位一律視為 store。 */
+  staff_type?: string | null;
+  org_unit_id?: string | null;
+  /** 關聯讀出的門市與單位（GET 清單用）；沒帶時 store_name／org_unit_label 為 null。 */
+  store?: { store_name?: string | null } | null;
+  org_unit?: { code?: string | null; name?: string | null } | null;
 };
 
 type MonthlyStaffStatusSource = {
@@ -83,6 +89,8 @@ export function employeeDirectory(storeEmployees: EmployeeSource[], allStatuses:
       birthday: preferred.birthday || fallback.birthday,
       current_position: preferred.current_position || fallback.current_position,
       newbie_level: preferred.newbie_level || (preferred.current_position ? null : fallback.newbie_level) || null,
+      // 類別、門市、單位一律跟著被選中的那一列（在職列優先，再取 last_movement_date 最新）。
+      staff_type: preferred.staff_type, org_unit_id: preferred.org_unit_id, store: preferred.store, org_unit: preferred.org_unit,
     });
   }
 
@@ -179,6 +187,10 @@ export function employeeDirectory(storeEmployees: EmployeeSource[], allStatuses:
       newbie_level: ['新人', '行政'].includes(String(currentPosition || '')) ? emp.newbie_level || null : null,
       current_status: currentStatus,
       is_active: currentStatus !== 'resigned',
+      staff_type: (emp.staff_type === 'hq' ? 'hq' : 'store') as 'store' | 'hq',
+      store_name: emp.store?.store_name || null,
+      org_unit_id: emp.org_unit_id || null,
+      org_unit_label: emp.org_unit?.code ? [emp.org_unit.code, emp.org_unit.name].filter(Boolean).join(' ') : null,
     };
   });
 

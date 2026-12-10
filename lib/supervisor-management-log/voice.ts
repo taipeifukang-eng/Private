@@ -206,6 +206,7 @@ async function loadCandidates(supabase: SupabaseClient) {
       .from('store_employees')
       .select('id, store_id, employee_code, employee_name, current_position, position, is_active')
       .eq('is_active', true)
+      .neq('staff_type', 'hq')
       .limit(800),
   ]);
 

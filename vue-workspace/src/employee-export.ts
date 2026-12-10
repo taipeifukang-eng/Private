@@ -3,12 +3,12 @@ import * as XLSX from 'xlsx';
 // Export the complete filtered snapshot, including rows outside the visible page.
 export function employeeWorkbook(rows: Array<{
   employee_code: string; employee_name: string; current_position?: string | null;
-  status_label: string; start_date?: string | null; birthday?: string | null;
+  status_label: string; type_label?: string; unit_label?: string; start_date?: string | null; birthday?: string | null;
 }>) {
   return textWorkbook([
-    ['員編','姓名','當前職位','狀態','到職日','生日'],
-    ...rows.map(e=>[e.employee_code,e.employee_name,e.current_position||'',e.status_label,e.start_date||'',e.birthday||''].map(String)),
-  ],'員工篩選結果',[14,20,20,16,16,16]);
+    ['員編','姓名','類別','門市／單位','當前職位','狀態','到職日','生日'],
+    ...rows.map(e=>[e.employee_code,e.employee_name,e.type_label||'',e.unit_label||'',e.current_position||'',e.status_label,e.start_date||'',e.birthday||''].map(String)),
+  ],'員工篩選結果',[14,20,10,28,20,16,16,16]);
 }
 
 export function movementWorkbook(rows:Array<{

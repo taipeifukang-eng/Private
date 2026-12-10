@@ -26,6 +26,8 @@ const MARKER_TARGETS = [
   { table: 'profiles', column: 'email', pattern: 'm5p-test-%', action: 'report' },
   // M5 W21（組織與部門）：組織單位代碼 M5W21-<RUNID>-…（fixture 自行依標記清除；有成員與職掌參照，這裡只回報孤兒）。
   { table: 'organization_units', column: 'code', pattern: 'M5W21-T%', action: 'report' },
+  // W05 員工類別（門市／總部）：測試單位代碼 STT-<runId>-…（測試自行清除；員工的 org_unit_id 為 ON DELETE SET NULL，這裡只回報孤兒）。
+  { table: 'organization_units', column: 'code', pattern: 'STT-T%', action: 'report' },
 ];
 
 // M5 W23／W24（年度行事曆）：標題與假日來源名稱帶「[自動測試]M5W23 」。公司行事有異動紀錄（event_id restrict），sweeper 先刪紀錄再刪行事。
