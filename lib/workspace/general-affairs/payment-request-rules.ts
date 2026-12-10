@@ -135,7 +135,7 @@ export function batchPickMany(cur: ReadonlyMap<string, BatchPick>, rows: BatchPi
   return { map: m, msg: "" };
 }
 /** 確認視窗列單號：最多列 maxShow 個，其餘寫「…等共 N 張」。 */
-export function batchPickNoList(cur: ReadonlyMap<string, BatchPick>, maxShow = 200): string[] { return [...cur.values()].map((v) => v.pr_no).slice(0, maxShow); }
+export function batchPickNoList(cur: ReadonlyMap<string, BatchPick>, maxShow = 200): string[] { return Array.from(cur.values()).map((v) => v.pr_no).slice(0, maxShow); }
 export type BatchSkip = { id: string; status: number; code: string | null; reason: string };
 export type BatchSendFinanceResult = { requested: number; succeeded: Array<{ id: string; pr_no: string | null; status: string; updated_at: string | null }>; skipped: BatchSkip[] };
 /** 結果視窗的一行總結：「成功 N 張，略過 M 張」。 */
