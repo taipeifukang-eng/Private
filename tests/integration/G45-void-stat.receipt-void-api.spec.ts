@@ -2,15 +2,15 @@ import crypto from 'node:crypto';
 import { expect, test, request as pwRequest, type APIRequestContext } from '@playwright/test';
 import { TEST_ORIGIN } from '../support/auth';
 import { apiForUser } from '../support/cv01-fixtures';
-import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, seedCategory, seedEquipmentTemplate, seedLocation, seedLocationPart, seedPart, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, seedCategory, seedItemCategory, seedLocation, seedLocationPart, seedPart, seedPartWithCategory, stores } from '../support/m7m8-fixtures';
 import { anonClient, taipeiToday } from '../support/m7m8-po-fixtures';
 import { seedGa45Vendor, setupGa45Users, type Ga45Key, type Ga45User } from '../support/m7m8-ga45-fixtures';
 
 // 第 4.5 批 G45-void（作廢進貨，API＋資料庫回讀）：POST /purchase-orders/:id/receipts/:rid/void。
 // 驗：未登入 401、Origin 不符 403、權限矩陣（採購評估管理＋庫存交易管理＋料件查看；管理員身分無角色被擋）、400 驗證不寫入、404、
 //   未請款可作廢並沖回庫存（反向庫存交易）、採購單狀態重算、同識別重送冪等、STALE 409、已作廢 409；
-//   擋下：已請款（白話指出請款單號，作廢請款單後可作廢）、連有效發票、已配發成設備、已結案、庫存不足（含位置允許負庫存）、直接建立設備；
-//   作廢後不計累計驗入、請款候選、可配發量，且不能再被請款單引用。
+//   擋下：已請款（白話指出請款單號，作廢請款單後可作廢）、連有效發票、已建卡（入庫即建卡的進貨一律不能作廢 RECEIPT_ASSET_CREATED，整併第二批）、已結案、庫存不足（含位置允許負庫存）、直送門市建卡；
+//   作廢後不計累計驗入、請款候選，且不能再被請款單引用。
 // 測試資料：廠商 QA-GA45- 標記、採購單 [自動測試]M7M8 標記、VW／ZT 門市、只用 DEV；結束只清自己的。
 const P = '/api/workspace/general-affairs';
 const PO_API = `${P}/purchase-orders`;
@@ -25,7 +25,14 @@ const db = () => adminDb();
 const key = () => crypto.randomUUID();
 const j = async (r: any) => ({ status: r.status(), body: await r.json().catch(() => ({})) });
 const get = async (k: string, p: string) => j(await apis[k].get(p));
-const send = async (k: string, method: 'post' | 'patch' | 'put', p: string, data?: unknown) => j(await (apis[k] as any)[method](p, { data: data ?? {} }));
+// 第一期 C 組：送簽時每列都要有使用單位；這支測試與使用單位無關，建立請款單的明細沒選時自動補測試門市 VW001。
+let unitStoreId = '';
+const withUnit = async (p: string, data: any) => {
+  if (!(p === PR && data && Array.isArray(data.lines))) return data;
+  if (!unitStoreId) unitStoreId = ((await adminDb().from('stores').select('id').eq('store_code', 'VW001').single()).data as any).id;
+  return { ...data, lines: data.lines.map((l: any) => (l && typeof l === 'object' && !('usage_unit_id' in l) ? { ...l, usage_unit_type: 'STORE', usage_unit_id: unitStoreId } : l)) };
+};
+const send = async (k: string, method: 'post' | 'patch' | 'put', p: string, data?: unknown) => j(await (apis[k] as any)[method](p, { data: (await withUnit(p, data)) ?? {} }));
 const rpcOk = async (who: Ga45Key, name: string, args: Record<string, unknown>) => {
   const r: any = await callFn(users[who].client, name, args);
   expect(r.ok, JSON.stringify(r)).toBe(true);
@@ -37,8 +44,7 @@ const itemId = (p: any, line: number) => p.items.find((i: any) => i.line_no === 
 let vendor: any;
 let loc: any;
 let partP: any; // 一般庫存料件
-let partD: any; // 對應設備型號（配發用）
-let eqCatId = '';
+let partD: any; // 卡品號（自己專屬的 01 品類，驗收一律每件一卡）
 let sid: Record<string, string> = {};
 
 const stockItem = (part: any, qty: number, price = 100) => [{ part_id: part.id, quantity: qty, unit_price: price }];
@@ -76,15 +82,11 @@ test.beforeAll(async () => {
   sid = Object.fromEntries(Object.entries(await stores()).map(([k, v]) => [k, v.id]));
   vendor = await seedGa45Vendor(`VOID${(seq += 1)}`);
   const cat = await seedCategory('part', 'VOID');
-  const eqCat = await db().from('ga_equipment_categories').select('id').eq('code', 'IC0201').is('deleted_at', null).single();
-  if (!eqCat.data) throw new Error('DEV 沒有設備分類 IC0201，無法測試配發');
-  eqCatId = eqCat.data.id;
-  const tpl = await seedEquipmentTemplate(eqCatId, 'VOID-T1', { default_warranty_months: 12 });
+  const cardCat = await seedItemCategory('VOID-CARD', { mgmt_code: '01', default_asset_class_code: '71', label_spec: 'SMALL' });
   partP = await seedPart(cat.id, 'VOID-P');
-  partD = await seedPart(cat.id, 'VOID-D', { equipment_template_id: tpl.id });
+  partD = await seedPartWithCategory(cardCat.id, 'VOID-D', { base_unit: '台', default_warranty_months: 12 });
   loc = await seedLocation(null, 'VOID-W');
   await seedLocationPart(loc.id, partP.id);
-  await seedLocationPart(loc.id, partD.id);
 });
 test.afterAll(async () => {
   for (const c of Object.values(apis)) await c.dispose();
@@ -277,29 +279,31 @@ test('連結有效發票的進貨不能作廢；作廢發票後可作廢', async
   expect(await balance(loc.id, partP.id)).toBe(0);
 });
 
-test('已配發成設備不能作廢（請走報廢）；作廢過的進貨的庫存不能再被配發', async () => {
+test('入庫建卡的進貨不能作廢（RECEIPT_ASSET_CREATED，請走設備轉移單退回倉庫或報廢）；配發 API 已退場；卡不入數量庫存', async () => {
   const po = await ordered(stockItem(partD, 4, 500));
   const a = await receive(po, 3);
   const b = await receive(po, 1);
-  // 配發 1 台：先進先出，扣在 a（較早的進貨）
-  const d = await rpcOk('clerk', 'ga_ws_po_dispatch', { p_po_item_id: itemId(po, 1), p_store_id: sid.VW001, p_quantity: 1, p_template_id: null, p_template_reason: null, p_source_location_id: null, p_serials: null, p_notes: null, p_key: key() });
-  expect(d.equipment).toHaveLength(1);
-  const blocked = await send('clerk', 'post', voidUrl(po.id, a.id), voidBody(a));
-  expect(blocked.status).toBe(409);
-  expect(blocked.body.code).toBe('RECEIPT_DISPATCHED');
-  expect(blocked.body.error).toContain('報廢');
-  expect((await dbReceipt(a.id)).voided_at).toBeNull();
-  expect(await balance(loc.id, partD.id)).toBe(3);
-  // 沒配發過的 b 可以作廢；作廢後 b 的庫存不在可配發量裡
-  const ok = await send('clerk', 'post', voidUrl(po.id, b.id), voidBody(b));
-  expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+  const cardsOf = async () => ((await db().from('ga_equipment').select('id,status,store_id,inventory_location_id').eq('source_purchase_order_id', po.id)).data || []) as any[];
+  expect(await cardsOf()).toHaveLength(4);
+  expect(await balance(loc.id, partD.id), '卡品項不入數量庫存').toBe(0);
+  for (const rc of [a, b]) {
+    const blocked = await send('clerk', 'post', voidUrl(po.id, rc.id), voidBody(rc));
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.code).toBe('RECEIPT_ASSET_CREATED');
+    expect(blocked.body.error).toContain('設備卡');
+    expect((await dbReceipt(rc.id)).voided_at).toBeNull();
+  }
+  expect(await cardsOf(), '被擋之後卡一張都沒少').toHaveLength(4);
+  expect(Number((await dbItem(itemId(po, 1))).received_qty)).toBe(4);
+  // 進貨明細：沒有可配發量；配發 API 固定 409 DISPATCH_RETIRED
   const view = await get('clerk', `${PO_API}/${po.id}/receipts`);
   const row = (view.body.data.items as any[])[0];
-  expect(Number(row.dispatchable_base)).toBe(2); // a 共 3 台、已配發 1，b 已作廢不計
-  const over = await callFn(users.clerk.client, 'ga_ws_po_dispatch', { p_po_item_id: itemId(po, 1), p_store_id: sid.VW001, p_quantity: 3, p_template_id: null, p_template_reason: null, p_source_location_id: null, p_serials: null, p_notes: null, p_key: key() });
-  expect(over.ok).toBe(false);
-  expect(over.status).toBe(409);
-  expect(over.code).toBe('OVER_DISPATCH');
+  expect(Number(row.dispatchable_base)).toBe(0);
+  expect(row).toMatchObject({ needs_card: true, card_count: 4 });
+  const d = await callFn(users.clerk.client, 'ga_ws_po_dispatch', { p_po_item_id: itemId(po, 1), p_store_id: sid.VW001, p_quantity: 1, p_template_id: null, p_template_reason: null, p_source_location_id: null, p_serials: null, p_notes: null, p_key: key() });
+  expect(d.ok).toBe(false);
+  expect(d.status).toBe(409);
+  expect(d.code).toBe('DISPATCH_RETIRED');
 });
 
 test('已結案的採購單不能作廢進貨', async () => {
@@ -319,8 +323,7 @@ test('已結案的採購單不能作廢進貨', async () => {
 
 test('庫存不足擋下（即使位置允許負庫存）：整筆沒有變動；補足庫存後可作廢', async () => {
   // 用獨立料件：庫存餘額是（位置、料件）合計，避免別的測試留下的庫存讓「用掉一部分」失效
-  const cat = await db().from('ga_part_categories').select('id').eq('id', partP.category_id).single();
-  const partX = await seedPart(cat.data!.id, 'VOID-X');
+  const partX = await seedPart(partP.item_category_id, 'VOID-X');
   await seedLocationPart(loc.id, partX.id);
   const base = 0;
   const po = await ordered(stockItem(partX, 5));
@@ -351,9 +354,8 @@ test('庫存不足擋下（即使位置允許負庫存）：整筆沒有變動�
   expect(await balance(loc.id, partX.id)).toBe(0) // 5 入、3 領用、3 補回、5 沖回;
 });
 
-test('驗入時直接建立設備的品項不能作廢（請走報廢）', async () => {
-  const tpl = await seedEquipmentTemplate(eqCatId, 'VOID-T2', { default_warranty_months: 12 });
-  const po = await ordered([{ item_name: m7Name('直送印表機'), quantity: 2, unit_price: 800, unit: '台', fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: tpl.id }]);
+test('驗入時直送門市建卡的品項不能作廢（RECEIPT_ASSET_CREATED，請走設備報廢）', async () => {
+  const po = await ordered([{ part_id: partD.id, item_name: m7Name('直送印表機'), quantity: 2, unit_price: 800, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01 }]);
   const rc = await receive(po, 2);
   const r = await send('clerk', 'post', voidUrl(po.id, rc.id), voidBody(rc));
   expect(r.status).toBe(409);
@@ -361,6 +363,7 @@ test('驗入時直接建立設備的品項不能作廢（請走報廢）', async
   expect(r.body.error).toContain('報廢');
   expect((await dbReceipt(rc.id)).voided_at).toBeNull();
   expect(Number((await dbItem(itemId(po, 1))).received_qty)).toBe(2);
+  expect(((await db().from('ga_equipment').select('id,status').eq('source_purchase_order_id', po.id)).data || []).map((e: any) => e.status)).toEqual(['ACTIVE', 'ACTIVE']);
 });
 
 test('只登錄不入庫存的品項也能作廢（沒有庫存交易，只扣回驗入量）；多品項一張進貨整張作廢', async () => {

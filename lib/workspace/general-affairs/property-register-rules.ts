@@ -1,12 +1,14 @@
 // 期初建檔、建檔確認、財產目錄的純規則（無相依，可單元測試）：目錄篩選參數、顯示欄位組合、Excel 匯出欄位、草稿修改欄位白名單、標籤規格分組。
 import { PROPERTY_TYPE_LABELS, type PropertyType } from "./property-rules";
+import { ONBOARDING_LABEL, ONBOARDING_STATUSES } from "./asset-fields";
+import { CATALOG_COST_HEADERS } from "./asset-cost-rules";
 import type { LabelSpec } from "./item-master-rules";
 import type { OpeningMapped } from "./property-import-columns";
 
 export const CATALOG_PAGE_SIZE = 50;
 export const CATALOG_EXPORT_LIMIT = 5000;
 
-export const EQUIPMENT_STATUS_LABELS: Record<string, string> = { ACTIVE: "使用中", TEMPORARILY_STOPPED: "暫停使用", SPARE: "備品", RETIRED: "退役", SCRAPPED: "已報廢" };
+export const EQUIPMENT_STATUS_LABELS: Record<string, string> = { ACTIVE: "使用中", TEMPORARILY_STOPPED: "暫停使用", SPARE: "備品", RETIRED: "退役", SCRAPPED: "已報廢", IN_STOCK: "庫存中" };
 export const REGISTRATION_LABELS: Record<string, string> = { DRAFT: "草稿（待確認）", CONFIRMED: "已確認" };
 export const HOLDER_LABELS: Record<string, string> = { STORE: "門市", DEPARTMENT: "總部單位", WAREHOUSE: "庫存位置（倉庫）" };
 
@@ -25,6 +27,8 @@ export type CatalogFilters = {
   holder: "" | HolderKind;
   status: string;
   registration: "" | "DRAFT" | "CONFIRMED";
+  /** 貼標狀態（onboarding_status）；空字串＝不篩。 */
+  onboarding: "" | (typeof ONBOARDING_STATUSES)[number];
   q: string;
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,6 +41,7 @@ export function parseCatalogFilters(params: URLSearchParams, defaultType: Catalo
   const holder = get("holder").toUpperCase();
   const reg = get("registration").toUpperCase();
   const status = get("status").toUpperCase();
+  const onboarding = get("onboarding").toUpperCase();
   return {
     type: (["TAGGED", "LEDGER", "CONTROL", "NONE", "ALL"] as const).find((t) => t === type) ?? defaultType,
     assetClass: /^[0-9]{2}$/.test(get("assetClass")) ? get("assetClass") : "",
@@ -48,6 +53,7 @@ export function parseCatalogFilters(params: URLSearchParams, defaultType: Catalo
     holder: (["STORE", "DEPARTMENT", "WAREHOUSE"] as const).find((h) => h === holder) ?? "",
     status: status in EQUIPMENT_STATUS_LABELS ? status : "",
     registration: (["DRAFT", "CONFIRMED"] as const).find((r) => r === reg) ?? "",
+    onboarding: ONBOARDING_STATUSES.find((o) => o === onboarding) ?? "",
     q: get("q").slice(0, 100),
   };
 }
@@ -67,8 +73,9 @@ export type CatalogRow = {
   model: string | null;
   serialNumber: string | null;
   acquiredAt: string | null;
-  grossAmount: number | null;
-  netAmount: number | null;
+  /** 含稅／未稅取得金額：沒有 general_affairs.asset_cost.view 的人，伺服器不送出這兩個鍵（所以是選填）。 */
+  grossAmount?: number | null;
+  netAmount?: number | null;
   usefulLifeYears: number | null;
   assetClassCode: string | null;
   assetClassName: string | null;
@@ -80,6 +87,8 @@ export type CatalogRow = {
   locationDetail: string | null;
   status: string;
   registrationStatus: "DRAFT" | "CONFIRMED";
+  /** 貼標狀態代碼（待上傳照片、待複核、已完成…）；顯示用 onboardingStatusText。 */
+  onboardingStatus: string | null;
   legacyPropertyNo: string | null;
   notes: string | null;
   updatedAt: string;
@@ -110,6 +119,11 @@ export function placeText(kind: HolderKind, locationName: string | null | undefi
 export function propertyTypeText(type: string | null | undefined): string {
   return PROPERTY_TYPE_LABELS[(type as PropertyType) || "NONE"] ?? "—";
 }
+/** 貼標狀態白話（沿用貼標流程的中文名稱）；不認得的值原樣顯示，空值顯示「—」。 */
+export function onboardingStatusText(status: string | null | undefined): string {
+  if (!status) return "—";
+  return (ONBOARDING_LABEL as Record<string, { equipment: string }>)[status]?.equipment ?? status;
+}
 export function moneyText(n: number | null | undefined): string {
   return n === null || n === undefined ? "" : String(n);
 }
@@ -119,6 +133,10 @@ export const CATALOG_EXPORT_HEADERS = [
   "財產編號", "設備卡號", "品號", "名稱", "規格型號", "取得日期", "含稅金額", "未稅金額", "列帳/列管", "資產分類",
   "使用單位", "保管人", "存放地點", "廠牌序號", "使用狀態", "舊編號", "建檔狀態",
 ] as const;
+/** 匯出欄位：沒有金額權限（canSeeCost = false）就不含「含稅金額」「未稅金額」兩欄。 */
+export function catalogExportHeaders(canSeeCost: boolean): string[] {
+  return CATALOG_EXPORT_HEADERS.filter((h) => canSeeCost || !(CATALOG_COST_HEADERS as readonly string[]).includes(h));
+}
 export function catalogExportRow(r: CatalogRow): Record<(typeof CATALOG_EXPORT_HEADERS)[number], string | number> {
   return {
     財產編號: r.propertyNo || "",
@@ -205,7 +223,7 @@ export function countLabelGroups(items: Array<{ labelSpec?: string | null }>): A
 /** 小標把設備卡號拆成「分類碼4＋日期8＋流水3」三行，窄標籤才放得下；格式不符就原樣一行。 */
 export function splitAssetCode(code: string | null | undefined): string[] {
   const c = (code || "").trim();
-  const m = /^([A-Z]{2}[0-9]{2})([0-9]{8})([0-9]{3})$/.exec(c);
+  const m = /^([A-Z]{4})([0-9]{8})([0-9]{3})$/.exec(c);
   return m ? [m[1], m[2], m[3]] : c ? [c] : [];
 }
 
@@ -213,6 +231,8 @@ export function splitAssetCode(code: string | null | undefined): string[] {
 export type OpeningDbRowResult = {
   row_no: number; name: string; quantity: number; part_code: string | null; part_created: boolean; part_changed: boolean; property_type: string;
   first_property_no: string | null; last_property_no: string | null; first_asset_code: string | null; last_asset_code: string | null; holder_kind: string;
+  /** 第一期 B 組：本列 DPOS 貨號與品號主檔已有的貨號不同時的提示（維持原值）；沒有就是 null。 */
+  dpos_warning?: string | null;
 };
 export type OpeningDbResult = { committed: boolean; already_imported?: boolean; batch_id?: string | null; total?: number; equipment_count?: number; errors: { row_no: number; error: string }[]; rows: OpeningDbRowResult[] };
 
@@ -220,6 +240,8 @@ export type OpeningPreviewRow = {
   rowNo: number; name: string; quantity: number; ok: boolean; errors: string[];
   partCode: string | null; partCreated: boolean; propertyType: string | null; firstPropertyNo: string | null; lastPropertyNo: string | null;
   firstAssetCode: string | null; lastAssetCode: string | null; holderKind: string | null;
+  /** 第一期 B 組：DPOS 貨號與品號主檔不同時的警告（不擋匯入）。 */
+  dposWarning?: string | null;
 };
 
 /** 把格式檢查結果與資料庫結果合成逐列預檢資料（純函式，可測）。 */
@@ -234,6 +256,7 @@ export function mergeOpeningResult(mapped: OpeningMapped[], db: OpeningDbResult)
       partCode: d?.part_code ?? null, partCreated: !!d?.part_created, propertyType: d?.property_type ?? null,
       firstPropertyNo: d?.first_property_no ?? null, lastPropertyNo: d?.last_property_no ?? null,
       firstAssetCode: d?.first_asset_code ?? null, lastAssetCode: d?.last_asset_code ?? null, holderKind: d?.holder_kind ?? null,
+      dposWarning: d?.dpos_warning ?? null,
     };
   });
   const errorCount = rows.filter((r) => !r.ok).length;

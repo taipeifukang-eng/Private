@@ -81,7 +81,8 @@ test('總務下載範本、在第 4 列起填資料；故意有錯的檔預檢�
   expect(cat, 'DEV 沒有可用的品類').toBeTruthy();
   const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
   const n = (t: string) => (S.names[t] = m7Name(`GJ4 ${t}`));
-  const base = { item_category_code: cat.code, acquired_at: today, equipment_category_code: 'IC0201' } as Record<string, string | number>;
+  // 第二批：期初範本已沒有「設備分類代碼」欄；品類由「品類代碼」決定，卡號 = 品類 4 碼 + 取得日期 + 流水 3 碼
+  const base = { item_category_code: cat.code, acquired_at: today } as Record<string, string | number>;
   const good: Record<string, string | number>[] = [
     { ...base, name: n('門市螢幕'), amount_gross: 31500, quantity: 3, store_code: 'VW001' }, // 列管同批 3 件
     { ...base, name: n('門市主機'), amount_gross: 105000, quantity: 1, store_code: 'VW001' }, // 列帳 1 件
@@ -147,6 +148,10 @@ test('總務下載範本、在第 4 列起填資料；故意有錯的檔預檢�
   expect(eq.find((e: any) => e.name === S.names['門市主機']).property_type).toBe('LEDGER');
   expect(eq.find((e: any) => e.name === S.names['門市小物']).property_type).toBe('NONE');
   expect(eq.find((e: any) => e.name === S.names['倉庫備品']).store_id ?? null).toBeNull();
+  // 第二批：卡號是品類碼格式；庫存位置的卡沒填狀態預設「庫存中」（IN_STOCK），門市的卡預設「使用中」
+  for (const e of eq) expect(e.asset_code, `${e.name} 卡號`).toMatch(new RegExp(`^${cat.code}\\d{8}\\d{3}$`));
+  expect(eq.find((e: any) => e.name === S.names['倉庫備品']).status, '庫存位置的卡預設庫存中').toBe('IN_STOCK');
+  for (const e of eq.filter((x: any) => x.name !== S.names['倉庫備品'])) expect(e.status, `${e.name} 門市的卡預設使用中`).toBe('ACTIVE');
   S.eq = eq;
 });
 

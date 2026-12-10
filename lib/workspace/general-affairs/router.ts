@@ -1,10 +1,9 @@
 // /api/workspace/general-affairs/** 的分派。權限、驗證、資料規則都在各模組；這裡只負責把路徑對到處理函式。
 import { NextRequest } from "next/server";
-import { categoryPermissions, gaFlags, GA_CENTER_CODES, dbCan, isStoreManagerRole, type CategoryType } from "./access";
+import { gaFlags, GA_CENTER_CODES, dbCan, isStoreManagerRole } from "./access";
 import { equipmentApi, facilitiesApi } from "./assets";
 import { assetImportApi } from "./asset-import";
 import { attachmentsApi } from "./attachments";
-import { categoriesApi } from "./categories";
 import { crossDeptMaintenanceApi, maintenanceCategoriesApi } from "./cross-dept-maintenance";
 import { maintenanceApi } from "./history";
 import { inventoryApi } from "./inventory";
@@ -23,7 +22,6 @@ import { sitesApi } from "./pickers";
 import { qrApi } from "./qr";
 import { reportsApi, requestTargets, requestsApi } from "./requests";
 import { scanApi } from "./scan";
-import { compatApi, templatesApi, unlinkedEquipment } from "./templates";
 import { transfersApi } from "./transfers";
 import { equipmentScrapsApi } from "./equipment-scraps";
 import { handoversApi } from "./handovers";
@@ -46,17 +44,13 @@ export async function dispatch(ctx: Context, request: NextRequest, segments: str
     case "access": {
       // 目前登入者在總務服務中心的可見旗標（與 /api/workspace/session 的 capabilities 同一套規則）與資料庫端實際可操作旗標。
       const flags = gaFlags(ctx.has, isStoreManagerRole(ctx.roleCodes), await isStoreMember(ctx), await isRosterMember(ctx), (...codes) => dbCan(ctx.permissions, ...codes));
-      const cat = (t: CategoryType) => categoryPermissions(t, ctx.permissions);
       return respond({
         flags,
         actual: {
           center: dbCan(ctx.permissions, ...GA_CENTER_CODES),
-          categories: { equipment: cat("equipment"), facility: cat("facility"), part: cat("part") },
         },
       });
     }
-    case "categories":
-      return categoriesApi(ctx, request, rest);
     case "parts":
       return partsApi(ctx, request, rest);
     // 商品主檔（2026-12-04）：管理分類、品類、資產分類碼
@@ -66,13 +60,7 @@ export async function dispatch(ctx: Context, request: NextRequest, segments: str
       return itemCategoriesApi(ctx, request, rest);
     case "asset-classes":
       return assetClassesApi(ctx, request);
-    case "templates":
-      return templatesApi(ctx, request, rest);
-    case "unlinked-equipment":
-      if (request.method !== "GET") throw new GaError(405, "不支援的操作");
-      return unlinkedEquipment(ctx, new URL(request.url));
-    case "compat":
-      return compatApi(ctx, request);
+    // 整併第二批：設備分類、料件分類、設施分類、型號範本、舊相容性路由退場（分類由品類取代、相容性併入品號頁）。
     case "attachments":
       return attachmentsApi(ctx, request, rest);
     case "equipment":

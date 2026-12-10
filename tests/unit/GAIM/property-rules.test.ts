@@ -39,7 +39,7 @@ describe('列帳／列管判斷', () => {
 
 describe('建卡規則', () => {
   it('01、02、06 一律建卡', () => {
-    for (const m of ['01', '02', '06']) expect(needsEquipmentCard(m, 0, false)).toBe(true);
+    for (const m of ['01', '02', '06', '07']) expect(needsEquipmentCard(m, 0, false)).toBe(true);
   });
   it('03、04、05 達列管門檻或資訊儲存才建卡', () => {
     for (const m of ['03', '04', '05']) {

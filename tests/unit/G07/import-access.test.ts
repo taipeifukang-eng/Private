@@ -23,8 +23,9 @@ describe('gaAssetImport 旗標', () => {
   });
 });
 describe('gaOnboardingProgress 旗標', () => {
-  it('設備／設施查看或管理、店長、名單內人員有；無權限沒有', () => {
-    for (const c of ['equipment.view', 'equipment.manage', 'facility.view', 'facility.manage']) expect(gaFlags(access([`general_affairs.${c}`]).has, false).gaOnboardingProgress).toBe(true);
+  it('設備查看或管理、店長、名單內人員有；設施權限只管 07 卡所以沒有；無權限沒有', () => {
+    for (const c of ['equipment.view', 'equipment.manage']) expect(gaFlags(access([`general_affairs.${c}`]).has, false).gaOnboardingProgress).toBe(true);
+    for (const c of ['facility.view', 'facility.manage']) expect(gaFlags(access([`general_affairs.${c}`]).has, false).gaOnboardingProgress).toBe(false);
     expect(gaFlags(access([SC]).has, true).gaOnboardingProgress).toBe(true);
     expect(gaFlags(access([SC]).has, false, true).gaOnboardingProgress).toBe(true);
     expect(gaFlags(access([]).has, false).gaOnboardingProgress).toBe(false);

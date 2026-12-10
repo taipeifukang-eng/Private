@@ -108,8 +108,8 @@ test('劇本：總務發起轉移（告知單子一起轉）→ A 店交出 → 
 
     // ---------------------------------------------------------------- 步驟 1：總務（桌機）發起，畫面告知單子一起轉
     await openGaCenter(ga.page);
-    await gaNavTo(ga.page, '轉移單');
-    await ga.page.getByRole('button', { name: '發起轉移單' }).click();
+    await gaNavTo(ga.page, '設備轉移單');
+    await ga.page.getByRole('button', { name: '發起設備轉移單' }).click();
     await dialog(ga.page).getByRole('searchbox', { name: '搜尋要轉移的資產' }).fill(eq.name);
     await dialog(ga.page).getByRole('button', { name: `選擇 ${eq.name}` }).click();
     await pickStore(dialog(ga.page), '轉入門市', 'VW001');
@@ -120,8 +120,8 @@ test('劇本：總務發起轉移（告知單子一起轉）→ A 店交出 → 
     await expect(warn).toContainText('舊式工單');
     await expect(warn).toContainText(R.req.request_no);
     await dialog(ga.page).getByLabel('轉移原因').fill('B 店新開，調撥冷凍櫃');
-    await dialog(ga.page).getByRole('button', { name: '送出轉移單' }).click();
-    await expect(notice(ga.page, /已發起轉移單 AT\d{8}-\d{4}/)).toBeVisible();
+    await dialog(ga.page).getByRole('button', { name: '送出設備轉移單' }).click();
+    await expect(notice(ga.page, /已發起設備轉移單 AT\d{8}-\d{4}/)).toBeVisible();
     const t = ((await db().from('ga_asset_transfers').select('*').eq('asset_id', eq.id)).data as any[])[0];
     transferId = t.id;
     // 發起不搬
@@ -129,7 +129,7 @@ test('劇本：總務發起轉移（告知單子一起轉）→ A 店交出 → 
 
     // ---------------------------------------------------------------- 步驟 2：A 店店長（手機）確認交出（單子還在 A 店）
     await openGaCenter(a.page);
-    await gaNavTo(a.page, '轉移單');
+    await gaNavTo(a.page, '設備轉移單');
     const cardA = transferRow(a.page, eq.name);
     await expect(cardA).toBeVisible();
     await cardA.getByRole('button', { name: '確認交出' }).click();
@@ -142,7 +142,7 @@ test('劇本：總務發起轉移（告知單子一起轉）→ A 店交出 → 
 
     // ---------------------------------------------------------------- 步驟 3：B 店店長（手機）確認收到 → 單子轉過來
     await openGaCenter(b.page);
-    await gaNavTo(b.page, '轉移單');
+    await gaNavTo(b.page, '設備轉移單');
     const cardB = transferRow(b.page, eq.name);
     await expect(cardB).toBeVisible();
     await cardB.getByRole('button', { name: '確認收到' }).click();
@@ -192,7 +192,7 @@ test('劇本：總務發起轉移（告知單子一起轉）→ A 店交出 → 
     // ---------------------------------------------------------------- 步驟 6：轉移單詳情（總務）看得到搬走的單與舊式工單清單
     await ga.page.reload({ waitUntil: 'networkidle' });
     await openGaCenter(ga.page);
-    await gaNavTo(ga.page, '轉移單');
+    await gaNavTo(ga.page, '設備轉移單');
     await tab(ga.page, '已完成').click();
     await transferRow(ga.page, eq.name).getByRole('button', { name: /查看/ }).click();
     const moved = dialog(ga.page).getByTestId('moved-requests');

@@ -181,15 +181,17 @@ describe('歷史價（D9）：同料件最近 N 筆已下訂以上', () => {
   ];
   it('只算 ORDERED、PARTIALLY_RECEIVED、RECEIVED、CLOSED；新到舊；其他料件不算', () => {
     const h = priceHistory(rows, P);
-    expect(h.map((r) => r.po_no)).toEqual(['PO-20261114-001', 'PO-20261113-001', 'PO-20261112-001', 'PO-20261111-001']);
+    // 第一期 B 組：預設只留最近 3 筆
+    expect(h.map((r) => r.po_no)).toEqual(['PO-20261114-001', 'PO-20261113-001', 'PO-20261112-001']);
+    expect(priceHistory(rows, P, 10).map((r) => r.po_no)).toEqual(['PO-20261114-001', 'PO-20261113-001', 'PO-20261112-001', 'PO-20261111-001']);
     expect(h.every((r) => (ORDERED_OR_BEYOND as readonly string[]).includes(r.status))).toBe(true);
   });
-  it('筆數上限預設 5、可調 1 到 20；已取消即使有下訂時間也不算', () => {
+  it('筆數上限預設 3、可調 1 到 20;已取消即使有下訂時間也不算', () => {
     const many = Array.from({ length: 8 }, (_, i) => ({ po_no: `PO-20261110-00${i + 1}`, status: 'ORDERED', ordered_at: `2026-11-10T0${i}:00:00Z`, part_id: P, unit_price: 1, quantity: 1 }));
-    expect(priceHistory(many, P)).toHaveLength(5);
-    expect(priceHistory(many, P, 3)).toHaveLength(3);
+    expect(priceHistory(many, P)).toHaveLength(3);
+    expect(priceHistory(many, P, 5)).toHaveLength(5);
     expect(priceHistory(many, P, 99)).toHaveLength(8);
-    expect(priceHistory(many, P, 0)).toHaveLength(5);
+    expect(priceHistory(many, P, 0)).toHaveLength(3);
     expect(priceHistory([{ po_no: 'x', status: 'CANCELED', ordered_at: '2026-11-10T00:00:00Z', part_id: P, unit_price: 1, quantity: 1 }], P)).toEqual([]);
   });
 });
@@ -290,22 +292,26 @@ describe('輸入驗證：品項', () => {
   });
   it('自由品名：預設 NO_STOCK；要入庫必須有料件', () => {
     expect(validateItems([{ item_name: '辦公桌', quantity: 1, unit_price: 3000 }])[0]).toMatchObject({ part_id: null, fulfil_mode: 'NO_STOCK' });
-    expect(() => validateItems([{ item_name: '辦公桌', quantity: 1, fulfil_mode: 'STOCK' }])).toThrow('必須選擇料件');
+    expect(() => validateItems([{ item_name: '辦公桌', quantity: 1, fulfil_mode: 'STOCK' }])).toThrow('必須選擇商品主檔的品號');
+    expect(() => validateItems([{ item_name: '運費', quantity: 1, fulfil_mode: 'DIRECT_ASSET', target_store_id: S }])).toThrow('第 1 項要到貨直送門市，必須選擇商品主檔的品號');
+    expect(validateItems([{ item_name: '運費', quantity: 1, unit_price: 100, fulfil_mode: 'NO_STOCK' }])[0]).toMatchObject({ part_id: null, fulfil_mode: 'NO_STOCK' });
   });
-  it('直接建設備：要門市；自由品名數量要整數；型號只在直接建設備保留', () => {
+  it('到貨直送門市：要門市；型號欄位已移除（送 equipment_template_id 會被擋）', () => {
     expect(() => validateItems([{ part_id: P, quantity: 1, fulfil_mode: 'DIRECT_ASSET' }])).toThrow('送往的門市');
-    expect(() => validateItems([{ item_name: '電視', quantity: 1.5, fulfil_mode: 'DIRECT_ASSET', target_store_id: S }])).toThrow('必須是整數');
-    const [d] = validateItems([{ item_name: '電視', quantity: 2, fulfil_mode: 'DIRECT_ASSET', target_store_id: S, equipment_template_id: V }]);
-    expect(d).toMatchObject({ target_store_id: S, equipment_template_id: V });
-    const [s] = validateItems([{ ...item, target_store_id: S, equipment_template_id: V }]);
-    expect(s).toMatchObject({ target_store_id: null, equipment_template_id: null });
+    expect(() => validateItems([{ part_id: P, quantity: 1.5, fulfil_mode: 'DIRECT_ASSET', target_store_id: S }])).not.toThrow();
+    const [d] = validateItems([{ part_id: P, item_name: '電視', quantity: 2, fulfil_mode: 'DIRECT_ASSET', target_store_id: S }]);
+    expect(d).toMatchObject({ target_store_id: S });
+    expect('equipment_template_id' in d).toBe(false); // m8-ok：刻意驗證舊欄位已被擋
+    const [s] = validateItems([{ ...item, target_store_id: S }]);
+    expect(s).toMatchObject({ target_store_id: null });
+    expect(() => validateItems([{ part_id: P, quantity: 1, fulfil_mode: 'DIRECT_ASSET', target_store_id: S, equipment_template_id: V }])).toThrow('不支援的欄位：equipment_template_id'); // m8-ok：刻意驗證舊欄位已被擋
   });
   it('錯誤：空清單、太多品項、格式、沒有料件也沒有品名、數量與單價、白名單外欄位', () => {
     expect(() => validateItems(null)).toThrow('品項必須是清單');
     expect(() => validateItems([])).toThrow('至少加入一個品項');
     expect(() => validateItems(Array.from({ length: 51 }, () => item))).toThrow('最多 50');
     expect(() => validateItems(['x'])).toThrow('第 1 項格式錯誤');
-    expect(() => validateItems([{ quantity: 1 }])).toThrow('請選擇料件或填寫品名');
+    expect(() => validateItems([{ quantity: 1 }])).toThrow('請選擇料件');
     expect(() => validateItems([{ part_id: 'x', quantity: 1 }])).toThrow('料件格式錯誤');
     expect(() => validateItems([{ part_id: P, quantity: 0 }])).toThrow('數量');
     expect(() => validateItems([{ part_id: P, quantity: '1.23456' }])).toThrow('數量');

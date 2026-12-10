@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
 import { apiForUser } from '../support/cv01-fixtures';
-import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, seedCategory, seedEquipment, seedEquipmentTemplate, seedLocation, seedPart, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, seedEquipment, seedLocation, stores } from '../support/m7m8-fixtures';
 import { clientForCredentials, seedVendor, setupPoUsers, type PoUser } from '../support/m7m8-po-fixtures';
 import { gaNavTo, noPageOverflow, openGaCenter, openGaSide, pageForUser, shell } from '../support/g01-ui';
 import { dialog } from '../support/g12-ui';
@@ -9,7 +9,8 @@ import { dialog } from '../support/g12-ui';
 // 商品主檔 A 線 劇本（總務一個人，桌機 1440 與手機 390 各跑一次）：
 //  1. 商品主檔設定：新增品類（英文碼轉大寫、重複碼被擋、格式錯被擋）、編輯、停用與啟用。
 //  2. 新增料件：選品類 → 預覽品號 → 儲存後得到新品號；品類因此鎖住英文碼與管理分類；列表顯示品號。
-//  3. 採購單編輯：品項顯示「預計建卡、財產類別」提示；選「只登錄到貨」被擋（中文說明）、改成到貨直接建設備後可儲存。
+//  3. 採購單編輯：品項顯示「預計建卡、財產類別」提示；選「只登錄到貨」被擋（中文說明）、改成到貨直送門市（卡直接掛門市）後可儲存。
+//  （整併第二批：不再有設備分類與型號範本；設備卡以品號建立、卡號 = 品類碼 + 日期 + 流水。）
 //  4. 設備詳情：看到品號、財產編號、列帳／列管、保管人（門市＝現任店長）、安裝於；改判斷（原因必填）並留紀錄；安裝於另一台設備。
 // 測試資料只用 VW001 門市，帶 [自動測試]M7M8 標記；品類英文碼 GQUA／GQUB，結束清除；臨時角色代碼 gaima_ga 不與角色矩陣撞名。
 test.use({ actionTimeout: 20_000, navigationTimeout: 30_000 });
@@ -21,9 +22,6 @@ let teardown: () => Promise<string[]> = async () => [];
 let state: any;
 let ga: { id: string; email: string; password: string } | null = null;
 let sid: Record<string, string> = {};
-let partCat: any;
-let eqCat: any;
-let tpl: any;
 let vendor: any;
 let loc: any;
 const S = { catId: '', partName: '', partCode: '', partId: '', poNo: '', eqA: null as any, eqB: null as any };
@@ -34,6 +32,7 @@ async function purgeTestCategories() {
   const cats = (await db().from('ga_item_categories').select('id').in('code', ['GQUA', 'GQUB'])).data || [];
   if (!cats.length) return;
   await db().from('ga_item_part_seq').delete().in('item_category_id', cats.map((c: any) => c.id));
+  await db().from('ga_card_no_seq').delete().in('item_category_id', cats.map((c: any) => c.id)); // 整併第二批：設備卡號流水也以品類為鍵
   const r = await db().from('ga_item_categories').delete().in('id', cats.map((c: any) => c.id));
   if (r.error) throw new Error(`清除測試品類失敗：${r.error.message}`);
 }
@@ -52,7 +51,7 @@ test.beforeAll(async () => {
   const codes = [
     'general_affairs.service_center.access', 'general_affairs.item_master.manage', 'general_affairs.part.manage', 'general_affairs.part.view',
     'general_affairs.equipment.manage', 'general_affairs.equipment.view', 'general_affairs.property.manage', 'general_affairs.purchase_review.manage',
-    'general_affairs.purchase_review.view', 'general_affairs.inventory_transaction.manage', 'general_affairs.equipment_template.view',
+    'general_affairs.purchase_review.view', 'general_affairs.inventory_transaction.manage',
   ];
   const perms = await db().from('permissions').select('id,code').in('code', codes);
   expect(perms.data?.length, '權限碼都存在').toBe(codes.length);
@@ -72,9 +71,6 @@ test.beforeAll(async () => {
   const api = await apiForUser({ key: 'ga', id: uid, email, password, client: null } as any);
   state = await api.storageState();
   await api.dispose();
-  partCat = await seedCategory('part', 'GU');
-  eqCat = (await db().from('ga_equipment_categories').select('id').eq('code', 'IC0201').is('deleted_at', null).single()).data;
-  tpl = await seedEquipmentTemplate(eqCat.id, 'GU-T1');
   vendor = await seedVendor('GU-A');
   loc = await seedLocation(null, 'GU-W');
 });
@@ -166,8 +162,6 @@ test('新增料件：選品類預覽品號、儲存後取得新品號；品類�
     const sh = tab(page);
     S.partName = m7Name('GU-螢幕料件');
     await sh.getByLabel('料件名稱').fill(S.partName);
-    await sh.getByRole('combobox', { name: /料件分類/ }).click();
-    await sh.getByRole('listbox').getByRole('option').first().click();
     await sh.getByLabel(/基本庫存單位/).fill('台');
     // 沒選品類先送出 → 擋下
     await sh.locator('button[type="submit"]').click();
@@ -252,8 +246,8 @@ test('設備詳情：品號、財產編號、保管人（現任店長）、安�
   test.setTimeout(240_000);
   // 兩台由採購路徑產生的設備（用資料庫函式模擬：含稅 31,500 → 列管，同批子編碼 001、002），加一位 VW001 現任店長
   const mgr = (await db().from('store_managers').select('user_id').eq('store_id', sid.VW001).eq('role_type', 'store_manager').limit(1)).data;
-  const a = await seedEquipment('VW001', eqCat.id, 'GU-設備甲', { template_id: tpl.id, part_id: S.partId, acquisition_amount_gross: 31500, acquisition_amount_net: 30000 });
-  const b = await seedEquipment('VW001', eqCat.id, 'GU-設備乙', { template_id: tpl.id, part_id: S.partId, acquisition_amount_gross: 31500, acquisition_amount_net: 30000 });
+  const a = await seedEquipment('VW001', { partId: S.partId }, 'GU-設備甲', { acquisition_amount_gross: 31500, acquisition_amount_net: 30000 });
+  const b = await seedEquipment('VW001', { partId: S.partId }, 'GU-設備乙', { acquisition_amount_gross: 31500, acquisition_amount_net: 30000 });
   const batch = crypto.randomUUID();
   for (const e of [a, b]) {
     const r = await db().rpc('ga_assign_equipment_property', { p_equipment_id: e.id, p_batch_key_type: 'OPENING', p_batch_key: batch, p_batch_qty: 2 });

@@ -22,7 +22,14 @@ const db = () => adminDb();
 const key = () => crypto.randomUUID();
 const j = async (r: any) => ({ status: r.status(), body: await r.json().catch(() => ({})), headers: r.headers(), text: undefined as string | undefined });
 const get = async (k: string, p: string) => j(await apis[k].get(p));
-const send = async (k: string, method: 'post' | 'patch' | 'put' | 'delete', p: string, data?: unknown) => j(await (apis[k] as any)[method](p, { data: data ?? {} }));
+// 第一期 C 組：送簽時每列都要有使用單位；這支測試與使用單位無關，建立請款單的明細沒選時自動補測試門市 VW001。
+let unitStoreId = '';
+const withUnit = async (p: string, data: any) => {
+  if (!(p === PR && data && Array.isArray(data.lines))) return data;
+  if (!unitStoreId) unitStoreId = ((await db().from('stores').select('id').eq('store_code', 'VW001').single()).data as any).id;
+  return { ...data, lines: data.lines.map((l: any) => (l && typeof l === 'object' && !('usage_unit_id' in l) ? { ...l, usage_unit_type: 'STORE', usage_unit_id: unitStoreId } : l)) };
+};
+const send = async (k: string, method: 'post' | 'patch' | 'put' | 'delete', p: string, data?: unknown) => j(await (apis[k] as any)[method](p, { data: (await withUnit(p, data)) ?? {} }));
 const rpcOk = async (who: Ga45Key, name: string, args: Record<string, unknown>) => {
   const r: any = await callFn(users[who].client, name, args);
   expect(r.ok, JSON.stringify(r)).toBe(true);
@@ -181,18 +188,18 @@ test('狀態流程：草稿修改、送出、退回（必填原因）、再送�
   // 草稿不能直接標已付款（沒有核准也一定要先送出）
   const early = await act('clerk', p, 'mark_paid', { pay_method: 'CASH' });
   expect(early.status).toBe(409);
-  expect(early.body.code).toBe('INVALID_STATE');
-  // 送出
+  expect(early.body.code).toBe('BAD_TRANSITION');
+  // 送簽
   const sub = await act('clerk', p, 'submit');
   expect(sub.status, JSON.stringify(sub.body)).toBe(200);
   p = sub.body.data;
-  expect(p.status).toBe('SUBMITTED');
+  expect(p.status).toBe('PENDING_SIGN');
   expect(p.submitted_by_name).toBeTruthy();
   // 重送同識別：回原結果，不重複記錄
   const idem = key();
   const noReason = await act('accountant', p, 'return', {});
   expect(noReason.status).toBe(400);
-  expect(noReason.body.error).toContain('退回原因');
+  expect(noReason.body.error).toContain('退回補件');
   const ret = await send('accountant', 'post', `${PR}/${p.id}/actions`, { action: 'return', reason: '金額要再確認', expected_updated_at: p.updated_at, idempotency_key: idem });
   expect(ret.status, JSON.stringify(ret.body)).toBe(200);
   const retAgain = await send('accountant', 'post', `${PR}/${p.id}/actions`, { action: 'return', reason: '金額要再確認', expected_updated_at: p.updated_at, idempotency_key: idem });
@@ -202,11 +209,16 @@ test('狀態流程：草稿修改、送出、退回（必填原因）、再送�
   expect(retClash.status).toBe(409);
   expect(retClash.body.code).toBe('IDEMPOTENCY_CONFLICT');
   p = ret.body.data;
-  expect(p).toMatchObject({ status: 'DRAFT', last_return_reason: '金額要再確認' });
-  // 退回後已送出才能退的規則：草稿不能再退回
+  expect(p).toMatchObject({ status: 'RETURNED', return_reason: '金額要再確認' });
+  // 退回補件後不能再退回；補完送回待送簽，再送財會
   expect((await act('clerk', p, 'return', { reason: 'x' })).status).toBe(409);
-  // 再送出、標已付款：申請人自己標（clerk 建立也自己付款）
-  p = (await act('clerk', p, 'submit')).body.data;
+  p = (await act('clerk', p, 'resubmit')).body.data;
+  expect(p.status).toBe('PENDING_SIGN');
+  // 待送簽不能直接標已付款
+  expect((await act('clerk', p, 'mark_paid', { pay_method: 'CASH' })).status).toBe(409);
+  p = (await act('accountant', p, 'send_finance')).body.data;
+  expect(p.status).toBe('SENT_TO_FINANCE');
+  // 標已付款：申請人自己標（clerk 建立也自己付款）
   const badMethod = await act('clerk', p, 'mark_paid', { pay_method: 'CREDIT' });
   expect(badMethod.status).toBe(400);
   const future = await act('clerk', p, 'mark_paid', { pay_method: 'CASH', paid_date: '2999-01-01' });
@@ -228,7 +240,7 @@ test('狀態流程：草稿修改、送出、退回（必填原因）、再送�
   expect((await act('accountant', note.body.data, 'note', {})).status).toBe(400);
   // 操作紀錄：誰、何時、順序，且資料庫擋 UPDATE／DELETE
   const ev = await dbEvents(p.id);
-  expect(ev.map((e) => e.event_type)).toEqual(['create', 'update', 'submit', 'return', 'submit', 'mark_paid', 'note']);
+  expect(ev.map((e) => e.event_type)).toEqual(['create', 'update', 'submit', 'return', 'resubmit', 'send_finance', 'mark_paid', 'note']);
   expect(ev.every((e) => e.actor_id && e.created_at)).toBe(true);
   expect(ev.find((e) => e.event_type === 'return').actor_id).toBe(users.accountant.id);
   expect(ev.find((e) => e.event_type === 'mark_paid').payload.self_paid).toBe(true);
@@ -239,7 +251,7 @@ test('狀態流程：草稿修改、送出、退回（必填原因）、再送�
   expect((await dbEvents(p.id)).length).toBe(ev.length);
 });
 
-test('作廢：草稿可不填原因；已送出與已付款必填；作廢釋放額度；已作廢什麼都不能做', async () => {
+test('作廢：草稿可不填原因；待送簽與已付款必填；作廢釋放額度；已作廢什麼都不能做', async () => {
   const d = await createPr('clerk', rc[2].id);
   const vd = await act('clerk', d, 'void', {});
   expect(vd.status, JSON.stringify(vd.body)).toBe(200);
@@ -256,7 +268,8 @@ test('作廢：草稿可不填原因；已送出與已付款必填；作廢釋�
   expect(ok.status).toBe(200);
   expect(ok.body.data).toMatchObject({ status: 'VOID', void_reason: '重複請款' });
   const paidDraft = await createPr('clerk', rc[3].id);
-  const paid = (await act('clerk', (await act('clerk', paidDraft, 'submit')).body.data, 'mark_paid', { pay_method: 'CASH' })).body.data;
+  const toFin = (await act('clerk', (await act('clerk', paidDraft, 'submit')).body.data, 'send_finance')).body.data;
+  const paid = (await act('clerk', toFin, 'mark_paid', { pay_method: 'CASH' })).body.data;
   expect((await act('accountant', paid, 'void', {})).status).toBe(400);
   const vp = await act('accountant', paid, 'void', { reason: '付款退回' });
   expect(vp.status, JSON.stringify(vp.body)).toBe(200);
@@ -302,7 +315,7 @@ test('候選進貨：只列有驗收、尚有額度、未作廢的進貨；列�
   expect(list.status).toBe(200);
   const dbCount = (await db().from('ga_payment_requests').select('id', { count: 'exact', head: true }).eq('vendor_id', vendor.id)).count;
   expect(list.body.total).toBe(dbCount);
-  expect(list.body.global).toHaveProperty('submitted_count');
+  expect(list.body.global).toHaveProperty('unpaid_count');
   expect((await get('clerk', `${PR}?status=NOPE`)).status).toBe(400);
   expect((await get('clerk', `${PR}?month=2038-13`)).status).toBe(400);
   expect((await get('clerk', `${PR}?vendorId=bad`)).status).toBe(400);
@@ -464,4 +477,84 @@ test('發票規則：缺圖的發票不能放進請款單（建立 409）；免�
   const vInv = await send('clerk', 'post', `${P}/purchase-invoices/${noInv.id}/actions`, { action: 'void', reason: '想作廢', expected_updated_at: (await get('clerk', `${P}/purchase-invoices/${noInv.id}`)).body.data.updated_at, idempotency_key: key() });
   expect(vInv.status).toBe(409);
   await act('clerk', tail.body.data, 'void', {});
+});
+
+test('批次送財會：只推進待送簽；逐張套用單張規則（事件、版本檢查），失敗的略過其餘照做；權限同單張；200 張上限；同批重送只處理一次', async () => {
+  const BATCH = `${PR}/batch-send-finance`;
+  const fresh = async (tag: string) => {
+    const n = await newReceipt(vendor.id, 1, 1, `${tag}${(seq += 1)}`);
+    return n.receipt.id as string;
+  };
+  const pending = async () => (await act('clerk', await createPr('clerk', await fresh('BSF')), 'submit')).body.data as any;
+  const p1 = await pending();
+  const p2 = await pending();
+  const draft = await createPr('clerk', await fresh('BSD'));
+  const p4 = await pending();
+  expect([p1.status, p2.status, draft.status, p4.status]).toEqual(['PENDING_SIGN', 'PENDING_SIGN', 'DRAFT', 'PENDING_SIGN']);
+  const it = (p: any, at: string = p.updated_at) => ({ id: p.id, expected_updated_at: at });
+
+  // 未登入、Origin、權限、輸入驗證
+  const noAuth = await pwRequest.newContext({ baseURL: TEST_ORIGIN });
+  try { expect((await noAuth.post(BATCH, { data: { items: [it(p1)], idempotency_key: key() }, headers: { Origin: TEST_ORIGIN } })).status()).toBe(401); } finally { await noAuth.dispose(); }
+  expect((await apis.clerk.post(BATCH, { data: { items: [it(p1)], idempotency_key: key() }, headers: { Origin: 'https://evil.example' } })).status()).toBe(403);
+  expect((await send('clerk', 'get', BATCH)).status).toBe(405);
+  for (const who of ['viewer', 'nobody', 'purchaser', 'admin']) expect((await send(who, 'post', BATCH, { items: [it(p1)], idempotency_key: key() })).status, `${who} 不能批次送財會`).toBe(403);
+  expect((await send('clerk', 'post', BATCH, { items: [], idempotency_key: key() })).status).toBe(400);
+  expect((await send('clerk', 'post', BATCH, { items: [it(p1)] })).status, '缺防重複識別碼').toBe(400);
+  expect((await send('clerk', 'post', BATCH, { items: [it(p1), it(p1)], idempotency_key: key() })).status, '重複勾選').toBe(400);
+  const over = await send('clerk', 'post', BATCH, { items: Array.from({ length: 201 }, () => ({ id: crypto.randomUUID(), expected_updated_at: p1.updated_at })), idempotency_key: key() });
+  expect(over.status).toBe(400);
+  expect(over.body.error).toContain('200');
+  expect((await dbPr(p1.id)).status, '被擋的請求沒有動到資料').toBe('PENDING_SIGN');
+
+  // 混合：2 張待送簽成功；草稿、版本過舊、不存在的單各自略過
+  const batchKey = key();
+  const ghost = crypto.randomUUID();
+  const items = [it(p1), it(draft), it(p2), it(p4, '2000-01-01T00:00:00.000Z'), { id: ghost, expected_updated_at: p1.updated_at }];
+  const r = await send('clerk', 'post', BATCH, { items, idempotency_key: batchKey });
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  const d = r.body.data;
+  expect(d.requested).toBe(5);
+  expect(d.succeeded.map((x: any) => x.id).sort()).toEqual([p1.id, p2.id].sort());
+  expect(d.succeeded.every((x: any) => x.status === 'SENT_TO_FINANCE' && x.pr_no)).toBe(true);
+  const skip = (id: string) => d.skipped.find((x: any) => x.id === id);
+  expect(d.skipped).toHaveLength(3);
+  expect(skip(draft.id)).toMatchObject({ status: 409, code: 'BAD_TRANSITION' });
+  expect(skip(p4.id)).toMatchObject({ status: 409, code: 'STALE' });
+  expect(skip(ghost)).toBeTruthy();
+  for (const k of d.skipped) expect(k.reason, '略過原因是白話').toBeTruthy(), expect(String(k.reason)).not.toMatch(/SQLSTATE|violates|constraint/i);
+  // 資料庫：成功的兩張狀態與事件和單張送財會一致（各一筆 send_finance，操作人是呼叫者）；略過的沒被動到
+  for (const p of [p1, p2]) {
+    const row = await dbPr(p.id);
+    expect(row.status).toBe('SENT_TO_FINANCE');
+    expect(row.sent_finance_by).toBe(users.clerk.id);
+    expect(row.sent_finance_at).toBeTruthy();
+    const ev = (await dbEvents(p.id)).filter((e) => e.event_type === 'send_finance');
+    expect(ev).toHaveLength(1);
+    expect(ev[0]).toMatchObject({ actor_id: users.clerk.id, from_status: 'PENDING_SIGN', to_status: 'SENT_TO_FINANCE' });
+  }
+  expect((await dbPr(draft.id)).status).toBe('DRAFT');
+  expect((await dbPr(p4.id)).status).toBe('PENDING_SIGN');
+  expect((await dbEvents(p4.id)).some((e) => e.event_type === 'send_finance')).toBe(false);
+  // 同一批重送（連點、逾時重試）：沿用同一個識別碼，成功的不會再寫一次事件
+  const again = await send('clerk', 'post', BATCH, { items, idempotency_key: batchKey });
+  expect(again.status).toBe(200);
+  expect(again.body.data.succeeded.map((x: any) => x.id).sort()).toEqual([p1.id, p2.id].sort());
+  expect((await dbEvents(p1.id)).filter((e) => e.event_type === 'send_finance')).toHaveLength(1);
+  // 略過的那張（版本過舊）用正確版本再送一次就成功；已送財會的單再批次送會被略過（不能重複推進）
+  const fix = await send('clerk', 'post', BATCH, { items: [it(p4), it(p1, (await dbPr(p1.id)).updated_at)], idempotency_key: key() });
+  expect(fix.body.data.succeeded.map((x: any) => x.id)).toEqual([p4.id]);
+  expect(fix.body.data.skipped[0]).toMatchObject({ id: p1.id, code: 'BAD_TRANSITION' });
+  // 已送財會的單帶著舊版本再批次送：略過原因要講清楚「目前是已送財會」，不是只說被修改
+  const staleSent = await send('clerk', 'post', BATCH, { items: [it(p1, '2000-01-01T00:00:00.000Z')], idempotency_key: key() });
+  expect(staleSent.body.data.skipped[0]).toMatchObject({ id: p1.id, code: 'STALE' });
+  expect(String(staleSent.body.data.skipped[0].reason)).toContain('已送財會');
+  // 會計（請款管理）權限相同，也能批次送財會
+  const p5 = await pending();
+  const acc = await send('accountant', 'post', BATCH, { items: [it(p5)], idempotency_key: key() });
+  expect(acc.status, JSON.stringify(acc.body)).toBe(200);
+  expect(acc.body.data.succeeded).toHaveLength(1);
+  // 清理：作廢（釋放額度）
+  for (const id of [p1.id, p2.id, p4.id, p5.id]) { const cur = await dbPr(id); await act('clerk', cur, 'void', { reason: '測試清除' }); }
+  await act('clerk', await dbPr(draft.id), 'void', {});
 });

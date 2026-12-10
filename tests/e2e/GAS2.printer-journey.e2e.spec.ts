@@ -3,18 +3,20 @@ import path from 'node:path';
 import { expect, type Browser, type BrowserContext, type Locator, type Page, test } from '@playwright/test';
 import { apiForUser } from '../support/cv01-fixtures';
 import { BYPASS_HEADERS, TEST_ORIGIN } from '../support/auth';
-import { adminDb, assertGaBaseline, cleanupM7M8, m7Code, m7Name, seedEquipment, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, m7Name, seedEquipment, seedItemCategory, seedLocation, seedPartWithCategory, stores } from '../support/m7m8-fixtures';
 import { seedVendor, setupPoUsers, type PoUser } from '../support/m7m8-po-fixtures';
 import { gaNavTo, gaNavToIn, noPageOverflow, openGaCenter, openGaSide, shell, visibleHeading } from '../support/g01-ui';
 import { dialog, notice } from '../support/g12-ui';
 import { makePng } from '../support/png';
 import { addDays, taipeiToday } from '../../lib/workspace/general-affairs/backdate-rules';
 
-// ga-s2 劇本 2「總務採購印表機、貼標、報廢舊機」多角色接力 e2e（桌機 1920x1080 與店長手機 390x844，只在 desktop-1440 project 跑一次）。
+// ga-s2 劇本 2「總務採購印表機、貼標、報廢舊機」多角色接力 e2e（整併第二批改寫成「入庫即建卡」；桌機 1920x1080 與店長手機 390x844，只在 desktop-1440 project 跑一次）。
 //  老闆劇本：南港店店長（VW001）說舊 EPSON 要淘汰、申請噴墨連續印表機 → 總務受理、採購評估轉採購 → 人資主管核准採購單（> 5000）→ 事後補登下訂日 →
-//  到貨、系統建立南港設備（到貨直接建立設備）→ 總務印 QR 標籤 → 店長手機上傳設備照與貼標位置照（依型號的貼標位置說明與範例圖）→ 總務複核 → 需求單請門市確認、店長確認 →
+//  到貨驗收（入庫即建卡：設備卡掛總部倉、庫存中）→ 總務印 QR 標籤（依品號的貼標位置說明）→ 總務用需求單「選卡出庫」把卡轉到南港店（卡號不變）→
+//  店長手機上傳設備照與貼標位置照 → 總務複核 → 需求單請門市確認、店長確認 →
 //  採購單請款、會計付款、採購單結案 → 總務對舊 EPSON 開報廢單 → 主管確認報廢 → 店長手機回報已丟棄（附照片）→ 報廢單結案。
 //  並驗證：開單人不能自己核准（採購單與報廢單，開單的總務同時持有兩項核准權限）、店長不能提出報廢、設備資料頁不能直接改成報廢（畫面、API、資料庫三層）。
+//  不再有設備分類與設備型號（整併第二批刪除）：品牌、型號、保固、貼標位置說明都放在商品主檔的品號上，本劇本以資料庫種子建立品號（品號建立畫面由 GAIMA 劇本涵蓋）。
 // 測試資料只用 VW001 門市，名稱帶 [自動測試]M7M8 標記，結束清除自己建的資料。補登日期受「今天往前 60 天」限制，所以用今天往前的日期（例外於 2038 年規則）。
 // 截圖存到 GAS2_SHOTS_DIR（預設為 scratchpad 的 s2-dev-shots），檔名「序號-中文步驟名.png」；步驟結果寫在同資料夾 steps.json。
 const SHOTS_DIR = process.env.GAS2_SHOTS_DIR || 'C:/Users/user/AppData/Local/Temp/claude/36e794268116a3de/898eeb0b-3421-41c5-b9bb-ca6fa1ac61a8/scratchpad/s2-dev-shots';
@@ -31,7 +33,7 @@ const ago = (n: number) => addDays(today(), -n);
 const REPORTED_ON = ago(24); // 劇本 11/05（需求單實際提出日）
 const ORDERED_ON = ago(14); // 劇本 11/15（MOMO 下單，事後補登）
 const ARRIVED_ON = ago(9); // 劇本 11/20（到貨）
-const NOTE_HINT = '貼在機身正面右下角、電源鍵旁邊，不要貼在墨水盒蓋上';
+const NOTE_HINT = '貼在機身正面右下角、電源鍵旁邊，不要貼在墨水盒蓋上'; // 放在品號上的貼標位置說明
 const mobile = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 const desktop = { viewport: { width: 1920, height: 1080 } };
 
@@ -46,7 +48,7 @@ let teardown: () => Promise<string[]> = async () => [];
 const states: Record<string, any> = {};
 let sid: Record<string, string> = {};
 let vendor: any;
-const S = { cat: null as any, tpl: null as any, oldEq: null as any, reqNo: '', reqId: '', reqTitle: '', poNo: '', poId: '', newEq: null as any, prNo: '', prId: '', scrapNo: '', scrapId: '' };
+const S = { cat: null as any, part: null as any, loc: null as any, oldEq: null as any, reqNo: '', reqId: '', reqTitle: '', poNo: '', poId: '', newEq: null as any, prNo: '', prId: '', scrapNo: '', scrapId: '' };
 
 test.describe.configure({ mode: 'serial' });
 test.use({ actionTimeout: 20_000, navigationTimeout: 30_000 });
@@ -116,11 +118,6 @@ const dbReq = async () => (await adminDb().from('ga_service_requests').select('*
 const dbPo = async () => (await adminDb().from('ga_purchase_orders').select('*').eq('id', S.poId).single()).data as any;
 const dbScrap = async () => (await adminDb().from('ga_equipment_scrap_orders').select('*').eq('id', S.scrapId).single()).data as any;
 const dbEq = async (id: string) => (await adminDb().from('ga_equipment').select('*').eq('id', id).single()).data as any;
-async function pickCategory(page: Page, scope: Locator, label: string, code: string) {
-  const box = scope.getByRole('combobox', { name: new RegExp(label) });
-  await box.fill(code);
-  await scope.getByRole('option').filter({ hasText: code }).first().getByRole('button').first().click();
-}
 async function pickIn(scope: Locator, testid: string, term: string) {
   const input = scope.getByTestId(testid).locator('visible=true').first();
   await input.click();
@@ -171,78 +168,15 @@ test('GAS2 劇本 2：印表機分類與型號 → 店長需求 → 採購評估
   test.skip(testInfo.project.name !== 'desktop-1440', '劇本固定使用桌機＋店長手機，只在桌機 project 跑一次');
   test.setTimeout(1_800_000);
 
-  // ============================================================ A. 型號準備
-  await step('總務豪豪', '在「列印設備」底下建立子分類「噴墨連續印表機」', async () => {
-    const w = await open(browser, 'ga');
-    try {
-      await openGaCenter(w.page);
-      await gaNavTo(w.page, '設備分類', '設備管理');
-      await expect(heading(w.page, '設備分類')).toBeVisible();
-      const name = m7Name('S2J-噴墨連續印表機分類');
-      const code = m7Code(`S2J${TAG}`);
-      // 要能產生資產編號，分類必須在第二層（含）以下：所以建在既有的「列印設備（IC02）」底下
-      await searchBox(w.page).fill('IC02');
-      const parentRow = w.page.locator('tr:visible').filter({ hasText: /IC02(?!\d)/ }).filter({ hasText: '列印設備' });
-      await expect(parentRow).toHaveCount(1);
-      await parentRow.getByRole('button', { name: '新增子分類' }).click();
-      await expect(dialog(w.page)).toContainText('列印設備');
-      await dialog(w.page).getByLabel('名稱', { exact: false }).first().fill(name);
-      await dialog(w.page).getByLabel('代碼', { exact: false }).first().fill(code);
-      await shot(w.page, '新增設備分類');
-      await dialog(w.page).getByRole('button', { name: '儲存' }).click();
-      await expect(notice(w.page, '已新增分類')).toBeVisible();
-      await searchBox(w.page).fill(code);
-      await expect(w.page.locator('tr:visible', { hasText: name })).toHaveCount(1);
-      await shot(w.page, '設備分類已建立');
-      const row = (await adminDb().from('ga_equipment_categories').select('*').eq('name', name).single()).data as any;
-      expect(row.is_active).toBe(true);
-      expect(row.parent_id).toBeTruthy();
-      note('新分類必須建在第二層以下（例如列印設備 IC02 底下）才能在到貨時產生資產編號；若建成最上層分類，到貨會被擋並提示補第二層分類代碼');
-      S.cat = row;
-    } finally { await w.ctx.close(); }
-  });
-
-  await step('總務豪豪', '建立設備型號 EPSON 噴墨連續印表機，填貼標位置說明並上傳範例圖', async () => {
-    const w = await open(browser, 'ga');
-    try {
-      await openGaCenter(w.page);
-      await gaNavTo(w.page, '公司設備型號', '設備管理');
-      await expect(heading(w.page, '公司設備型號')).toBeVisible();
-      const tplName = m7Name('S2J-EPSON 噴墨連續印表機');
-      await w.page.getByRole('button', { name: '新增設備型號' }).locator('visible=true').click();
-      const form = dialog(w.page);
-      await form.getByLabel('設備型號名稱').fill(tplName);
-      await pickCategory(w.page, form, '設備分類', S.cat.code);
-      await form.getByLabel('品牌', { exact: true }).fill('EPSON');
-      await form.getByLabel('型號', { exact: true }).fill(`L6490-${TAG}`);
-      await form.getByLabel('預設保固月數').fill('12');
-      await shot(w.page, '新增設備型號');
-      await form.getByRole('button', { name: '儲存' }).click();
-      await expect(notice(w.page, `已儲存設備型號「${tplName}」`)).toBeVisible();
-      S.tpl = (await adminDb().from('ga_equipment_templates').select('*').eq('name', tplName).single()).data;
-      expect(S.tpl.category_id).toBe(S.cat.id);
-      // 重新開啟編輯：貼標位置說明與範例圖
-      await searchBox(w.page).fill(tplName);
-      await w.page.locator('tr:visible', { hasText: tplName }).first().getByRole('button', { name: '編輯' }).click();
-      const f2 = dialog(w.page);
-      await f2.getByTestId('tpl-hint-note').fill(NOTE_HINT);
-      await f2.getByTestId('tpl-hint-save').click();
-      await expect(f2.getByTestId('tpl-hint-notice')).toContainText('已儲存貼標位置說明');
-      await f2.getByTestId('tpl-hint-image-input').getByTestId('upload-input').setInputFiles(photoFile('hint-sample'));
-      await f2.getByTestId('tpl-hint-image-replace').click();
-      await expect(f2.getByTestId('tpl-hint-notice')).toContainText('已儲存貼標位置範例圖');
-      await expect(f2.getByTestId('tpl-hint-image-preview')).toBeVisible();
-      await f2.getByTestId('tpl-hint-note').scrollIntoViewIfNeeded();
-      await shot(w.page, '型號貼標位置說明與範例圖');
-      await f2.getByRole('button', { name: '儲存', exact: true }).click();
-      await expect(w.page.locator('.notice:visible', { hasText: `已儲存設備型號「${tplName}」` }).first()).toBeVisible();
-      const t = (await adminDb().from('ga_equipment_templates').select('label_position_note').eq('id', S.tpl.id).single()).data as any;
-      expect(t.label_position_note).toBe(NOTE_HINT);
-      expect(((await adminDb().from('ga_equipment_template_label_images').select('id').eq('template_id', S.tpl.id).is('deleted_at', null)).data || [])).toHaveLength(1);
-      // 背景：舊 EPSON（已在使用的設備，準備之後報廢；用資料庫直接建立，因為老闆劇本裡它本來就存在）
-      S.oldEq = await seedEquipment('VW001', S.cat.id, 'S2J-舊EPSON印表機', { brand: 'EPSON', status: 'ACTIVE', onboarding_status: 'COMPLETED' });
-      note('舊 EPSON 是劇本前就存在的設備，以資料庫種子建立（不走畫面）');
-    } finally { await w.ctx.close(); }
+  // ============================================================ A. 品號準備
+  await step('總務豪豪', '準備商品主檔：噴墨連續印表機品號（01 品類、品牌型號、保固 12 個月、貼標位置說明）與總部倉', async () => {
+    S.cat = await seedItemCategory('S2J', { mgmt_code: '01', default_asset_class_code: '71', label_spec: 'SMALL' });
+    S.part = await seedPartWithCategory(S.cat.id, 'S2J-EPSON 噴墨連續印表機', { base_unit: '台', brand: 'EPSON', model: `L6490-${TAG}`, default_warranty_months: 12, label_position_note: NOTE_HINT });
+    S.loc = await seedLocation(null, 'S2J-總部倉');
+    expect(S.part.part_code).toBeTruthy();
+    // 背景：舊 EPSON（已在使用的設備，準備之後報廢；用資料庫直接建立，因為老闆劇本裡它本來就存在）
+    S.oldEq = await seedEquipment('VW001', S.cat.id, 'S2J-舊EPSON印表機', { brand: 'EPSON', status: 'ACTIVE', onboarding_status: 'COMPLETED' });
+    note('舊 EPSON 與新品號都是劇本前就存在的資料，以資料庫種子建立（不走畫面）；品牌、型號、保固、貼標位置說明都在品號上');
   });
 
   // ============================================================ B. 需求與採購
@@ -277,7 +211,7 @@ test('GAS2 劇本 2：印表機分類與型號 → 店長需求 → 採購評估
     } finally { await w.ctx.close(); }
   });
 
-  await step('總務豪豪', '受理需求單、採購評估選進入採購（看到設備提醒）並產生採購單草稿', async () => {
+  await step('總務豪豪', '受理需求單、採購評估選進入採購並產生採購單草稿', async () => {
     const w = await open(browser, 'ga');
     try {
       await openGaCenter(w.page);
@@ -299,12 +233,10 @@ test('GAS2 劇本 2：印表機分類與型號 → 店長需求 → 採購評估
       await dialog(w.page).getByTestId('act-purchase-review').click();
       const form = dialog(w.page);
       await expect(form.getByTestId('review-form')).toBeVisible();
-      await expect(form.getByTestId('rv-equipment-hint')).toBeVisible();
-      await expect(form.getByTestId('rv-equipment-hint')).toContainText('到貨直接建立設備');
       await form.getByTestId('rv-qty').fill('1');
       await form.getByTestId('rv-vendor').selectOption({ label: vendor.name });
       await form.getByTestId('rv-note').fill('舊機老舊，評估後同意購買噴墨連續印表機（MOMO）');
-      await shot(w.page, '採購評估轉採購含設備提醒');
+      await shot(w.page, '採購評估轉採購');
       await form.getByTestId('rv-submit').click();
       await expect(form.getByTestId('review-result')).toBeVisible();
       S.poNo = (await form.getByTestId('review-po-no').textContent())!.trim();
@@ -315,7 +247,7 @@ test('GAS2 劇本 2：印表機分類與型號 → 店長需求 → 採購評估
     } finally { await w.ctx.close(); }
   });
 
-  await step('總務豪豪', '採購單草稿：品項提醒、改成到貨直接建立設備（南港店、新型號、12,000）並送核准；開單人自己不能核准', async () => {
+  await step('總務豪豪', '採購單草稿：品項提醒、改成選品號入總部庫存（入庫即建卡、12,000）並送核准；開單人自己不能核准', async () => {
     const w = await open(browser, 'ga');
     try {
       await openGaCenter(w.page);
@@ -325,17 +257,20 @@ test('GAS2 劇本 2：印表機分類與型號 → 店長需求 → 採購評估
       const form = w.page.getByTestId('po-form').locator('visible=true');
       // 採購評估自動帶出的品項預設為「不入庫」且連結需求單 → 提醒
       await expect(form.getByTestId('pe-mode-0')).toHaveValue('NO_STOCK');
-      await expect(w.page.getByTestId('pe-equipment-hint-0').locator('visible=true')).toContainText('到貨直接建立設備');
+      await expect(w.page.getByTestId('pe-equipment-hint-0').locator('visible=true')).toContainText('入總部庫存');
       await shot(w.page, '採購單品項不入庫提醒');
-      await form.getByTestId('pe-mode-0').selectOption('DIRECT_ASSET');
-      await pickIn(form, 'pe-store-0', 'VW001');
-      await pickIn(form, 'pe-template-0', S.tpl.name);
+      // 買的是設備：改選商品主檔的品號、入總部庫存，驗收時依品號建設備卡（掛總部倉、庫存中）
+      await form.getByTestId('pe-mode-part-0').locator('visible=true').check();
+      await pickIn(form, 'pe-part-0', S.part.name);
+      await form.getByTestId('pe-mode-0').selectOption('STOCK');
+      await pickIn(form, 'pe-location', S.loc.name);
       await form.getByTestId('pe-price-0').fill('12000');
+      await expect(form.getByTestId('pe-card-hint-0')).toBeVisible(); // 預計建卡提示
       await expect(w.page.getByTestId('pe-equipment-hint-0').locator('visible=true')).toHaveCount(0);
       await expect(form.getByTestId('pe-approval-hint')).not.toContainText('可直接下訂');
       await form.getByTestId('pe-save').click();
       await expect(w.page.getByTestId('pe-saved').locator('visible=true')).toBeVisible();
-      await shot(w.page, '採購單改成到貨直接建設備');
+      await shot(w.page, '採購單改成入總部庫存建卡');
       await w.page.getByTestId('back-list').locator('visible=true').click();
       await openPo(w.page);
       await expect(dialog(w.page).getByTestId('act-place_order')).toHaveCount(0); // 含稅 > 5000 只能送核准
@@ -370,7 +305,7 @@ test('GAS2 劇本 2：印表機分類與型號 → 店長需求 → 採購評估
     } finally { await w.ctx.close(); }
   });
 
-  await step('總務豪豪', 'MOMO 下單後補登實際下訂日，再登錄到貨（系統建立南港設備）', async () => {
+  await step('總務豪豪', 'MOMO 下單後補登實際下訂日，再登錄到貨（入庫即建卡：設備卡掛總部倉）', async () => {
     const w = await open(browser, 'ga');
     try {
       await openGaCenter(w.page);
@@ -397,21 +332,23 @@ test('GAS2 劇本 2：印表機分類與型號 → 店長需求 → 採購評估
       await expect(d.getByTestId('rc-date')).toHaveAttribute('min', ORDERED_ON);
       await d.getByTestId('rc-date').fill(ARRIVED_ON);
       await d.getByTestId('rc-submit').click();
-      await expect(d.getByTestId('pd-notice')).toContainText('到貨已登錄並驗入');
+      await expect(d.getByTestId('pd-notice')).toContainText('已建 1 張設備卡');
+      await expect(d.getByTestId('pd-created-card')).toHaveCount(1);
       await expect(d.getByTestId('pd-status')).toHaveText('全部到貨');
-      await shot(w.page, '登錄到貨建立設備');
+      await shot(w.page, '登錄到貨建立設備卡');
       await d.getByTestId('pd-close').click();
       const eqs = ((await adminDb().from('ga_equipment').select('*').eq('source_purchase_order_id', S.poId)).data || []) as any[];
       expect(eqs).toHaveLength(1);
       S.newEq = eqs[0];
-      expect(S.newEq).toMatchObject({ store_id: sid.VW001, template_id: S.tpl.id, onboarding_status: 'NEEDS_EQUIPMENT_PHOTO', source_request_id: S.reqId });
+      expect(S.newEq).toMatchObject({ store_id: null, inventory_location_id: S.loc.id, status: 'IN_STOCK', part_id: S.part.id, onboarding_status: 'NEEDS_EQUIPMENT_PHOTO', source_request_id: S.reqId });
+      expect(S.newEq.asset_code).toMatch(new RegExp(`^${S.cat.code}${ARRIVED_ON.replace(/-/g, "")}\\d{3}$`));
       if ('purchase_date' in S.newEq) expect(S.newEq.purchase_date).toBe(ARRIVED_ON); // 設備購置日＝到貨日
       note(`新設備 ${S.newEq.asset_code}`);
     } finally { await w.ctx.close(); }
   });
 
   // ============================================================ C. 貼標
-  await step('總務豪豪', '印 QR 標籤：標籤列印頁在畫面上顯示型號的貼標位置說明與範例圖', async () => {
+  await step('總務豪豪', '印 QR 標籤：標籤列印頁在畫面上顯示品號的貼標位置說明', async () => {
     const w = await open(browser, 'ga');
     try {
       await openGaCenter(w.page);
@@ -422,13 +359,39 @@ test('GAS2 劇本 2：印表機分類與型號 → 店長需求 → 採購評估
       await expect(wrap).toHaveCount(1);
       await expect(wrap.getByTestId('label-card')).toBeVisible();
       await expect(wrap.getByTestId('label-hint-note')).toHaveText(NOTE_HINT);
-      await expect(wrap.getByTestId('label-hint-image')).toBeVisible();
       expect(await wrap.getByTestId('label-card').innerText()).not.toContain('電源鍵旁邊');
       await shot(w.page, '標籤列印頁顯示貼標說明', wrap);
     } finally { await w.ctx.close(); }
   });
 
-  await step('南港店店長小小（手機 390）', '貼標待辦：先上傳設備照，再依說明與範例圖上傳貼標位置照', async () => {
+  await step('總務豪豪', '需求單「選卡出庫」：把倉庫的卡轉到南港店（卡號不變、狀態改使用中）', async () => {
+    // 這張需求單原本是「其他採購」；卡要靠品號出庫，所以把它改成料件需求（劇本資料準備，不走畫面）並分流庫存出庫。
+    await adminDb().from('ga_service_requests').update({ resource_type: 'PART', part_id: S.part.id, desired_unit: '台', intake_route: 'STOCK_ISSUE' }).eq('id', S.reqId);
+    const w = await open(browser, 'ga');
+    try {
+      await openGaCenter(w.page);
+      await nav(w.page, '總務需求工作台');
+      await openRq(w.page, 'rq');
+      await detail(w.page).getByTestId('act-stock-issue').click();
+      const d = dialog(w.page);
+      await expect(d.getByTestId('stock-issue-form')).toBeVisible();
+      await expect(d.getByTestId('si-card-row')).toHaveCount(1);
+      await d.getByTestId('si-auto-n').fill('1');
+      await d.getByTestId('si-auto-pick').click();
+      await expect(d.getByTestId('si-selected')).toContainText('已選 1 張');
+      await shot(w.page, '選卡出庫');
+      await d.getByTestId('si-card-submit').click();
+      await expect(d.getByTestId('issue-result')).toBeVisible();
+      expect((await d.getByTestId('issue-result-no').textContent())!.trim()).toMatch(/^CIS-\d{8}-\d{3,}$/);
+      await shot(w.page, '選卡出庫完成');
+      await d.getByTestId('issue-result-done').click();
+      const now = await dbEq(S.newEq.id);
+      expect(now).toMatchObject({ status: 'ACTIVE', store_id: sid.VW001, inventory_location_id: null, asset_code: S.newEq.asset_code, property_no: S.newEq.property_no, onboarding_status: 'NEEDS_EQUIPMENT_PHOTO' });
+      note('需求單選卡出庫：卡號與財產編號不變，門市端自動出現貼標待辦');
+    } finally { await w.ctx.close(); }
+  });
+
+  await step('南港店店長小小（手機 390）', '貼標待辦：先上傳設備照，再依說明上傳貼標位置照', async () => {
     const w = await open(browser, 'store');
     try {
       await openGaCenter(w.page);
@@ -443,13 +406,7 @@ test('GAS2 劇本 2：印表機分類與型號 → 店長需求 → 採購評估
       const card2 = w.page.locator('li[data-testid="onb-card"]:visible', { hasText: S.newEq.asset_code });
       await expect(card2).toContainText('第 2 步：拍貼標位置照片');
       await expect(card2.getByTestId('label-hint-note')).toHaveText(NOTE_HINT);
-      await expect(card2.getByTestId('label-hint-image')).toBeVisible();
-      expect((await card2.getByTestId('label-hint-zoom').boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      await shot(w.page, '店長貼標待辦第二步看說明與範例圖', card2);
-      await card2.getByTestId('label-hint-zoom').click();
-      await expect(dialog(w.page).getByTestId('label-hint-zoom-image')).toBeVisible();
-      await shot(w.page, '店長點開範例圖放大');
-      await dialog(w.page).getByTestId('label-hint-zoom-close').click();
+      await shot(w.page, '店長貼標待辦第二步看貼標說明', card2);
       await card2.getByTestId('upload-input').setInputFiles(photoFile('label'));
       await card2.getByRole('button', { name: '上傳照片' }).click();
       await expect(notice(w.page, /已上傳.*貼標位置照片，等總務複核/)).toBeVisible();
@@ -531,6 +488,9 @@ test('GAS2 劇本 2：印表機分類與型號 → 店長需求 → 採購評估
       await shot(w.page, '請款單已送出待付款');
       // 會計付款
       const ac = await apiForUser(users.s2j_acct as any);
+      const cur1 = (await adminDb().from('ga_payment_requests').select('updated_at').eq('id', S.prId).single()).data as any;
+      const fin = await ac.post(`${PR_API}/${S.prId}/actions`, { data: { action: 'send_finance', expected_updated_at: cur1.updated_at, idempotency_key: `s2j-fin-${TAG}` } }); // 第一期 C 組：先送財會才能標已付款
+      expect(fin.status(), await fin.text()).toBe(200);
       const cur2 = (await adminDb().from('ga_payment_requests').select('updated_at').eq('id', S.prId).single()).data as any;
       const paid = await ac.post(`${PR_API}/${S.prId}/actions`, { data: { action: 'mark_paid', expected_updated_at: cur2.updated_at, idempotency_key: `s2j-prp-${TAG}`, pay_method: 'TRANSFER', paid_date: today(), reference_no: 'S2J-0001' } });
       expect(paid.status(), await paid.text()).toBe(200);

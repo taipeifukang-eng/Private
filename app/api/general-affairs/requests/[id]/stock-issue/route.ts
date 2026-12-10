@@ -10,6 +10,9 @@ import { validateInventoryTransactionPostPayload } from '@/lib/general-affairs/i
 
 export const dynamic = 'force-dynamic';
 
+// 第二批：管理分類 01、02、06、07 的品號每件都有設備卡，不能數量出庫（與新版 ga_ws_req_stock_issue 的 USE_CARD_ISSUE 同規則）。
+const CARD_ONLY_MGMT_CODES = ['01', '02', '06', '07'];
+
 const STOCK_ISSUE_ALLOWED_STATUSES = new Set(['ACCEPTED', 'IN_PROGRESS']);
 
 function errorMessage(error: unknown, fallback = '需求單庫存出庫失敗') {
@@ -93,6 +96,18 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     });
 
     const adminSupabase = createAdminClient();
+    // 卡品號擋數量出庫：舊版沒有選卡出庫功能，請改用新版需求單工作台的「選卡出庫」。
+    const { data: issuePart, error: issuePartError } = await adminSupabase.from('ga_parts')
+      .select('id, name, item_category:ga_item_categories(mgmt_code)').eq('id', payload.partId).is('deleted_at', null).maybeSingle();
+    if (issuePartError) throw issuePartError;
+    const issueCategory = Array.isArray((issuePart as any)?.item_category) ? (issuePart as any).item_category[0] : (issuePart as any)?.item_category;
+    if (issuePart && CARD_ONLY_MGMT_CODES.includes(String(issueCategory?.mgmt_code ?? ''))) {
+      return NextResponse.json({
+        success: false,
+        code: 'USE_CARD_ISSUE',
+        error: `「${(issuePart as any).name}」每件都有設備卡，不能用數量出庫，請改用新版需求單工作台的「選卡出庫」`,
+      }, { status: 409 });
+    }
     const { data: linkedFulfillment } = await adminSupabase.from('ga_part_fulfillments')
       .select('id, requested_quantity').eq('request_id', current.id).is('deleted_at', null).maybeSingle();
     if (linkedFulfillment) {

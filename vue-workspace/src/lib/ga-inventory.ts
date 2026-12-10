@@ -10,7 +10,7 @@ export type LocationRow = {
 export type PartInfo = {
   id: string; name: string; part_code: string | null; barcode: string | null; brand: string | null; model: string | null; specification: string | null;
   base_unit: string; purchase_unit: string | null; purchase_to_base_rate: number | null; is_active: boolean;
-  category_id?: string | null; category?: { id: string; name: string; code: string | null } | null;
+  item_category_id?: string | null; category?: { id: string; name: string; code: string | null } | null;
 };
 export type SettingRow = {
   id: string; location_id: string; part_id: string; is_active: boolean; safety_stock_qty: number | null; reorder_point_qty: number | null; maximum_stock_qty: number | null;

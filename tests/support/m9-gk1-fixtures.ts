@@ -111,7 +111,7 @@ export async function setupGk1Users(): Promise<Record<Gk1Key, Gk1User>> {
 
 export type Gk1Seed = { vendor: any; utilityPayee: any; tpl: any; part: any; loc: any };
 
-/** 前置資料：廠商 ZTK-MOMO、公用事業繳費單位 ZTK-台電、設備型號 ZTK-EPSON L6490、料件（對應該型號）、庫存位置 ZTK-總部倉（允許放該料件）。 */
+/** 前置資料：廠商 ZTK-MOMO、公用事業繳費單位 ZTK-台電、品號 ZTK-EPSON L6490（品類 PRNT 印表機，保固 12 個月；tpl 為同一個品號的相容別名）、庫存位置 ZTK-總部倉（允許放該料件）。 */
 export async function seedGk1Master(): Promise<Gk1Seed> {
   const db = adminDb();
   const vendor = must(await db.from('ga_vendors').insert({
@@ -124,15 +124,16 @@ export async function seedGk1Master(): Promise<Gk1Seed> {
     name: `${GK1_PREFIX}台電`, vendor_type: 'company', status: 'active', tax_id: uniqueTaxId(), service_category_ids: [cat.value_text],
     bank_name: '測試銀行', bank_branch: '測試分行', bank_account: '000-123-456781', bank_account_name: 'ZTK-台電 測試戶名',
   }).select('*').single(), '建立繳費單位 ZTK-台電') as any;
-  const eqCat = must(await db.from('ga_equipment_categories').select('id,code').eq('code', 'IC0202').is('deleted_at', null).single(), '找設備分類 IC0202') as { id: string };
-  const tpl = must(await db.from('ga_equipment_templates').insert({
-    category_id: eqCat.id, name: `${GK1_PREFIX}EPSON L6490`, brand: 'EPSON', model: 'L6490', specs: {}, default_fields: {}, is_active: true, default_warranty_months: 12, description: 'ZTK-連續供墨印表機（M9-GK1 劇本）',
-  }).select('*').single(), '建立設備型號') as any;
-  const partCat = must(await db.from('ga_part_categories').select('id,code').eq('code', 'IM01').is('deleted_at', null).single(), '找料件分類 IM01') as { id: string };
+  // 第二批整併：型號範本與設備分類／料件分類已退役，改建一個「印表機」品號（既有品類 PRNT）；建卡時卡號由品號帶出。
+  const prnt = must(await db.from('ga_item_categories').select('id').eq('code', 'PRNT').maybeSingle(), '找品類 PRNT') as { id: string } | null;
+  if (!prnt) throw new Error('DEV 找不到品類 PRNT（先套補丁 112 與品類種子資料）');
+  const partCode = must(await db.rpc('ga_next_part_code', { p_item_category_id: prnt.id }), '取得品號') as string;
   const part = must(await db.from('ga_parts').insert({
-    category_id: partCat.id, name: `${GK1_PREFIX}EPSON L6490 連續供墨印表機`, base_unit: '台', specs: {}, tags: [], is_active: true, brand: 'EPSON', model: 'L6490', equipment_template_id: tpl.id,
-    notes: 'ZTK- M9-GK1 劇本用料件',
-  }).select('*').single(), '建立料件') as any;
+    item_category_id: prnt.id, part_code: partCode, name: `${GK1_PREFIX}EPSON L6490 連續供墨印表機`, base_unit: '台', specs: {}, tags: [], is_active: true, brand: 'EPSON', model: 'L6490', default_warranty_months: 12,
+    notes: 'ZTK- M9-GK1 劇本用品號',
+  }).select('*').single(), '建立品號') as any;
+  // 相容舊欄位：tpl 現在就是品號本身（型號範本已退役），舊程式讀 tpl.id／name／brand／model 仍有值。
+  const tpl = part;
   const loc = must(await db.from('ga_inventory_locations').insert({ code: 'ZTK-HQ-WH', name: `${GK1_PREFIX}總部倉`, location_type: 'CENTRAL_WAREHOUSE', description: 'M9-GK1 劇本用總部庫存位置' }).select('*').single(), '建立庫存位置') as any;
   must(await db.from('ga_inventory_location_parts').insert({ location_id: loc.id, part_id: part.id }), '位置料件設定');
   return { vendor, utilityPayee, tpl, part, loc };

@@ -128,24 +128,21 @@ export const FEATURE_NAMES: Record<string, string> = {
   maintenance_request: '維修需求',
   work_order: '工單處理',
   equipment: '設備管理',
-  equipment_template: '公司設備型號',
   equipment_scrap: '設備報廢', // ga-s2 F4：general_affairs.equipment_scrap.approve
-  equipment_category: '設備分類',
   item_master: '商品主檔', // 2026-12-04 general_affairs.item_master.*
   property: '財產目錄與建檔', // general_affairs.property.*
   stocktake: '盤點作業', // general_affairs.stocktake.*
   handover: '交接作業', // general_affairs.handover.*
   custody: '保管設備', // general_affairs.custody.view
+  asset_cost: '設備與財產金額', // general_affairs.asset_cost.view（第一期 A 組，補丁 119）
   equipment_trip: '設備出勤紀錄', export: '報表匯出', export_download: '匯出檔案下載',
   export_meal: '膳食費匯出', export_stores: '門市資料匯出', export_support: '支援資料匯出',
   facility: '設施管理',
-  facility_category: '設施分類',
   import_performance: '業績匯入', import_stats: '匯入統計', inspection: '巡店紀錄',
   inspection_all: '全部巡店紀錄', inspection_compare: '巡店比較', inspection_improvement: '待改善追蹤',
   inspection_gps: '巡店定位', inspection_manager: '巡店管理', inspection_store: '門市巡店資料', inspection_store_status: '門市巡店狀態',
   inspection_template: '巡店範本', inventory: '盤點作業',
   part: '料件管理',
-  part_category: '料件分類',
   part_fulfillment: '料件處理',
   inventory_balance: '庫存餘額',
   inventory_location: '庫存位置',

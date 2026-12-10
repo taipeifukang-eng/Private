@@ -12,6 +12,7 @@
 import { NextRequest } from "next/server";
 import { adminClient } from "../server";
 import { dbCan, GA } from "./access";
+import { maskCatalogCost } from "./asset-cost-rules";
 import {
   buildRegisterPatch, CATALOG_EXPORT_LIMIT, CATALOG_PAGE_SIZE, parseCatalogFilters, placeText, useUnitText,
   type CatalogFilters, type CatalogRow, type HolderKind,
@@ -39,6 +40,9 @@ export async function propertyApi(ctx: Context, request: NextRequest, rest: stri
   throw new GaError(404, "找不到這個功能");
 }
 
+/** 第一期 A 組：有「看設備與財產購入／取得金額」才給金額（資料庫語意，沒有管理員後備）。 */
+const canSeeCost = (ctx: Context) => dbCan(ctx.permissions, GA.assetCostView);
+
 function requireView(ctx: Context) {
   if (!dbCan(ctx.permissions, GA.propertyView, GA.propertyManage)) throw new GaError(403, "沒有查看財產目錄的權限");
 }
@@ -53,7 +57,7 @@ async function filters(ctx: Context) {
   });
 }
 
-const EQUIPMENT_COLUMNS = "id,asset_code,name,brand,model,serial_number,specs,status,purchased_at,acquisition_amount_gross,acquisition_amount_net,useful_life_years,property_type,property_no,legacy_property_no,asset_class_code,registration_status,store_id,use_department_id,inventory_location_id,area,location_detail,notes,updated_at,part_id";
+const EQUIPMENT_COLUMNS = "id,asset_code,name,brand,model,serial_number,specs,status,purchased_at,acquisition_amount_gross,acquisition_amount_net,useful_life_years,property_type,property_no,legacy_property_no,asset_class_code,registration_status,store_id,use_department_id,inventory_location_id,onboarding_status,area,location_detail,notes,updated_at,part_id";
 
 /** 組目錄查詢。需要依管理分類／品類篩選時，改用 !inner 內連接料件與品類。 */
 export async function buildQuery(admin: any, f: CatalogFilters, extra: { registration?: "DRAFT"; importBatchId?: string; needsNo?: boolean }, withCount: boolean): Promise<{ query: any }> {
@@ -74,6 +78,7 @@ export async function buildQuery(admin: any, f: CatalogFilters, extra: { registr
   else if (f.holder === "DEPARTMENT") q = q.is("store_id", null).not("use_department_id", "is", null);
   else if (f.holder === "WAREHOUSE") q = q.is("store_id", null).is("use_department_id", null);
   if (f.status) q = q.eq("status", f.status);
+  if (f.onboarding) q = q.eq("onboarding_status", f.onboarding);
   const registration = extra.registration || f.registration;
   if (registration) q = q.eq("registration_status", registration);
   if (extra.importBatchId) q = q.eq("specs->>property_import_batch_id", extra.importBatchId);
@@ -95,7 +100,7 @@ export async function buildQuery(admin: any, f: CatalogFilters, extra: { registr
 }
 
 /** 把設備列補上保管人、使用單位、位置、資產分類名稱，轉成目錄列。 */
-export async function toCatalogRows(admin: any, rows: any[]): Promise<CatalogRow[]> {
+export async function toCatalogRows(admin: any, rows: any[], canSeeCost = false): Promise<CatalogRow[]> {
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id as string);
   const custody = new Map<string, any>();
@@ -110,12 +115,13 @@ export async function toCatalogRows(admin: any, rows: any[]): Promise<CatalogRow
     for (const s of part) stores.set(s.id, `${s.store_code} ${s.short_name || s.store_name}`);
   }
   const classes = new Map<string, string>((((await must(admin.from("ga_asset_classes").select("code,name"))) as any[]) || []).map((c) => [c.code, c.name]));
+  // 第一期 A 組：沒有 general_affairs.asset_cost.view 的人，含稅／未稅金額鍵根本不送出（maskCatalogCost）。
   return rows.map((r) => {
     const c = custody.get(r.id);
     const kind = (c?.holder_kind || (r.store_id ? "STORE" : r.use_department_id ? "DEPARTMENT" : "WAREHOUSE")) as HolderKind;
     const part = r.ga_parts || null;
     const cat = part?.ga_item_categories || null;
-    return {
+    const row = {
       id: r.id,
       assetCode: r.asset_code ?? null,
       propertyNo: r.property_no ?? null,
@@ -142,10 +148,12 @@ export async function toCatalogRows(admin: any, rows: any[]): Promise<CatalogRow
       locationDetail: r.location_detail ?? null,
       status: r.status,
       registrationStatus: r.registration_status,
+      onboardingStatus: r.onboarding_status ?? null,
       legacyPropertyNo: r.legacy_property_no ?? null,
       notes: r.notes ?? null,
       updatedAt: r.updated_at,
     } satisfies CatalogRow;
+    return maskCatalogCost(row, canSeeCost);
   });
 }
 
@@ -158,8 +166,8 @@ async function catalog(ctx: Context, url: URL) {
   const { query } = await buildQuery(admin, f, {}, true);
   const res = await query.range(from, from + CATALOG_PAGE_SIZE - 1);
   if (res.error) throw new GaError(503, "資料讀取失敗，請稍後重試");
-  const rows = await toCatalogRows(admin, (res.data as any[]) || []);
-  return respond({ rows, ...pagingMeta(page, CATALOG_PAGE_SIZE, res.count || 0), filters: f });
+  const rows = await toCatalogRows(admin, (res.data as any[]) || [], canSeeCost(ctx));
+  return respond({ rows, ...pagingMeta(page, CATALOG_PAGE_SIZE, res.count || 0), filters: f, seeCost: canSeeCost(ctx) });
 }
 
 async function catalogExport(ctx: Context, url: URL) {
@@ -174,10 +182,10 @@ async function catalogExport(ctx: Context, url: URL) {
     if (res.error) throw new GaError(503, "資料讀取失敗，請稍後重試");
     if (from === 0) total = res.count || 0;
     const page = (res.data as any[]) || [];
-    out.push(...(await toCatalogRows(admin, page)));
+    out.push(...(await toCatalogRows(admin, page, canSeeCost(ctx))));
     if (page.length < 1000) break;
   }
-  return respond({ rows: out, total, truncated: total > out.length, limit: CATALOG_EXPORT_LIMIT });
+  return respond({ rows: out, total, truncated: total > out.length, limit: CATALOG_EXPORT_LIMIT, seeCost: canSeeCost(ctx) });
 }
 
 async function itemDetail(ctx: Context, id: string) {
@@ -187,9 +195,9 @@ async function itemDetail(ctx: Context, id: string) {
   const { query } = await buildQuery(admin, parseCatalogFilters(new URLSearchParams("type=ALL")), {}, false);
   const found = ((await must(query.eq("id", id).limit(1))) as any[]) || [];
   if (!found.length) throw new GaError(404, "找不到這件設備");
-  const [row] = await toCatalogRows(admin, found);
+  const [row] = await toCatalogRows(admin, found, canSeeCost(ctx));
   const events = ((await must(admin.from("ga_property_events").select("id,event_type,from_value,to_value,voided_property_no,new_property_no,reason,actor_name,created_at").eq("equipment_id", id).order("created_at", { ascending: false }).limit(50))) as any[]) || [];
-  return respond({ item: row, events });
+  return respond({ item: row, events, seeCost: canSeeCost(ctx) });
 }
 
 async function confirmList(ctx: Context, url: URL) {
@@ -203,13 +211,13 @@ async function confirmList(ctx: Context, url: URL) {
   const { query } = await buildQuery(admin, f, { registration: "DRAFT", importBatchId: isUuid(batch) ? batch : undefined, needsNo }, true);
   const res = await query.range(from, from + CATALOG_PAGE_SIZE - 1);
   if (res.error) throw new GaError(503, "資料讀取失敗，請稍後重試");
-  const rows = await toCatalogRows(admin, (res.data as any[]) || []);
+  const rows = await toCatalogRows(admin, (res.data as any[]) || [], canSeeCost(ctx));
   // 全部草稿的總數與「需要編號卻沒有編號」的件數（不受篩選影響，顯示在頁首）
   const [all, missing] = await Promise.all([
     admin.from("ga_equipment").select("id", { count: "exact", head: true }).is("deleted_at", null).eq("registration_status", "DRAFT"),
     admin.from("ga_equipment").select("id", { count: "exact", head: true }).is("deleted_at", null).eq("registration_status", "DRAFT").neq("property_type", "NONE").is("property_no", null),
   ]);
-  return respond({ rows, ...pagingMeta(page, CATALOG_PAGE_SIZE, res.count || 0), draftTotal: all.count || 0, missingNoTotal: missing.count || 0 });
+  return respond({ rows, ...pagingMeta(page, CATALOG_PAGE_SIZE, res.count || 0), draftTotal: all.count || 0, missingNoTotal: missing.count || 0, seeCost: canSeeCost(ctx) });
 }
 
 async function updateDraft(ctx: Context, request: NextRequest, id: string) {
@@ -217,6 +225,8 @@ async function updateDraft(ctx: Context, request: NextRequest, id: string) {
   if (!isUuid(id)) throw new GaError(400, "設備 id 格式錯誤");
   const b = await body(request);
   const patch = validated(() => buildRegisterPatch((b.patch && typeof b.patch === "object" ? b.patch : {}) as Record<string, unknown>));
+  // 沒有金額權限的人不能改取得金額（畫面沒有這兩格；直接呼叫 API 送來的金額丟掉，不改）。
+  if (!canSeeCost(ctx)) { delete (patch as Record<string, unknown>).acquisition_amount_gross; delete (patch as Record<string, unknown>).acquisition_amount_net; }
   const expected = typeof b.expectedUpdatedAt === "string" && b.expectedUpdatedAt ? b.expectedUpdatedAt : null;
   const r = await rpc(ctx, "ga_ws_property_register_update", { p_equipment_id: id, p_patch: patch, p_expected_updated_at: expected });
   return respond({ data: r.data });

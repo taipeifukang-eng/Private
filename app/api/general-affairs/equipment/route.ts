@@ -1,17 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { canManageEquipment } from '@/lib/general-affairs/equipment/access';
-import { validateEquipmentPayload } from '@/lib/general-affairs/equipment/validation';
+import { LEGACY_BASIC_SELECT, legacyAssetAccess, legacyAttachCost } from '@/lib/general-affairs/equipment/asset-access';
 
 export const dynamic = 'force-dynamic';
+
+const EQUIPMENT_CREATE_CLOSED_MESSAGE = '新增設備請改用「商品與財產 → 期初建檔」的單筆新增，才會有品號與財產編號';
 
 const EQUIPMENT_SORT_COLUMNS = new Set(['name', 'asset_code', 'status', 'updated_at', 'created_at', 'warranty_end_date']);
 
 const EQUIPMENT_LIST_SELECT: string = `
   id,
   store_id,
-  category_id,
-  template_id,
   name,
   asset_code,
   barcode,
@@ -30,7 +30,6 @@ const EQUIPMENT_LIST_SELECT: string = `
   installed_at,
   purchased_at,
   activated_at,
-  purchase_amount,
   specs,
   tags,
   notes,
@@ -40,8 +39,14 @@ const EQUIPMENT_LIST_SELECT: string = `
   created_at,
   updated_at,
   store:stores(id, store_code, store_name, short_name),
-  category:ga_equipment_categories(id, name, code),
-  template:ga_equipment_templates(id, name, brand, model)
+  part:ga_parts(id, name, part_code, item_category:ga_item_categories(id, name, code, mgmt_code))
+`;
+
+// 第一期 A 組：店長（沒有設備查看權限）只給白名單欄位；購入金額只有 general_affairs.asset_cost.view 才給（資料庫也鎖了金額欄，見補丁 119）。
+const EQUIPMENT_BASIC_SELECT: string = `
+  ${LEGACY_BASIC_SELECT},
+  store:stores(id, store_code, store_name, short_name),
+  part:ga_parts(id, name, part_code, item_category:ga_item_categories(id, name, code, mgmt_code))
 `;
 
 const EQUIPMENT_QR_SELECT: string = `
@@ -124,6 +129,8 @@ export async function GET(request: NextRequest) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return jsonError('未登入', 401);
+    const access = await legacyAssetAccess(supabase, user.id);
+    if (!access) return jsonError('沒有設備查看權限', 403);
 
     const { searchParams } = new URL(request.url);
     const { page, pageSize, from, to } = getPagination(searchParams);
@@ -134,24 +141,23 @@ export async function GET(request: NextRequest) {
 
     const search = searchParams.get('search')?.trim();
     const storeId = searchParams.get('storeId')?.trim();
-    const templateId = searchParams.get('templateId')?.trim();
-    const categoryId = searchParams.get('categoryId')?.trim();
     const status = searchParams.get('status')?.trim();
     const onboardingStatus = searchParams.get('onboardingStatus')?.trim();
 
     const runEquipmentQuery = async (includeQrFields: boolean) => {
+      const select = access.level === 'basic' ? EQUIPMENT_BASIC_SELECT : includeQrFields ? EQUIPMENT_QR_SELECT : EQUIPMENT_LIST_SELECT;
       let query = supabase
         .from('ga_equipment')
-        .select(includeQrFields ? EQUIPMENT_QR_SELECT : EQUIPMENT_LIST_SELECT, { count: 'exact' })
+        .select(select, { count: 'exact' })
         .is('deleted_at', null);
 
       if (search) {
-        query = query.or(`name.ilike.%${search}%,asset_code.ilike.%${search}%,barcode.ilike.%${search}%,brand.ilike.%${search}%,model.ilike.%${search}%,serial_number.ilike.%${search}%`);
+        // 基本層級只能用名稱與編號搜尋，避免用序號、品牌型號探測看不到的欄位。
+        query = access.level === 'basic'
+          ? query.or(`name.ilike.%${search}%,asset_code.ilike.%${search}%`)
+          : query.or(`name.ilike.%${search}%,asset_code.ilike.%${search}%,barcode.ilike.%${search}%,brand.ilike.%${search}%,model.ilike.%${search}%,serial_number.ilike.%${search}%`);
       }
       if (storeId) query = query.eq('store_id', storeId);
-      if (templateId) query = query.eq('template_id', templateId);
-      if (searchParams.get('templateStatus') === 'unlinked') query = query.is('template_id', null);
-      if (categoryId) query = query.eq('category_id', categoryId);
       if (status) query = query.eq('status', status);
       if (onboardingStatus) query = query.eq('onboarding_status', onboardingStatus);
 
@@ -167,10 +173,12 @@ export async function GET(request: NextRequest) {
 
     if (error) throw error;
     const equipmentRows = (data || []) as unknown as Array<Record<string, unknown> & { qr_token?: string | null }>;
+    await legacyAttachCost(supabase, access, equipmentRows as any);
 
     return NextResponse.json({
       success: true,
       data: equipmentRows.map(withQrScanPath),
+      permissions: { level: access.level, seeCost: access.cost },
       meta: {
         page,
         pageSize,
@@ -189,47 +197,8 @@ export async function POST(request: NextRequest) {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return jsonError('未登入', 401);
     if (!await canManageEquipment()) return jsonError('沒有設備管理權限', 403);
-
-    const body = await request.json();
-    const quantity = body.quantity === undefined ? 1 : Number(body.quantity);
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
-      return jsonError('新增數量必須是 1 至 100 的整數', 400);
-    }
-    const normalized = validateEquipmentPayload(body);
-    if (normalized.status === 'SCRAPPED') return jsonError('報廢請改用設備報廢單（需使用新版）', 400); // ga-s2 F4
-    const payload = {
-      ...normalized,
-      ...(normalized.has_warranty === false ? { warranty_end_date: null } : {}),
-      created_by: user.id,
-      updated_by: user.id,
-    };
-
-    const rows = Array.from({ length: quantity }, () => ({
-      ...payload,
-      ...(quantity > 1 ? {
-        serial_number: null,
-        barcode: null,
-        onboarding_status: 'NEEDS_EQUIPMENT_PHOTO',
-      } : {}),
-    }));
-
-    const { data, error } = await supabase
-      .from('ga_equipment')
-      .insert(rows)
-      .select('*');
-
-    if (error) throw error;
-
-    const created = data || [];
-    const primary = created[0];
-    const warnings = quantity === 1 && primary ? await buildEquipmentWarnings(supabase, primary) : [];
-    return NextResponse.json({
-      success: true,
-      data: primary ? withQrScanPath(primary) : null,
-      items: created.map(withQrScanPath),
-      createdCount: created.length,
-      warnings,
-    }, { status: 201 });
+    // 整併第一批 A1：設備不再能單筆建立，一律走期初建檔（才會有品號、設備卡號與財產編號）。
+    return jsonError(EQUIPMENT_CREATE_CLOSED_MESSAGE, 400);
   } catch (error) {
     return jsonError(error);
   }

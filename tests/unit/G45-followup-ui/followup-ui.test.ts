@@ -13,14 +13,14 @@ const ROOT = path.resolve(__dirname, '..', '..', '..');
 const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const q = (s: string) => new URLSearchParams(s);
 
-describe('F2 對帳 CSV 預設只含已送出與已付款', () => {
+describe('F2 對帳 CSV 預設含待送簽、已送財會與已付款', () => {
   it('沒帶參數＝已送出＋已付款；includeDraft／includeVoid 各自加入；順序固定', () => {
-    expect(EXPORT_DEFAULT_STATUSES).toEqual(['SUBMITTED', 'PAID']);
-    expect(parseExportStatuses(q('month=2038-01'))).toEqual(['SUBMITTED', 'PAID']);
-    expect(parseExportStatuses(q('includeDraft=1'))).toEqual(['DRAFT', 'SUBMITTED', 'PAID']);
-    expect(parseExportStatuses(q('includeVoid=true'))).toEqual(['SUBMITTED', 'PAID', 'VOID']);
-    expect(parseExportStatuses(q('includeVoid=1&includeDraft=true'))).toEqual(['DRAFT', 'SUBMITTED', 'PAID', 'VOID']);
-    expect(parseExportStatuses(q('includeDraft=0&includeVoid=no'))).toEqual(['SUBMITTED', 'PAID']);
+    expect(EXPORT_DEFAULT_STATUSES).toEqual(['PENDING_SIGN', 'SENT_TO_FINANCE', 'PAID']);
+    expect(parseExportStatuses(q('month=2038-01'))).toEqual(['PENDING_SIGN', 'SENT_TO_FINANCE', 'PAID']);
+    expect(parseExportStatuses(q('includeDraft=1'))).toEqual(['DRAFT', 'PENDING_SIGN', 'SENT_TO_FINANCE', 'PAID']);
+    expect(parseExportStatuses(q('includeVoid=true'))).toEqual(['PENDING_SIGN', 'SENT_TO_FINANCE', 'PAID', 'VOID']);
+    expect(parseExportStatuses(q('includeVoid=1&includeDraft=true'))).toEqual(['DRAFT', 'PENDING_SIGN', 'SENT_TO_FINANCE', 'PAID', 'VOID']);
+    expect(parseExportStatuses(q('includeDraft=0&includeVoid=no'))).toEqual(['PENDING_SIGN', 'SENT_TO_FINANCE', 'PAID']);
   });
   it('明確指定單一狀態時只匯出該狀態（不理 include 參數）；亂填狀態被擋', () => {
     expect(parseExportStatuses(q('status=draft&includeVoid=1'))).toEqual(['DRAFT']);
@@ -38,7 +38,7 @@ describe('F2 對帳 CSV 預設只含已送出與已付款', () => {
     const v = read('vue-workspace/src/pages/ga/PaymentRequests.vue');
     expect(v).toContain('data-testid="pr-export-draft"');
     expect(v).toContain('data-testid="pr-export-void"');
-    expect(v).toContain('預設只含已送出與已付款');
+    expect(v).toContain('預設含待送簽、已送財會與已付款');
     expect(v).toMatch(/const includeDraft = ref\(false\)/);
     expect(v).toContain('q.set("includeDraft", "1")');
     expect(v).toContain('q.set("includeVoid", "1")');
@@ -122,7 +122,7 @@ describe('F7 逾期草稿待辦', () => {
     expect(HOME_ITEMS.pay_stale_draft).toMatchObject({ menu: 'payment_requests', kind: 'ga-payment-requests', payload: { stale_draft: 'true' } });
     expect(HOME_ITEMS.pay_stale_draft.perms).toEqual(['general_affairs.purchase_payment.view', 'general_affairs.purchase_payment.manage']);
     const rules = read('lib/workspace/general-affairs/home-rules.ts');
-    expect(rules).toContain('payment_requests: { status: "SUBMITTED" }');
+    expect(rules).toContain('payment_requests: { status: PR_UNPAID_FILTER }');
   });
   it('清單篩選 stale_draft 解析（1／true／staleDraft）；沒帶就不加', () => {
     expect(parseRequestFilters(q('stale_draft=true'))).toMatchObject({ stale_draft: true });
@@ -141,7 +141,7 @@ describe('假設 (a) 與 (b)', () => {
   it('設定頁尾差旁一行提示', () => {
     const v = read('vue-workspace/src/components/ga/PaymentSettingsDialog.vue');
     expect(v).toContain('data-testid="ps-tol-hint"');
-    expect(v).toContain('尚未送出的草稿在送出時會用新的尾差重新檢查');
+    expect(v).toContain('尚未送簽的草稿（含退回補件）在送簽或補完送回時會用新的尾差重新檢查');
   });
   it('手機版請款單清單搜尋框獨佔一行；詳情頁副標依狀態、不再沿用建立頁文字', () => {
     const list = read('vue-workspace/src/pages/ga/PaymentRequests.vue');

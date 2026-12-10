@@ -1,40 +1,44 @@
 import { expect, type APIRequestContext, type Page, test } from '@playwright/test';
 import { apiAs } from '../support/auth';
-import { assertGaBaseline, cleanupM7M8, seedCategory, seedEquipment, seedFacility } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, seedEquipment, seedFacilityCard, stores } from '../support/m7m8-fixtures';
 import { driveTo } from '../support/m7m8-import';
 import { expectTidyCheckbox, gaNavTo, noPageOverflow, openGaCenter, pageFor, visibleHeading } from '../support/g01-ui';
 
 // M7/M8 第 2 批 Q29 上線貼標進度頁 e2e（桌機 1440 與手機 390 各跑一次）：
-//   每店設備與設施總數、各階段數量、完成率；點進某店看卡在哪一台；已 100% 的門市預設收起；依門市批次印標籤（帶門市篩選進標籤頁）；
+//   每店設備卡（含設施卡）總數、各階段數量、完成率；點進某店看卡在哪一台；已 100% 的門市預設收起；依門市批次印標籤（帶門市篩選進標籤頁）；
 //   店長只看到自己門市；一台一台推進後數字跟著變（用 API 準備資料，頁面重新整理後驗證）。
-let eqCat: { id: string; code: string };
-let facCat: { id: string; code: string };
 let ga: APIRequestContext;
 let manager: APIRequestContext;
 let managerB: APIRequestContext;
 const names: Record<string, string> = {};
+// DEV 的 ZT01 可能有非本測試建立的既有卡（例如採購驗收流程留下的測試卡）：先記下基準，驗證數字時一併加上。
+const base = { total: 0, done: 0, NEEDS_EQUIPMENT_PHOTO: 0, NEEDS_LABEL_PHOTO: 0, PENDING_GA_REVIEW: 0, COMPLETED: 0 } as Record<string, number>;
+const pct = (done: number, total: number) => `${Math.round((done * 100) / total)}%`;
 
 test.beforeAll(async () => {
   test.setTimeout(300_000);
   await assertGaBaseline();
   const left = await cleanupM7M8();
   if (left.length) throw new Error(`清除上次殘留失敗：${left.join('; ')}`);
-  eqCat = await seedCategory('equipment', 'PE');
-  facCat = await seedCategory('facility', 'PF');
   ga = await apiAs('ga_works');
   manager = await apiAs('store_manager');
   managerB = await apiAs('ga_store_manager_b');
+  const sid = await stores();
+  const existing = ((await adminDb().from('ga_equipment').select('onboarding_status').eq('store_id', sid.ZT01.id).is('deleted_at', null)).data || []) as { onboarding_status: string }[];
+  base.total = existing.length;
+  for (const e of existing) base[e.onboarding_status] = (base[e.onboarding_status] || 0) + 1;
+  base.done = base.COMPLETED;
   // ZT01：設備一完成、設備二待複核、設施待拍貼標照、設施二待拍照片 -> 4 筆、完成 1、25%
-  const z1 = await seedEquipment('ZT01', eqCat.id, 'PG-設備一');
-  const z2 = await seedEquipment('ZT01', eqCat.id, 'PG-設備二');
-  const z3 = await seedFacility('ZT01', facCat.id, 'PG-設施一');
-  const z4 = await seedFacility('ZT01', facCat.id, 'PG-設施二');
+  const z1 = await seedEquipment('ZT01', 'MONI', 'PG-設備一');
+  const z2 = await seedEquipment('ZT01', 'MONI', 'PG-設備二');
+  const z3 = await seedFacilityCard('ZT01', 'PG-設施一');
+  const z4 = await seedFacilityCard('ZT01', 'PG-設施二');
   // VW001：一台設備走到完成 -> 1 筆、100%
-  const v1 = await seedEquipment('VW001', eqCat.id, 'PG-乙店設備');
+  const v1 = await seedEquipment('VW001', 'MONI', 'PG-乙店設備');
   Object.assign(names, { z1: z1.name, z2: z2.name, z3: z3.name, z4: z4.name, v1: v1.name });
   await driveTo('EQUIPMENT', z1.id, 'COMPLETED', manager, ga);
   await driveTo('EQUIPMENT', z2.id, 'PENDING_GA_REVIEW', manager, ga);
-  await driveTo('FACILITY', z3.id, 'NEEDS_LABEL_PHOTO', manager, ga);
+  await driveTo('EQUIPMENT', z3.id, 'NEEDS_LABEL_PHOTO', manager, ga);
   await driveTo('EQUIPMENT', v1.id, 'COMPLETED', managerB, ga);
 });
 test.afterAll(async () => {
@@ -52,14 +56,12 @@ test('總務：各店設備與設施數量、階段、完成率；點進看卡�
     await expect(visibleHeading(page, '上線貼標進度')).toBeVisible();
     const zt = card(page, 'ZT01');
     await expect(zt).toBeVisible();
-    await expect(zt.getByTestId('progress-rate')).toHaveText('25%');
-    await expect(zt).toContainText('設備 1 / 2');
-    await expect(zt).toContainText('設施 0 / 2');
-    await expect(zt).toContainText('共完成 1 / 4');
-    await expect(zt.getByTestId('stage-NEEDS_EQUIPMENT_PHOTO')).toHaveText('1');
-    await expect(zt.getByTestId('stage-NEEDS_LABEL_PHOTO')).toHaveText('1');
-    await expect(zt.getByTestId('stage-PENDING_GA_REVIEW')).toHaveText('1');
-    await expect(zt.getByTestId('stage-COMPLETED')).toHaveText('1');
+    await expect(zt.getByTestId('progress-rate')).toHaveText(pct(1 + base.done, 4 + base.total));
+    await expect(zt).toContainText(`共完成 ${1 + base.done} / ${4 + base.total}`); // 設施是 07 設備卡，不再分開計數
+    await expect(zt.getByTestId('stage-NEEDS_EQUIPMENT_PHOTO')).toHaveText(String(1 + base.NEEDS_EQUIPMENT_PHOTO));
+    await expect(zt.getByTestId('stage-NEEDS_LABEL_PHOTO')).toHaveText(String(1 + base.NEEDS_LABEL_PHOTO));
+    await expect(zt.getByTestId('stage-PENDING_GA_REVIEW')).toHaveText(String(1 + base.PENDING_GA_REVIEW));
+    await expect(zt.getByTestId('stage-COMPLETED')).toHaveText(String(1 + base.COMPLETED));
     // 已 100% 的乙店預設不顯示，勾選後出現
     await expect(card(page, 'VW001')).toHaveCount(0);
     await expectTidyCheckbox(page, '也顯示已 100% 完成的門市');
@@ -70,7 +72,7 @@ test('總務：各店設備與設施數量、階段、完成率；點進看卡�
     // 卡在哪一台：依階段列出
     await zt.getByRole('button', { name: '看卡在哪一台' }).click();
     const detail = zt.getByTestId('progress-detail');
-    await expect(detail.getByTestId('stuck-row')).toHaveCount(3);
+    await expect(detail.getByTestId('stuck-row')).toHaveCount(3 + base.total - base.done);
     await expect(detail.getByTestId('stuck-row').filter({ hasText: names.z2 })).toHaveAttribute('data-status', 'PENDING_GA_REVIEW');
     await expect(detail.getByTestId('stuck-row').filter({ hasText: names.z3 })).toHaveAttribute('data-status', 'NEEDS_LABEL_PHOTO');
     await expect(detail.getByTestId('stuck-row').filter({ hasText: names.z4 })).toHaveAttribute('data-status', 'NEEDS_EQUIPMENT_PHOTO');
@@ -102,13 +104,13 @@ test('店長（手機優先）只看到自己門市的進度；他店資料不�
     await openGaCenter(a.page);
     await gaNavTo(a.page, '上線貼標進度');
     await expect(visibleHeading(a.page, '上線貼標進度')).toBeVisible();
-    await expect(card(a.page, 'ZT01').getByTestId('progress-rate')).toHaveText('25%');
+    await expect(card(a.page, 'ZT01').getByTestId('progress-rate')).toHaveText(pct(1 + base.done, 4 + base.total));
     await expect(a.page.locator('[data-testid="progress-card"]:visible')).toHaveCount(1);
     // 店長沒有標籤列印權限：沒有印標籤按鈕
     await expect(card(a.page, 'ZT01').getByRole('button', { name: /印設備標籤|印設施標籤/ })).toHaveCount(0);
     expect(await noPageOverflow(a.page)).toBe(true);
     await card(a.page, 'ZT01').getByRole('button', { name: '看卡在哪一台' }).click();
-    await expect(card(a.page, 'ZT01').getByTestId('stuck-row')).toHaveCount(3);
+    await expect(card(a.page, 'ZT01').getByTestId('stuck-row')).toHaveCount(3 + base.total - base.done);
     expect(a.errors).toEqual([]);
   } finally {
     await a.ctx.close();
@@ -139,9 +141,9 @@ test('推進一台後數字跟著變：店長補上貼標照、總務通過，ZT
   try {
     await openGaCenter(page);
     await gaNavTo(page, '上線貼標進度');
-    await expect(card(page, 'ZT01').getByTestId('progress-rate')).toHaveText('50%');
-    await expect(card(page, 'ZT01').getByTestId('stage-PENDING_GA_REVIEW')).toHaveText('0');
-    await expect(card(page, 'ZT01').getByTestId('stage-COMPLETED')).toHaveText('2');
+    await expect(card(page, 'ZT01').getByTestId('progress-rate')).toHaveText(pct(2 + base.done, 4 + base.total));
+    await expect(card(page, 'ZT01').getByTestId('stage-PENDING_GA_REVIEW')).toHaveText(String(base.PENDING_GA_REVIEW));
+    await expect(card(page, 'ZT01').getByTestId('stage-COMPLETED')).toHaveText(String(2 + base.COMPLETED));
     expect(errors).toEqual([]);
   } finally {
     await ctx.close();

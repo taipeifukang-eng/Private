@@ -5,7 +5,7 @@ import Modal from "../Modal.vue";
 import InventoryPicker from "./InventoryPicker.vue";
 import { fmtNum, localInputValue, newKey } from "../../lib/ga-inventory-stock";
 import {
-  POST_TYPES, POST_TYPE_HELP, POST_TYPE_LABEL, previewPost, unitChoices, validatePostPayload, type PostType,
+  CARD_PART_HINT, cardPartPostProblem, POST_TYPES, POST_TYPE_HELP, POST_TYPE_LABEL, previewPost, unitChoices, validatePostPayload, type PostType,
 } from "../../../../lib/workspace/general-affairs/inventory-stock-rules";
 
 // G12 過帳視窗（入庫、出庫、調增、調減）。同一個位置與料件的過帳由伺服端上鎖；畫面每次送出帶固定識別（內容不變就是同一筆，連點只會過帳一次）。
@@ -32,7 +32,10 @@ const confirmStep = ref(false);
 const result = ref<any | null>(null);
 const catalogNote = ref("");
 
+// 第二批：每件都有設備卡的品號（01、02、06、07）不能用數量入庫，要走採購單驗收建卡或期初建檔；出庫改走需求單選卡出庫。
+// 選料件時選項帶 needs_card（伺服端依管理分類判斷）；選到卡品號又選入庫或調增，事先擋下並提示，不用等送出才被資料庫拒絕。
 const part = computed(() => item.value?.part || null);
+const cardProblem = computed(() => cardPartPostProblem(type.value, part.value?.needs_card));
 const choices = computed(() => unitChoices(part.value));
 const before = computed(() => Number(item.value?.currentBalance?.quantity_base ?? 0));
 const qtyNumber = computed(() => {
@@ -60,6 +63,7 @@ function check(): ReturnType<typeof build> | null {
   fieldErrors.value = {};
   error.value = "";
   if (props.problem) { error.value = props.problem; return null; }
+  if (cardProblem.value) { error.value = cardProblem.value; return null; }
   if (!locationId.value) fieldErrors.value.location = "請選擇庫存位置";
   else if (!partId.value) fieldErrors.value.part = "請選擇料件";
   try {
@@ -92,7 +96,7 @@ async function submit(skipConfirm = false) {
     emit("posted", res.data);
   } catch (e) {
     confirmStep.value = false;
-    error.value = (e as Error).message;
+    error.value = e instanceof ApiError && e.data?.code === "CARD_PART_NO_QTY" ? CARD_PART_HINT : (e as Error).message;
     if (e instanceof ApiError && e.data?.code === "IDEMPOTENCY_CONFLICT") key.value = newKey();
   } finally {
     busy.value = false;
@@ -127,6 +131,7 @@ const typeHelp = computed(() => POST_TYPE_HELP[type.value]);
         <legend>交易類型</legend>
         <label v-for="t in POST_TYPES" :key="t" class="type-opt" :class="{ on: type === t }"><input v-model="type" type="radio" name="post-type" :value="t" />{{ POST_TYPE_LABEL[t] }}</label>
         <small class="muted wide" data-testid="type-help">{{ typeHelp }}</small>
+        <small v-if="type === 'RECEIPT'" class="muted wide" data-testid="card-part-note">提醒：每件都有設備卡的品號（電腦、家電、設施等）不能用數量入庫，請走採購單到貨驗收建卡。</small>
       </fieldset>
       <div class="grid">
         <div>
@@ -148,7 +153,8 @@ const typeHelp = computed(() => POST_TYPE_HELP[type.value]);
           <template v-if="preview && preview.after !== null && !preview.risky"><span class="muted">過帳後</span><strong>{{ fmtNum(preview.after) }} {{ part?.base_unit }}</strong></template>
         </div>
       </div>
-      <p v-if="error" class="field-error" role="alert" data-testid="post-error">{{ error }}</p>
+      <p v-if="cardProblem" class="field-error" role="alert" data-testid="card-part-block">{{ cardProblem }}</p>
+      <p v-if="error && error !== cardProblem" class="field-error" role="alert" data-testid="post-error">{{ error }}</p>
       <div v-if="confirmStep && preview" class="confirm-box" role="alertdialog" aria-label="確認過帳" data-testid="post-confirm">
         <strong>請確認這筆過帳</strong>
         <p>{{ POST_TYPE_LABEL[type] }}：{{ location?.name }}・{{ part?.name }}，數量 {{ quantity }}（{{ unit === "PURCHASE" ? part?.purchase_unit : part?.base_unit }}）<template v-if="unit === 'PURCHASE'">＝ {{ fmtNum(preview.baseQuantity) }} {{ part?.base_unit }}</template></p>
@@ -159,7 +165,7 @@ const typeHelp = computed(() => POST_TYPE_HELP[type.value]);
       </div>
       <div v-else class="dialog-actions">
         <button type="button" :disabled="busy" @click="emit('close')">取消</button>
-        <button type="submit" class="primary" :disabled="busy || !!problem" data-testid="post-submit">{{ busy ? "過帳中…" : preview?.risky ? "下一步：確認" : "過帳" }}</button>
+        <button type="submit" class="primary" :disabled="busy || !!problem || !!cardProblem" data-testid="post-submit">{{ busy ? "過帳中…" : preview?.risky ? "下一步：確認" : "過帳" }}</button>
       </div>
     </form>
   </Modal>

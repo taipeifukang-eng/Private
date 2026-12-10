@@ -15,15 +15,13 @@ import { hasGaCenterSwitch } from "./members";
 
 const BUCKET = "general-affairs-attachments";
 const TOKEN_SELECT: Record<AssetKind, string> = {
-  equipment: "id,store_id,category_id,name,asset_code,status,area,location_detail,has_warranty,warranty_end_date,onboarding_status,updated_at,brand,model,serial_number,purpose,installed_at,purchased_at,qr_token,qr_token_revoked_at,deleted_at",
-  facilities: "id,store_id,category_id,name,facility_code,status,area,location_detail,specs,onboarding_status,updated_at,description,installed_at,purchased_at,last_renovated_at,qr_token,qr_token_revoked_at,deleted_at",
+  equipment: "id,store_id,part_id,name,asset_code,status,area,location_detail,has_warranty,warranty_end_date,onboarding_status,updated_at,brand,model,serial_number,purpose,installed_at,purchased_at,qr_token,qr_token_revoked_at,deleted_at",
 };
-const CATEGORY_TABLE: Record<AssetKind, string> = { equipment: "ga_equipment_categories", facilities: "ga_facility_categories" };
-const VIEW_PERMS: Record<AssetKind, string[]> = { equipment: [GA.equipmentView, GA.equipmentManage], facilities: [GA.facilityView, GA.facilityManage] };
-/** 舊版掃描頁「看全部」的權限（保留：設備／設施查看或管理、需求單與工單全部或管理、門市管理）。 */
+const VIEW_PERMS: Record<AssetKind, string[]> = { equipment: [GA.equipmentView, GA.equipmentManage] };
+/** 舊版掃描頁「看全部」的權限（保留：設備查看或管理，設施權限改由下面的 07 判斷處理、需求單與工單全部或管理、門市管理）。 */
 const SCAN_VIEW_ALL = [
-  GA.equipmentManage, GA.facilityManage, "general_affairs.request.manage", "general_affairs.work_order.manage", "store.manage",
-  GA.equipmentView, GA.facilityView, "general_affairs.request.view_all", "general_affairs.maintenance_request.view_all", "general_affairs.work_order.view_all", "cross_dept.maintenance.view_all",
+  GA.equipmentManage, "general_affairs.request.manage", "general_affairs.work_order.manage", "store.manage",
+  GA.equipmentView, "general_affairs.request.view_all", "general_affairs.maintenance_request.view_all", "general_affairs.work_order.view_all", "cross_dept.maintenance.view_all",
 ];
 /** 與舊版掃描頁、舊版「新增需求」選單相同的建單權限（DEV 的店長角色只有 maintenance_request.create，正式區店長角色另有 request.create）。 */
 const REQUEST_CREATE = ["general_affairs.request.create", "general_affairs.maintenance_request.create", "cross_dept.maintenance.submit"];
@@ -34,9 +32,9 @@ const NON_PHOTO_PURPOSE = /RECEIPT|INVOICE|WARRANTY|PURCHASE|CONTRACT|QUOTE|BILL
 const MAX_PHOTOS = 8;
 
 export const SCAN_MESSAGES = {
-  notFound: "找不到這個 QR Code 對應的設備或設施。標籤可能不是本系統印製，或資料已被移除，請洽總務確認。",
-  revoked: "這個 QR Code 已經作廢：對應的設備或設施已報廢、退役或刪除。請不要再使用這張標籤，需要處理請洽總務。",
-  noAccess: "您沒有查看這個設備／設施的權限。它可能屬於其他門市，或不在您帳號可查看的門市範圍內。請聯絡下列人員，或洽總務確認門市與權限設定。",
+  notFound: "找不到這個 QR Code 對應的設備（含設施）。標籤可能不是本系統印製，或資料已被移除，請洽總務確認。",
+  revoked: "這個 QR Code 已經作廢：對應的設備（含設施）已報廢、退役或刪除。請不要再使用這張標籤，需要處理請洽總務。",
+  noAccess: "您沒有查看這個設備的權限。它可能屬於其他門市，或不在您帳號可查看的門市範圍內。請聯絡下列人員，或洽總務確認門市與權限設定。",
 } as const;
 
 export async function scanApi(ctx: Context, request: NextRequest, rest: string[]) {
@@ -47,12 +45,24 @@ export async function scanApi(ctx: Context, request: NextRequest, rest: string[]
 
 async function findByToken(token: string) {
   const admin: any = adminClient();
-  for (const kind of ["equipment", "facilities"] as const) {
+  for (const kind of ["equipment"] as const) {
     const { data, error } = await admin.from(ASSET_TABLE[kind]).select(TOKEN_SELECT[kind]).eq("qr_token", token).maybeSingle();
     if (error) throw new GaError(503, "資料讀取失敗，請稍後重試");
     if (data) return { kind, row: data as any };
   }
   return null;
+}
+
+/** 設備卡的品號所屬品類（品類名稱與管理分類）。卡沒有品號就是 null。 */
+async function itemCategoryOfPart(partId: string | null | undefined) {
+  if (!partId) return null;
+  const admin: any = adminClient();
+  const part = (((await must(admin.from("ga_parts").select("item_category_id").eq("id", partId).limit(1))) as any[]) || [])[0];
+  if (!part?.item_category_id) return null;
+  return (((await must(admin.from("ga_item_categories").select("id,code,name,mgmt_code").eq("id", part.item_category_id).limit(1))) as any[]) || [])[0] || null;
+}
+async function cardIsFacility(partId: string | null | undefined) {
+  return (await itemCategoryOfPart(partId))?.mgmt_code === "07";
 }
 
 async function storeManagerNames(storeId: string) {
@@ -102,16 +112,18 @@ async function scan(ctx: Context, rawToken: string) {
   const admin: any = adminClient();
   const memberRows = ((await must(admin.from("store_managers").select("store_id").eq("user_id", ctx.user.id).eq("store_id", row.store_id).limit(1))) as any[]) || [];
   const isMember = memberRows.length > 0 && hasGaCenterSwitch(ctx);
-  const canViewAll = dbCan(ctx.permissions, ...SCAN_VIEW_ALL);
-  const fullLevel = dbCan(ctx.permissions, ...VIEW_PERMS[kind]);
-  const manage = dbCan(ctx.permissions, kind === "equipment" ? GA.equipmentManage : GA.facilityManage);
+  // D11：facility.view／manage 只能看／管 07 設施卡；設備查看或管理看全部。
+  const facility = await cardIsFacility(row.part_id);
+  const fullLevel = dbCan(ctx.permissions, ...VIEW_PERMS[kind]) || (facility && dbCan(ctx.permissions, GA.facilityView, GA.facilityManage));
+  const manage = dbCan(ctx.permissions, GA.equipmentManage) || (facility && dbCan(ctx.permissions, GA.facilityManage));
+  const canViewAll = dbCan(ctx.permissions, ...SCAN_VIEW_ALL) || fullLevel;
 
   const revoked = !!row.deleted_at || !!row.qr_token_revoked_at;
   if (revoked) {
     // 已作廢：誰掃都回 404 與友善說明；只有看得到這類資產的人才帶資產名稱與（管理者）可恢復的提示。
     const extra: Record<string, unknown> = { code: "REVOKED" };
     if (fullLevel) {
-      extra.asset = { type, id: row.id, name: row.name, code: row[kind === "equipment" ? "asset_code" : "facility_code"] || null, status: row.status, deleted: !!row.deleted_at };
+      extra.asset = { type, id: row.id, name: row.name, code: row.asset_code || null, status: row.status, deleted: !!row.deleted_at };
       if (manage && !row.deleted_at) extra.canRestore = true;
     }
     throw new GaError(404, SCAN_MESSAGES.revoked, extra);
@@ -124,26 +136,27 @@ async function scan(ctx: Context, rawToken: string) {
   }
 
   const level: AssetLevel = fullLevel ? "full" : "basic";
-  const category = row.category_id ? (((await must(admin.from(CATEGORY_TABLE[kind]).select("id,name,code").eq("id", row.category_id).limit(1))) as any[]) || [])[0] || null : null;
-  const picked = pickAssetFields(kind, { ...row, store, category }, level) as Record<string, any>;
+  const itemCategory = await itemCategoryOfPart(row.part_id);
+  const picked = pickAssetFields(kind, { ...row, store, item_category: itemCategory }, level) as Record<string, any>;
   // 完整層級才多給品牌、型號、序號等；掃描頁不回金額、供應商、備註、QR token（token 本來就在網址裡）。
   const detail: Record<string, any> = {
     id: row.id,
     type,
-    code: picked[kind === "equipment" ? "asset_code" : "facility_code"] || null,
+    code: picked.asset_code || null,
     name: picked.name,
     status: picked.status,
     store: picked.store,
-    category: picked.category,
+    category: picked.item_category,
+    is_facility: facility,
     area: picked.area,
     location_detail: picked.location_detail,
     warranty: picked.warranty,
     onboarding_status: picked.onboarding_status,
   };
   if (level === "full") {
-    detail.brand = kind === "equipment" ? row.brand : row.specs?.facility_brand ?? null;
-    detail.model = kind === "equipment" ? row.model : row.specs?.facility_model ?? null;
-    detail.serial_number = kind === "equipment" ? row.serial_number : null;
+    detail.brand = row.brand ?? null;
+    detail.model = row.model ?? null;
+    detail.serial_number = row.serial_number ?? null;
     detail.installed_at = row.installed_at ?? null;
   }
 
@@ -162,7 +175,7 @@ async function scan(ctx: Context, rawToken: string) {
       // 報修目前連到舊版建單頁（新版需求單頁屬後面批次）。
       reportPath: canReport ? `/general-affairs/reports/new?assetToken=${token}` : null,
       reportReason: canReport ? null : hasCreate ? "您不是這間門市的名單內人員，不能替它建立報修單，請由該門市店長或總務協助。" : "您的帳號沒有建立報修單的權限，請由門市店長或總務協助提出。",
-      managementKind: level === "full" ? (kind === "equipment" ? "ga-equipment" : "ga-facilities") : null,
+      managementKind: level === "full" ? "ga-equipment" : null,
     },
   });
 }

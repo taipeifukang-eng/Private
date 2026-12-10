@@ -8,7 +8,7 @@ import { buildSpecPrintDocument } from '../../../vue-workspace/src/lib/ga-labels
 
 const UUID = '3f2b8a52-0c47-4b9a-9d3e-1a2b3c4d5e6f';
 const row = (over: Partial<CatalogRow> = {}): CatalogRow => ({
-  id: UUID, assetCode: 'IC0120261101001', propertyNo: 'FKR87100001001', propertyType: 'CONTROL', partCode: '01MONI001', legacyPartCode: null, itemCategoryName: 'MONI 螢幕', mgmtCode: '01',
+  id: UUID, assetCode: 'MONI20261101001', propertyNo: 'FKR87100001001', propertyType: 'CONTROL', partCode: '01MONI001', legacyPartCode: null, itemCategoryName: 'MONI 螢幕', mgmtCode: '01',
   name: '螢幕', spec: '27吋', brand: 'Dell', model: 'P2722H', serialNumber: 'SN1', acquiredAt: '2026-11-01', grossAmount: 25000, netAmount: 23810, usefulLifeYears: 3, assetClassCode: '71',
   assetClassName: '資訊設備', holderKind: 'DEPARTMENT', useUnit: '財務部', custodian: '王小明', location: '3 樓', locationDetail: '3 樓', status: 'ACTIVE', registrationStatus: 'DRAFT',
   legacyPropertyNo: 'OLD-1', notes: null, updatedAt: '2026-12-04T00:00:00Z', ...over,
@@ -42,7 +42,7 @@ describe('財產目錄顯示與匯出', () => {
   it('匯出欄位涵蓋規格第 5 節要求：含稅與未稅金額都列、顯示舊編號', () => {
     for (const h of ['財產編號', '設備卡號', '品號', '名稱', '規格型號', '取得日期', '含稅金額', '未稅金額', '列帳/列管', '資產分類', '使用單位', '保管人', '存放地點', '廠牌序號', '使用狀態', '舊編號']) expect(CATALOG_EXPORT_HEADERS).toContain(h);
     const out = catalogExportRow(row());
-    expect(out).toMatchObject({ 財產編號: 'FKR87100001001', 設備卡號: 'IC0120261101001', 含稅金額: 25000, 未稅金額: 23810, '列帳/列管': '列管', 資產分類: '71 資訊設備', 舊編號: 'OLD-1', 使用狀態: '使用中', 建檔狀態: '草稿（待確認）' });
+    expect(out).toMatchObject({ 財產編號: 'FKR87100001001', 設備卡號: 'MONI20261101001', 含稅金額: 25000, 未稅金額: 23810, '列帳/列管': '列管', 資產分類: '71 資訊設備', 舊編號: 'OLD-1', 使用狀態: '使用中', 建檔狀態: '草稿（待確認）' });
     expect(catalogExportRow(row({ propertyNo: null, netAmount: null, propertyType: 'NONE' }))).toMatchObject({ 財產編號: '', 未稅金額: '', '列帳/列管': '不編財產編號' });
   });
 });
@@ -80,23 +80,23 @@ describe('標籤規格分組與列印文件', () => {
     ]);
   });
   it('設備卡號拆三行（小標寬度只有 25 mm）', () => {
-    expect(splitAssetCode('IC0120261101001')).toEqual(['IC01', '20261101', '001']);
-    expect(splitCode('IC0120261101001')).toEqual(['IC01', '20261101', '001']);
+    expect(splitAssetCode('MONI20261101001')).toEqual(['MONI', '20261101', '001']);
+    expect(splitCode('MONI20261101001')).toEqual(['MONI', '20261101', '001']);
     expect(splitCode('X-1')).toEqual(['X-1']);
     expect(splitCode(null)).toEqual([]);
   });
-  const item = (over = {}) => ({ id: '1', type: 'EQUIPMENT' as const, name: '螢幕', code: 'IC0120261101001', storeCode: null, storeName: null, qrUrl: 'https://x.test/a', svg: '<svg></svg>', warnings: [], propertyNo: 'FKR87100001001', categoryName: 'MONI 螢幕', place: '財務部', ...over });
+  const item = (over = {}) => ({ id: '1', type: 'EQUIPMENT' as const, name: '螢幕', code: 'MONI20261101001', storeCode: null, storeName: null, qrUrl: 'https://x.test/a', svg: '<svg></svg>', warnings: [], propertyNo: 'FKR87100001001', categoryName: 'MONI 螢幕', place: '財務部', ...over });
   it('大標 100x40 印財產編號與設備卡號', () => {
     const html = buildSpecPrintDocument([item()], 'BIG', { watermark: false });
     expect(html).toContain('size: 100mm 40mm');
     expect(html).toContain('FKR87100001001');
-    expect(html).toContain('IC0120261101001');
+    expect(html).toContain('MONI20261101001');
     expect(html).toContain('data-spec="BIG"');
   });
   it('小標 25x15 只印 QR 與設備卡號（不印財產編號與名稱）', () => {
     const html = buildSpecPrintDocument([item({ name: '不該出現的名稱' })], 'SMALL', { watermark: false });
     expect(html).toContain('size: 25mm 15mm');
-    expect(html).toContain('IC01<br>20261101<br>001');
+    expect(html).toContain('MONI<br>20261101<br>001');
     expect(html).not.toContain('FKR87100001001');
     expect(html).not.toContain('不該出現的名稱');
   });

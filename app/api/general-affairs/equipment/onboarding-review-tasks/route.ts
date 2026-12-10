@@ -88,7 +88,7 @@ export async function GET() {
         onboarding_review_note,
         updated_at,
         store:stores(id, store_code, store_name, short_name),
-        category:ga_equipment_categories(id, name, code)
+        part:ga_parts(id, name, part_code, item_category:ga_item_categories(id, name, code, mgmt_code))
       `)
       .eq('onboarding_status', 'PENDING_GA_REVIEW')
       .is('deleted_at', null)
@@ -107,7 +107,7 @@ export async function GET() {
         status: 'PENDING_GA_REVIEW',
         updated_at: row.updated_at,
         store: row.store,
-        category: row.category,
+        category: row.part?.item_category ?? null,
         equipment: {
           id: row.id,
           name: row.name,

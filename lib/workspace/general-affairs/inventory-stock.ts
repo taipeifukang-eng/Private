@@ -8,7 +8,7 @@ import { adminClient } from "../server";
 import { dbCan, GA } from "./access";
 import { INV, rosterStoreIds, storeNames } from "./inventory-locations";
 import {
-  BALANCE_CSV_COLUMNS, BALANCE_SORTS, buildCsv, CSV_MAX_ROWS, HOLDING_FILTERS, likeTerm, maskHolding, maskTransaction, POST_TYPES,
+  BALANCE_CSV_COLUMNS, BALANCE_SORTS, buildCsv, isCardOnlyMgmtCode, CSV_MAX_ROWS, HOLDING_FILTERS, likeTerm, maskHolding, maskTransaction, POST_TYPES,
   postPermissionText, TRANSACTION_CSV_COLUMNS, TRANSACTION_SORTS, taipeiDayRange, transactionSource, validateHoldingPayload, validatePostPayload,
 } from "./inventory-stock-rules";
 import { FILTERS_BOOL, isUuid, orIlike, pagingMeta, parsePaging } from "./rules";
@@ -84,7 +84,7 @@ async function access(ctx: Context) {
 
 // ---------------------------------------------------------------- 共用：把位置與料件、門市補到列上
 export const LOCATION_PUBLIC = "id,code,name,location_type,store_id,allow_negative_stock,is_default";
-export const PART_PUBLIC = "id,name,part_code,barcode,brand,model,specification,base_unit,purchase_unit,purchase_to_base_rate,minimum_issue_qty,allow_fractional_issue,allow_unpacking";
+export const PART_PUBLIC = "id,name,part_code,dpos_code,legacy_part_code,barcode,brand,model,specification,base_unit,purchase_unit,purchase_to_base_rate,minimum_issue_qty,allow_fractional_issue,allow_unpacking";
 
 export async function lookup(table: string, columns: string, ids: string[]) {
   const unique = Array.from(new Set(ids.filter(Boolean)));
@@ -92,6 +92,15 @@ export async function lookup(table: string, columns: string, ids: string[]) {
   const rows: any[] = [];
   for (let i = 0; i < unique.length; i += 100) rows.push(...(((await must((adminClient() as any).from(table).select(columns).in("id", unique.slice(i, i + 100)))) as any[]) || []));
   return new Map(rows.map((r) => [r.id as string, r]));
+}
+/** 第二批：品號是否「每件都有設備卡」（管理分類 01、02、06、07）。前端選到卡品號時事先擋入庫與調增。回傳 part_id → 管理分類碼、是否卡品號。 */
+export async function cardFlags(partIds: string[]) {
+  const parts = await lookup("ga_parts", "id,item_category_id", partIds);
+  const cats = await lookup("ga_item_categories", "id,mgmt_code", Array.from(parts.values()).map((p) => p.item_category_id as string));
+  return new Map(partIds.map((id) => {
+    const mgmt = (cats.get(parts.get(id)?.item_category_id as string)?.mgmt_code as string | undefined) ?? null;
+    return [id, { mgmt_code: mgmt, needs_card: isCardOnlyMgmtCode(mgmt) }] as const;
+  }));
 }
 export async function creatorNames(ids: string[]) {
   const m = await lookup("profiles", "id,full_name", ids);
@@ -322,10 +331,12 @@ async function options(ctx: Context, url: URL) {
       if (!partIds.length) return respond({ data: [], total: 0, meta: pagingMeta(page, pageSize, 0) });
       q = q.in("id", partIds);
     }
-    if (search) q = q.or(orIlike(catalogAccess ? ["name", "part_code", "legacy_part_code", "barcode", "brand", "model", "specification"] : ["name", "part_code", "brand", "model", "specification"], search));
+    if (search) q = q.or(orIlike(catalogAccess ? ["name", "part_code", "dpos_code", "legacy_part_code", "barcode", "brand", "model", "specification"] : ["name", "part_code", "brand", "model", "specification"], search));
     const res = await q.order("name").order("id").range(from, to);
     if (res.error) throw dbError(res.error);
-    return respond({ data: res.data || [], total: res.count || 0, meta: pagingMeta(page, pageSize, res.count || 0) });
+    const partRows = (res.data as any[]) || [];
+    const flags = await cardFlags(partRows.map((r) => r.id));
+    return respond({ data: partRows.map((r) => ({ ...r, ...flags.get(r.id) })), total: res.count || 0, meta: pagingMeta(page, pageSize, res.count || 0) });
   }
   if (type === "location-parts") {
     // 過帳用：這個位置啟用中的料件設定＋目前餘額。需要「料件查看」才看得到料件目錄（與舊版一致，缺少時回說明）。
@@ -338,14 +349,15 @@ async function options(ctx: Context, url: URL) {
     if (rosterStores && !(loc.location_type === "STORE" && rosterStores.includes(loc.store_id))) throw new GaError(404, "找不到這個庫存位置，或已停用");
     const sel = `id,part_id,safety_stock_qty,reorder_point_qty,maximum_stock_qty,preferred_issue_unit_type,part:ga_parts${search ? "!inner" : ""}(${PART_PUBLIC},is_active)`;
     let q = db.from("ga_inventory_location_parts").select(sel, { count: "exact" }).eq("location_id", locationId).eq("is_active", true).is("deleted_at", null);
-    if (search) q = q.or(orIlike(["name", "part_code", "legacy_part_code", "barcode", "brand", "model", "specification"], search), { foreignTable: "ga_parts" });
+    if (search) q = q.or(orIlike(["name", "part_code", "dpos_code", "legacy_part_code", "barcode", "brand", "model", "specification"], search), { foreignTable: "ga_parts" });
     const res = await q.order("created_at", { ascending: false }).order("id").range(from, to);
     if (res.error) throw dbError(res.error);
     const rows = ((res.data as any[]) || []).filter((r) => r.part && r.part.is_active === true);
     const bal = rows.length ? (((await must(db.from("ga_inventory_balances").select("id,part_id,quantity_base,version,last_transaction_at").eq("location_id", locationId).in("part_id", rows.map((r) => r.part_id)))) as any[]) || []) : [];
     const byPart = new Map(bal.map((x) => [x.part_id as string, x]));
+    const flags = await cardFlags(rows.map((r) => r.part_id));
     return respond({
-      data: rows.map((r) => ({ ...r, location_id: locationId, currentBalance: byPart.get(r.part_id) || null })),
+      data: rows.map((r) => ({ ...r, location_id: locationId, currentBalance: byPart.get(r.part_id) || null, part: { ...r.part, ...flags.get(r.part_id) } })),
       location: loc, total: res.count || 0, meta: pagingMeta(page, pageSize, res.count || 0), partCatalogAccess: true,
     });
   }

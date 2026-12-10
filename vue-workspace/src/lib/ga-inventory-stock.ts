@@ -36,7 +36,7 @@ export const fmtTime = (iso: string | null | undefined) => {
   return new Intl.DateTimeFormat("zh-TW", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
 };
 export const partText = (p: Pick<PartInfoLite, "name" | "part_code" | "brand" | "model" | "specification"> | null | undefined) =>
-  p ? [p.name, [p.part_code, p.brand, p.model, p.specification].filter(Boolean).join(" / ")].filter(Boolean).join("　") : "（料件資料不可見）";
+  p ? [p.name, [p.part_code ? `品號 ${p.part_code}` : "", p.brand, p.model, p.specification].filter(Boolean).join(" / ")].filter(Boolean).join("　") : "（料件資料不可見）";
 export const locationText = (l: Pick<LocationInfo, "name" | "code"> | null | undefined, store?: StoreInfo) =>
   l ? `${l.name}${store ? `｜${store.short_name || store.store_name}` : ""}` : "（位置資料不可見）";
 

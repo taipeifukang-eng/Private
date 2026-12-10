@@ -1,5 +1,5 @@
 {
-  "count": 34,
+  "count": 35,
   "pages": [
     {
       "navLabel": "我的任務",
@@ -357,10 +357,28 @@
         "資產與庫存",
         "費用管理",
         "合作廠商",
-        "待我處理0"
+        "商品與財產"
       ],
       "hasTable": false,
       "hasForm": false,
+      "hasErrorNotice": false,
+      "allowedNoticeShown": false
+    },
+    {
+      "navLabel": "庫存管理",
+      "tabTitle": "庫存餘額與流水",
+      "headings": [
+        "庫存餘額",
+        "工作台",
+        "門市追蹤",
+        "作業管理",
+        "資產與庫存",
+        "費用管理",
+        "合作廠商",
+        "商品與財產"
+      ],
+      "hasTable": true,
+      "hasForm": true,
       "hasErrorNotice": false,
       "allowedNoticeShown": false
     },

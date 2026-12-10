@@ -56,6 +56,7 @@ export async function sweepGajPost(db: any, log: string[], markLike: string) {
   const catIds = cats.map((c: { id: string }) => c.id);
   if (catIds.length) {
     await delIn(db, 'ga_item_part_seq', 'item_category_id', catIds, log);
+    await delIn(db, 'ga_card_no_seq', 'item_category_id', catIds, log);
     await delIn(db, 'ga_item_categories', 'id', catIds, log);
   }
 }

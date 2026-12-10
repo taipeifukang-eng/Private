@@ -53,9 +53,11 @@ test('權限矩陣：未登入 401；沒有位置權限也不在門市名單的�
     expect((await get(k)).status, `${k} 清單`).toBe(403);
     expect((await get(k, '/00000000-0000-4000-8000-000000000000')).status, `${k} 詳情`).toBe(403);
   }
-  for (const k of ['ga_works', 'ga_inv_location_view', 'ga_inv_location_edit', 'store_manager', 'ga_store_manager_b', 'supervisor', 'roster_supervisor', 'roster_area_manager']) {
+  for (const k of ['ga_works', 'ga_inv_location_view', 'ga_inv_location_edit', 'store_manager', 'ga_store_manager_b', 'roster_supervisor', 'roster_area_manager']) {
     expect((await get(k)).status, `${k} 清單`).toBe(200);
   }
+  // 共用測試帳號 supervisor 沒勾「進入總務服務中心」總開關：名單身分不再自動放行，一律 403
+  expect((await get('supervisor')).status, 'supervisor 清單').toBe(403);
   const res = await get('ga_inv_location_view');
   expect(res.body.permissions).toMatchObject({ manage: false, readOnly: true, internal: true });
   expect((await get('ga_works')).body.permissions).toMatchObject({ manage: true, readOnly: false, internal: true, canAddParts: true });
@@ -183,7 +185,7 @@ test('C12：店長、督導、區經理（名單身分）唯讀、只看自己�
   const part = await seedPart(partCat.id, 'C12-P');
   const setting = await seedLocationPart(mine.id, part.id, { notes: '內部備註-C12', safety_stock_qty: 2 });
   const search = `?search=${encodeURIComponent(m7Name('C12-'))}`;
-  for (const k of ['store_manager', 'supervisor', 'roster_supervisor', 'roster_area_manager']) {
+  for (const k of ['store_manager', 'roster_supervisor', 'roster_area_manager']) {
     const r = await get(k, search);
     expect(r.status, k).toBe(200);
     expect(ids(r), `${k} 只看到自己門市的位置`).toEqual([mine.id]);

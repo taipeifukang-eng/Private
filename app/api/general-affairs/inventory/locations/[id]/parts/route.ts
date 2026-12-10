@@ -70,7 +70,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
         updated_at,
         part:ga_parts(
           id,
-          category_id,
+          item_category_id,
           name,
           part_code,
           barcode,
@@ -80,7 +80,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
           base_unit,
           purchase_unit,
           purchase_to_base_rate,
-          category:ga_part_categories(id, name, code)
+          category:ga_item_categories(id, name, code)
         )
       `, { count: 'exact' })
       .eq('location_id', locationId)
@@ -99,7 +99,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
     let rows = attachResolvedUnit(data || []);
 
     const categoryId = searchParams.get('categoryId')?.trim();
-    if (categoryId) rows = rows.filter((row) => row.part?.category_id === categoryId);
+    if (categoryId) rows = rows.filter((row) => row.part?.item_category_id === categoryId);
 
     const search = searchParams.get('search')?.trim().toLowerCase();
     if (search) {

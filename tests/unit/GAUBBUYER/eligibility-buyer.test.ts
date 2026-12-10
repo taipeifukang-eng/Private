@@ -55,7 +55,7 @@ describe('文字與鎖定欄位', () => {
   });
   it('已送出、已付款的請款單內，帳單買受人鎖定（草稿不鎖）', () => {
     expect(BILL_LOCK_FIELDS).toContain('buyer_company_id');
-    expect(lockedFields({ status: 'SUBMITTED' })).toContain('buyer_company_id');
+    expect(lockedFields({ status: 'PENDING_SIGN' })).toContain('buyer_company_id');
     expect(lockedFields({ status: 'PAID', auto_mark_paid: true })).toEqual([...BILL_LOCK_FIELDS, 'paid_at']);
     expect(lockedFields({ status: 'DRAFT' })).toEqual([]);
   });

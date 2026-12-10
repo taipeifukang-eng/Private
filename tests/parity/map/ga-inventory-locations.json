@@ -47,13 +47,6 @@
       "description": "位置料件設定新增、修改、移除後回讀資料庫列比對。舊版一次新增一筆、新增後不能改料件之外的設定（畫面沒有修改）、移除不查庫存；新版可批次新增（全成或全不變）、修改與停用、移除時有庫存或進行中調撥擋（C1、C2）。",
       "legacy": { "api": { "path": "/api/general-affairs/inventory/locations/:id/parts", "method": "POST" } },
       "native": { "api": { "path": "/api/workspace/general-affairs/inventory/locations/:id/parts", "method": "POST" } }
-    },
-    {
-      "id": "category-keep-inactive",
-      "mechanism": "write-readback",
-      "description": "C13：設備與設施分類停用後，不換分類的修改在舊版 API 與新版 API 都成功（同一條資料庫規則）；換到停用分類兩邊都被擋，訊息相同。舊版行為（任何修改都被擋）已被問卷核可為新規則，舊 Next 版同步放寬。",
-      "legacy": { "api": { "path": "/api/general-affairs/equipment/:id", "method": "PATCH" } },
-      "native": { "api": { "path": "/api/workspace/general-affairs/equipment/:id", "method": "PATCH" } }
     }
   ]
 }

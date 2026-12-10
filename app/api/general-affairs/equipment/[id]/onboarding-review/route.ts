@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { legacyLoadFull } from '@/lib/general-affairs/equipment/asset-access';
 import { createClient } from '@/lib/supabase/server';
 import { canManageEquipment } from '@/lib/general-affairs/equipment/access';
 import { validateUuid } from '@/lib/general-affairs/equipment/validation';
@@ -91,16 +92,13 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       })
       .eq('id', equipmentId)
       .is('deleted_at', null)
-      .select(`
-        *,
-        store:stores(id, store_code, store_name, short_name),
-        category:ga_equipment_categories(id, name, code),
-        template:ga_equipment_templates(id, name, brand, model)
-      `)
+      .select('id')
       .single();
     if (error) throw error;
 
-    return NextResponse.json({ success: true, data });
+    // 第一期 A 組：資料庫鎖了金額欄，不能對 ga_equipment 用 select *；複核者拿到的整列不含購入金額。
+    const full = await legacyLoadFull(supabase, (data as any).id);
+    return NextResponse.json({ success: true, data: full });
   } catch (error) {
     return jsonError(error);
   }

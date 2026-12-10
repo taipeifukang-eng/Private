@@ -95,7 +95,7 @@ test('讀取權限矩陣：未登入 401；無相關權限也不在門市名單 
   for (const k of ['denied', 'ga_inv_location_view', 'ga_equipment_view', 'admin_ungranted']) {
     for (const p of ['', '/settings']) expect((await get(k, p)).status, `${k} ${p}`).toBe(403);
   }
-  for (const k of ['ga_works', 'ga_staff', 'navigation', 'ga_inv_txn_only', 'ga_inv_transfer_only', 'store_manager', 'ga_store_manager_b', 'supervisor', 'roster_supervisor', 'roster_area_manager']) {
+  for (const k of ['ga_works', 'ga_staff', 'navigation', 'ga_inv_txn_only', 'ga_inv_transfer_only', 'store_manager', 'ga_store_manager_b', 'roster_supervisor', 'roster_area_manager']) {
     expect((await get(k, '')).status, k).toBe(200);
     expect((await get(k, '/settings')).status, k).toBe(200);
   }
@@ -641,7 +641,7 @@ test('C10 目的門市店長可回報問題（只寫標記與時間軸，不動�
 test('決定 B：目的門市名單上的督導、區經理也可回報（DB 讀回標記與回報人、不動庫存與狀態）；非負責門市的督導 403；店長仍可；各單各自回報', async () => {
   const bals = async (m: Made) => [await bal(m.src.id, m.part.id), await bal(m.dest.id, m.part.id), (await dbTx(m.src.id, m.part.id)).length, (await dbTx(m.dest.id, m.part.id)).length];
   // 目的都是 ZT01（roster_supervisor、roster_area_manager、矩陣 supervisor 都在 ZT01 名單上）
-  for (const [who, type] of [['roster_supervisor', 'DAMAGED'], ['roster_area_manager', 'WRONG_ITEM'], ['supervisor', 'NOT_ARRIVED'], ['store_manager', 'SHORT_QUANTITY']] as const) {
+  for (const [who, type] of [['roster_supervisor', 'DAMAGED'], ['roster_area_manager', 'WRONG_ITEM'], ['store_manager', 'SHORT_QUANTITY']] as const) {
     const m = await mk(`C10B-${who}`);
     const t = await newTransfer(m);
     const c = await act('ga_works', t.id, 'confirm_source', t.v);
@@ -670,7 +670,7 @@ test('決定 B：目的門市名單上的督導、區經理也可回報（DB 讀
   const oc = await act('ga_works', ot.id, 'confirm_source', ot.v);
   const ov = oc.body.data.updated_at as string;
   const obefore = await bals(other);
-  for (const k of ['roster_supervisor', 'roster_area_manager', 'supervisor']) {
+  for (const k of ['roster_supervisor', 'roster_area_manager']) {
     const r = await act(k, ot.id, 'store_report', ov, { report_type: 'NOT_ARRIVED', note: '不是我的門市' });
     expect([403, 404], k).toContain(r.status); // 別店的單列級權限看不到（404）或明確 403，兩者都是擋下
     expect((await get(k, `/${ot.id}`)).status, `${k} 別店的單看不到`).toBe(404);
@@ -796,7 +796,7 @@ test('C12 名單身分（店長、督導、區經理）唯讀：只看跟自己�
   const u = await act('ga_works', t.id, 'mark_unreceived', c.body.data.updated_at, { note: '內部未收註記-C12' });
   await act('store_manager', t.id, 'store_report', u.body.data.updated_at, { report_type: 'OTHER', note: '店長回報說明-C12' });
   const tag = (await dbT(t.id)).reason as string;
-  for (const k of ['store_manager', 'supervisor', 'roster_supervisor', 'roster_area_manager']) {
+  for (const k of ['store_manager', 'roster_supervisor', 'roster_area_manager']) {
     const list = await get(k, `?search=${encodeURIComponent(tag)}`);
     expect(list.status, k).toBe(200);
     expect(ids(list), k).toEqual([t.id]);
@@ -1102,7 +1102,7 @@ test('審查補強 B1：取消原因（總務填的內部備註）對唯讀名�
   const t2 = await newTransfer(m, { reason: m7Name('RVB1-R2') });
   const x2 = await act('ga_works', t2.id, 'cancel', t2.v, { note: '內部純取消備註-RVB1' });
   expect(x2.status).toBe(200);
-  for (const k of ['store_manager', 'supervisor', 'roster_supervisor', 'roster_area_manager']) {
+  for (const k of ['store_manager', 'roster_supervisor', 'roster_area_manager']) {
     const d1 = await get(k, `/${t1.id}`);
     expect(d1.status, k).toBe(200);
     expect(JSON.stringify(d1.body), `${k} detail`).not.toContain('內部取消備註');

@@ -8,7 +8,7 @@ export const LABEL_HINT_MESSAGES = {
   tooLong: `貼標位置說明最多 ${LABEL_NOTE_MAX} 字`,
   notImage: "貼標位置範例圖只收圖片（JPEG、PNG、WebP、HEIC）",
   noFile: "請選擇要上傳的範例圖",
-  noPermission: "沒有設備型號管理權限，不能編輯貼標位置說明與範例圖",
+  noPermission: "沒有商品主檔管理權限，不能編輯貼標位置說明與範例圖",
 } as const;
 
 const countChars = (v: string) => Array.from(v).length;

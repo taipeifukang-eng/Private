@@ -51,7 +51,8 @@ export function reasonRequired(action: string, status: string): boolean {
 // ---------------------------------------------------------------- 金額（D6、D7）
 export const DEFAULT_APPROVAL_THRESHOLD = 5000;
 export const DEFAULT_TAX_RATE = 0.05;
-export const DEFAULT_PRICE_HISTORY_LIMIT = 5;
+// 第一期 B 組：歷史價預設顯示 3 筆（保留採購設定視窗可調；已調整過的設定不被覆蓋，見 DEV 遷移 20261208110000）。
+export const DEFAULT_PRICE_HISTORY_LIMIT = 3;
 /** 四捨五入到整數元（與資料庫 round() 相同：.5 進位；金額不為負）。先轉成固定小數避免 1.005 這類浮點誤差。 */
 export function roundYuan(n: number): number {
   if (!Number.isFinite(n)) return 0;
@@ -219,6 +220,17 @@ export const receivableRemaining = (orderedBase: number, receivedBase: number): 
 
 // ---------------------------------------------------------------- 歷史價（D9）
 export type HistoryRow = { status: string; ordered_at?: string | null; ordered_on?: string | null; part_id?: string | null; unit_price: number; vendor_name?: string | null; po_no: string; quantity: number };
+
+/** 歷史價一筆的未稅與含稅單價（第一期 B 組：同時顯示兩個欄位，換算用該單當時的稅率與計價方式）。資料庫已回傳 unit_price_untaxed／unit_price_gross；缺欄位時用這個函式補算。 */
+export function historyPrices(row: { unit_price: number | string | null; unit_price_untaxed?: number | string | null; unit_price_gross?: number | string | null; price_mode?: string | null; tax_rate?: number | string | null }): { untaxed: number; gross: number; mode: "EXCL" | "INCL"; rate: number } {
+  const rate = Number(row.tax_rate ?? DEFAULT_TAX_RATE);
+  const r = Number.isFinite(rate) && rate >= 0 ? rate : DEFAULT_TAX_RATE;
+  const mode = row.price_mode === "INCL" ? "INCL" : "EXCL";
+  const untaxed = Number(row.unit_price_untaxed ?? row.unit_price ?? 0);
+  const grossRaw = row.unit_price_gross;
+  const gross = grossRaw !== null && grossRaw !== undefined && grossRaw !== "" ? Number(grossRaw) : Math.round(untaxed * (1 + r) * 100) / 100;
+  return { untaxed, gross, mode, rate: r };
+}
 /** 同料件最近 N 筆「已下訂以上」；草稿、待核准、已核准未下訂、已取消不算；依實際下訂日（F1；沒有就用下訂時間）新到舊，同日再比下訂時間與單號。 */
 export function priceHistory(rows: HistoryRow[], partId: string, limit: number = DEFAULT_PRICE_HISTORY_LIMIT): HistoryRow[] {
   const n = Math.min(Math.max(Math.trunc(limit) || DEFAULT_PRICE_HISTORY_LIMIT, 1), 20);
@@ -318,14 +330,14 @@ const hasKey = (o: Record<string, unknown>, k: string) => Object.prototype.hasOw
 const NUM4 = /^\d+(\.\d{1,4})?$/;
 export const FULFIL_MODES = ["STOCK", "DIRECT_ASSET", "NO_STOCK"] as const;
 export type FulfilMode = (typeof FULFIL_MODES)[number];
-export const FULFIL_LABEL: Record<FulfilMode, string> = { STOCK: "入總部庫存", DIRECT_ASSET: "到貨直接建設備", NO_STOCK: "只登錄到貨" };
+export const FULFIL_LABEL: Record<FulfilMode, string> = { STOCK: "入總部庫存", DIRECT_ASSET: "到貨直送門市", NO_STOCK: "只登錄到貨" };
 export const MAX_ITEMS = 50;
 
 export type PoItemInput = {
   part_id: string | null; item_name: string | null; spec: string | null; unit: string | null; quantity: number; unit_price: number; request_id: string | null;
-  fulfil_mode: FulfilMode; target_store_id: string | null; equipment_template_id: string | null; over_request_reason: string | null; notes: string | null;
+  fulfil_mode: FulfilMode; target_store_id: string | null; over_request_reason: string | null; notes: string | null;
 };
-const ITEM_FIELDS = ["part_id", "item_name", "spec", "unit", "quantity", "unit_price", "request_id", "fulfil_mode", "target_store_id", "equipment_template_id", "over_request_reason", "notes"] as const;
+const ITEM_FIELDS = ["part_id", "item_name", "spec", "unit", "quantity", "unit_price", "request_id", "fulfil_mode", "target_store_id", "over_request_reason", "notes"] as const;
 
 function uuidOrNull(v: unknown, label: string): string | null {
   const s = text(v);
@@ -352,7 +364,7 @@ export function validateItems(input: unknown): PoItemInput[] {
     for (const k of Object.keys(r)) if (!(ITEM_FIELDS as readonly string[]).includes(k)) throw new Error(`第 ${n} 項不支援的欄位：${k}`);
     const part = uuidOrNull(r.part_id, `第 ${n} 項的料件`);
     const name = text(r.item_name) || null;
-    if (!part && !name) throw new Error(`第 ${n} 項請選擇料件或填寫品名`);
+    if (!part && !name) throw new Error(`第 ${n} 項請選擇料件，或（只登錄到貨的品項）填寫品名`);
     if (name && name.length > 200) throw new Error(`第 ${n} 項品名不可超過 200 字`);
     const spec = text(r.spec) || null;
     if (spec && spec.length > 200) throw new Error(`第 ${n} 項規格不可超過 200 字`);
@@ -362,11 +374,11 @@ export function validateItems(input: unknown): PoItemInput[] {
     const price = hasKey(r, "unit_price") && text(r.unit_price) !== "" ? num(r.unit_price, `第 ${n} 項單價`, true) : 0;
     const mode = (text(r.fulfil_mode).toUpperCase() || (part ? "STOCK" : "NO_STOCK")) as FulfilMode;
     if (!(FULFIL_MODES as readonly string[]).includes(mode)) throw new Error(`第 ${n} 項的處理方式錯誤`);
-    if (mode === "STOCK" && !part) throw new Error(`第 ${n} 項要入總部庫存，必須選擇料件（自由品名請選「只登錄到貨」）`);
+    if ((mode === "STOCK" || mode === "DIRECT_ASSET") && !part) throw new Error(`第 ${n} 項要${FULFIL_LABEL[mode]}，必須選擇商品主檔的品號（只有「只登錄到貨」的品項，例如運費、安裝費，可以只填自由品名）`);
     const store = uuidOrNull(r.target_store_id, `第 ${n} 項的門市`);
     if (mode === "DIRECT_ASSET") {
-      if (!store) throw new Error(`第 ${n} 項要直接建立設備，請選擇送往的門市`);
-      if (!Number.isInteger(quantity) && !part) throw new Error(`第 ${n} 項要直接建立設備，數量必須是整數`);
+      if (!store) throw new Error(`第 ${n} 項要到貨直送門市，請選擇送往的門市`);
+      if (!Number.isInteger(quantity) && !part) throw new Error(`第 ${n} 項要到貨直送門市，數量必須是整數`);
     }
     const over = text(r.over_request_reason) || null;
     if (over && over.length > 200) throw new Error(`第 ${n} 項超量原因不可超過 200 字`);
@@ -374,7 +386,7 @@ export function validateItems(input: unknown): PoItemInput[] {
     if (notes && notes.length > 500) throw new Error(`第 ${n} 項備註不可超過 500 字`);
     return {
       part_id: part, item_name: name, spec, unit, quantity, unit_price: price, request_id: uuidOrNull(r.request_id, `第 ${n} 項的需求單`), fulfil_mode: mode,
-      target_store_id: mode === "DIRECT_ASSET" ? store : null, equipment_template_id: mode === "DIRECT_ASSET" ? uuidOrNull(r.equipment_template_id, `第 ${n} 項的設備型號`) : null,
+      target_store_id: mode === "DIRECT_ASSET" ? store : null,
       over_request_reason: over, notes,
     };
   });
@@ -488,20 +500,30 @@ export function isPoOverdue(po: { status: string; expected_delivery_date?: strin
   return (po.status === "ORDERED" || po.status === "PARTIALLY_RECEIVED") && !!po.expected_delivery_date && po.expected_delivery_date < today;
 }
 
-// ---------------------------------------------------------------- F2 轉採購提醒（設備採購要改入庫方式）
-/** 採購評估選「進入採購」時的提醒（逐字，前端與測試共用）。 */
-export const NO_STOCK_REQUEST_HINT = "如果買的是設備（例如印表機），產生採購單後請把品項的入庫方式改成『到貨直接建立設備』並選門市與型號，否則到貨後不會建立設備、QR 標籤和貼標待辦。";
+// ---------------------------------------------------------------- F2 採購單提醒（設備採購要選入庫方式；整併第二批：不再選型號，到貨驗收依品號自動建卡）
 /** 採購單品項入庫方式為「不入庫」且採購單連結需求單時，顯示在品項旁（同樣意思、簡短；不擋儲存）。 */
-export const EQUIPMENT_PURCHASE_HINT = "如果買的是設備，請把入庫方式改成「到貨直接建立設備」並選門市與型號，否則到貨後不會建立設備、QR 標籤和貼標待辦。";
+export const EQUIPMENT_PURCHASE_HINT = "如果買的是設備，請把入庫方式改成「入總部庫存」，到貨驗收時才會依品號建立設備卡、QR 標籤和貼標待辦。";
 /** 下訂確認面板（有「不入庫」品項且連結需求單時）一行提醒。 */
-export const PLACE_ORDER_NO_STOCK_HINT = "有品項是「不入庫、不建設備」；如果買的是設備，請先改成「到貨直接建立設備」，否則到貨後不會建立設備與貼標待辦。";
+export const PLACE_ORDER_NO_STOCK_HINT = "有品項是「不入庫、不建設備」；如果買的是設備，請先改成「入總部庫存」，否則到貨後不會建立設備卡與貼標待辦。";
+
+// ---------------------------------------------------------------- 請款燈號（第一期 B 組）
+/** 採購列表的請款燈號（只在有請款檢視／管理權限時才有）。NONE_RECEIVED＝尚未驗入（顯示「尚無可請款」）。 */
+export const PAY_LIGHTS = ["NONE_RECEIVED", "UNCLAIMED", "PARTIAL", "CLAIMED"] as const;
+export type PayLight = (typeof PAY_LIGHTS)[number];
+export const PAY_LIGHT_LABELS: Record<PayLight, string> = { NONE_RECEIVED: "尚無可請款", UNCLAIMED: "未請款", PARTIAL: "部分請款", CLAIMED: "已請款" };
+/** 燈號顏色：未請款灰、部分請款黃、已請款綠；尚無可請款不亮燈（淡灰）。 */
+export const PAY_LIGHT_COLORS: Record<PayLight, "none" | "gray" | "yellow" | "green"> = { NONE_RECEIVED: "none", UNCLAIMED: "gray", PARTIAL: "yellow", CLAIMED: "green" };
+export const isPayLight = (v: unknown): v is PayLight => typeof v === "string" && (PAY_LIGHTS as readonly string[]).includes(v);
+
 /**
- * 評估轉採購時是否提醒改入庫方式：設備、設施、其他採購一律提醒；料件只在該料件有對應設備型號時提醒；一般耗材不提醒（不會建設備）。
- * 沒有標的類型（舊單）視同非料件，提醒。
+ * 請款燈號判斷（與資料庫 ga_pay_po_light_map 同一式，也與「待請款」篩選 ga_pay_unclaimed_po_ids 同一個條件：驗入含稅額 − 有效請款累計 > 尾差）。
+ * receivedTotal：有效進貨單的含稅合計；claimedTotal：有效請款累計（狀態不是作廢的請款明細金額加預付核銷）；tolerance：請款尾差。
+ * 驗入 <= 0 → NONE_RECEIVED；累計請款 = 0 → UNCLAIMED；驗入 − 累計 > 尾差 → PARTIAL；否則 CLAIMED（含尾差）。
  */
-export function needsEquipmentModeHint(req: { resource_type?: string | null; part_has_equipment_template?: boolean | null }): boolean {
-  const t = (req.resource_type || "").toUpperCase();
-  if (t === "GENERAL_SUPPLY") return false;
-  if (t === "PART") return !!req.part_has_equipment_template;
-  return true;
+export function payLight(receivedTotal: number, claimedTotal: number, tolerance: number): PayLight {
+  if (!(receivedTotal > 0)) return "NONE_RECEIVED";
+  if (claimedTotal === 0) return "UNCLAIMED";
+  return receivedTotal - claimedTotal > tolerance ? "PARTIAL" : "CLAIMED";
 }
+/** 這張採購單會不會出現在「待請款」篩選（首頁待請款數字同一個條件）。 */
+export const isPayUnclaimed = (receivedTotal: number, claimedTotal: number, tolerance: number): boolean => receivedTotal - claimedTotal > tolerance;

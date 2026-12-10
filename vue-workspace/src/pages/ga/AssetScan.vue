@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { AlertCircle, Camera, MapPin, Settings, ShieldCheck, Wrench } from "lucide-vue-next";
 import { api, ApiError } from "../../api";
-import { EQUIPMENT_STATUS_LABEL, FACILITY_STATUS_LABEL, formatDate, storeLabel } from "../../lib/ga-assets";
+import { EQUIPMENT_STATUS_LABEL, formatDate, storeLabel } from "../../lib/ga-assets";
 import { legacyUrl, openGaPage } from "../../lib/ga";
 import { useSession, type WorkTab } from "../../stores";
 
@@ -14,22 +14,23 @@ const session = useSession();
 type Photo = { id: string; purpose: string; file_name: string; is_primary: boolean; url: string | null };
 type Repair = { id: string; request_no: string; title: string; main_status: string; created_at: string; work_order: { status: string } | null };
 type Asset = {
-  id: string; type: "EQUIPMENT" | "FACILITY"; token: string; code: string | null; name: string; status: string;
+  id: string; type: "EQUIPMENT"; is_facility?: boolean; token: string; code: string | null; name: string; status: string;
   store: { id: string; store_code: string; store_name: string; short_name?: string | null } | null; category: { name: string } | null;
   area: string | null; location_detail: string | null; brand?: string | null; model?: string | null; serial_number?: string | null;
   warranty: { label: string; end_date: string | null; tone: string };
   photos: Photo[]; repairs: { visible: boolean; total: number; rows: Repair[] };
   access: { level: "full" | "basic"; scope: string };
-  canReport: boolean; reportPath: string | null; reportReason: string | null; managementKind: "ga-equipment" | "ga-facilities" | null;
+  canReport: boolean; reportPath: string | null; reportReason: string | null; managementKind: "ga-equipment" | null;
 };
 type Failure = { status: number; code: string; message: string; contacts: { name: string }[]; storeName: string | null; canRestore: boolean; asset: { type: string; name: string; code: string | null } | null };
 const asset = ref<Asset | null>(null);
 const failure = ref<Failure | null>(null);
 const loading = ref(true);
 const token = computed(() => props.tab.recordId || "");
-const isFacility = computed(() => asset.value?.type === "FACILITY");
+// 設施（管理分類 07）也是設備卡；掃描回傳 is_facility 時畫面標示「設施」。
+const isFacility = computed(() => asset.value?.is_facility === true);
 const noun = computed(() => (isFacility.value ? "設施" : "設備"));
-const statusText = (s: string) => (isFacility.value ? FACILITY_STATUS_LABEL : EQUIPMENT_STATUS_LABEL)[s] || s;
+const statusText = (s: string) => EQUIPMENT_STATUS_LABEL[s] || s;
 const MAIN_STATUS: Record<string, string> = {
   PENDING_INTAKE: "待受理", WAITING_STORE_SUPPLEMENT: "待門市補充", WAITING_GA_REVIEW: "待總務審核", ACCEPTED: "已受理", IN_PROGRESS: "處理中",
   WAITING_STORE_CONFIRMATION: "待門市確認", COMPLETED: "已完成", REJECTED: "已退回", CANCELED: "已取消",
@@ -80,7 +81,7 @@ function openManagement() {
 function openRestore() {
   const f = failure.value;
   if (!f?.asset) return;
-  openGaPage(f.asset.type === "FACILITY" ? "ga-facilities" : "ga-equipment", undefined, { search: f.asset.code || f.asset.name });
+  openGaPage("ga-equipment", undefined, { search: f.asset.code || f.asset.name });
 }
 </script>
 
@@ -130,7 +131,7 @@ function openRestore() {
         <div><dt>位置</dt><dd>{{ [asset.area, asset.location_detail].filter(Boolean).join(" / ") || "未登錄" }}</dd></div>
         <div><dt>分類</dt><dd>{{ asset.category?.name || "未登錄" }}</dd></div>
         <div v-if="asset.access.level === 'full'"><dt>品牌／型號</dt><dd>{{ [asset.brand, asset.model].filter(Boolean).join(" / ") || "未登錄" }}</dd></div>
-        <div v-if="asset.access.level === 'full' && !isFacility"><dt>序號</dt><dd>{{ asset.serial_number || "未登錄" }}</dd></div>
+        <div v-if="asset.access.level === 'full'"><dt>序號</dt><dd>{{ asset.serial_number || "未登錄" }}</dd></div>
         <div><dt><ShieldCheck :size="14" /> 保固狀態</dt><dd :class="'tone-' + asset.warranty.tone" data-testid="scan-warranty">{{ asset.warranty.label }}<template v-if="asset.warranty.end_date && asset.warranty.label !== asset.warranty.end_date">（到期日 {{ formatDate(asset.warranty.end_date) }}）</template></dd></div>
       </dl>
       <p v-if="asset.access.level === 'basic'" class="muted small" data-testid="scan-basic-note">您以門市負責人身分查看，僅顯示基本資料；品牌、型號、序號與採購資料請洽總務。</p>

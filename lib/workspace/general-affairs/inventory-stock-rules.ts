@@ -178,7 +178,7 @@ export const formatTaipei = taipeiText;
 
 export type BalanceCsvRow = {
   location?: { name?: string; code?: string | null } | null; store?: { store_code?: string; store_name?: string; short_name?: string | null } | null;
-  part?: { name?: string; part_code?: string | null; brand?: string | null; model?: string | null; specification?: string | null; base_unit?: string | null } | null;
+  part?: { name?: string; part_code?: string | null; dpos_code?: string | null; legacy_part_code?: string | null; brand?: string | null; model?: string | null; specification?: string | null; base_unit?: string | null } | null;
   quantity_base: number | string; safety_stock_qty?: number | null; reorder_point_qty?: number | null; level?: "red" | "yellow" | null; last_transaction_at?: string | null;
   holding?: { in_use_quantity?: number; idle_quantity?: number; unclassified_quantity?: number } | null;
 };
@@ -187,7 +187,9 @@ export const BALANCE_CSV_COLUMNS: CsvColumn<BalanceCsvRow>[] = [
   { header: "位置代碼", value: (r) => r.location?.code },
   { header: "門市", value: (r) => (r.store ? `${r.store.store_code || ""} ${r.store.short_name || r.store.store_name || ""}`.trim() : "") },
   { header: "料件", value: (r) => r.part?.name },
-  { header: "料件代碼", value: (r) => r.part?.part_code },
+  { header: "品號", value: (r) => r.part?.part_code },
+  { header: "DPOS 貨號", value: (r) => r.part?.dpos_code },
+  { header: "舊代碼", value: (r) => r.part?.legacy_part_code },
   { header: "品牌", value: (r) => r.part?.brand },
   { header: "型號", value: (r) => r.part?.model },
   { header: "規格", value: (r) => r.part?.specification },
@@ -204,7 +206,7 @@ export const BALANCE_CSV_COLUMNS: CsvColumn<BalanceCsvRow>[] = [
 
 export type TransactionCsvRow = {
   transaction_no: string; transaction_type: string; occurred_at: string;
-  location?: { name?: string; code?: string | null } | null; part?: { name?: string; part_code?: string | null; base_unit?: string | null } | null;
+  location?: { name?: string; code?: string | null } | null; part?: { name?: string; part_code?: string | null; dpos_code?: string | null; legacy_part_code?: string | null; base_unit?: string | null } | null;
   quantity_input: number; input_unit_type: string; quantity_base: number; balance_before: number; balance_after: number;
   source_label?: string | null; reason?: string | null; notes?: string | null; creator_name?: string | null;
 };
@@ -214,7 +216,9 @@ export const TRANSACTION_CSV_COLUMNS: CsvColumn<TransactionCsvRow>[] = [
   { header: "類型", value: (r) => TRANSACTION_TYPE_LABEL[r.transaction_type] || r.transaction_type },
   { header: "位置", value: (r) => r.location?.name },
   { header: "料件", value: (r) => r.part?.name },
-  { header: "料件代碼", value: (r) => r.part?.part_code },
+  { header: "品號", value: (r) => r.part?.part_code },
+  { header: "DPOS 貨號", value: (r) => r.part?.dpos_code },
+  { header: "舊代碼", value: (r) => r.part?.legacy_part_code },
   { header: "輸入數量", value: (r) => Number(r.quantity_input) },
   { header: "輸入單位", value: (r) => UNIT_TYPE_LABEL[r.input_unit_type] || r.input_unit_type },
   { header: "異動數量（基本單位）", value: (r) => Number(r.quantity_base) },
@@ -290,4 +294,18 @@ export function holdingProblem(inUse: number, idle: number, held: number): strin
 export function postPermissionText(c: { canPost: boolean; canPartView: boolean }): string {
   const missing = [!c.canPost ? "庫存交易管理" : "", !c.canPartView ? "料件查看" : ""].filter(Boolean);
   return missing.length ? `過帳需要「庫存交易管理」與「料件查看」兩個權限，您目前缺少：${missing.join("、")}。請聯絡總務管理者。` : "";
+}
+
+// ---------------------------------------------------------------- 第二批：卡品號不能數量入庫（與資料庫 ga_ws_inv_post 的 CARD_PART_NO_QTY 護欄同一組規則）
+/** 管理分類 01、02、06、07 的品號每件都有設備卡（與 item-master-rules 的 ALWAYS_CARD_MGMT_CODES 相同，這裡複製一份讓本檔維持零相依）。 */
+export const CARD_ONLY_MGMT_CODES: readonly string[] = ["01", "02", "06", "07"];
+/** 會增加數量庫存的過帳類型：卡品號手動做這兩種會被資料庫擋（CARD_PART_NO_QTY）。 */
+export const CARD_BLOCKED_POST_TYPES: readonly string[] = ["RECEIPT", "ADJUST_IN"];
+export const CARD_PART_HINT = "這個品號每件都有設備卡，不能用數量入庫或調增。請走採購單到貨驗收（系統自動建卡入庫），或用期初建檔登錄既有的設備。";
+export function isCardOnlyMgmtCode(mgmtCode: string | null | undefined): boolean {
+  return CARD_ONLY_MGMT_CODES.includes(String(mgmtCode ?? "").trim());
+}
+/** 選到卡品號又選了入庫／調增時回提示文字，否則回空字串（前端事先擋，不用等送出才被資料庫拒絕）。 */
+export function cardPartPostProblem(type: string, needsCard: boolean | null | undefined): string {
+  return needsCard === true && CARD_BLOCKED_POST_TYPES.includes(String(type || "").trim().toUpperCase()) ? CARD_PART_HINT : "";
 }

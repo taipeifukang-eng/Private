@@ -10,17 +10,16 @@ import { crc32, zipFiles } from '@/lib/workspace/general-affairs/xlsx-writer';
 
 const ref: OpeningTemplateReference = {
   stores: [{ store_code: 'ZT01', store_name: '中正店', short_name: '中正' }, { store_code: 'ZT02', store_name: '大安店' }],
-  equipmentCategories: [{ code: 'IC01', name: '電腦設備' }, { code: 'IC0501', name: '螢幕' }, { code: 'ZZ', name: '第一層' }],
   itemCategories: [
     { code: 'MONI', name: '螢幕', mgmt_code: '01', default_asset_class_code: '71', default_useful_life_years: 5, is_info_storage: false, label_spec: 'BIG' },
     { code: 'COMP', name: '電腦主機', mgmt_code: '01', default_asset_class_code: '71', default_useful_life_years: 5, is_info_storage: true, label_spec: 'BIG' },
     { code: 'BAGS', name: '袋子', mgmt_code: '03', default_asset_class_code: null, default_useful_life_years: null, is_info_storage: false, label_spec: 'NONE' },
+    { code: 'SIGN', name: '招牌', mgmt_code: '07', default_asset_class_code: '51', default_useful_life_years: 3, is_info_storage: false, label_spec: 'BIG' },
   ],
   locations: [{ code: 'WH01', name: '總倉' }, { code: null, name: '二倉' }],
   departments: [{ code: 'FIN', name: '財務部' }, { code: null, name: '資訊部' }],
   assetClasses: [{ code: '71', name: '資訊設備' }, { code: '61', name: '辦公設備' }],
-  mgmtCategories: [{ code: '01', name: '電腦與週邊' }, { code: '03', name: '耗材' }],
-  partCategories: [{ code: 'OPENING-EQUIP', name: '期初建檔設備' }],
+  mgmtCategories: [{ code: '01', name: '電腦與週邊' }, { code: '03', name: '耗材' }, { code: '07', name: '設施' }],
 };
 
 /** 解開 zip 裡的一個檔案文字（測試用，只支援我們自己的 zip：中央目錄 + deflate）。 */
@@ -86,22 +85,22 @@ describe('期初建檔範本（xlsx）', () => {
     const sheet = unzipText(buf, 'xl/worksheets/sheet2.xml');
     expect(sheet).toContain('<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>');
     const lists = [...sheet.matchAll(/type="list"[^>]*sqref="([A-Z]+)2:[A-Z]+2003"><formula1>'清單'!\$([A-Z])\$2:\$[A-Z]\$(\d+)<\/formula1>/g)];
-    // 品類、資產分類、設備分類、門市、使用單位、庫存位置、狀態、料件分類 共 8 個下拉
-    expect(lists).toHaveLength(8);
+    // 品類、資產分類、門市、使用單位、庫存位置、狀態 共 6 個下拉（設備分類、料件分類已取消）
+    expect(lists).toHaveLength(6);
     const col = (key: string) => String.fromCharCode(65 + OPENING_COLUMNS.findIndex((c) => c.key === key));
-    expect(lists.map((m) => m[1]).sort()).toEqual(['item_category_code', 'asset_class_code', 'equipment_category_code', 'store_code', 'department', 'location', 'status', 'part_category_code'].map(col).sort());
-    // 品類 3 筆 -> 清單!A2:A4；門市 2 筆 -> D2:D3
-    expect(sheet).toContain("'清單'!$A$2:$A$4");
-    expect(sheet).toContain("'清單'!$D$2:$D$3");
+    expect(lists.map((m) => m[1]).sort()).toEqual(['item_category_code', 'asset_class_code', 'store_code', 'department', 'location', 'status'].map(col).sort());
+    // 品類 4 筆 -> 清單!A2:A5；門市 2 筆 -> C2:C3
+    expect(sheet).toContain("'清單'!$A$2:$A$5");
+    expect(sheet).toContain("'清單'!$C$2:$C$3");
     expect(sheet).toContain('type="whole" operator="between" errorStyle="stop"');
     expect(sheet).toContain('<formula2>999</formula2>');
     expect(sheet).toContain('type="decimal" operator="greaterThanOrEqual"');
     // 清單分頁有資料
     const list = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets['清單'], { header: 1, defval: '' });
-    expect(list[0]).toEqual(['品類代碼', '資產分類碼', '設備分類代碼', '門市代碼', '使用單位', '庫存位置', '狀態', '料件分類代碼']);
-    expect(list.slice(1).map((r) => r[0]).filter(Boolean)).toEqual(['MONI', 'COMP', 'BAGS']);
-    expect(list.slice(1).map((r) => r[4]).filter(Boolean)).toEqual(['FIN', '資訊部']);
-    expect(list.slice(1).map((r) => r[6]).filter(Boolean)).toEqual(['使用中', '暫停使用', '備品', '退役']);
+    expect(list[0]).toEqual(['品類代碼', '資產分類碼', '門市代碼', '使用單位', '庫存位置', '狀態']);
+    expect(list.slice(1).map((r) => r[0]).filter(Boolean)).toEqual(['MONI', 'COMP', 'BAGS', 'SIGN']);
+    expect(list.slice(1).map((r) => r[3]).filter(Boolean)).toEqual(['FIN', '資訊部']);
+    expect(list.slice(1).map((r) => r[5]).filter(Boolean)).toEqual(['使用中', '暫停使用', '備品', '退役', '庫存中']);
   });
   it('代碼對照分頁列出管理分類→品類對照', () => {
     const text = XLSX.utils.sheet_to_csv(wb.Sheets['代碼對照']);
@@ -159,7 +158,7 @@ describe('期初建檔範本（xlsx）', () => {
     expect(isOpeningExampleName('')).toBe(false);
   });
   it('參考資料是空的也能產生（只剩固定的狀態下拉、沒有錯誤）', () => {
-    const empty = buildOpeningTemplate({ stores: [], equipmentCategories: [], itemCategories: [], locations: [], departments: [], assetClasses: [], mgmtCategories: [] });
+    const empty = buildOpeningTemplate({ stores: [], itemCategories: [], locations: [], departments: [], assetClasses: [], mgmtCategories: [] });
     const book = XLSX.read(empty);
     expect(book.SheetNames).toEqual(['說明', '填寫', '代碼對照', '清單']);
     const sheet = unzipText(empty, 'xl/worksheets/sheet2.xml');

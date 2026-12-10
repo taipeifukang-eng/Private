@@ -2545,32 +2545,6 @@
     }
   },
   {
-    "id": "m7m8-g02-category-read-extras-path",
-    "page": "ga-assets",
-    "description": "新版分類清單每筆多回 path（完整路徑，如「設備 › 冷氣」）與 child_count（直接子分類數）兩個欄位；舊版回全部分類、沒有這兩欄。",
-    "reason": "新版改為逐層瀏覽、搜尋與分頁，畫面需要路徑與子分類數；資料內容（id、名稱、代碼、啟用狀態等）逐欄相同。",
-    "approvedBy": "user (2026-11-10 batch 1 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "entry": "categories-read",
-      "kind": "only-native",
-      "key": "path"
-    }
-  },
-  {
-    "id": "m7m8-g02-category-read-extras-child-count",
-    "page": "ga-assets",
-    "description": "新版分類清單每筆多回 path（完整路徑，如「設備 › 冷氣」）與 child_count（直接子分類數）兩個欄位；舊版回全部分類、沒有這兩欄。",
-    "reason": "新版改為逐層瀏覽、搜尋與分頁，畫面需要路徑與子分類數；資料內容（id、名稱、代碼、啟用狀態等）逐欄相同。",
-    "approvedBy": "user (2026-11-10 batch 1 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "entry": "categories-read",
-      "kind": "only-native",
-      "key": "child_count"
-    }
-  },
-  {
     "id": "m7m8-g03-parts-read-extras-permissions",
     "page": "ga-assets",
     "description": "新版料件清單多回 permissions（可否管理、可否看內部備註）；舊版由頁面另外判斷。",
@@ -2607,31 +2581,6 @@
       "entry": "parts-read",
       "kind": "status",
       "key": "parts-search-special-chars"
-    }
-  },
-  {
-    "id": "m7m8-g04-templates-read-extras-permissions",
-    "page": "ga-assets",
-    "description": "新版型號與架型清單多回 permissions（可否管理、可否設定適用料件）；設施架型改為分頁。",
-    "reason": "畫面依此決定顯示按鈕；資料列逐欄相同（含使用筆數 asset_count、site_count）。",
-    "approvedBy": "user (2026-11-10 batch 1 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "entry": "templates-read",
-      "kind": "only-native",
-      "key": "permissions"
-    }
-  },
-  {
-    "id": "m7m8-g05-compat-version",
-    "page": "ga-assets",
-    "description": "新版適用料件讀取多回 version（版本碼）。",
-    "reason": "適用料件被他人同時修改時提示重新載入需要；料件 id 集合與對照列欄位逐欄相同。",
-    "approvedBy": "user (2026-11-09 survey/m7m8 assumptions)",
-    "match": {
-      "mechanism": "api-read",
-      "entry": "compat-read",
-      "kind": "only-native"
     }
   },
   {
@@ -2687,32 +2636,6 @@
     }
   },
   {
-    "id": "m7m8-g02-q4-deactivate-in-use",
-    "page": "ga-assets",
-    "description": "分類底下還有啟用中的子分類或項目時：舊版仍可停用（只提示警告），新版擋下（HTTP 409）並說明筆數。",
-    "reason": "Q4 決定：底下還有啟用中的項目或子分類時不可停用（舊版停用後底下資料每一筆都改不動）。",
-    "approvedBy": "user (2026-11-09 survey/m7m8 Q4)",
-    "match": {
-      "mechanism": "write-readback",
-      "entry": "category-write",
-      "kind": "status",
-      "key": "category-deactivate-in-use"
-    }
-  },
-  {
-    "id": "m7m8-g02-q4-delete-with-items",
-    "page": "ga-assets",
-    "description": "分類底下有料件、型號等項目（子分類已清空）時：舊版 RPC 只檢查子分類，仍會刪除分類；新版擋下（HTTP 409），限完全沒有子分類與項目才可刪。",
-    "reason": "Q4 決定：新增「刪除分類」，限完全沒有項目與子分類的分類（精確筆數檢查）。",
-    "approvedBy": "user (2026-11-09 survey/m7m8 Q4)",
-    "match": {
-      "mechanism": "write-readback",
-      "entry": "category-write",
-      "kind": "status",
-      "key": "category-delete-with-items"
-    }
-  },
-  {
     "id": "m7m8-g03-q6-duplicate-confirm",
     "page": "ga-assets",
     "description": "新增料件時品牌、型號、規格都與既有未刪除料件相同：舊版直接建立（只在回應附警告、畫面沒顯示）；新版回 409 並列出既有料件，使用者確認後才建立。",
@@ -2752,32 +2675,6 @@
     }
   },
   {
-    "id": "m7m8-g04-q7-template-delete-in-use",
-    "page": "ga-assets",
-    "description": "有設備在用的設備型號刪除：舊版照刪（設備仍指向已刪型號並繼續繼承它的適用料件）；新版擋下（HTTP 409），只能停用，沒人用才能刪。",
-    "reason": "Q7 決定：有設備或設施在用的型號只能停用，沒人用才能刪。",
-    "approvedBy": "user (2026-11-09 survey/m7m8 Q7)",
-    "match": {
-      "mechanism": "write-readback",
-      "entry": "template-write",
-      "kind": "status",
-      "key": "template-delete-in-use"
-    }
-  },
-  {
-    "id": "m7m8-g04-q7-facility-template-delete",
-    "page": "ga-assets",
-    "description": "設施架型刪除：舊版沒有這個功能；新版新增，須填原因，沒有設施在用才能刪（與設備型號同規則）。",
-    "reason": "Q7 決定把「沒人用才能刪」套用在型號與架型（問卷原文：有設備或設施在用的型號只能停用）；舊版架型沒有刪除，這是解讀後的補充，使用者已於 2026-11-10 第 1 批驗收時核可。",
-    "approvedBy": "user (2026-11-10 batch 1 acceptance)",
-    "match": {
-      "mechanism": "write-readback",
-      "entry": "template-write",
-      "kind": "status",
-      "key": "facility-template-delete"
-    }
-  },
-  {
     "id": "m7m8-g01-q3-attachment-over-4mb",
     "page": "ga-assets",
     "description": "單一檔案超過 4MB（例如大 PDF）：舊版接受（上限 20MB，實際可能被主機大小限制擋）；新版直接擋下（HTTP 400）並提示壓縮。照片會先在瀏覽器縮小再傳。",
@@ -2813,58 +2710,6 @@
       "mechanism": "api-read",
       "kind": "only-legacy",
       "key": "success"
-    }
-  },
-  {
-    "id": "m7m8-g04-template-usage-exact-asset-count",
-    "page": "ga-assets",
-    "description": "型號清單的「使用中」筆數（asset_count、site_count）：舊版用檢視者自己的權限去數設備，沒有設備查看權限的人（例如只有型號權限）永遠看到 0；新版改為精確筆數（只回數字，不洩漏設備資料）。",
-    "reason": "Q7 刪除規則要靠「有幾筆設備在用」判斷能不能刪，必須是精確數字；舊版少算會讓使用者誤以為沒人用。不用問事項：改為精確筆數。",
-    "approvedBy": "user (2026-11-09 survey/m7m8 assumptions)",
-    "match": {
-      "mechanism": "api-read",
-      "entry": "templates-read",
-      "kind": "changed",
-      "key": "asset_count"
-    }
-  },
-  {
-    "id": "m7m8-g04-template-usage-exact-site-count",
-    "page": "ga-assets",
-    "description": "型號清單的「使用中」筆數（asset_count、site_count）：舊版用檢視者自己的權限去數設備，沒有設備查看權限的人（例如只有型號權限）永遠看到 0；新版改為精確筆數（只回數字，不洩漏設備資料）。",
-    "reason": "Q7 刪除規則要靠「有幾筆設備在用」判斷能不能刪，必須是精確數字；舊版少算會讓使用者誤以為沒人用。不用問事項：改為精確筆數。",
-    "approvedBy": "user (2026-11-09 survey/m7m8 assumptions)",
-    "match": {
-      "mechanism": "api-read",
-      "entry": "templates-read",
-      "kind": "changed",
-      "key": "site_count"
-    }
-  },
-  {
-    "id": "m7m8-g05-compat-replace-removal-fix",
-    "page": "ga-assets",
-    "description": "適用料件整批取代、需要移除舊對照時：舊版回 HTTP 500 失敗（舊版直接更新資料列，資料庫的讀取規則不允許把列改成已刪除）；新版改用資料庫函式，成功，被取代的列標記 REPLACED_BY_COMPATIBILITY_MANAGEMENT，與舊版設計意圖相同。只新增不移除時兩邊相同。",
-    "reason": "不用問事項：適用料件對照沿用「整批取代」語意，改為失敗可回復；舊版移除失敗是缺陷，新版修正。",
-    "approvedBy": "user (2026-11-09 survey/m7m8 assumptions)",
-    "match": {
-      "mechanism": "write-readback",
-      "entry": "compat-write",
-      "kind": "status",
-      "key": "compat-replace-removes-rows"
-    }
-  },
-  {
-    "id": "m7m8-g01-nav-category-template-conditions",
-    "page": "ga-assets",
-    "description": "總務側欄：舊版把只寫權限碼的項目（設備分類、設施分類、料件分類、公司設備型號、公司設施架型，以及因此出現的設備管理、設施管理群組）對所有進得了服務中心的人都顯示，沒權限的人點進去才被擋；新版依權限決定是否顯示。",
-    "reason": "不用問事項：導覽補上分類與型號的顯示條件，不新增資料庫權限；進頁前先擋並顯示無權限說明。",
-    "approvedBy": "user (2026-11-09 survey/m7m8 assumptions)",
-    "match": {
-      "mechanism": "navigation",
-      "entry": "sidebar-visibility",
-      "kind": "only-legacy",
-      "key": "nav-category-template-conditions"
     }
   },
   {
@@ -3184,330 +3029,6 @@
     }
   },
   {
-    "id": "m7m8-g08-extra-thumbnail-url",
-    "page": "ga-facilities",
-    "description": "新版設施清單或詳情多回 thumbnail_url（主圖縮圖網址，簽名連結每次重簽）；舊版沒有這個欄位。",
-    "reason": "新版清冊畫面需要；既有欄位逐欄相同。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "thumbnail_url"
-    }
-  },
-  {
-    "id": "m7m8-g08-extra-warranty",
-    "page": "ga-facilities",
-    "description": "新版設施清單或詳情多回 warranty（台北時間算出的保固狀態與到期日）；舊版沒有這個欄位。",
-    "reason": "設施保固存在 specs，新版統一算出（保固中、即將到期、已過保、保固日未填、無保固）供清冊與保固頁使用；既有欄位逐欄相同。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "warranty"
-    }
-  },
-  {
-    "id": "m7m8-g08-extra-open-transfer",
-    "page": "ga-facilities",
-    "description": "新版設施清單或詳情多回 open_transfer（進行中的轉移單摘要）；舊版沒有這個欄位。",
-    "reason": "新版畫面轉移提醒需要；既有欄位逐欄相同。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "open_transfer"
-    }
-  },
-  {
-    "id": "m7m8-g08-extra-qr-scan-path",
-    "page": "ga-facilities",
-    "description": "新版設施清單或詳情多回 qr_scan_path（QR 永久網址路徑；舊版只有清單與新增回應帶，詳情的整列沒有）；舊版沒有這個欄位。",
-    "reason": "新版詳情與清單一致帶出，格式與舊版相同。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "qr_scan_path"
-    }
-  },
-  {
-    "id": "m7m8-g08-extra-template",
-    "page": "ga-facilities",
-    "description": "新版設施清單或詳情多回 template（公司設施架型的名稱摘要）；舊版沒有這個欄位。",
-    "reason": "新版詳情顯示架型名稱；舊版詳情只有架型 id。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "template"
-    }
-  },
-  {
-    "id": "m7m8-g08-extra-has-warranty",
-    "page": "ga-facilities",
-    "description": "新版設施清單或詳情多回 has_warranty（店長基本欄位版本由 specs 取出的保固旗標（舊版只回整包 specs））；舊版沒有這個欄位。",
-    "reason": "Q5 基本欄位不含 specs 內容，保固狀態單獨取出。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "has_warranty"
-    }
-  },
-  {
-    "id": "m7m8-g08-extra-warranty-end-date",
-    "page": "ga-facilities",
-    "description": "新版設施清單或詳情多回 warranty_end_date（店長基本欄位版本由 specs 取出的保固到期日）；舊版沒有這個欄位。",
-    "reason": "Q5 基本欄位不含 specs 內容，保固狀態單獨取出。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "warranty_end_date"
-    }
-  },
-  {
-    "id": "m7m8-g08-extra-permissions",
-    "page": "ga-facilities",
-    "description": "新版設施清單或詳情多回 permissions（可否管理、欄位層級）；舊版沒有這個欄位。",
-    "reason": "畫面依此決定顯示按鈕與欄位；資料本身逐欄相同。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "permissions"
-    }
-  },
-  {
-    "id": "m7m8-g08-extra-total",
-    "page": "ga-facilities",
-    "description": "新版設施清單或詳情多回 total（精確總筆數（與 meta.total 相同））；舊版沒有這個欄位。",
-    "reason": "新版畫面需要；資料本身逐欄相同。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "total"
-    }
-  },
-  {
-    "id": "m7m8-g08-extra-stats",
-    "page": "ga-facilities",
-    "description": "新版設施清單或詳情多回 stats（統計卡（符合篩選的總數、需留意狀態、保固需確認））；舊版沒有這個欄位。",
-    "reason": "新版畫面需要；資料本身逐欄相同。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "stats"
-    }
-  },
-  {
-    "id": "m7m8-g08-extra-onboarding-status",
-    "page": "ga-facilities",
-    "description": "新版設施清單或詳情多回 onboarding_status（設施建檔貼標進度欄位）；舊版沒有這個欄位。",
-    "reason": "設施也要貼標待辦與標籤列印（Q29，主迴圈解讀 (b)），清冊顯示貼標進度。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "onboarding_status"
-    }
-  },
-  {
-    "id": "m7m8-g08-extra-onboarding-review-note",
-    "page": "ga-facilities",
-    "description": "新版設施清單或詳情多回 onboarding_review_note（設施建檔貼標進度欄位）；舊版沒有這個欄位。",
-    "reason": "設施也要貼標待辦與標籤列印（Q29，主迴圈解讀 (b)），清冊顯示貼標進度。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "onboarding_review_note"
-    }
-  },
-  {
-    "id": "m7m8-g08-extra-onboarding-reviewed-at",
-    "page": "ga-facilities",
-    "description": "新版設施清單或詳情多回 onboarding_reviewed_at（設施建檔貼標進度欄位）；舊版沒有這個欄位。",
-    "reason": "設施也要貼標待辦與標籤列印（Q29，主迴圈解讀 (b)），清冊顯示貼標進度。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "onboarding_reviewed_at"
-    }
-  },
-  {
-    "id": "m7m8-g08-extra-onboarding-reviewed-by",
-    "page": "ga-facilities",
-    "description": "新版設施清單或詳情多回 onboarding_reviewed_by（設施建檔貼標進度欄位）；舊版沒有這個欄位。",
-    "reason": "設施也要貼標待辦與標籤列印（Q29，主迴圈解讀 (b)），清冊顯示貼標進度。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "onboarding_reviewed_by"
-    }
-  },
-  {
-    "id": "m7m8-g08-extra-onboarding-requires-primary-photo",
-    "page": "ga-facilities",
-    "description": "新版設施清單或詳情多回 onboarding_requires_primary_photo（設施建檔貼標進度欄位）；舊版沒有這個欄位。",
-    "reason": "設施也要貼標待辦與標籤列印（Q29，主迴圈解讀 (b)），清冊顯示貼標進度。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "onboarding_requires_primary_photo"
-    }
-  },
-  {
-    "id": "m7m8-g08-extra-onboarding-requires-label-photo",
-    "page": "ga-facilities",
-    "description": "新版設施清單或詳情多回 onboarding_requires_label_photo（設施建檔貼標進度欄位）；舊版沒有這個欄位。",
-    "reason": "設施也要貼標待辦與標籤列印（Q29，主迴圈解讀 (b)），清冊顯示貼標進度。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "onboarding_requires_label_photo"
-    }
-  },
-  {
-    "id": "m7m8-g08-legacy-success-envelope",
-    "page": "ga-facilities",
-    "description": "舊版 API 回應最外層帶 success: true；新版以 HTTP 狀態碼表示成功或失敗，不帶 success。",
-    "reason": "與第 1 批已核可的 success 封包差異相同（m7m8-g01-legacy-success-envelope），套用到設施 API。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-legacy",
-      "key": "success"
-    }
-  },
-  {
-    "id": "m7m8-g08-q5-store-manager-basic-fields",
-    "page": "ga-facilities",
-    "description": "店長身分（沒有設施查看或管理權限）讀設施清單與詳情時，新版只回基本欄位（名稱、位置、狀態、保固、所屬門市等識別資訊）；舊版回整列，含金額、備註、規格（品牌型號、保固申請方式）與採購日。",
-    "reason": "Q5 決議：門市負責人只看基本欄位，由伺服端挑欄位（資料庫端也不取敏感欄位）；基本欄位本身逐欄與舊版相同。",
-    "approvedBy": "user (2026-11-09 survey/m7m8 Q5)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-legacy",
-      "key": "q5-store-manager-basic-fields"
-    }
-  },
-  {
-    "id": "m7m8-g08-search-special-chars",
-    "page": "ga-facilities",
-    "description": "搜尋輸入逗號、括號或雙引號時，舊版把輸入直接塞進查詢字串而壞掉；新版正常回傳。",
-    "reason": "修正舊版缺陷（不用問、直接照做的搜尋輸入處理）。",
-    "approvedBy": "user (2026-11-09 survey/m7m8 assumptions)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "status",
-      "key": "facility-search-special-chars"
-    }
-  },
-  {
-    "id": "m7m8-g08-detail-other-store-404",
-    "page": "ga-facilities",
-    "description": "店長讀其他門市的設施詳情：舊版因資料庫查不到資料而回 500（內部錯誤訊息）；新版回 404 找不到。",
-    "reason": "不存在或看不到的資料一律回 404（直接照做：作廢或不存在回 404），不外露內部錯誤。",
-    "approvedBy": "user (2026-11-09 survey/m7m8 assumptions)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "status",
-      "key": "facility-detail-other-store"
-    }
-  },
-  {
-    "id": "m7m8-g08-view-role-store-names",
-    "page": "ga-facilities",
-    "description": "只有設施查看權限（沒有門市與分類的讀取權限）的帳號：舊版清單與詳情的 所屬門市 關聯資料因資料庫列級權限讀不到而是空的；新版由伺服端補上名稱。",
-    "reason": "門市與分類名稱不是敏感欄位，查看設施的人應該看得到所屬門市與分類。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "changed",
-      "key": "facility-view-role-store-names"
-    }
-  },
-  {
-    "id": "m7m8-g08-view-role-category-names",
-    "page": "ga-facilities",
-    "description": "只有設施查看權限的帳號：舊版清單與詳情的 分類 關聯資料因資料庫列級權限讀不到而是空的；新版由伺服端補上名稱。",
-    "reason": "同 m7m8-g08-view-role-store-names。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "changed",
-      "key": "facility-view-role-category-names"
-    }
-  },
-  {
-    "id": "m7m8-g08-no-permission-list",
-    "page": "ga-facilities",
-    "description": "沒有設施查看或管理權限、也不是店長名單內身分的帳號讀設施清單：舊版靠資料庫列級權限回空清單（200）；新版回 403 並說明沒有設施查看權限。",
-    "reason": "與設備清單同一個規則（導覽與 API 一致，不回「看似成功的空清單」）。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "status",
-      "key": "facility-no-permission"
-    }
-  },
-  {
-    "id": "m7m8-g08-edit-specs-preserved",
-    "page": "ga-facilities",
-    "description": "編輯設施時，舊版把整包 specs 取代（沒提到的鍵，例如品牌、型號、保固申請方式會被清掉）；新版 specs 合併，沒提到的鍵保留，要清空才明確送 null。",
-    "reason": "直接照做：編輯只更新有改的欄位，不清掉沒碰的資料。",
-    "approvedBy": "user (2026-11-09 survey/m7m8 assumptions)",
-    "match": {
-      "mechanism": "write-readback",
-      "kind": "changed",
-      "key": "facility-edit-specs-preserved"
-    }
-  },
-  {
-    "id": "m7m8-g08-edit-store-id",
-    "page": "ga-facilities",
-    "description": "編輯設施時帶所屬門市：舊版直接改；新版回 400，要求改走轉移單（平常換店）或「更正所屬門市」（建檔錯誤，必填原因並寫異動紀錄）。",
-    "reason": "Q10 與 Q28 的主迴圈解讀 (a)。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "write-readback",
-      "kind": "status",
-      "key": "facility-edit-store-id"
-    }
-  },
-  {
-    "id": "m7m8-g08-edit-restore-retired",
-    "page": "ga-facilities",
-    "description": "已退役的設施直接把狀態改回使用中：舊版可以（QR 仍作廢，要另外處理）；新版要用「恢復使用並重新啟用 QR」（必填原因、沿用原標籤、寫異動紀錄）。",
-    "reason": "Q8 的做法套用到設施退役（設施退役規則維持舊版：退役自動作廢 QR；恢復範圍見主迴圈解讀 (e)）。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "write-readback",
-      "kind": "status",
-      "key": "facility-edit-restore-retired"
-    }
-  },
-  {
-    "id": "m7m8-g08-q10-delete-with-open-orders",
-    "page": "ga-facilities",
-    "description": "設施有未結案的報修單或工單時：舊版允許刪除；新版回 409 並顯示未結案單張數，建議改為退役。",
-    "reason": "Q10 決議：有未結案單禁止刪除並顯示張數（可改報廢；設施對應為退役）。",
-    "approvedBy": "user (2026-11-09 survey/m7m8 Q10)",
-    "match": {
-      "mechanism": "write-readback",
-      "kind": "status",
-      "key": "facility-delete-with-open-orders"
-    }
-  },
-  {
     "id": "m7m8-g09-extra-warranty",
     "page": "ga-asset-history",
     "description": "新版設備保固頁的清單多回 warranty（台北時間算出的保固狀態與到期日）；舊版沒有這個欄位。",
@@ -3700,19 +3221,6 @@
     }
   },
   {
-    "id": "m7m8-g08-nav-facility-manage-conditions",
-    "page": "ga-assets",
-    "description": "總務側欄：舊版對沒有設施管理權限的設施查看者也顯示「新增設施」（只要有設施入口旗標就顯示，點進去才被擋）；新版只有具設施管理權限者看得到。",
-    "reason": "與「新增設備」「新增料件」同一個修正（舊版旗標判斷讓入口對不能用的人也顯示）的延伸，設施頁面第 2 批移植。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "navigation",
-      "entry": "sidebar-visibility",
-      "kind": "only-legacy",
-      "key": "nav-facility-manage-conditions"
-    }
-  },
-  {
     "id": "m7m8-g09-nav-warranty-view-conditions",
     "page": "ga-assets",
     "description": "總務側欄：舊版對店長也顯示設備「保固管理」；新版只有具設備查看或管理權限者看得到（店長只看基本欄位，保固頁含保固申請方式與保固文件，屬完整欄位）。",
@@ -3726,19 +3234,6 @@
     }
   },
   {
-    "id": "m7m8-g09-nav-facility-warranties",
-    "page": "ga-assets",
-    "description": "新版總務側欄在「設施管理」最後多了「保固管理」；舊版有設施保固頁（/general-affairs/facilities/warranties）但側欄沒有入口。",
-    "reason": "舊頁面存在但沒有入口，新版補上方便找到。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "navigation",
-      "entry": "sidebar-visibility",
-      "kind": "only-native",
-      "key": "native-only:facility-warranties"
-    }
-  },
-  {
     "id": "m7m8-g08-nav-facility-list-for-members",
     "page": "ga-assets",
     "description": "新版總務側欄對名單內身分（店長、督導、區經理）在「資產與庫存」多了「設施清冊」；舊版側欄的「設施管理」群組只有設施權限者看得到，但舊版設施頁本身對店長開放。",
@@ -3749,19 +3244,6 @@
       "entry": "sidebar-visibility",
       "kind": "only-native",
       "key": "native-only:facility-list-new"
-    }
-  },
-  {
-    "id": "m7m8-g09-nav-facility-history-for-members",
-    "page": "ga-assets",
-    "description": "新版總務側欄對名單內身分在「資產與庫存」多了「設施維修紀錄」；舊版側欄的「設施管理」群組只有設施權限者看得到。",
-    "reason": "店長只看自己門市的維修紀錄（Q11）。主迴圈解讀或自行延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "navigation",
-      "entry": "sidebar-visibility",
-      "kind": "only-native",
-      "key": "native-only:facility-history-new"
     }
   },
   {
@@ -4271,19 +3753,6 @@
     }
   },
   {
-    "id": "m7m8-g10-nav-facility-labels",
-    "page": "ga-assets",
-    "description": "新版總務側欄在「設施管理」最後多一項「QR 標籤列印」（設施標籤列印；舊版只有設備標籤列印，沒有設施版）。",
-    "reason": "主迴圈解讀 (b)：Q29 的決定覆蓋「設施標籤列印這次不做」，設施也要標籤列印與貼標待辦。主迴圈延伸（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "navigation",
-      "entry": "sidebar-visibility",
-      "kind": "only-native",
-      "key": "native-only:facility-labels"
-    }
-  },
-  {
     "id": "m7m8-g10-nav-labels-view-conditions",
     "page": "ga-assets",
     "description": "QR 標籤列印的側欄項目：舊版對只有店長身分的人也顯示；新版只給有設備／設施查看或管理權限者（店長不能列印標籤）。",
@@ -4362,48 +3831,9 @@
     }
   },
   {
-    "id": "m7m8-g07-import-readback-asset-import-api",
-    "page": "ga-asset-import",
-    "description": "新增 Excel 匯入既有設備與設施（下載範本、伺服端解析、逐列預檢、整批寫入全成或全不變）；舊版沒有 Excel 匯入。",
-    "reason": "Q29 已由使用者決定：總務用 Excel 匯入既有設備與設施，匯入後自動產生各店貼標待辦。",
-    "approvedBy": "user (2026-11-09 survey/m7m8 Q29)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "asset-import-api",
-      "entry": "import-readback"
-    }
-  },
-  {
-    "id": "m7m8-g07-import-atomic-asset-import-api",
-    "page": "ga-asset-import",
-    "description": "新增 Excel 整批匯入，任何一列有錯整批都不寫入（舊版沒有整批匯入）。",
-    "reason": "Q29 已由使用者決定。",
-    "approvedBy": "user (2026-11-09 survey/m7m8 Q29)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "asset-import-api",
-      "entry": "import-atomic"
-    }
-  },
-  {
-    "id": "m7m8-g07-import-facility-onboarding-tasks",
-    "page": "ga-asset-import",
-    "description": "設施也有貼標待辦（舊版店長待辦只有設備）；Excel 匯入的設施會進入店長手機的貼標待辦。（解讀 b）",
-    "reason": "Q29 的決定覆蓋「設施標籤列印這次不做」：設施比照設備走貼標流程。主迴圈自行解讀或延伸（2026-11-10 第 2 批驗收核可）（2026-11-10 第 2 批驗收核可）。",
-    "approvedBy": "user (2026-11-10 batch 2 acceptance)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "facility-onboarding-tasks",
-      "entry": "import-readback"
-    }
-  },
-  {
     "id": "m7m8-g07-nav-asset-import",
     "page": "ga-assets",
-    "description": "新版總務側欄在「資產與庫存」多一項「Excel 匯入」（設備或設施管理者可見；舊版沒有這個項目）。",
+    "description": "新版總務側欄在「資產與庫存」多一項「Excel 匯入」（設備或設施管理者可見；舊版沒有這個項目）。（整併第二批起 Excel 匯入整個停用：入口保留，點進去只顯示「Excel 匯入已停用」說明，設備與設施請改用期初建檔。）",
     "reason": "Q29 新頁沒有舊網址，不改舊版側欄元件；入口位置與可見條件為主迴圈設計。主迴圈自行解讀或延伸（2026-11-10 第 2 批驗收核可）（2026-11-10 第 2 批驗收核可）。",
     "approvedBy": "user (2026-11-10 batch 2 acceptance)",
     "match": {
@@ -6619,19 +6049,6 @@
       "kind": "only-native",
       "key": "is_overdue_confirm",
       "entry": "request-detail-read"
-    }
-  },
-  {
-    "id": "m7m8-b4-rc-part-equipment-template-id",
-    "page": "ga-assets",
-    "description": "新版料件清單與詳情多回 equipment_template_id（料件採購入庫後可轉成的設備型號）；舊版料件沒有這個欄位。",
-    "reason": "D14：一個料件對應一個設備型號，配發時帶入。使用者已核可。",
-    "approvedBy": "user (2026-11-12 batch 4 spec survey)",
-    "match": {
-      "mechanism": "api-read",
-      "kind": "only-native",
-      "key": "equipment_template_id",
-      "entry": "parts-read"
     }
   },
   {
@@ -10021,6 +9438,652 @@
       "entry": "bill-list-read",
       "key": "row#payee_vendor_name",
       "kind": "only-native"
+    }
+  },
+  {
+    "id": "g01-nav-legacy-only-inventory-count",
+    "page": "ga-assets",
+    "description": "新版總務側欄少了舊版項目「inventory-count」：舊版「盤點作業」是沒有網址的停用占位項，新版改成「盤點作業」群組（盤點計畫、掃描初盤等），舊占位項不列。",
+    "reason": "整併第一批／第二批與盤點功能上線後新版側欄的刻意差異；整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "navigation",
+      "kind": "only-legacy",
+      "key": "unexpected:inventory-count",
+      "entry": "sidebar-visibility"
+    }
+  },
+  {
+    "id": "g01-nav-legacy-only-part-usage-history",
+    "page": "ga-assets",
+    "description": "新版總務側欄少了舊版項目「part-usage-history」：舊版沒有網址的停用占位項「料件使用紀錄」，新版整理選單時不列停用項。",
+    "reason": "整併第一批／第二批與盤點功能上線後新版側欄的刻意差異；整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "navigation",
+      "kind": "only-legacy",
+      "key": "unexpected:part-usage-history",
+      "entry": "sidebar-visibility"
+    }
+  },
+  {
+    "id": "g01-nav-legacy-only-inventory-management",
+    "page": "ga-assets",
+    "description": "新版總務側欄少了舊版項目「inventory-management」：舊版沒有網址的停用占位項「庫存管理」群組，新版不列。",
+    "reason": "整併第一批／第二批與盤點功能上線後新版側欄的刻意差異；整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "navigation",
+      "kind": "only-legacy",
+      "key": "unexpected:inventory-management",
+      "entry": "sidebar-visibility"
+    }
+  },
+  {
+    "id": "g01-nav-legacy-only-inventory-count-under-inventory",
+    "page": "ga-assets",
+    "description": "新版總務側欄少了舊版項目「inventory-count-under-inventory」：舊版庫存管理底下沒有網址的停用占位項「盤點作業」，新版不列。",
+    "reason": "整併第一批／第二批與盤點功能上線後新版側欄的刻意差異；整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "navigation",
+      "kind": "only-legacy",
+      "key": "unexpected:inventory-count-under-inventory",
+      "entry": "sidebar-visibility"
+    }
+  },
+  {
+    "id": "g01-nav-legacy-only-transfer-receiving",
+    "page": "ga-assets",
+    "description": "新版總務側欄少了舊版項目「transfer-receiving」：舊版「作業管理」與「庫存管理」各有一個調撥與收貨入口，新版只留庫存管理那個（整併第一批）。",
+    "reason": "整併第一批／第二批與盤點功能上線後新版側欄的刻意差異；整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "navigation",
+      "kind": "only-legacy",
+      "key": "unexpected:transfer-receiving",
+      "entry": "sidebar-visibility"
+    }
+  },
+  {
+    "id": "g01-nav-native-only-equipment-scraps",
+    "page": "ga-assets",
+    "description": "新版總務側欄多一項「設備報廢」（有設備報廢權限者可見；舊版沒有這個項目）。",
+    "reason": "整併第一批／第二批與盤點功能上線後新版側欄的刻意差異；整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "navigation",
+      "kind": "only-native",
+      "key": "native-only:equipment-scraps",
+      "entry": "sidebar-visibility"
+    }
+  },
+  {
+    "id": "g01-nav-native-only-item-master",
+    "page": "ga-assets",
+    "description": "新版總務側欄多一項「商品主檔設定」（有商品主檔權限者可見；舊版沒有這個項目）。",
+    "reason": "整併第一批／第二批與盤點功能上線後新版側欄的刻意差異；整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "navigation",
+      "kind": "only-native",
+      "key": "native-only:item-master",
+      "entry": "sidebar-visibility"
+    }
+  },
+  {
+    "id": "m7m8-g01-nav-category-template-conditions",
+    "page": "ga-assets",
+    "description": "總務側欄：舊版把只寫權限碼的項目（設備管理、設施管理、料件清單等群組與項目）對所有進得了服務中心的人都顯示，沒權限的人點進去才被擋；新版依權限決定是否顯示。（整併第二批起分類與型號項目已退場，剩下的是清冊與料件清單的顯示條件。）",
+    "reason": "不用問事項：導覽補上分類與型號的顯示條件，不新增資料庫權限；進頁前先擋並顯示無權限說明。",
+    "approvedBy": "user (2026-11-09 survey/m7m8 assumptions)",
+    "match": {
+      "mechanism": "navigation",
+      "entry": "sidebar-visibility",
+      "kind": "only-legacy",
+      "key": "nav-category-template-conditions"
+    }
+  },
+  {
+    "id": "m7m8-gauperiod-ub-list-period-days",
+    "page": "ga-utility-bills",
+    "description": "新版帳單列表每列多回 period_days（計費期間天數，由起迄日算出）。舊版沒有這欄。（水電計費期間功能新增）",
+    "reason": "水電帳單加入計費期間（起日、迄日）後，列表要顯示天數；其他欄位逐欄相同。待核可。",
+    "approvedBy": null,
+    "match": {
+      "entry": "bill-list-read",
+      "key": "row#period_days",
+      "kind": "only-native"
+    }
+  },
+  {
+    "id": "m7m8-gaibuyer-ub-list-buyer-name",
+    "page": "ga-utility-bills",
+    "description": "新版帳單列表每列多回 buyer_name（買受人公司名稱）。舊版沒有這欄。（多家買受人公司新增）",
+    "reason": "請款抬頭改成可選多家買受人公司後，列表要顯示買受人；其他欄位逐欄相同。待核可。",
+    "approvedBy": null,
+    "match": {
+      "entry": "bill-list-read",
+      "key": "row#buyer_name",
+      "kind": "only-native"
+    }
+  },
+  {
+    "id": "m7m8-gaibuyer-ub-list-buyer-tax-id",
+    "page": "ga-utility-bills",
+    "description": "新版帳單列表每列多回 buyer_tax_id（買受人統一編號）。舊版沒有這欄。（多家買受人公司新增）",
+    "reason": "同買受人公司；其他欄位逐欄相同。待核可。",
+    "approvedBy": null,
+    "match": {
+      "entry": "bill-list-read",
+      "key": "row#buyer_tax_id",
+      "kind": "only-native"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-part-id",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 part_id（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "part_id"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-property-type",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 property_type（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "property_type"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-property-no",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 property_no（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "property_no"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-legacy-property-no",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 legacy_property_no（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "legacy_property_no"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-asset-class-code",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 asset_class_code（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "asset_class_code"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-acquisition-amount-gross",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 acquisition_amount_gross（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "acquisition_amount_gross"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-acquisition-amount-net",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 acquisition_amount_net（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "acquisition_amount_net"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-useful-life-years",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 useful_life_years（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "useful_life_years"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-registration-status",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 registration_status（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "registration_status"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-use-department-id",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 use_department_id（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "use_department_id"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-inventory-location-id",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 inventory_location_id（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "inventory_location_id"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-custodian-employee-id",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 custodian_employee_id（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "custodian_employee_id"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-installed-in-equipment-id",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 installed_in_equipment_id（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "installed_in_equipment_id"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-item-category",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 item_category（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "item_category"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-is-facility",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 is_facility（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "is_facility"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-custody",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 custody（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "custody"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-asset-class",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 asset_class（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "asset_class"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-extra-installed-in",
+    "page": "ga-equipment",
+    "description": "新版設備清單與詳情每筆多回 installed_in（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "installed_in"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-part-id",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 part_id（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "part_id"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-property-type",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 property_type（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "property_type"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-property-no",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 property_no（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "property_no"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-legacy-property-no",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 legacy_property_no（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "legacy_property_no"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-asset-class-code",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 asset_class_code（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "asset_class_code"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-acquisition-amount-gross",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 acquisition_amount_gross（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "acquisition_amount_gross"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-acquisition-amount-net",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 acquisition_amount_net（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "acquisition_amount_net"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-useful-life-years",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 useful_life_years（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "useful_life_years"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-registration-status",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 registration_status（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "registration_status"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-use-department-id",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 use_department_id（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "use_department_id"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-inventory-location-id",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 inventory_location_id（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "inventory_location_id"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-custodian-employee-id",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 custodian_employee_id（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "custodian_employee_id"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-installed-in-equipment-id",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 installed_in_equipment_id（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "installed_in_equipment_id"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-item-category",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 item_category（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "item_category"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-is-facility",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 is_facility（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "is_facility"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-custody",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 custody（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "custody"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-asset-class",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 asset_class（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "asset_class"
+    }
+  },
+  {
+    "id": "gab2-ga-asset-history-extra-installed-in",
+    "page": "ga-asset-history",
+    "description": "新版設備保固頁每筆多回 installed_in（商品主檔與財產管理新增欄位）；舊版沒有。",
+    "reason": "整併第二批（商品主檔與財產編號）與先前的財產管理功能上線後，新版設備資料每筆多回品號、財產編號、財產類別、安裝於、保管等欄位；舊版（Next）API 沒有這些欄位。其餘共同欄位逐欄相同。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "installed_in"
+    }
+  },
+  {
+    "id": "gab2-ga-equipment-part-shape",
+    "page": "ga-equipment",
+    "description": "設備的品號（part）物件：舊版只回舊的分類與型號樣式（id、名稱、品號、品類），新版回完整品號（含 legacy_part_code、品牌、型號等）；僅有設備查看權限的角色舊版查不到品號，新版可看。",
+    "reason": "整併第二批改用品號（ga_parts）直接帶品牌、型號與品類，畫面需要完整品號資料。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "changed",
+      "key": "part"
+    }
+  },
+  {
+    "id": "gab2-ga-qr-extra-is-facility",
+    "page": "ga-qr",
+    "description": "新版掃描資料多回 is_facility（是否為 07 設施卡）；舊版沒有。",
+    "reason": "設施併入設備卡後，掃描頁要知道是不是設施才顯示對應說明。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "is_facility"
+    }
+  },
+  {
+    "id": "gab2-ga-requests-extra-reported-on",
+    "page": "ga-requests",
+    "description": "新版需求單清單每筆多回 reported_on（發生日／回報日，補登用）；舊版沒有。",
+    "reason": "補登日期功能（GAS2 F1）新增的欄位。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-native",
+      "key": "reported_on"
+    }
+  },
+  {
+    "id": "gab2-ga-inventory-locations-part-category",
+    "page": "ga-inventory-locations",
+    "description": "位置料件設定清單中料件的品類：舊版因分類表已淘汰回 null，新版回品類（id、代碼、名稱）。",
+    "reason": "料件分類改由品類（ga_item_categories）取代，舊版畫面已不顯示分類。整併第二批刻意改動，使用者 2026-12-07 核可。",
+    "approvedBy": "user (2026-12-07 授權照建議核可：整併第二批刻意改動)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "changed",
+      "key": "category"
+    }
+  },
+  {
+    "id": "ga-p1b-parts-read-dpos-code",
+    "page": "ga-assets",
+    "description": "新版料件清單與明細多回 DPOS 貨號（dpos_code）；舊版沒有這個欄位（舊版頁面不顯示、不搜尋）。",
+    "reason": "總務第一期 B 組（補丁 120）：DPOS 貨號是品號主檔的新選填欄位，只做在新版；舊版是 M9 回舊版退路，維持現狀不加欄位。規格 ga-phase1-spec.md 2.2。",
+    "approvedBy": "user (2026-12-07 總務第一期規格問卷)",
+    "match": {
+      "mechanism": "api-read",
+      "entry": "parts-read",
+      "kind": "only-native",
+      "key": "dpos_code"
+    }
+  },
+  {
+    "id": "ga-p1d-ub-list-dissolved-ack-name",
+    "page": "ga-utility-bills",
+    "description": "新版水電帳單列表每列多回「歇業提醒評估人姓名」（dissolved_ack_by_name）；舊版沒有歇業提醒。",
+    "reason": "總務第一期 D 組（補丁 122）：閉店門市帳單的歇業查核與「我已評估」紀錄只做在新版；舊版是 M9 回舊版退路，維持現狀（舊版不支援閉店門市帳單）。規格 ga-phase1-spec.md 2.4。",
+    "approvedBy": "user (2026-12-07 總務第一期規格問卷)",
+    "match": {
+      "mechanism": "api-read",
+      "entry": "bill-list-read",
+      "kind": "only-native",
+      "key": "dissolved_ack_by_name"
     }
   }
 ]

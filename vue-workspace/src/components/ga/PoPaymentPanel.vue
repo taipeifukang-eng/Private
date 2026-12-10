@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { api } from "../../api";
 import Modal from "../Modal.vue";
 import { openGaPage } from "../../lib/ga";
+import { PR_STATUS_LABELS } from "../../lib/ga-payments";
 import { INVOICE_TYPE_LABELS, VOUCHER_LABELS, dateText, errorText, money, type PayAbilities } from "../../lib/ga-invoices";
 
 // 採購單詳情的「發票與請款」分頁：這張採購單的進貨憑證狀態、已連發票、累計驗入含稅額、已請款、已付款、尚可請款額。
@@ -29,7 +30,7 @@ const vNote = ref("");
 const vError = ref("");
 const vBusy = ref(false);
 const canManage = computed(() => !!abilities.value?.canManage && !!data.value?.can_manage);
-const PR_STATUS: Record<string, string> = { DRAFT: "草稿", SUBMITTED: "已送出", PAID: "已付款", VOID: "已作廢" };
+const PR_STATUS: Record<string, string> = PR_STATUS_LABELS;
 
 async function load() {
   loading.value = true;

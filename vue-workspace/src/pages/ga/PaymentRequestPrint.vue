@@ -32,7 +32,7 @@ const utility = computed(() => isUtilityRequest(pr.value));
 const prepay = computed(() => pr.value?.pay_kind === "PREPAY");
 const employee = computed(() => pr.value?.payee_type === "EMPLOYEE");
 const payeeAccount = computed(() => (pr.value?.payee_account_snapshot || {}) as Record<string, string | null>);
-const billRows = computed(() => (pr.value?.bill_lines || []).map((l) => ({ id: l.id, no: l.line_no, cells: utilityPrintRow(l) })));
+const billRows = computed(() => (pr.value?.bill_lines || []).map((l) => ({ id: l.id, no: l.line_no, cells: utilityPrintRow(l), unit: [l.usage_unit_label, l.usage_note ? "（" + l.usage_note + "）" : ""].join(""), cat: l.expense_category_name || "" })));
 
 async function load() {
   if (!allowed.value) { loading.value = false; return; }
@@ -170,32 +170,34 @@ function back() { if (pr.value) openGaPage("ga-payment-request-edit", pr.value.i
         </tbody>
       </table>
       <table v-if="utility" class="pp-lines" data-testid="pp-lines">
-        <thead><tr><th>#</th><th v-for="h in UTILITY_PRINT_HEADERS" :key="h" :class="{ r: h === '金額' }">{{ h }}</th></tr></thead>
+        <thead><tr><th>#</th><th v-for="h in UTILITY_PRINT_HEADERS" :key="h" :class="{ r: h === '金額' }">{{ h }}</th><th>使用單位</th><th>費用類別</th></tr></thead>
         <tbody>
-          <tr v-for="r in billRows" :key="r.id" data-testid="pp-line"><td>{{ r.no }}</td><td v-for="(c, i) in r.cells" :key="i" :class="{ r: i === 4 }">{{ i === 4 ? money(Number(c)) : c }}</td></tr>
-          <tr v-if="pr.bills_masked" data-testid="pp-bills-masked"><td :colspan="UTILITY_PRINT_HEADERS.length + 1">明細已遮蔽（需要水電帳單檢視權限），本請款單共 {{ pr.bill_count ?? 0 }} 張帳單。</td></tr>
+          <tr v-for="r in billRows" :key="r.id" data-testid="pp-line"><td>{{ r.no }}</td><td v-for="(c, i) in r.cells" :key="i" :class="{ r: i === 4 }">{{ i === 4 ? money(Number(c)) : c }}</td><td data-testid="pp-line-unit">{{ r.unit || "—" }}</td><td data-testid="pp-line-cat">{{ r.cat || "—" }}</td></tr>
+          <tr v-if="pr.bills_masked" data-testid="pp-bills-masked"><td :colspan="UTILITY_PRINT_HEADERS.length + 3">明細已遮蔽（需要水電帳單檢視權限），本請款單共 {{ pr.bill_count ?? 0 }} 張帳單。</td></tr>
         </tbody>
-        <tfoot><tr><td :colspan="UTILITY_PRINT_HEADERS.length">合計</td><td class="r" data-testid="pp-total">{{ money(pr.amount_total) }}</td></tr></tfoot>
+        <tfoot><tr><td :colspan="UTILITY_PRINT_HEADERS.length">合計</td><td class="r" data-testid="pp-total">{{ money(pr.amount_total) }}</td><td colspan="2"></td></tr></tfoot>
       </table>
       <table v-else-if="prepay" class="pp-lines" data-testid="pp-lines">
         <thead><tr><th>項目</th><th>採購單</th><th class="r">未稅</th><th class="r">稅額</th><th class="r">預付金額</th></tr></thead>
         <tbody><tr data-testid="pp-line"><td>預付款</td><td>{{ pr.prepay_po_no || (pr.po_nos || [])[0] || "—" }}</td><td class="r">{{ money(pr.amount_untaxed) }}</td><td class="r" data-testid="pp-tax">{{ money(pr.tax_amount) }}</td><td class="r" data-testid="pp-total">{{ money(pr.amount_total) }}</td></tr></tbody>
       </table>
       <table v-else class="pp-lines" data-testid="pp-lines">
-        <thead><tr><th>#</th><th>採購單</th><th>進貨單</th><th>發票</th><th class="r">未稅</th><th class="r">稅額</th><th class="r">請款金額</th></tr></thead>
+        <thead><tr><th>#</th><th>採購單</th><th>進貨單</th><th>發票</th><th class="r">未稅</th><th class="r">稅額</th><th class="r">請款金額</th><th>使用單位</th><th>費用類別</th></tr></thead>
         <tbody>
           <tr v-for="l in lines" :key="l.id" data-testid="pp-line">
             <td>{{ l.line_no }}</td><td>{{ l.po_no }}</td><td>{{ l.receipt_no }}</td>
             <td>{{ l.invoice_no || (l.invoice_type ? INVOICE_TYPE_LABELS[l.invoice_type as keyof typeof INVOICE_TYPE_LABELS] : "—") }}</td>
             <td class="r">{{ money(l.claim_untaxed) }}</td><td class="r">{{ money(l.claim_tax) }}</td><td class="r">{{ money(l.claim_total) }}</td>
+            <td data-testid="pp-line-unit">{{ l.usage_unit_label || "—" }}<template v-if="l.usage_note">（{{ l.usage_note }}）</template></td><td data-testid="pp-line-cat">{{ l.expense_category_name || "—" }}</td>
           </tr>
         </tbody>
-        <tfoot><tr><td colspan="4">合計</td><td class="r">{{ money(pr.amount_untaxed) }}</td><td class="r" data-testid="pp-tax">{{ money(pr.tax_amount) }}</td><td class="r" data-testid="pp-total">{{ money(pr.amount_total) }}</td></tr></tfoot>
+        <tfoot><tr><td colspan="4">合計</td><td class="r">{{ money(pr.amount_untaxed) }}</td><td class="r" data-testid="pp-tax">{{ money(pr.tax_amount) }}</td><td class="r" data-testid="pp-total">{{ money(pr.amount_total) }}</td><td colspan="2"></td></tr></tfoot>
       </table>
       <p v-if="pr.notes" class="pp-note">備註：{{ pr.notes }}</p>
       <p v-if="pr.status === 'PAID'" class="pp-note" data-testid="pp-paid">付款方式：{{ PAY_METHOD_LABELS[pr.pay_method as keyof typeof PAY_METHOD_LABELS] || pr.pay_method }}<template v-if="pr.pay_card_last4 || pr.card_last4">（卡號末四碼 {{ pr.pay_card_last4 || pr.card_last4 }}）</template><template v-if="pr.pay_platform || pr.platform">（平台 {{ pr.pay_platform || pr.platform }}）</template>　付款日：{{ dateText(pr.paid_date) }}<template v-if="pr.paid_ref">　參考號：{{ pr.paid_ref }}</template></p>
       <div class="pp-sign" data-testid="pp-sign">
-        <div><strong>總務請款</strong><span data-testid="pp-sign-ga">{{ pr.submitted_by_name || "（尚未送出）" }}</span><small>{{ timeText(pr.submitted_at) }}</small></div>
+        <div><strong>總務請款</strong><span data-testid="pp-sign-ga">{{ pr.submitted_by_name || "（尚未送簽）" }}</span><small>{{ timeText(pr.pending_sign_at || pr.submitted_at) }}</small></div>
+        <div><strong>送財會</strong><span data-testid="pp-sign-fin">{{ pr.sent_finance_by_name || "（尚未送財會）" }}</span><small>{{ timeText(pr.sent_finance_at) }}</small></div>
         <div><strong>會計付款</strong><span data-testid="pp-sign-acc">{{ pr.paid_by_name || "（尚未付款）" }}</span><small>{{ timeText(pr.paid_at) }}</small></div>
       </div>
     </article>
@@ -213,7 +215,7 @@ function back() { if (pr.value) openGaPage("ga-payment-request-edit", pr.value.i
 .pp-lines th { background: #f1f1f1; }
 .pp-lines .r { text-align: right; white-space: nowrap; }
 .pp-note { font-size: 13px; margin: 4px 0; }
-.pp-sign { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 28px; }
+.pp-sign { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-top: 28px; }
 .pp-sign div { border: 1px solid #888; padding: 10px; min-height: 70px; display: grid; gap: 4px; align-content: start; }
 .pp-sign small { color: #555; }
 /* 紙本格式請款單：A4 直式、內容在上半頁。字型與相對字級照老闆提供的實際表單（標楷體、純黑、1px 黑框）；--k 是整體縮放，列印時縮小讓整張放進上半頁。 */

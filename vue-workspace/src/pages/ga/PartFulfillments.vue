@@ -207,7 +207,7 @@ const activeDocs = computed(() => (detail.value?.documents || []).filter((d) => 
       <li v-for="r in rows" :key="r.id" class="fl-card" :class="{ ready: r.is_ready_to_deliver }" data-testid="fl-card">
         <div class="card-head"><strong>{{ r.request?.request_no }}</strong><span class="st" :data-status="r.status" data-testid="fl-status">{{ fulfillmentLabel(r) }}</span></div>
         <p class="card-line">{{ r.request?.title }}</p>
-        <p class="card-line muted">{{ storeText(r.request?.store) }}　{{ r.request?.part?.name }}　已處理 {{ num(r.fulfilled_quantity) }} / {{ num(r.requested_quantity) }} {{ r.unit }}</p>
+        <p class="card-line muted">{{ storeText(r.request?.store) }}　{{ r.request?.part?.name }}<template v-if="r.request?.part?.part_code">（品號 {{ r.request.part.part_code }}）</template>　已處理 {{ num(r.fulfilled_quantity) }} / {{ num(r.requested_quantity) }} {{ r.unit }}</p>
         <p v-if="r.current_step" class="card-line">{{ r.current_step }}</p>
         <p class="card-line muted">更新 {{ fmtTime(r.updated_at) }}</p>
         <button type="button" data-testid="open-detail" @click="openDetail(r.id)">查看與處理</button>
@@ -226,7 +226,7 @@ const activeDocs = computed(() => (detail.value?.documents || []).filter((d) => 
         <p v-if="detailError" class="notice error" role="alert" data-testid="fd-error">{{ detailError }}</p>
         <template v-if="detail">
           <p><span class="st" :data-status="detail.status" data-testid="fd-status">{{ fulfillmentLabel(detail) }}</span>　{{ detail.request?.title }}　{{ storeText(detail.request?.store) }}</p>
-          <p class="muted">需求 {{ detail.request?.part?.name }} × {{ num(detail.requested_quantity) }} {{ detail.unit }}；已處理 <strong data-testid="fd-fulfilled">{{ num(detail.fulfilled_quantity) }}</strong>，還差 {{ num(remainingQuantity(detail)) }}。{{ detail.current_step }}</p>
+          <p class="muted">需求 {{ detail.request?.part?.name }}<template v-if="detail.request?.part?.part_code">（品號 {{ detail.request.part.part_code }}）</template> × {{ num(detail.requested_quantity) }} {{ detail.unit }}；已處理 <strong data-testid="fd-fulfilled">{{ num(detail.fulfilled_quantity) }}</strong>，還差 {{ num(remainingQuantity(detail)) }}。{{ detail.current_step }}</p>
           <p v-if="detail.is_ready_to_deliver" class="notice" role="status" data-testid="fd-ready">已達需求量，等待交付。請確認料件已交到門市後，按「送門市確認」。</p>
           <div class="fd-actions">
             <template v-if="detail.abilities.decide">
@@ -238,7 +238,7 @@ const activeDocs = computed(() => (detail.value?.documents || []).filter((d) => 
             <button v-if="detail.abilities.reportException" type="button" data-testid="open-exception" @click="panel = 'exception'; formError = ''">登記異常</button>
             <button type="button" data-testid="open-request" @click="openGaPage('ga-requests')">開啟需求單工作台</button>
           </div>
-          <p v-if="detail.abilities.stockIssue || detail.abilities.transfer || detail.abilities.purchase" class="muted">取得方式的實際單據：出庫請到需求單工作台按「庫存出庫」；調撥請到「調撥與收貨」建單（帶入需求單）；採購請在需求單工作台做採購評估，系統會自動產生草稿採購單。</p>
+          <p v-if="detail.abilities.stockIssue || detail.abilities.transfer || detail.abilities.purchase" class="muted">取得方式的實際單據：出庫請到需求單工作台按「庫存出庫」；調撥請到「庫存調撥與收貨」建單（帶入需求單）；採購請在需求單工作台做採購評估，系統會自動產生草稿採購單。</p>
           <p v-if="formError && !panel" class="field-error" role="alert" data-testid="fd-form-error">{{ formError }}</p>
           <p v-if="stale" class="notice" role="alert"><button type="button" data-testid="reload-stale" @click="loadDetail">重新載入最新內容</button></p>
 

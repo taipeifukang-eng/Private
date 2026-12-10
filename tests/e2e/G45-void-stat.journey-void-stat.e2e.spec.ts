@@ -150,17 +150,23 @@ test('2. 總務重登進貨 8 件並建立請款單送出；再想作廢這筆�
 
 test('3. 會計在首頁看到「待付款請款單」，點進去標已付款，待付款歸零；會計沒有作廢進貨的權限（沒有按鈕、API 403）', async ({ browser }, testInfo) => {
   test.setTimeout(240_000);
+  // DEV 的示範資料可能已有別的待付款請款單：首頁待付款筆數要和「本測試以外的待付款單」加總，不能假設全站只有這一張
+  const others = (await db().from('ga_payment_requests').select('id', { count: 'exact', head: true }).in('status', ['PENDING_SIGN', 'SENT_TO_FINANCE', 'RETURNED']).neq('id', prId)).count || 0;
   const { ctx, page, errors } = await pageForUser(browser, states.accountant, testInfo);
   try {
     await openGaCenter(page);
-    await expect.poll(() => homeCount(page, 'pay_submitted'), { timeout: 20_000 }).toBe(1); // 首頁待辦是非同步載入
-    await expect(page.locator('[data-testid="home-item-pay_submitted"]:visible')).toContainText(prNo);
+    await expect.poll(() => homeCount(page, 'pay_submitted'), { timeout: 20_000 }).toBe(others + 1); // 首頁待辦是非同步載入
+    // 首頁待辦只列前 5 張（DEV 示範資料另有不少待付款請款單），新單不一定在前 5 張內；筆數已在上面核對
+    if (others + 1 <= 5) await expect(page.locator('[data-testid="home-item-pay_submitted"]:visible')).toContainText(prNo);
     await page.locator('[data-testid="home-item-pay_submitted"]:visible button.todo-head').click();
     await expect(visibleHeading(page, '請款單')).toBeVisible();
     await expect(vis(page, 'pr-tab-pay')).toHaveAttribute('aria-selected', 'true');
     await vis(page, 'pr-search').fill(prNo);
     await expect(cards(page, 'pr-card')).toHaveCount(1);
     await cards(page, 'pr-card').first().getByTestId('open-pr').click();
+    await vis(page, 'pe-send-finance').click(); // 第一期 C 組：待送簽要先送財會才能標已付款
+    await vis(page, 'act-confirm').click();
+    await expect(vis(page, 'pe-status')).toHaveText('已送財會');
     await vis(page, 'pe-paid').click();
     await vis(page, 'act-method').selectOption('TRANSFER');
     await vis(page, 'act-ref').fill('99001');
@@ -168,7 +174,7 @@ test('3. 會計在首頁看到「待付款請款單」，點進去標已付款�
     await expect(vis(page, 'pe-status')).toHaveText('已付款');
     // 首頁待付款歸零
     await openGaCenter(page);
-    await expect.poll(async () => (await homeCount(page, 'pay_submitted')) ?? 0, { timeout: 20_000 }).toBe(0);
+    await expect.poll(async () => (await homeCount(page, 'pay_submitted')) ?? 0, { timeout: 20_000 }).toBe(others);
     // 沒有作廢進貨的權限
     await openGaSide(page);
     await shell(page).locator('aside').getByRole('button', { name: '採購單', exact: true }).locator('visible=true').first().click();

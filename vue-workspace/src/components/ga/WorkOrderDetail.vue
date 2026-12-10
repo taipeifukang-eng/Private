@@ -273,7 +273,7 @@ const requestStatusText = computed(() => (wo.value?.request_status ? REQUEST_STA
         <div><dt>聯絡窗口</dt><dd>{{ [wo.contact_name, wo.contact_phone].filter(Boolean).join(" ") || "—" }}</dd></div>
         <div><dt>優先順序</dt><dd>{{ PRIORITY_LABEL[wo.priority] || wo.priority }}</dd></div>
         <div><dt>問題類型／分類</dt><dd>{{ [wo.issue_type, wo.category_name].filter(Boolean).join(" / ") || "—" }}</dd></div>
-        <div v-if="wo.equipment_name || wo.facility_name"><dt>設備／設施</dt><dd>{{ wo.equipment_name || wo.facility_name }}</dd></div>
+        <div v-if="wo.equipment_name"><dt>設備</dt><dd>{{ wo.equipment_name }}</dd></div>
         <div v-if="linked"><dt>需求單</dt><dd><span data-testid="wo-request-no">{{ wo.request_no }}</span>（{{ requestStatusText }}）<button v-if="gaSide" type="button" data-testid="wo-goto-request" @click="gotoRequest">前往需求單</button></dd></div>
         <div v-if="gaSide"><dt>處理人</dt><dd data-testid="wo-assignee">{{ wo.assignee_name || "—" }}</dd></div>
         <div v-if="gaSide"><dt>處理方式</dt><dd>{{ wo.handling_method || "—" }}</dd></div>

@@ -5,50 +5,83 @@ import { isUuid } from "./rules";
 import { DEFAULT_TOLERANCE, isRealDate, overClaim, taipeiToday, withinTolerance } from "./payment-rules";
 
 // ---------------------------------------------------------------- 狀態機
-export const PR_STATUSES = ["DRAFT", "SUBMITTED", "PAID", "VOID"] as const;
+// 六狀態（第一期 C 組，定案 #6）：草稿 → 待送簽 → 已送財會 → 已付款；待送簽、已送財會可退回補件（原因必填），補完送回待送簽（不能直接回已送財會）。
+// 其他模組一律用這裡匯出的常數與函式，不得寫狀態字串字面值。舊資料轉換：SUBMITTED → PENDING_SIGN（見 legacyStatus）。
+export const PR_STATUSES = ["DRAFT", "PENDING_SIGN", "SENT_TO_FINANCE", "RETURNED", "PAID", "VOID"] as const;
 export type PrStatus = (typeof PR_STATUSES)[number];
-export const PR_STATUS_LABELS: Record<PrStatus, string> = { DRAFT: "草稿", SUBMITTED: "已送出", PAID: "已付款", VOID: "已作廢" };
+export const PR_STATUS_LABELS: Record<PrStatus, string> = { DRAFT: "草稿", PENDING_SIGN: "待送簽", SENT_TO_FINANCE: "已送財會", RETURNED: "退回補件", PAID: "已付款", VOID: "已作廢" };
 export const isPrStatus = (v: unknown): v is PrStatus => (PR_STATUSES as readonly string[]).includes(String(v));
+/** 「未付款」的三個狀態（待送簽、已送財會、退回補件）：首頁「待付款請款單」與列表「未付款」篩選（UNPAID）涵蓋的範圍，與資料庫 ga_hm_counts 對齊。 */
+export const PR_UNPAID_STATUSES: readonly PrStatus[] = ["PENDING_SIGN", "SENT_TO_FINANCE", "RETURNED"];
+export const PR_UNPAID_FILTER = "UNPAID";
+export const isUnpaid = (s: PrStatus) => PR_UNPAID_STATUSES.includes(s);
+/** 預付款「已送出」的狀態（占預付餘額）：待送簽、已送財會、已付款；退回補件與草稿一樣不算。與資料庫 ga_pay_prepay_balance 對齊。 */
+export const PR_SUBMITTED_STATUSES: readonly PrStatus[] = ["PENDING_SIGN", "SENT_TO_FINANCE", "PAID"];
+/** 舊資料轉換（補丁 121）：DRAFT→DRAFT、SUBMITTED→PENDING_SIGN、PAID→PAID、VOID→VOID；上線後再由人手動推進到已送財會。 */
+export function legacyStatus(old: string): PrStatus | null {
+  switch (old) {
+    case "DRAFT": return "DRAFT";
+    case "SUBMITTED": return "PENDING_SIGN";
+    case "PAID": return "PAID";
+    case "VOID": return "VOID";
+    default: return null;
+  }
+}
+/** 狀態標籤的顏色分類（畫面與列印共用）。 */
+export const PR_STATUS_TONES: Record<PrStatus, "neutral" | "info" | "accent" | "warn" | "success" | "muted"> = { DRAFT: "neutral", PENDING_SIGN: "info", SENT_TO_FINANCE: "accent", RETURNED: "warn", PAID: "success", VOID: "muted" };
 
 // G46 請款單來源：採購（既有）或水電話費（水電網費帳單請款）。沒有來源的舊資料一律是採購。細節規則在 utility-payment-rules.ts。
 export const PR_SOURCES = ["PURCHASE", "UTILITY"] as const;
 export type PrSource = (typeof PR_SOURCES)[number];
 export const PR_SOURCE_LABELS: Record<PrSource, string> = { PURCHASE: "採購", UTILITY: "水電話費" };
 
-export const PR_ACTIONS = ["submit", "return", "mark_paid", "void", "note", "refresh_bank"] as const;
+export const PR_ACTIONS = ["submit", "send_finance", "return", "resubmit", "mark_paid", "void", "note", "refresh_bank", "set_dimensions"] as const;
 export type PrAction = (typeof PR_ACTIONS)[number];
 export const isPrAction = (v: unknown): v is PrAction => (PR_ACTIONS as readonly string[]).includes(String(v));
 export const PR_ACTION_LABELS: Record<PrAction, string> = {
-  submit: "送出", return: "退回草稿", mark_paid: "標記已付款", void: "作廢", note: "加備註", refresh_bank: "重抓廠商帳號",
+  submit: "送簽", send_finance: "送財會", return: "退回補件", resubmit: "補完送回待送簽", mark_paid: "標記已付款", void: "作廢", note: "加備註", refresh_bank: "重抓廠商帳號", set_dimensions: "補填使用單位與費用類別",
+};
+/** 時間軸事件類型的中文標籤（含建立、修改、預付退款與取消自動付款）。 */
+export const PR_EVENT_LABELS: Record<string, string> = {
+  create: "建立", update: "修改", submit: "送簽", send_finance: "送財會", return: "退回補件", resubmit: "補完送回待送簽", mark_paid: "標記已付款", void: "作廢", note: "備註",
+  refresh_bank: "重抓廠商帳號", set_dimensions: "補填分類", prepay_refund: "預付退款或轉抵", cancel_auto_pay: "取消自動付款",
 };
 
-/** 各動作允許的起始狀態。note 在草稿、已送出、已付款都可以（已付款鎖定，只能備註與作廢）；已作廢什麼都不能做。 */
-const ACTION_FROM: Record<PrAction, readonly PrStatus[]> = {
+/** 各動作允許的起始狀態（不可跳步）。note 除已作廢外都可以；已作廢什麼都不能做；set_dimensions 只給內容已鎖定的單（待送簽、已送財會、已付款）補填空白分類。 */
+export const ACTION_FROM: Record<PrAction, readonly PrStatus[]> = {
   submit: ["DRAFT"],
-  return: ["SUBMITTED"],
-  mark_paid: ["SUBMITTED"],
-  void: ["DRAFT", "SUBMITTED", "PAID"],
-  note: ["DRAFT", "SUBMITTED", "PAID"],
-  refresh_bank: ["DRAFT"],
+  send_finance: ["PENDING_SIGN"],
+  return: ["PENDING_SIGN", "SENT_TO_FINANCE"],
+  resubmit: ["RETURNED"],
+  mark_paid: ["SENT_TO_FINANCE"],
+  void: ["DRAFT", "PENDING_SIGN", "SENT_TO_FINANCE", "RETURNED", "PAID"],
+  note: ["DRAFT", "PENDING_SIGN", "SENT_TO_FINANCE", "RETURNED", "PAID"],
+  refresh_bank: ["DRAFT", "RETURNED"],
+  set_dimensions: ["PENDING_SIGN", "SENT_TO_FINANCE", "PAID"],
 };
-/** 動作成功後的狀態（note、refresh_bank 狀態不變）。 */
+/** 動作成功後的狀態（note、refresh_bank、set_dimensions 狀態不變）。 */
 export function nextStatus(from: PrStatus, action: PrAction): PrStatus | null {
   if (!ACTION_FROM[action].includes(from)) return null;
   switch (action) {
-    case "submit": return "SUBMITTED";
-    case "return": return "DRAFT";
+    case "submit": return "PENDING_SIGN";
+    case "send_finance": return "SENT_TO_FINANCE";
+    case "return": return "RETURNED";
+    case "resubmit": return "PENDING_SIGN";
     case "mark_paid": return "PAID";
     case "void": return "VOID";
     default: return from;
   }
 }
 export const canTransition = (from: PrStatus, action: PrAction) => nextStatus(from, action) !== null;
-/** 內容（明細、預計付款日）只有草稿可改；已送出要先退回，已付款鎖定。 */
-export const isEditable = (s: PrStatus) => s === "DRAFT";
+/** 不可跳步的流程動作（會改變狀態）。 */
+export const FLOW_ACTIONS: readonly PrAction[] = ["submit", "send_finance", "return", "resubmit", "mark_paid", "void"];
+/** 內容（明細、預計付款日）只有草稿與退回補件可改；待送簽、已送財會要先退回補件，已付款鎖定。 */
+export const isEditable = (s: PrStatus) => s === "DRAFT" || s === "RETURNED";
+/** 完全鎖定（只能備註與作廢）：已付款；已作廢是終態。待送簽與已送財會內容鎖定但可退回，不算 isLocked。 */
 export const isLocked = (s: PrStatus) => s === "PAID" || s === "VOID";
-/** 作廢時必填原因：已送出與已付款（草稿可不填）。 */
-export const voidReasonRequired = (s: PrStatus) => s === "SUBMITTED" || s === "PAID";
-/** 佔用請款額度的狀態（作廢釋放額度）。 */
+/** 作廢時必填原因：草稿以外都要（草稿可不填）。 */
+export const voidReasonRequired = (s: PrStatus) => s !== "DRAFT";
+/** 佔用請款額度的狀態（只有已作廢釋放額度；草稿、待送簽、已送財會、退回補件、已付款都占用）。唯一實作在資料庫 ga_pay_po_claimed（status <> 'VOID'）。 */
 export const holdsQuota = (s: PrStatus) => s !== "VOID";
 
 /** 依狀態與權限列出畫面上可按的動作；沒有管理權限一律沒有動作。申請人可自己標已付款（P4）。 */
@@ -56,6 +89,57 @@ export function availableActions(status: PrStatus, canManage: boolean): PrAction
   if (!canManage) return [];
   return PR_ACTIONS.filter((a) => canTransition(status, a));
 }
+
+// ---------------------------------------------------------------- 批次送財會（第一期第一批驗收新增）
+/** 批次送財會一次最多處理的張數（超過直接 400，請分批）。 */
+export const BATCH_SEND_FINANCE_MAX = 200;
+export type BatchSendFinanceItem = { id: string; expected_updated_at: string };
+/** 批次送財會 payload：items（每張帶 id 與 expected_updated_at）；上限 200 張；同一張不可重複；只認 items 與 idempotency_key。 */
+export function validateBatchSendFinancePayload(raw: Record<string, any>): { items: BatchSendFinanceItem[] } {
+  for (const k of Object.keys(raw)) if (!["items", "idempotency_key"].includes(k)) throw new Error(`不支援的欄位：${k}`);
+  const items = raw.items;
+  if (!Array.isArray(items) || items.length === 0) throw new Error("請至少勾選一張請款單");
+  if (items.length > BATCH_SEND_FINANCE_MAX) throw new Error(`一次最多批次送財會 ${BATCH_SEND_FINANCE_MAX} 張，目前選了 ${items.length} 張，請分批處理`);
+  const seen = new Set<string>();
+  const out = items.map((it, i) => {
+    if (!it || typeof it !== "object") throw new Error(`第 ${i + 1} 筆資料格式錯誤`);
+    const o = it as Record<string, unknown>;
+    for (const k of Object.keys(o)) if (!["id", "expected_updated_at"].includes(k)) throw new Error(`不支援的欄位：${k}`);
+    const id = String(o.id ?? "").trim();
+    if (!isUuid(id)) throw new Error(`第 ${i + 1} 筆的請款單 id 格式錯誤`);
+    if (seen.has(id)) throw new Error("同一張請款單不可重複勾選");
+    seen.add(id);
+    const at = String(o.expected_updated_at ?? "").trim();
+    if (!at || Number.isNaN(Date.parse(at))) throw new Error(`第 ${i + 1} 筆缺少版本資訊（expected_updated_at），請重新載入畫面`);
+    return { id, expected_updated_at: at };
+  });
+  return { items: out };
+}
+/** 批次勾選（前端用，抽出來好測）：勾選表 id → { pr_no, updated_at }；上限 200 張；回傳新表與提示（沒有提示為空字串）。 */
+export type BatchPick = { pr_no: string; updated_at: string };
+export type BatchPickRow = { id: string; pr_no: string; updated_at: string };
+export function batchPickOne(cur: ReadonlyMap<string, BatchPick>, r: BatchPickRow, on: boolean, max = BATCH_SEND_FINANCE_MAX): { map: Map<string, BatchPick>; msg: string } {
+  const m = new Map(cur);
+  if (!on) { m.delete(r.id); return { map: m, msg: "" }; }
+  if (!m.has(r.id) && m.size >= max) return { map: m, msg: `一次最多批次送財會 ${max} 張，請先處理已勾選的，再勾下一批。` };
+  m.set(r.id, { pr_no: r.pr_no, updated_at: r.updated_at });
+  return { map: m, msg: "" };
+}
+export function batchPickMany(cur: ReadonlyMap<string, BatchPick>, rows: BatchPickRow[], on: boolean, max = BATCH_SEND_FINANCE_MAX): { map: Map<string, BatchPick>; msg: string } {
+  const m = new Map(cur);
+  for (const r of rows) {
+    if (!on) { m.delete(r.id); continue; }
+    if (!m.has(r.id) && m.size >= max) return { map: m, msg: `一次最多批次送財會 ${max} 張，超過的沒有勾選。` };
+    m.set(r.id, { pr_no: r.pr_no, updated_at: r.updated_at });
+  }
+  return { map: m, msg: "" };
+}
+/** 確認視窗列單號：最多列 maxShow 個，其餘寫「…等共 N 張」。 */
+export function batchPickNoList(cur: ReadonlyMap<string, BatchPick>, maxShow = 200): string[] { return Array.from(cur.values()).map((v) => v.pr_no).slice(0, maxShow); }
+export type BatchSkip = { id: string; status: number; code: string | null; reason: string };
+export type BatchSendFinanceResult = { requested: number; succeeded: Array<{ id: string; pr_no: string | null; status: string; updated_at: string | null }>; skipped: BatchSkip[] };
+/** 結果視窗的一行總結：「成功 N 張，略過 M 張」。 */
+export const batchSummaryText = (r: Pick<BatchSendFinanceResult, "succeeded" | "skipped">) => `成功 ${r.succeeded.length} 張，略過 ${r.skipped.length} 張`;
 
 // ---------------------------------------------------------------- 請款單號
 export const PR_NO_RE = /^PY-\d{8}-\d{3,}$/;
@@ -116,7 +200,69 @@ const moneyInt = (v: unknown, label: string) => {
   return n;
 };
 
-export type PrLineInput = { receipt_id: string; invoice_id?: string | null; claim_untaxed?: number; claim_tax?: number; diff_reason?: string | null };
+// ---------------------------------------------------------------- 使用單位與費用類別（C 組，定案 pr4～pr6）
+/** 使用單位類型：門市、總部部門；宿舍資料結構預留（資料庫 CHECK 允許，第一批選項清單不出現）。 */
+export const USAGE_UNIT_TYPES = ["STORE", "DEPARTMENT", "DORM"] as const;
+export type UsageUnitType = (typeof USAGE_UNIT_TYPES)[number];
+export const USAGE_UNIT_TYPE_LABELS: Record<UsageUnitType, string> = { STORE: "門市", DEPARTMENT: "總部部門", DORM: "宿舍" };
+/** 第一批選項清單只有門市與總部部門。 */
+export const USAGE_UNIT_SELECTABLE: readonly UsageUnitType[] = ["STORE", "DEPARTMENT"];
+export const USAGE_NOTE_MAX = 40;
+/** 費用類別系統預設代碼（穩定鍵；改名只改顯示）。 */
+export const EXPENSE_CATEGORY_CODES = ["RENT", "WATER", "ELECTRIC", "GAS", "TELECOM", "EQUIPMENT", "REPAIR", "SUPPLIES", "OTHER"] as const;
+/** 水電帳單依費用類型自動帶入的類別代碼；採購預設「設備採購」。與資料庫 ga_p1c_line_dims 一致。 */
+export function defaultExpenseCategoryCode(source: "PURCHASE" | "UTILITY", expenseType?: string | null): string | null {
+  if (source === "PURCHASE") return "EQUIPMENT";
+  switch (expenseType) {
+    case "WATER": return "WATER";
+    case "ELECTRICITY": return "ELECTRIC";
+    case "PHONE": case "INTERNET": return "TELECOM";
+    default: return null;
+  }
+}
+export type LineDims = { usage_unit_type?: UsageUnitType | null; usage_unit_id?: string | null; usage_note?: string | null; expense_category_id?: string | null };
+/** 驗證一列的使用單位與費用類別欄位（只驗有帶的欄位；類型與對象要成對）。 */
+export function validateLineDims(o: Record<string, unknown>, label: string): LineDims {
+  const out: LineDims = {};
+  if ("usage_unit_type" in o || "usage_unit_id" in o) {
+    const type = String(o.usage_unit_type ?? "").trim().toUpperCase();
+    const id = String(o.usage_unit_id ?? "").trim();
+    if (!type && !id) { out.usage_unit_type = null; out.usage_unit_id = null; }
+    else {
+      if (!type || !id) throw new Error(`${label}的使用單位要同時選類型與對象`);
+      if (!(USAGE_UNIT_TYPES as readonly string[]).includes(type)) throw new Error(`${label}的使用單位類型只能是門市或總部部門`);
+      if (type === "DORM") throw new Error(`${label}的使用單位：宿舍目前還不開放選擇`);
+      if (!isUuid(id)) throw new Error(`${label}的使用單位格式錯誤`);
+      out.usage_unit_type = type as UsageUnitType;
+      out.usage_unit_id = id;
+    }
+  }
+  if ("usage_note" in o) {
+    const n = String(o.usage_note ?? "").trim();
+    if (n.length > USAGE_NOTE_MAX) throw new Error(`${label}的使用單位備註不可超過 ${USAGE_NOTE_MAX} 個字`);
+    out.usage_note = n || null;
+  }
+  if ("expense_category_id" in o) {
+    const c = String(o.expense_category_id ?? "").trim();
+    if (c && !isUuid(c)) throw new Error(`${label}的費用類別格式錯誤`);
+    out.expense_category_id = c || null;
+  }
+  return out;
+}
+/** 送簽與補完送回前每列都要有使用單位與費用類別；回傳缺漏的明細（line_no 優先，沒有就用順序）。 */
+export function missingDimensionLines(lines: Array<{ line_no?: number | null; usage_unit_id?: string | null; expense_category_id?: string | null; active?: boolean | null }>): Array<{ line_no: number; need_unit: boolean; need_category: boolean }> {
+  const out: Array<{ line_no: number; need_unit: boolean; need_category: boolean }> = [];
+  lines.forEach((l, i) => {
+    if (l.active === false) return;
+    const needUnit = !l.usage_unit_id;
+    const needCategory = !l.expense_category_id;
+    if (needUnit || needCategory) out.push({ line_no: Number(l.line_no) || i + 1, need_unit: needUnit, need_category: needCategory });
+  });
+  return out;
+}
+export const missingDimensionsMessage = (miss: Array<{ line_no: number }>) => `第 ${miss.map((m) => m.line_no).join("、")} 列還沒選使用單位或費用類別，請補選後再送出`;
+
+export type PrLineInput = { receipt_id: string; invoice_id?: string | null; claim_untaxed?: number; claim_tax?: number; diff_reason?: string | null } & LineDims;
 export function validateLines(raw: unknown): PrLineInput[] {
   if (!Array.isArray(raw) || raw.length === 0) throw new Error("請至少選擇一筆進貨來請款");
   if (raw.length > 100) throw new Error("一張請款單最多 100 筆明細");
@@ -124,7 +270,7 @@ export function validateLines(raw: unknown): PrLineInput[] {
     if (!l || typeof l !== "object") throw new Error(`第 ${i + 1} 筆明細格式錯誤`);
     const o = l as Record<string, unknown>;
     for (const k of Object.keys(o)) {
-      if (!["receipt_id", "invoice_id", "claim_untaxed", "claim_tax", "diff_reason"].includes(k)) throw new Error(`不支援的明細欄位：${k}`);
+      if (!["receipt_id", "invoice_id", "claim_untaxed", "claim_tax", "diff_reason", "usage_unit_type", "usage_unit_id", "usage_note", "expense_category_id"].includes(k)) throw new Error(`不支援的明細欄位：${k}`);
     }
     if (!isUuid(String(o.receipt_id ?? ""))) throw new Error(`第 ${i + 1} 筆明細的進貨單格式錯誤`);
     const inv = String(o.invoice_id ?? "").trim();
@@ -134,6 +280,7 @@ export function validateLines(raw: unknown): PrLineInput[] {
     const t = moneyInt(o.claim_tax, "請款稅額");
     if (u !== undefined) out.claim_untaxed = u;
     if (t !== undefined) out.claim_tax = t;
+    Object.assign(out, validateLineDims(o, `第 ${i + 1} 筆明細`));
     return out;
   });
 }
@@ -190,7 +337,21 @@ function expectedPayDate(v: unknown, _now: Date) {
 export function validateActionPayload(action: PrAction, status: PrStatus | null, raw: Record<string, any>, now: Date = new Date(), opts: { payeeType?: string | null } = {}) {
   switch (action) {
     case "return":
-      return { reason: text(raw.reason, 200, "退回原因", true) };
+      return { reason: text(raw.reason, 200, "退回補件原因", true) };
+    case "set_dimensions": {
+      const lines = raw.lines;
+      if (!Array.isArray(lines) || lines.length === 0) throw new Error("請提供要補填的明細（lines）");
+      if (lines.length > 300) throw new Error("一次最多補填 300 列");
+      return {
+        lines: lines.map((l, i) => {
+          if (!l || typeof l !== "object") throw new Error(`第 ${i + 1} 筆補填資料格式錯誤`);
+          const o = l as Record<string, unknown>;
+          for (const k of Object.keys(o)) if (!["line_id", "usage_unit_type", "usage_unit_id", "usage_note", "expense_category_id"].includes(k)) throw new Error(`不支援的補填欄位：${k}`);
+          if (!isUuid(String(o.line_id ?? ""))) throw new Error(`第 ${i + 1} 筆補填資料的明細格式錯誤`);
+          return { line_id: String(o.line_id), ...validateLineDims(o, `第 ${i + 1} 筆補填資料`) };
+        }),
+      };
+    }
     case "void": {
       const reason = text(raw.reason, 200, "作廢原因", status ? voidReasonRequired(status) : false);
       return { reason };
@@ -219,13 +380,42 @@ export function validateActionPayload(action: PrAction, status: PrStatus | null,
   }
 }
 
+/** 費用類別新增或修改：name 1～30 字；id 有帶是修改；sort_order 0～9999。代碼由資料庫產生、建立後不能改。 */
+export function validateExpenseCategoryPayload(raw: Record<string, any>) {
+  for (const k of Object.keys(raw)) if (!["id", "name", "sort_order"].includes(k)) throw new Error(`不支援的欄位：${k}`);
+  const out: Record<string, unknown> = {};
+  const id = String(raw.id ?? "").trim();
+  if (id) {
+    if (!isUuid(id)) throw new Error("費用類別 id 格式錯誤");
+    out.id = id;
+  }
+  if ("name" in raw || !id) out.name = text(raw.name, 30, "類別名稱", true);
+  if ("sort_order" in raw && raw.sort_order !== null && raw.sort_order !== "") {
+    const s = String(raw.sort_order).trim();
+    if (!/^[0-9]{1,4}$/.test(s)) throw new Error("排序要是 0 到 9999 的整數");
+    out.sort_order = Number(s);
+  }
+  if (id && !("name" in out) && !("sort_order" in out)) throw new Error("沒有要修改的內容");
+  return out;
+}
+
 // ---------------------------------------------------------------- 篩選
 export function parseRequestFilters(p: URLSearchParams) {
   const f: Record<string, unknown> = {};
   const status = (p.get("status") || "").trim().toUpperCase();
   if (status) {
-    if (!isPrStatus(status)) throw new Error("狀態篩選值錯誤");
+    if (!isPrStatus(status) && status !== PR_UNPAID_FILTER) throw new Error("狀態篩選值錯誤");
     f.status = status;
+  }
+  const unit = (p.get("usageUnitId") || p.get("usage_unit_id") || "").trim();
+  if (unit) {
+    if (!isUuid(unit)) throw new Error("使用單位篩選格式錯誤");
+    f.usage_unit_id = unit;
+  }
+  const cat = (p.get("expenseCategoryId") || p.get("expense_category_id") || "").trim();
+  if (cat) {
+    if (!isUuid(cat)) throw new Error("費用類別篩選格式錯誤");
+    f.expense_category_id = cat;
   }
   const vendor = (p.get("vendorId") || "").trim();
   if (vendor) {
@@ -292,11 +482,11 @@ export function payErrorMessage(code: string, message: string): string {
 }
 
 // ---------------------------------------------------------------- 對帳匯出狀態（F2）
-/** 預設只匯出已送出與已付款；草稿、已作廢要另外勾選。 */
-export const EXPORT_DEFAULT_STATUSES: readonly PrStatus[] = ["SUBMITTED", "PAID"];
+/** 預設匯出待送簽、已送財會與已付款（已送出之後的單）；草稿、退回補件、已作廢要另外勾選。 */
+export const EXPORT_DEFAULT_STATUSES: readonly PrStatus[] = ["PENDING_SIGN", "SENT_TO_FINANCE", "PAID"];
 /**
- * 解析匯出要包含的狀態：明確的 status（單一）優先；否則預設已送出＋已付款，includeDraft／includeVoid 為 1 或 true 時加入。
- * 回傳順序固定（草稿、已送出、已付款、已作廢）。
+ * 解析匯出要包含的狀態：明確的 status（單一）優先；否則預設待送簽＋已送財會＋已付款，includeDraft／includeReturned／includeVoid 為 1 或 true 時加入。
+ * 回傳順序固定（依 PR_STATUSES）。
  */
 export function parseExportStatuses(p: URLSearchParams): PrStatus[] {
   const single = (p.get("status") || "").trim().toUpperCase();
@@ -307,6 +497,7 @@ export function parseExportStatuses(p: URLSearchParams): PrStatus[] {
   const on = (k: string) => ["1", "true"].includes((p.get(k) || "").trim());
   const set = new Set<PrStatus>(EXPORT_DEFAULT_STATUSES);
   if (on("includeDraft")) set.add("DRAFT");
+  if (on("includeReturned")) set.add("RETURNED");
   if (on("includeVoid")) set.add("VOID");
   return PR_STATUSES.filter((s) => set.has(s));
 }
@@ -452,7 +643,7 @@ export function prepayCap(poTotal: number, claimedNormal: number, prepaid: numbe
 }
 /** 預付單餘額＝送出或已付款的金額 − 未回復的核銷與退款（草稿、作廢為 0）。 */
 export function prepayBalance(status: string, amountTotal: number, offsets: number, refunds: number): number {
-  if (status !== "SUBMITTED" && status !== "PAID") return 0;
+  if (!(PR_SUBMITTED_STATUSES as readonly string[]).includes(status)) return 0;
   return amountTotal - offsets - refunds;
 }
 /** 單張進貨單可核銷額＝min(進貨單含稅額 − 有效請款 − 已核銷, 預付餘額)，不為負。 */

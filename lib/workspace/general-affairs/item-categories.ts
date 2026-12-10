@@ -4,7 +4,7 @@
 import { NextRequest } from "next/server";
 import { adminClient } from "../server";
 import { dbCan, GA } from "./access";
-import { ITEM_CATEGORY_CODE_PATTERN, LABEL_SPECS, formatPartCode } from "./item-master-rules";
+import { CATEGORY_REQUIRE_FLAGS, ITEM_CATEGORY_CODE_PATTERN, LABEL_SPECS, formatPartCode } from "./item-master-rules";
 import { isUuid } from "./rules";
 import { GaError, body, must, respond, rpc, validated, type Context } from "./server";
 
@@ -58,7 +58,7 @@ export async function itemCategoriesApi(ctx: Context, request: NextRequest, rest
 async function list(ctx: Context, url: URL) {
   requireRead(ctx, PICK);
   const admin: any = adminClient();
-  let q = admin.from("ga_item_categories").select("id,mgmt_code,code,name,default_asset_class_code,default_useful_life_years,is_info_storage,label_spec,is_active,sort_order,notes,updated_at");
+  let q = admin.from("ga_item_categories").select("id,mgmt_code,code,name,default_asset_class_code,default_useful_life_years,is_info_storage,requires_brand,requires_model,requires_serial_number,requires_warranty,label_spec,is_active,sort_order,notes,updated_at");
   const mgmt = (url.searchParams.get("mgmt") || "").trim();
   if (mgmt) {
     if (!/^[0-9]{2}$/.test(mgmt)) throw new GaError(400, "管理分類碼格式錯誤");
@@ -116,6 +116,8 @@ export function categoryPayload(b: Record<string, any>, creating: boolean) {
       }
     }
     if ("is_info_storage" in b) out.is_info_storage = b.is_info_storage === true;
+    // 第二批：4 個必填旗標（品牌、型號、序號、保固）；有帶才送，沒帶就維持原值。
+    for (const f of CATEGORY_REQUIRE_FLAGS) if (f.key in b) out[f.key] = b[f.key] === true;
     if ("is_active" in b) out.is_active = b.is_active === true;
     if ("sort_order" in b) {
       const n = Number(b.sort_order);

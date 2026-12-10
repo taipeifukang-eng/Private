@@ -143,7 +143,6 @@ async function fetchEquipment(adminSupabase: any, token: string) {
     .select(`
       id,
       store_id,
-      category_id,
       name,
       asset_code,
       barcode,
@@ -160,7 +159,7 @@ async function fetchEquipment(adminSupabase: any, token: string) {
       warranty_end_date,
       qr_token,
       store:stores(id, store_code, store_name, short_name),
-      category:ga_equipment_categories(id, name, code)
+      part:ga_parts(id, name, part_code, item_category:ga_item_categories(id, name, code, mgmt_code))
     `)
     .eq('qr_token', token)
     .is('qr_token_revoked_at', null)
@@ -170,32 +169,9 @@ async function fetchEquipment(adminSupabase: any, token: string) {
   return data;
 }
 
-async function fetchFacility(adminSupabase: any, token: string) {
-  const { data, error } = await adminSupabase
-    .from('ga_facilities')
-    .select(`
-      id,
-      store_id,
-      category_id,
-      name,
-      facility_code,
-      status,
-      area,
-      location_detail,
-      installed_at,
-      last_renovated_at,
-      description,
-      specs,
-      qr_token,
-      store:stores(id, store_code, store_name, short_name),
-      category:ga_facility_categories(id, name, code)
-    `)
-    .eq('qr_token', token)
-    .is('qr_token_revoked_at', null)
-    .is('deleted_at', null)
-    .maybeSingle();
-  if (error) throw error;
-  return data;
+// 整併第二批：設施併入設備卡（管理分類 07），舊的設施表不再查詢。
+async function fetchFacility(_adminSupabase: any, _token: string): Promise<any> {
+  return null;
 }
 
 export async function GET(_: NextRequest, { params }: { params: { token: string } }) {
@@ -255,7 +231,7 @@ export async function GET(_: NextRequest, { params }: { params: { token: string 
         name: asset.name,
         status: asset.status,
         store: asset.store,
-        category: asset.category,
+        category: asset.part?.item_category ?? asset.category ?? null,
         area: asset.area,
         location_detail: asset.location_detail,
         brand: type === 'EQUIPMENT' ? asset.brand : asset.specs?.facility_brand || null,

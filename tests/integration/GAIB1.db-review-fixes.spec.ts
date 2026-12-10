@@ -176,5 +176,5 @@ test('M5／M6／L4：買受人公司已被下訂後的採購單用到就不能�
   const dflt = { id: okData(await save(fakeCompany('RVW2'))).id as string };
   const fixed = okData(await call(clerk(), 'ga_ws_pay_request_update', { p_id: pr.id, p_payload: { buyer_company_id: dflt.id }, p_expected_updated_at: (await prGet(clerk(), pr.id)).updated_at }));
   const sub = okData(await prAct(clerk(), fixed, 'submit'));
-  expect(sub.status).toBe('SUBMITTED');
+  expect(sub.status).toBe('PENDING_SIGN');
 });

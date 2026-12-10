@@ -138,12 +138,12 @@ describe('C5 CSV 匯出', () => {
       last_transaction_at: '2026-11-10T16:30:00Z', holding: { in_use_quantity: 1, idle_quantity: 2, unclassified_quantity: 0 } }], BALANCE_CSV_COLUMNS);
     const lines = csv.replace(/^﻿/, '').trim().split('\r\n');
     expect(csv.startsWith('﻿')).toBe(true);
-    expect(lines[0]).toBe('位置,位置代碼,門市,料件,料件代碼,品牌,型號,規格,庫存（基本單位）,基本單位,安全庫存,補貨點,庫存狀態,使用中,閒置可調撥,待確認,最後異動時間');
-    expect(lines[1]).toBe('總倉,WH,,"燈泡,LED",,,,,3,個,5,10,低於安全庫存,1,2,0,2026-11-11 00:30');
+    expect(lines[0]).toBe('位置,位置代碼,門市,料件,品號,DPOS 貨號,舊代碼,品牌,型號,規格,庫存（基本單位）,基本單位,安全庫存,補貨點,庫存狀態,使用中,閒置可調撥,待確認,最後異動時間');
+    expect(lines[1]).toBe('總倉,WH,,"燈泡,LED",,,,,,,3,個,5,10,低於安全庫存,1,2,0,2026-11-11 00:30');
   });
   it('流水 CSV：類型與單位轉白話、來源與記錄人', () => {
     const csv = buildCsv([{ transaction_no: 'GAIT-1', transaction_type: 'ADJUST_OUT', occurred_at: '2026-11-11T00:00:00Z', location: { name: 'A' }, part: { name: 'P' }, quantity_input: 2, input_unit_type: 'PURCHASE', quantity_base: -24, balance_before: 30, balance_after: 6, source_label: '手動過帳', reason: '=bad', notes: null, creator_name: '王小明' }], TRANSACTION_CSV_COLUMNS);
-    expect(csv.trim().split('\r\n')[1]).toBe("GAIT-1,2026-11-11 08:00,調減,A,P,,2,採購單位,-24,30,6,手動過帳,'=bad,,王小明");
+    expect(csv.trim().split('\r\n')[1]).toBe("GAIT-1,2026-11-11 08:00,調減,A,P,,,,2,採購單位,-24,30,6,手動過帳,'=bad,,王小明"); // 品號、DPOS 貨號、舊代碼三欄皆空
   });
 });
 
@@ -193,5 +193,22 @@ describe('兩個權限缺哪個講清楚（Q13）', () => {
     expect(postPermissionText({ canPost: false, canPartView: true })).toContain('庫存交易管理');
     expect(postPermissionText({ canPost: true, canPartView: false })).toMatch(/缺少：料件查看。/);
     expect(postPermissionText({ canPost: false, canPartView: false })).toContain('庫存交易管理、料件查看');
+  });
+});
+
+// 第二批：卡品號（管理分類 01、02、06、07）不能用數量入庫或調增，前端選到時事先擋（與資料庫 CARD_PART_NO_QTY 同規則）。
+import { CARD_PART_HINT, cardPartPostProblem, isCardOnlyMgmtCode } from '@/lib/workspace/general-affairs/inventory-stock-rules';
+describe('卡品號數量過帳護欄', () => {
+  it('管理分類 01、02、06、07 是卡品號，03、04、05 與空值不是', () => {
+    for (const c of ['01', '02', '06', '07']) expect(isCardOnlyMgmtCode(c), c).toBe(true);
+    for (const c of ['03', '04', '05', '', null, undefined]) expect(isCardOnlyMgmtCode(c as any), String(c)).toBe(false);
+  });
+  it('卡品號選入庫與調增回提示；出庫、調減與非卡品號不擋', () => {
+    expect(cardPartPostProblem('RECEIPT', true)).toBe(CARD_PART_HINT);
+    expect(cardPartPostProblem('adjust_in', true)).toBe(CARD_PART_HINT);
+    expect(cardPartPostProblem('ISSUE', true)).toBe('');
+    expect(cardPartPostProblem('ADJUST_OUT', true)).toBe('');
+    expect(cardPartPostProblem('RECEIPT', false)).toBe('');
+    expect(cardPartPostProblem('RECEIPT', undefined)).toBe('');
   });
 });

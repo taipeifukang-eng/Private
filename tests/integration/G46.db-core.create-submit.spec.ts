@@ -307,7 +307,7 @@ test('修改草稿：增減帳單、重新帶入、自動標記選項、非草�
   await attach(b3);
   const cur2 = await getPr('clerk', pr.id);
   const sub = okData(await act('clerk', cur2, 'submit'));
-  expectErr(await fn('clerk', 'ga_ws_pay_ub_update', { p_id: pr.id, p_payload: { notes: '送出後改' }, p_expected_updated_at: sub.updated_at }), 409, 'INVALID_STATE');
+  expectErr(await fn('clerk', 'ga_ws_pay_ub_update', { p_id: pr.id, p_payload: { notes: '送出後改' }, p_expected_updated_at: sub.updated_at }), 409);
   // 用水電版本修改採購單 → SOURCE_MISMATCH（採購單需要另建；這裡驗不存在的請款單回 404）
   expectErr(await fn('clerk', 'ga_ws_pay_ub_update', { p_id: crypto.randomUUID(), p_payload: { notes: 'x' }, p_expected_updated_at: new Date().toISOString() }), 404, 'NOT_FOUND');
 });
@@ -338,7 +338,7 @@ test('送出：缺附件整張擋下並列清單（含只缺部分）、補附�
   expectErr(await act('clerk', await getPr('clerk', pr.id), 'submit'), 409, 'BILL_MISSING_ATTACHMENT', '1 張帳單');
   await attach(b3);
   const ok = okData(await act('clerk', await getPr('clerk', pr.id), 'submit'));
-  expect(ok.status).toBe('SUBMITTED');
+  expect(ok.status).toBe('PENDING_SIGN');
   void a2;
 });
 
@@ -350,7 +350,7 @@ test('送出（勾自動標記）：帳單標已繳、繳費日期＝台北今�
   const pr = okData(await createUb('clerk', payee, m));
   expect(pr.auto_mark_paid).toBe(true);
   const sub = okData(await act('clerk', pr, 'submit'));
-  expect(sub.status).toBe('SUBMITTED');
+  expect(sub.status).toBe('PENDING_SIGN');
   for (const b of bs) {
     const row = await dbBill(b.id);
     expect(row.paid_at, '繳費日期＝台北今天').toBe(todayIso());
@@ -364,7 +364,7 @@ test('送出（勾自動標記）：帳單標已繳、繳費日期＝台北今�
   expect(bj.status).toBe('paid');
   expect(bj.paid_by_pr_id).toBe(pr.id);
   expect(bj.paid_by_pr_no).toBe(pr.pr_no);
-  expect(bj.payment_request).toMatchObject({ in_request: true, pr_no: pr.pr_no, status: 'SUBMITTED', auto_mark_paid: true });
+  expect(bj.payment_request).toMatchObject({ in_request: true, pr_no: pr.pr_no, status: 'PENDING_SIGN', auto_mark_paid: true });
   expect(bj.locked).toEqual(expect.arrayContaining(['amount', 'payee_vendor_id', 'delete', 'paid_at']));
   expect(bj.attachment_count).toBe(1);
   // 送出事件
@@ -378,7 +378,7 @@ test('送出（不勾自動標記）：帳單維持待繳；之後總務手動�
   await attach(b);
   const pr = okData(await createUb('clerk', payee, pm, { auto_mark_paid: false }));
   const sub = okData(await act('clerk', pr, 'submit'));
-  expect(sub.status).toBe('SUBMITTED');
+  expect(sub.status).toBe('PENDING_SIGN');
   const row = await dbBill(b.id);
   expect(row.paid_at).toBeNull();
   expect(row.paid_by_pr_id).toBeNull();

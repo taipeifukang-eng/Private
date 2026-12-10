@@ -108,3 +108,6 @@ __pycache__/
 
 # 真實盤點／診所樣本（不得提交）
 盤點測試檔/
+
+# 正式區／DEV 資料清理前的備份（含真實資料，不進版控）
+docs/vue-workspace/parity-plan/m9-sql/backups/*.json

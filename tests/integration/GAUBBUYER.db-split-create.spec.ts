@@ -315,7 +315,7 @@ test('草稿期間改帳單買受人：當下就被擋（要先把帳單移出�
   expect(sa.ok, JSON.stringify(sa)).toBe(true);
   // 送出後凍結買受人快照
   const aRow = (await db().from('ga_payment_requests').select('*').eq('id', byBuyer.get(A.id).id).single()).data as any;
-  expect(aRow.status).toBe('SUBMITTED');
+  expect(aRow.status).toBe('PENDING_SIGN');
   expect(aRow.buyer_company_id).toBe(A.id);
   expect(aRow.buyer_title_snapshot).toBe(A.name);
   expect(aRow.buyer_tax_id_snapshot).toBe(A.tax_id);
@@ -336,7 +336,7 @@ test('草稿期間改帳單買受人：當下就被擋（要先把帳單移出�
   expect(vb.ok, JSON.stringify(vb)).toBe(true);
   expect((await bill(s.b.id)).paid_at).toBeNull();
   for (const b of s.a) expect((await bill(b.id)).paid_at).not.toBeNull();
-  expect((await db().from('ga_payment_requests').select('status').eq('id', byBuyer.get(A.id).id).single()).data?.status).toBe('SUBMITTED');
+  expect((await db().from('ga_payment_requests').select('status').eq('id', byBuyer.get(A.id).id).single()).data?.status).toBe('PENDING_SIGN');
   expect((await db().from('ga_payment_requests').select('status').eq('id', byBuyer.get(C.id).id).single()).data?.status).toBe('DRAFT');
   // 作廢後 B 的帳單釋放，可以重新建立請款單
   const again = await batch({ vendor_id: s.payee.id, bill_month: s.month, bill_ids: [s.b.id] });

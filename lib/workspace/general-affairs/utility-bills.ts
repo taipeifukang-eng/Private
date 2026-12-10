@@ -15,6 +15,10 @@ import { isUuid, pagingMeta, parsePaging } from "./rules";
 import { parseUtilityBillExtraFilters, pickPayeeField, validateSetPayee } from "./utility-payment-rules";
 import { hasReportFilters, parseReportFilters, pickBuyerField, reportFilterArgs } from "./utility-buyer-rules";
 import { scanTokenCreate, scanTokenRevoke } from "./utility-scan";
+import { lookupTaxRegistry } from "./tax-registry-lookup";
+import { throttle } from "./tax-registry";
+import { emptyLookup } from "./tax-registry-rules";
+import { saveWithTaxCheck } from "./store-tax-rules";
 import { GaError, body, respond, rpc, validated, type Context } from "./server";
 
 const abilitiesOf = (ctx: Context) => utilityBillAbilities(ctx.permissions);
@@ -50,6 +54,10 @@ export async function utilityBillsApi(ctx: Context, request: NextRequest, rest: 
   if (a === "buyers") {
     if (m !== "GET") throw new GaError(405, "不支援的操作");
     return buyers(ctx, new URL(request.url));
+  }
+  if (a === "store-tax") {
+    if (m !== "GET") throw new GaError(405, "不支援的操作");
+    return storeTax(ctx, b);
   }
   if (a === "set-payee") {
     if (m !== "POST") throw new GaError(405, "不支援的操作");
@@ -129,6 +137,13 @@ async function setPayee(ctx: Context, request: NextRequest) {
   const b = await body(request);
   const payload = validated(() => validateSetPayee(b));
   const r = await rpc(ctx, "ga_ws_ub_set_payee", { p_ids: payload.ids, p_vendor: payload.vendor_id });
+  return respond({ data: r.data });
+}
+
+/** P1D 門市統編歷史：該門市用過的統編與「統編對應到的啟用中買受人公司」（閉店門市登錄帳單時買受人只能從這裡選）。需水電網費檢視或管理。 */
+async function storeTax(ctx: Context, storeId: string | undefined) {
+  needView(ctx);
+  const r = await rpc(ctx, "ga_ws_store_tax_history", { p_store_id: idOf(storeId) });
   return respond({ data: r.data });
 }
 
@@ -212,7 +227,16 @@ async function save(ctx: Context, request: NextRequest, id: string | null) {
     const k = checkKwh(String(payload.expense_type ?? ""), payload.electricity_kwh);
     if (!k.ok) throw new GaError(400, k.message, { code: k.code });
   }
-  const r = await rpc(ctx, "ga_ws_ub_save", { p_id: id, p_payload: payload, p_expected_updated_at: expected, p_confirm_paid_change: b.confirm_paid_change === true });
+  // P1D：已閉店門市的帳單要查統編是否歇業。查核在伺服端做（政府站只能由伺服器連），先送一次、資料庫回 TAX_CHECK_NEEDED 才查，再帶著結果送第二次；
+  // 查到歇業且沒勾「我已評估」會回 409 TAX_ID_DISSOLVED（附官方查核結果給畫面提醒）；勾了才存。查不到網路、查無資料只提醒，不擋；節流到上限也當作暫時無法查核。
+  const call = (extra: Record<string, unknown>) =>
+    rpc(ctx, "ga_ws_ub_save", { p_id: id, p_payload: { ...payload, ...(b.dissolved_ack === true ? { dissolved_ack: true } : {}), ...extra }, p_expected_updated_at: expected, p_confirm_paid_change: b.confirm_paid_change === true });
+  const r = await saveWithTaxCheck(call, {
+    needed: (e) => (e instanceof GaError && e.extra.code === "TAX_CHECK_NEEDED" ? String(e.extra.tax_id ?? "") : null),
+    throttle: () => throttle(ctx.user.id),
+    lookup: lookupTaxRegistry,
+    unavailable: (ban) => emptyLookup(ban, "UNAVAILABLE"),
+  });
   return respond({ data: r.data, anomaly: r.anomaly ?? null, warnings: r.warnings ?? [] }, id ? 200 : 201);
 }
 

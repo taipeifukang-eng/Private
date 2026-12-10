@@ -11,7 +11,7 @@ import { addBillAttachment, cleanupGaup, gaupName, pastMonth, seedPayee, setupGa
 // GAUBPERIOD 水電帳單「計費期間（起～迄）」e2e（DEV；資料只用 VW／ZT 門市與自訂據點、2038 年；結束清掉自己建立的資料）。桌機與手機（390）都跑畫面劇本；API、列印與 Excel 劇本只在桌機。
 //   劇本 1（API 與資料庫）：水費電費必填、電話網路選填、只填一邊／迄早於起被擋、超過 70 天只回提醒、上一期查詢（排除自己、已刪除不算、無權限 403）、請款明細快照（帳單事後被改，請款單上的期間不變）。
 //   劇本 2（畫面，桌機＋手機）：必填提示、起迄順序、超過 70 天提醒（返回修改不會存、確認後才存）、自動帶入上一期與空檔提醒、列表與詳情顯示期間與天數。
-//   劇本 3（紙本列印，桌機）：事由含計費期間（只含一種費用類型時前面不寫費用名稱；多種類型各寫一段「電費 02/05～03/04、水費 …」、沒有期間的類型不寫；同年 MM/DD、跨年民國年、同類型多張取最早～最晚）；帳單多（10 列、4 張合併列）仍在 A4 上半張 138.5mm 內、事由不換行不截斷；PDF 下載；請款單明細顯示期間與天數。
+//   劇本 3（紙本列印，桌機）：事由含計費期間（只含一種費用類型時前面不寫費用名稱；多種類型各寫一段「電費 02/05～03/04、水費 …」、沒有期間的類型不寫；同年 MM/DD、跨年民國年、同類型多張取最早～最晚）；帳單多（10 列、4 張合併列）仍在 A4 上半張 138.5mm 內、事由後面接費用類別（允許換行，但不截斷、不溢出）；PDF 下載；請款單明細顯示期間與天數。
 //   劇本 4（Excel，桌機）：年度逐月與月／季／年匯出多一頁「帳單明細」，與資料庫逐列比對（排序、天數、度數、每日平均）。
 test.use({ actionTimeout: 20_000, navigationTimeout: 30_000 });
 test.describe.configure({ mode: 'serial' });
@@ -346,8 +346,9 @@ test('劇本 3 紙本列印：事由含計費期間（前面寫費用類型）�
     expect(reasons.find((r) => r.includes('126/12/20～127/01/19')), '單一類型：期間前面不重複寫費用名稱；跨年用民國年').toBe('127年3月電費 126/12/20～127/01/19');
     expect(reasons.find((r) => r.includes('共 4 個電號')), '單一類型同類型多張取最早起日～最晚迄日（跨年用民國年），不寫名稱').toContain('個電號） 126/12/28～127/03/09');
     expect(reasons.find((r) => r.includes('共 4 個電號')), '單一類型不含費用名稱段').not.toContain('電費 126');
-    expect(reasons.find((r) => r === '127年3月電話費'), '只有電話費且沒有期間的帳單不加').toBe('127年3月電話費');
-    expect(reasons.find((r) => r.includes('電費、電話費')), '只有部分類型有期間：沒有期間的電話費不寫').toBe('127年3月電費、電話費（共 2 張帳單） 電費 02/01～03/31');
+    // 第一期 C 組：預設事由後面接費用類別名稱（類別名稱沒出現在事由裡才加），電話費帳單的類別是「電話網路」
+    expect(reasons.find((r) => r.startsWith('127年3月電話費')), '只有電話費且沒有期間的帳單不加期間').toBe('127年3月電話費（電話網路）');
+    expect(reasons.find((r) => r.includes('電費、電話費')), '只有部分類型有期間：沒有期間的電話費不寫').toBe('127年3月電費、電話費（共 2 張帳單） 電費 02/01～03/31（電費、電話網路）');
     expect(reasons.filter((r) => r.includes('計費')).length, '不再有「計費」字樣').toBe(0);
     // 列印媒體：高度在 A4 上半張內（138.5mm）、1 頁
     await page.emulateMedia({ media: 'print' });
@@ -359,12 +360,20 @@ test('劇本 3 紙本列印：事由含計費期間（前面寫費用類型）�
       const cells = Array.from(sheet.querySelectorAll('[data-testid="pk-reason"]')) as HTMLElement[];
       const fit = cells.map((td) => {
         const rg = document.createRange(); rg.selectNodeContents(td);
-        return { text: td.textContent || '', lines: new Set(Array.from(rg.getClientRects()).map((q) => Math.round(q.top))).size, clipped: td.scrollWidth > td.clientWidth + 1 };
+        const tdBox = td.getBoundingClientRect();
+        const over = Array.from(rg.getClientRects()).some((q) => q.right > tdBox.right + 1 || q.left < tdBox.left - 1);
+        return { text: td.textContent || '', lines: new Set(Array.from(rg.getClientRects()).map((q) => Math.round(q.top))).size, clipped: td.scrollWidth > td.clientWidth + 1 || td.scrollHeight > td.clientHeight + 1, overflow: over, inSheet: tdBox.right <= r.right + 1 && tdBox.left >= r.left - 1 };
       });
       return { heightPx: r.height, top: r.top, fit };
     });
-    // 事由在列印版面不換行、不被截斷（縮字後單行放得下）
-    for (const c of m.fit) { expect(c.lines, `事由「${c.text}」不換行`).toBeLessThanOrEqual(1); expect(c.clipped, `事由「${c.text}」沒有被截斷`).toBe(false); }
+    // 事由後面保留接費用類別（定案：會換行沒關係）：換行行數合理（最多 3 行）、不被截斷、文字不溢出儲存格與紙面；內容仍含費用類別，整張高度仍由下面「A4 上半張」斷言把關
+    for (const c of m.fit) {
+      expect(c.lines, `事由「${c.text}」換行不超過 3 行`).toBeLessThanOrEqual(3);
+      expect(c.clipped, `事由「${c.text}」沒有被截斷`).toBe(false);
+      expect(c.overflow, `事由「${c.text}」文字沒有溢出儲存格`).toBe(false);
+      expect(c.inSheet, `事由「${c.text}」儲存格在紙面內`).toBe(true);
+    }
+    expect(m.fit.filter((c) => /（[^）]*(電話網路|電費|水費)[^）]*）$/.test(c.text.trim())).length, '事由後面接費用類別').toBeGreaterThanOrEqual(2);
     const heightMm = (m.top + m.heightPx) / MM;
     const pdf = await page.pdf({ format: 'A4', printBackground: true, preferCSSPageSize: true });
     await page.setViewportSize(keep!);

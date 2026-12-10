@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, seedCategory, seedEquipmentTemplate, seedLocation, seedLocationPart, seedPart, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, callFn, cleanupM7M8, m7Name, seedLocation, seedPartWithCategory, stores } from '../support/m7m8-fixtures';
 import { clientForCredentials, setupPoUsers, seedVendor, type PoKey, type PoUser } from '../support/m7m8-po-fixtures';
 
 // 商品主檔 A 線（資料庫層）：採購建卡接上品號與財產編號。
-// 涵蓋：到貨直接建設備（同批共用流水＋子編碼、單件 11 碼、低價不編號、含稅取得金額與品項料件寫入、asset_code 規則不變、新建為 DRAFT）、
-//   配發路徑（分次配發的子編碼延續同一批）、缺資產分類碼整筆回復（ASSET_CLASS_REQUIRED）、改判斷（原因必填、留事件、確認後鎖定）、選分類碼、安裝於（防循環、留事件）。
+// 涵蓋（整併第二批改寫：入庫即建卡、無型號範本、無配發）：到貨直送門市建卡（同批共用流水＋子編碼、單件 11 碼、低價不編號、含稅取得金額與品項料件寫入、asset_code 規則不變、新建為 DRAFT）、
+//   入庫建卡路徑（分次到貨的子編碼延續同一批；配發 API 固定 409 DISPATCH_RETIRED）、缺資產分類碼整筆回復（ASSET_CLASS_REQUIRED）、改判斷（原因必填、留事件、確認後鎖定）、選分類碼、安裝於（防循環、留事件）。
 // 測試資料：名稱帶 [自動測試]M7M8 標記；品類用自己的 4 碼英文碼（GQAA／GQAB），結束一併清除；臨時角色代碼 gaima_prop_mgr 不與角色矩陣撞名。
 test.describe.configure({ mode: 'serial' });
 
@@ -15,7 +15,6 @@ let teardownUsers: () => Promise<string[]> = async () => [];
 let sid: Record<string, string> = {};
 let vendor: any;
 let loc: any;
-let tpl: any;
 let catOk: any; // 品類 GQAA：預設資產分類碼 71、耐用 3 年
 let catNoClass: any; // 品類 GQAB：沒有預設資產分類碼
 let partOk: any;
@@ -30,6 +29,7 @@ async function purgeTestCategories() {
   const cats = (await db().from('ga_item_categories').select('id').in('code', ['GQAA', 'GQAB'])).data || [];
   if (!cats.length) return;
   await db().from('ga_item_part_seq').delete().in('item_category_id', cats.map((c: any) => c.id));
+  await db().from('ga_card_no_seq').delete().in('item_category_id', cats.map((c: any) => c.id));
   const r = await db().from('ga_item_categories').delete().in('id', cats.map((c: any) => c.id));
   if (r.error) throw new Error(`清除測試品類失敗：${r.error.message}`);
 }
@@ -59,7 +59,7 @@ const itemId = (po: any, line = 1) => po.items.find((i: any) => i.line_no === li
 const recv = (po: any, line = 1, qty?: number) =>
   fn('purchaser', 'ga_ws_po_receive', { p_po_id: po.id, p_header: {}, p_lines: [{ po_item_id: itemId(po, line), delivered_qty: qty ?? Number(po.items.find((i: any) => i.line_no === line).quantity) }], p_key: key() });
 const equipOf = async (poId: string) => ((await db().from('ga_equipment').select('*').eq('source_purchase_order_id', poId).order('asset_code')).data || []) as any[];
-const direct = (part: any, qty: number, price: number) => [{ part_id: part.id, quantity: qty, unit_price: price, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.VW001, equipment_template_id: tpl.id }];
+const direct = (part: any, qty: number, price: number) => [{ part_id: part.id, quantity: qty, unit_price: price, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.VW001 }];
 const subOf = (no: string) => no.slice(11);
 const serialOf = (no: string) => no.slice(6, 11);
 
@@ -73,20 +73,15 @@ test.beforeAll(async () => {
   users = made.users;
   teardownUsers = made.teardown;
   sid = Object.fromEntries(Object.entries(await stores()).map(([k, v]) => [k, v.id]));
-  const partCat = await seedCategory('part', 'GQ');
-  const eqCat = await db().from('ga_equipment_categories').select('id').eq('code', 'IC0201').is('deleted_at', null).single();
-  if (!eqCat.data) throw new Error('DEV 沒有設備分類 IC0201');
-  tpl = await seedEquipmentTemplate(eqCat.data.id, 'GQ-T1', { default_warranty_months: 12 });
   const c1 = await db().from('ga_item_categories').insert({ mgmt_code: '01', code: 'GQAA', name: '[自動測試]M7M8 GQ 品類 A', default_asset_class_code: '71', default_useful_life_years: 3, label_spec: 'BIG' }).select('*').single();
   const c2 = await db().from('ga_item_categories').insert({ mgmt_code: '01', code: 'GQAB', name: '[自動測試]M7M8 GQ 品類 B（無分類碼）', default_asset_class_code: null, default_useful_life_years: 3, label_spec: 'BIG' }).select('*').single();
   expect(c1.error, JSON.stringify(c1.error)).toBeNull();
   expect(c2.error, JSON.stringify(c2.error)).toBeNull();
   catOk = c1.data;
   catNoClass = c2.data;
-  partOk = await seedPart(partCat.id, 'GQ-P1', { equipment_template_id: tpl.id, item_category_id: catOk.id });
-  partNoClass = await seedPart(partCat.id, 'GQ-P2', { equipment_template_id: tpl.id, item_category_id: catNoClass.id });
+  partOk = await seedPartWithCategory(catOk.id, 'GQ-P1', { default_warranty_months: 12 });
+  partNoClass = await seedPartWithCategory(catNoClass.id, 'GQ-P2', { default_warranty_months: 12 });
   loc = await seedLocation(null, 'GQ-W');
-  await seedLocationPart(loc.id, partOk.id);
   vendor = await seedVendor('GQ-A');
   // 臨時角色：財產管理＋設備管理（角色代碼 gaima_ 開頭，不在角色矩陣內）
   const perms = await db().from('permissions').select('id,code').in('code', ['general_affairs.property.manage', 'general_affairs.equipment.manage']);
@@ -185,17 +180,25 @@ test('缺資產分類碼：整筆到貨回復，回 422 ASSET_CLASS_REQUIRED 與
   await db().from('ga_item_categories').update({ default_asset_class_code: null }).eq('id', catNoClass.id);
 });
 
-test('配發路徑：入庫 4 台後分兩次配發，子編碼延續同一批（001、002，再 003、004）', async () => {
+test('入庫建卡路徑：入庫 4 台（STOCK）分兩次到貨，卡掛倉庫 IN_STOCK，子編碼延續同一批（001、002，再 003、004）；配發 API 固定 DISPATCH_RETIRED', async () => {
   const po = await ordered([{ part_id: partOk.id, quantity: 4, unit_price: 30000, fulfil_mode: 'STOCK' }]);
-  expect((await recv(po)).ok).toBe(true);
-  const dispatch = (qty: number) => fn('purchaser', 'ga_ws_po_dispatch', { p_po_item_id: itemId(po), p_store_id: sid.VW001, p_quantity: qty, p_template_id: tpl.id, p_template_reason: null, p_source_location_id: null, p_serials: null, p_notes: null, p_key: key() });
-  expect((await dispatch(2)).ok).toBe(true);
-  expect((await dispatch(2)).ok).toBe(true);
+  const r1 = await recv(po, 1, 2);
+  expect(r1.ok, JSON.stringify(r1)).toBe(true);
+  expect(r1.cards_created).toBe(2);
+  const r2 = await recv(r1.po, 1, 2);
+  expect(r2.ok, JSON.stringify(r2)).toBe(true);
   const eq = await equipOf(po.id);
   expect(eq).toHaveLength(4);
+  for (const e of eq) expect(e).toMatchObject({ status: 'IN_STOCK', store_id: null, inventory_location_id: loc.id, part_id: partOk.id });
   const nos = eq.map((e) => e.property_no as string).sort();
-  expect(new Set(nos.map(serialOf)).size).toBe(1);
+  expect(new Set(nos.map(serialOf)).size, '分批到貨共用同一個流水碼').toBe(1);
   expect(nos.map(subOf)).toEqual(['001', '002', '003', '004']);
+  // 配發已退場
+  const d = await fn('purchaser', 'ga_ws_po_dispatch', { p_po_item_id: itemId(po), p_store_id: sid.VW001, p_quantity: 1, p_template_id: null, p_template_reason: null, p_source_location_id: null, p_serials: null, p_notes: null, p_key: key() });
+  expect(d.ok).toBe(false);
+  expect(d.status).toBe(409);
+  expect(d.code).toBe('DISPATCH_RETIRED');
+  expect(await equipOf(po.id)).toHaveLength(4);
 });
 
 test('改判斷成不編號：舊財產編號同交易作廢（不用勾重新產號）、清空編號；確認後擋下', async () => {

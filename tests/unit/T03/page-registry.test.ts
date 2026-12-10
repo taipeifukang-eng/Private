@@ -21,13 +21,13 @@ const read = (...p: string[]) => fs.readFileSync(path.join(root, ...p), 'utf8');
 
 // M7/M8 G01 新增 kind：總務頁各自對應一個 capability（規則見 lib/workspace/general-affairs/access.ts）。
 const GA_CAPABILITY: Record<string, string> = {
-  'ga-center': 'gaCenter', 'ga-equipment-categories': 'gaEquipmentCategories', 'ga-facility-categories': 'gaFacilityCategories',
-  'ga-part-categories': 'gaPartCategories', 'ga-parts': 'gaParts', 'ga-part-create': 'gaPartCreate', 'ga-part-compat': 'gaPartCompat',
-  'ga-equipment-templates': 'gaEquipmentTemplates', 'ga-facility-templates': 'gaFacilityTemplates',
+  'ga-center': 'gaCenter', 
+  'ga-parts': 'gaParts', 'ga-part-create': 'gaPartCreate', 
+  
   'ga-equipment': 'gaEquipment', 'ga-equipment-create': 'gaEquipmentCreate', 'ga-onboarding-tasks': 'gaOnboardingTasks', 'ga-onboarding-review': 'gaOnboardingReview',
-  'ga-facilities': 'gaFacilities', 'ga-facility-create': 'gaFacilityCreate', 'ga-equipment-warranties': 'gaEquipmentWarranties', 'ga-facility-warranties': 'gaFacilityWarranties',
-  'ga-equipment-history': 'gaEquipmentHistory', 'ga-facility-history': 'gaFacilityHistory',
-  'ga-equipment-labels': 'gaEquipmentLabels', 'ga-facility-labels': 'gaFacilityLabels', 'ga-asset-scan': 'monthlyRelease', // G10：掃描頁登入者皆可進
+  'ga-facilities': 'gaFacilities', 'ga-equipment-warranties': 'gaEquipmentWarranties', 
+  'ga-equipment-history': 'gaEquipmentHistory',
+  'ga-equipment-labels': 'gaEquipmentLabels', 'ga-asset-scan': 'monthlyRelease', // G10：掃描頁登入者皆可進
   'ga-transfers': 'gaTransfers', // Q28 轉移單
   'ga-equipment-scraps': 'gaEquipmentScraps', // ga-s2 F4 設備報廢單
   'ga-onboarding-progress': 'gaOnboardingProgress', 'ga-asset-import': 'gaAssetImport', // Q29
@@ -118,15 +118,15 @@ const LEGACY_TITLES: Record<string, string> = {
   'activity-view': '活動檢視', 'activity-view-detail': '活動排程檢視',
   calendar: '年度行事曆', // M5 W23 新增 kind
   'page-fallbacks': '頁面回舊版設定', // M9 N2 新增 kind
-  'ga-center': '總務服務中心', 'ga-equipment-categories': '設備分類', 'ga-facility-categories': '設施分類', 'ga-part-categories': '料件分類', 'ga-parts': '料件列表',
-  'ga-part-create': '新增料件', 'ga-part-compat': '適用料件設定', 'ga-equipment-templates': '公司設備型號', 'ga-facility-templates': '公司設施架型',
+  'ga-center': '總務服務中心', 'ga-parts': '料件列表',
+  'ga-part-create': '新增料件', 
   'ga-equipment': '設備清冊', 'ga-equipment-create': '新增設備', 'ga-onboarding-tasks': '貼標待辦', 'ga-onboarding-review': '貼標複核', // M7/M8 G01 新增 kind
-  'ga-facilities': '設施清冊', 'ga-facility-create': '新增設施', 'ga-equipment-warranties': '設備保固管理', 'ga-facility-warranties': '設施保固管理',
-  'ga-equipment-history': '設備維修紀錄', 'ga-facility-history': '設施維修紀錄', // G08／G09
-  'ga-equipment-labels': '設備 QR 標籤列印', 'ga-facility-labels': '設施 QR 標籤列印', 'ga-asset-scan': '資產掃描', 'ga-transfers': '設備轉移單', 'ga-equipment-scraps': '設備報廢', 'ga-onboarding-progress': '上線貼標進度', 'ga-asset-import': '設備設施 Excel 匯入', // G10、Q28、Q29
+  'ga-facilities': '設施清冊', 'ga-equipment-warranties': '設備保固管理', 
+  'ga-equipment-history': '設備維修紀錄', // G08／G09
+  'ga-equipment-labels': '設備 QR 標籤列印', 'ga-asset-scan': '資產掃描', 'ga-transfers': '設備轉移單', 'ga-equipment-scraps': '設備報廢', 'ga-onboarding-progress': '上線貼標進度', 'ga-asset-import': 'Excel 匯入（已停用）', // G10、Q28、Q29
   'ga-inventory-locations': '庫存位置與料件設定', // 第 3 批 G11
   'ga-inventory': '庫存餘額與流水', // 第 3 批 G12
-  'ga-inventory-transfers': '庫存調撥單', // 第 3 批 G13
+  'ga-inventory-transfers': '庫存調撥與收貨', // 第 3 批 G13
   'ga-report-create': '新增需求', 'ga-my-reports': '我的追蹤', 'ga-requests': '總務需求工作台', 'ga-part-fulfillments': '料件處理中心', // 第 4 批 G14 至 G17
   'ga-purchase-orders': '採購單', 'ga-purchase-order-edit': '採購單編輯', 'ga-purchase-approvals': '待簽核採購單', // 第 4 批 G25
   'ga-work-orders': '工單中心', 'cross-dept-maintenance': '總務組維修', // 第 5 批 G18、G19

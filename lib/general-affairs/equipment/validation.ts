@@ -80,64 +80,13 @@ function normalizeImagePath(value: unknown) {
   return text;
 }
 
-export function validateEquipmentTemplatePayload(input: any, options: { partial?: boolean } = {}) {
-  const payload = input || {};
-  const output: Record<string, unknown> = {};
-
-  if (!options.partial || Object.prototype.hasOwnProperty.call(payload, 'category_id')) {
-    output.category_id = validateUuid(payload.category_id, '分類 id');
-  }
-
-  if (!options.partial || Object.prototype.hasOwnProperty.call(payload, 'name')) {
-    output.name = normalizeRequiredText(payload.name, '設備範本名稱');
-  }
-
-  for (const key of ['brand', 'model', 'description'] as const) {
-    if (Object.prototype.hasOwnProperty.call(payload, key)) {
-      output[key] = normalizeOptionalText(payload[key]);
-    }
-  }
-
-  if (!options.partial || Object.prototype.hasOwnProperty.call(payload, 'specs')) {
-    output.specs = assertPlainObject(payload.specs, '規格');
-  }
-
-  if (!options.partial || Object.prototype.hasOwnProperty.call(payload, 'default_fields')) {
-    output.default_fields = assertPlainObject(payload.default_fields, '預設欄位');
-  }
-
-  if (Object.prototype.hasOwnProperty.call(payload, 'default_warranty_months')) {
-    const months = normalizeNullableInteger(payload.default_warranty_months, '預設保固月數');
-    if (months !== null && months < 0) throw new Error('預設保固月數不可為負數');
-    output.default_warranty_months = months;
-  }
-
-  if (Object.prototype.hasOwnProperty.call(payload, 'image_path')) {
-    output.image_path = normalizeImagePath(payload.image_path);
-  }
-
-  if (!options.partial || Object.prototype.hasOwnProperty.call(payload, 'is_active')) {
-    output.is_active = normalizeBoolean(payload.is_active, true);
-  }
-
-  return output as EquipmentTemplatePayload;
-}
-
 export function validateEquipmentPayload(input: any, options: { partial?: boolean } = {}) {
   const payload = input || {};
   const output: Record<string, unknown> = {};
 
-  for (const [key, label] of [
-    ['store_id', '門市 id'],
-    ['category_id', '分類 id'],
-  ] as const) {
-    if (!options.partial || Object.prototype.hasOwnProperty.call(payload, key)) {
-      output[key] = validateUuid(payload[key], label);
-    }
-  }
-
-  if (Object.prototype.hasOwnProperty.call(payload, 'template_id')) {
-    output.template_id = payload.template_id ? validateUuid(payload.template_id, '範本 id') : null;
+  // 整併第二批：設備卡沒有設備分類與型號範本，品類來自品號；category_id、template_id 即使送來也一律忽略。
+  if (!options.partial || Object.prototype.hasOwnProperty.call(payload, 'store_id')) {
+    output.store_id = validateUuid(payload.store_id, '門市 id');
   }
 
   if (!options.partial || Object.prototype.hasOwnProperty.call(payload, 'name')) {

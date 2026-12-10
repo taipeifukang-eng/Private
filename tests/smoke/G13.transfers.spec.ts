@@ -13,8 +13,8 @@ test('總務：側欄「調撥與收貨」開調撥單頁；API 200；八張統�
     await openGaCenter(page);
     const calls: string[] = [];
     page.on('response', (r) => r.url().includes(API) && calls.push(String(r.status())));
-    await invNavTo(page, '調撥與收貨');
-    await expect(visibleHeading(page, '庫存調撥單')).toBeVisible();
+    await invNavTo(page, '庫存調撥與收貨');
+    await expect(visibleHeading(page, '庫存調撥與收貨')).toBeVisible();
     await expect(page.getByTestId('open-create').locator('visible=true')).toBeVisible();
     await expect(page.getByTestId('open-setting').locator('visible=true')).toBeVisible();
     await expect(page.getByRole('list', { name: '調撥單統計' }).locator('visible=true').getByRole('listitem')).toHaveCount(8);
@@ -51,8 +51,8 @@ test('只有查看權限（導覽帳號）：頁面可開、沒有建單按鈕�
   const { ctx, page, errors } = await pageFor(browser, 'navigation', testInfo);
   try {
     await openGaCenter(page);
-    await invNavTo(page, '調撥與收貨');
-    await expect(visibleHeading(page, '庫存調撥單')).toBeVisible();
+    await invNavTo(page, '庫存調撥與收貨');
+    await expect(visibleHeading(page, '庫存調撥與收貨')).toBeVisible();
     await expect(page.getByTestId('readonly-note').locator('visible=true')).toContainText('調撥管理');
     await expect(page.getByTestId('open-create')).toHaveCount(0);
     await expect(page.getByTestId('open-setting')).toHaveCount(0);
@@ -69,8 +69,8 @@ test('只有交易管理、只有調撥管理：頁面可開但不能建單，�
     const { ctx, page, errors } = await pageFor(browser, role, testInfo);
     try {
       await openGaCenter(page);
-      await invNavTo(page, '調撥與收貨');
-      await expect(visibleHeading(page, '庫存調撥單'), role).toBeVisible();
+      await invNavTo(page, '庫存調撥與收貨');
+      await expect(visibleHeading(page, '庫存調撥與收貨'), role).toBeVisible();
       await expect(page.getByTestId('readonly-note').locator('visible=true'), role).toContainText(missing);
       await expect(page.getByTestId('readonly-note').locator('visible=true'), role).toContainText('料件查看');
       await expect(page.getByTestId('open-create'), role).toHaveCount(0);
@@ -89,9 +89,9 @@ test('門市名單身分（店長、店長 B）：側欄有「調撥與收貨」
     const { ctx, page, errors } = await pageFor(browser, role, testInfo);
     try {
       await openGaCenter(page);
-      expect(await sideLabels(page), role).toContain('調撥與收貨');
-      await invNavTo(page, '調撥與收貨');
-      await expect(visibleHeading(page, '庫存調撥單'), role).toBeVisible();
+      expect(await sideLabels(page), role).toContain('庫存調撥與收貨');
+      await invNavTo(page, '庫存調撥與收貨');
+      await expect(visibleHeading(page, '庫存調撥與收貨'), role).toBeVisible();
       await expect(page.getByTestId('readonly-note').locator('visible=true'), role).toContainText('唯讀檢視');
       await expect(page.getByTestId('open-create'), role).toHaveCount(0);
       await expect(page.getByTestId('open-setting'), role).toHaveCount(0);
@@ -109,7 +109,7 @@ test('沒有調撥相關權限的帳號沒有入口：只有位置查看、設�
     const { ctx, page } = await pageFor(browser, role, testInfo);
     try {
       await openGaCenter(page);
-      expect(await sideLabels(page), role).not.toContain('調撥與收貨');
+      expect(await sideLabels(page), role).not.toContain('庫存調撥與收貨');
       const caps = await page.evaluate(async () => (await (await fetch('/api/workspace/session')).json()).capabilities);
       expect(caps.gaInventoryTransfers, role).toBe(false);
       for (const p of ['', '/settings', '/options?type=locations']) expect(await page.evaluate(async (u) => (await fetch(u)).status, `${API}${p}`), `${role} ${p}`).toBe(403);

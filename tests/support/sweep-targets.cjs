@@ -26,6 +26,8 @@ const MARKER_TARGETS = [
   { table: 'profiles', column: 'email', pattern: 'm5p-test-%', action: 'report' },
   // M5 W21（組織與部門）：組織單位代碼 M5W21-<RUNID>-…（fixture 自行依標記清除；有成員與職掌參照，這裡只回報孤兒）。
   { table: 'organization_units', column: 'code', pattern: 'M5W21-T%', action: 'report' },
+  // W05 員工類別（門市／總部）：測試單位代碼 STT-<runId>-…（測試自行清除；員工的 org_unit_id 為 ON DELETE SET NULL，這裡只回報孤兒）。
+  { table: 'organization_units', column: 'code', pattern: 'STT-T%', action: 'report' },
 ];
 
 // M5 W23／W24（年度行事曆）：標題與假日來源名稱帶「[自動測試]M5W23 」。公司行事有異動紀錄（event_id restrict），sweeper 先刪紀錄再刪行事。
@@ -47,15 +49,11 @@ MARKER_TARGETS.push(
 const M7M8_MARKER = '[自動測試]M7M8 T%';
 MARKER_TARGETS.push(
   { table: 'ga_parts', column: 'name', pattern: M7M8_MARKER, action: 'report' },
-  { table: 'ga_equipment_templates', column: 'name', pattern: M7M8_MARKER, action: 'report' },
-  { table: 'ga_facility_templates', column: 'name', pattern: M7M8_MARKER, action: 'report' },
   { table: 'ga_equipment', column: 'name', pattern: M7M8_MARKER, action: 'report' },
-  { table: 'ga_facilities', column: 'name', pattern: M7M8_MARKER, action: 'report' },
   { table: 'ga_inventory_locations', column: 'name', pattern: M7M8_MARKER, action: 'report' },
   { table: 'ga_service_requests', column: 'title', pattern: M7M8_MARKER, action: 'report' },
-  { table: 'ga_equipment_categories', column: 'code', pattern: 'M7M8T%', action: 'report' },
-  { table: 'ga_facility_categories', column: 'code', pattern: 'M7M8T%', action: 'report' },
-  { table: 'ga_part_categories', column: 'code', pattern: 'M7M8T%', action: 'report' },
+  // 第二批整併：三種舊分類與範本表已退役。測試自建品類（seedItemCategory）名稱帶標記，卡號流水、出庫單、貼標範例圖由 cleanupM7M8 清除，這裡只回報孤兒。
+  { table: 'ga_item_categories', column: 'name', pattern: M7M8_MARKER, action: 'report' },
   { table: 'profiles', column: 'email', pattern: 'm7m8-test-%', action: 'report' },
   // 第 2 批：轉移單、異動紀錄（資產名稱快照帶標記）、匯入批次（檔名帶標記）。異動紀錄不可被一般身分刪除，清除一律由 service role 的 fixture 處理。
   { table: 'maintenance_requests', column: 'title', pattern: M7M8_MARKER, action: 'report' },

@@ -1,7 +1,7 @@
 // 採購單：預計建卡提示與「要建卡的品項不可選只登錄到貨」的送出前檢查（讀資料用服務端；寫入仍走資料庫函式）。
 import { adminClient } from "../server";
 import { grossUnitPriceBase, thresholdsFromSettings, PROPERTY_SETTING_KEYS, type PropertyThresholds } from "./property-rules";
-import { directAssetNeedsCategoryMessage, grossBaseFromInput, noStockBlockMessage, previewCardForItem, type CardCategory, type CardPreview } from "./po-card-rules";
+import { directAssetNotCardMessage, grossBaseFromInput, noStockBlockMessage, previewCardForItem, type CardCategory, type CardPreview } from "./po-card-rules";
 import { GaError, must } from "./server";
 
 export async function loadCardSettings(): Promise<{ thresholds: PropertyThresholds; taxRate: number }> {
@@ -55,7 +55,7 @@ export async function previewStoredItems(poId: string): Promise<Record<string, C
   return (await cardDataForPo(poId)).preview;
 }
 
-/** 已存在的採購單送核准／下訂前檢查：有要建卡的品項選了「只登錄到貨」就擋下；到貨直接建設備卻拿不到資產分類碼的也擋下（422，白話）。 */
+/** 已存在的採購單送核准／下訂前檢查：有要建卡的品項選了「只登錄到貨」就擋下；選「到貨直送門市」的品項若不是卡品項也擋下（422，白話）。 */
 export async function assertStoredItemsCardable(poId: string) {
   const admin: any = adminClient();
   const items = (await must(admin.from("ga_purchase_order_items").select("id,line_no,item_name,part_id,fulfil_mode,quantity,quantity_base,unit_price,unit_price_gross").eq("po_id", poId).in("fulfil_mode", ["NO_STOCK", "DIRECT_ASSET"]))) as any[];
@@ -71,16 +71,16 @@ export async function assertStoredItemsCardable(poId: string) {
       const msg = noStockBlockMessage(i.line_no, i.item_name, i.fulfil_mode, previewCardForItem(part?.category ?? null, base, thresholds));
       if (msg) throw new GaError(422, msg, { code: "NO_STOCK_NEEDS_CARD" });
     } else {
-      const msg = directAssetNeedsCategoryMessage(i.line_no, i.item_name, i.fulfil_mode, !!i.part_id, part?.category ?? null, base, thresholds);
-      if (msg) throw new GaError(422, msg, { code: "CARD_NEEDS_CATEGORY" });
+      const msg = directAssetNotCardMessage(i.line_no, i.item_name, i.fulfil_mode, previewCardForItem(part?.category ?? null, base, thresholds));
+      if (msg) throw new GaError(422, msg, { code: "DIRECT_NOT_CARD" });
     }
   }
 }
 
 /** 新增或修改草稿時（品項內容在請求裡）的檢查。items 為已通過格式驗證的品項內容。
- *  只登錄到貨（NO_STOCK）擋「要建卡」；到貨直接建設備（DIRECT_ASSET）的缺品類問題草稿階段不擋（還能補），送核准、下訂時才擋，見 assertStoredItemsCardable。 */
+ *  只登錄到貨（NO_STOCK）擋「要建卡」；到貨直送門市（DIRECT_ASSET）擋「不是卡品項」（品號沒品類也算）。 */
 export async function assertPayloadItemsCardable(items: Array<Record<string, any>>, priceMode: "EXCL" | "INCL") {
-  const candidates = items.map((it, idx) => ({ it, idx })).filter(({ it }) => it.fulfil_mode === "NO_STOCK" && it.part_id);
+  const candidates = items.map((it, idx) => ({ it, idx })).filter(({ it }) => (it.fulfil_mode === "NO_STOCK" || it.fulfil_mode === "DIRECT_ASSET") && it.part_id);
   if (!candidates.length) return;
   const [{ thresholds, taxRate }, parts] = await Promise.all([loadCardSettings(), loadPartInfos(candidates.map(({ it }) => it.part_id))]);
   for (const { it, idx } of candidates) {
@@ -89,7 +89,14 @@ export async function assertPayloadItemsCardable(items: Array<Record<string, any
     const unit = typeof it.unit === "string" && it.unit.trim() ? it.unit.trim() : part.base_unit;
     const price = Number(it.unit_price ?? 0) || 0;
     const gross = grossBaseFromInput(price, priceMode, taxRate, unit !== part.base_unit, part.purchase_to_base_rate);
-    const msg = noStockBlockMessage(idx + 1, String(it.item_name || part.name || ""), "NO_STOCK", previewCardForItem(part.category, gross, thresholds));
+    const preview = previewCardForItem(part.category, gross, thresholds);
+    const label = String(it.item_name || part.name || "");
+    if (it.fulfil_mode === "DIRECT_ASSET") {
+      const dmsg = directAssetNotCardMessage(idx + 1, label, "DIRECT_ASSET", preview);
+      if (dmsg) throw new GaError(422, dmsg, { code: "DIRECT_NOT_CARD" });
+      continue;
+    }
+    const msg = noStockBlockMessage(idx + 1, label, "NO_STOCK", preview);
     if (msg) throw new GaError(422, msg, { code: "NO_STOCK_NEEDS_CARD" });
   }
 }

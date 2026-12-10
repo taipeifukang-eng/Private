@@ -53,7 +53,7 @@ async function scanGaj(db = devClient()) {
   const out = {};
   for (const [table, col, like] of [
     ['ga_vendors', 'name', `${PREFIX}%`], ['ga_purchase_orders', 'notes', `${PREFIX}%`], ['ga_parts', 'name', `${PREFIX}%`],
-    ['ga_equipment_templates', 'name', `${PREFIX}%`], ['ga_inventory_locations', 'name', `${PREFIX}%`], ['ga_service_requests', 'title', `${PREFIX}%`],
+    ['ga_inventory_locations', 'name', `${PREFIX}%`], ['ga_service_requests', 'title', `${PREFIX}%`],
     ['ga_equipment', 'name', `${PREFIX}%`], ['profiles', 'email', EMAIL_LIKE],
   ]) out[`${table}.${col}`] = (await ids(db, table, col, like)).length;
   const roles = await db.from('roles').select('id').like('code', ROLE_LIKE);
@@ -117,7 +117,9 @@ BEGIN
    WHERE i.vendor_id = ANY (v_vendors) OR EXISTS (SELECT 1 FROM public.ga_purchase_invoice_receipts ir WHERE ir.invoice_id = i.id AND ir.receipt_id = ANY (v_rc));
   SELECT COALESCE(array_agg(id), '{}') INTO v_parts FROM public.ga_parts WHERE name LIKE v_marker;
   SELECT COALESCE(array_agg(id), '{}') INTO v_loc FROM public.ga_inventory_locations WHERE name LIKE v_marker;
-  SELECT COALESCE(array_agg(id), '{}') INTO v_tpl FROM public.ga_equipment_templates WHERE name LIKE v_marker;
+  v_tpl := '{}';
+  -- 整併第二批 M8 會刪掉型號範本表，表在才查。
+  IF to_regclass('public.ga_equipment_templates') IS NOT NULL THEN SELECT COALESCE(array_agg(id), '{}') INTO v_tpl FROM public.ga_equipment_templates WHERE name LIKE v_marker; END IF;
 
   -- 請款單：事件、明細有不可改刪觸發器
   IF COALESCE(array_length(v_pr, 1), 0) > 0 THEN
@@ -144,11 +146,18 @@ BEGIN
   ALTER TABLE public.ga_asset_events DISABLE TRIGGER trg_ga_asset_events_immutable;
   DELETE FROM public.ga_asset_events WHERE asset_id = ANY (v_eq) OR asset_name LIKE v_marker;
   ALTER TABLE public.ga_asset_events ENABLE TRIGGER trg_ga_asset_events_immutable;
+  -- 整併第二批：選卡出庫單（出庫單明細連到設備卡，要先刪）
+  IF to_regclass('public.ga_card_issue_items') IS NOT NULL THEN
+    DELETE FROM public.ga_card_issue_items WHERE equipment_id = ANY (v_eq) OR issue_id IN (SELECT id FROM public.ga_card_issues WHERE request_id = ANY (v_req));
+    DELETE FROM public.ga_card_issues WHERE request_id = ANY (v_req);
+  END IF;
   DELETE FROM public.ga_equipment WHERE id = ANY (v_eq);
+  IF to_regclass('public.ga_asset_code_sequences') IS NOT NULL THEN
   FOR v_c IN SELECT value FROM jsonb_array_elements(v_codes) LOOP
     DELETE FROM public.ga_asset_code_sequences s WHERE s.resource_type = 'EQUIPMENT' AND s.level2_category_code = v_c->>'c' AND s.purchase_date = (v_c->>'d')::date
       AND NOT EXISTS (SELECT 1 FROM public.ga_equipment e WHERE e.deleted_at IS NULL AND e.asset_code LIKE (v_c->>'c') || to_char((v_c->>'d')::date, 'YYYYMMDD') || '%');
   END LOOP;
+  END IF;
 
   -- 配發、進貨、採購單（採購單事件有不可改刪觸發器）
   DELETE FROM public.ga_stock_dispatches WHERE po_item_id = ANY (v_items);
@@ -173,7 +182,7 @@ BEGIN
   DELETE FROM public.ga_inventory_location_parts WHERE location_id = ANY (v_loc) OR part_id = ANY (v_parts);
   DELETE FROM public.ga_inventory_locations WHERE id = ANY (v_loc);
   DELETE FROM public.ga_parts WHERE id = ANY (v_parts);
-  DELETE FROM public.ga_equipment_templates WHERE id = ANY (v_tpl);
+  IF to_regclass('public.ga_equipment_templates') IS NOT NULL THEN DELETE FROM public.ga_equipment_templates WHERE id = ANY (v_tpl); END IF;
   DELETE FROM public.ga_vendors WHERE id = ANY (v_vendors);
 
   -- 測試帳號動過的請款設定（買受人抬頭、統編）：本劇本新建的設定列直接刪回預設，並清除變更紀錄

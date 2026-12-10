@@ -14,7 +14,7 @@ test.beforeAll(async () => {
   await assertGaBaseline();
   const left = await cleanupM7M8();
   if (left.length) throw new Error(`清除上次殘留失敗：${left.join('; ')}`);
-  const made = await setupM7Users(['bare_supervisor', 'bare_area_manager']);
+  const made = await setupM7Users(['bare_supervisor', 'bare_area_manager', 'switch_supervisor', 'switch_area_manager']);
   users = made.users;
   teardownUsers = made.teardown;
   for (const k of Object.keys(users)) apis[k] = await apiForUser(users[k] as any);
@@ -24,15 +24,22 @@ test.afterAll(async () => {
   expect(await teardownUsers(), '清除帳號').toEqual([]);
 });
 
-const OPERATION_FLAGS = ['gaEquipmentCategories', 'gaFacilityCategories', 'gaPartCategories', 'gaParts', 'gaPartCreate', 'gaPartCompat', 'gaEquipmentTemplates', 'gaFacilityTemplates',
-  'gaEquipmentCreate', 'gaFacilityCreate', 'gaEquipmentWarranties', 'gaFacilityWarranties', 'gaEquipmentLabels', 'gaFacilityLabels', 'gaOnboardingReview', 'gaAssetImport'];
+// 第二批整併：設備分類、設施分類、型號範本、相容性、設施新增／保固／標籤等獨立旗標已退場（設施併入設備卡 07），只剩設備與料件的操作類旗標。
+const OPERATION_FLAGS = ['gaParts', 'gaPartCreate', 'gaEquipmentCreate', 'gaEquipmentWarranties', 'gaEquipmentLabels', 'gaOnboardingReview', 'gaAssetImport'];
 
+// 2026-12-01 入口總開關：名單身分要另有 service_center.access 才看得到總務中心；沒有開關（bare_*）時整個總務中心都不出現。
 for (const key of ['bare_supervisor', 'bare_area_manager']) {
+  test(`${key}：沒有入口總開關時 session 沒有 gaCenter、沒有庫存入口`, async () => {
+    const session = await (await apis[key].get('/api/workspace/session')).json();
+    expect(session.capabilities).toMatchObject({ gaCenter: false, gaInventory: false });
+  });
+}
+for (const key of ['switch_supervisor', 'switch_area_manager']) {
   test(`${key}：session 有 gaCenter、選單有服務中心首頁、側欄只有唯讀新版頁面、操作類旗標全為 false`, async () => {
     const res = await apis[key].get('/api/workspace/session');
     expect(res.status()).toBe(200);
     const session = await res.json();
-    expect(session.permissions || []).toEqual([]);
+    expect(session.permissions || []).toEqual(['general_affairs.service_center.access']); // 只有入口總開關這一個權限
     const caps = session.capabilities;
     expect(caps).toMatchObject({ gaCenter: true, gaInventory: true, gaInventoryTransfers: true, gaInventoryLocations: true });
     for (const f of OPERATION_FLAGS) expect(caps[f], `${key} ${f}`).toBe(false);
@@ -61,12 +68,16 @@ for (const key of ['bare_supervisor', 'bare_area_manager']) {
 
 // 煙霧測試：只靠名單身分進得了中心，不代表讀得到需要總務權限的資料或能操作（伺服端授權不看 gaCenter）。
 for (const key of ['bare_supervisor', 'bare_area_manager']) {
-  test(`${key}：需要總務權限的資料與操作 API 仍被擋（料件、設備、設施、調撥建單）`, async () => {
-    // 建立料件、建立設備分類需要總務權限；空內容一律不能成功（不論先被權限還是驗證擋下）
-    for (const p of ['parts', 'categories/equipment']) {
+  test(`${key}：需要總務權限的資料與操作 API 仍被擋（料件、設備卡含設施卡、舊設施與舊 Excel 匯入、調撥建單）`, async () => {
+    // 建立料件、建立設備卡（設施也是設備卡）、舊設施與舊 Excel 匯入需要總務權限；空內容一律不能成功（不論先被權限還是驗證擋下；設施與匯入 API 已停用，回 403 或 410）
+    for (const p of ['parts', 'equipment', 'facilities', 'asset-import/check']) {
       const r = await apis[key].post(`/api/workspace/general-affairs/${p}`, { data: {} });
       expect(r.status(), `${key} POST ${p} -> ${r.status()}`).toBeGreaterThanOrEqual(400);
     }
+    // 設施清冊（設備清冊預帶 07）：只靠名單身分只看得到自己門市的基本欄位，不是整份設備清冊
+    const list = await apis[key].get('/api/workspace/general-affairs/equipment?mgmtCode=07&pageSize=5');
+    if (list.status() === 200) expect((await list.json()).permissions?.seeFull, `${key} 設施清冊不該看到完整欄位`).toBe(false);
+    else expect(list.status()).toBe(403);
     const r = await apis[key].post('/api/workspace/general-affairs/inventory/transfers', { data: {} });
     expect(r.status(), `${key} POST transfers -> ${r.status()}`).toBeGreaterThanOrEqual(400);
   });

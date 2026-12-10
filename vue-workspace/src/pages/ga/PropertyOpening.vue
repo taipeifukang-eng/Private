@@ -15,10 +15,9 @@ const allowed = useGaGuard(props.tab); // 沒有權限時 App.vue 會顯示說�
 const session = useSession();
 const caps = computed(() => session.data?.capabilities as Record<string, boolean> | undefined);
 
-type ItemCat = { id: string; code: string; name: string; mgmt_code: string; default_asset_class_code: string | null; default_useful_life_years: number | null; is_info_storage: boolean; label_spec: string };
+type ItemCat = { id: string; code: string; name: string; mgmt_code: string; default_asset_class_code: string | null; default_useful_life_years: number | null; is_info_storage: boolean; label_spec: string; requires_brand?: boolean; requires_model?: boolean; requires_serial_number?: boolean };
 type Ref = {
   stores: { id: string; store_code: string; store_name: string; short_name: string | null }[];
-  equipmentCategories: { code: string; name: string }[];
   itemCategories: ItemCat[];
   locations: { id: string; code: string | null; name: string }[];
   departments: { id: string; code: string; name: string }[];
@@ -27,7 +26,7 @@ type Ref = {
 };
 type Row = {
   rowNo: number; name: string; quantity: number; ok: boolean; errors: string[]; partCode: string | null; partCreated: boolean; propertyType: string | null;
-  firstPropertyNo: string | null; lastPropertyNo: string | null; firstAssetCode: string | null; lastAssetCode: string | null; holderKind: string | null;
+  firstPropertyNo: string | null; lastPropertyNo: string | null; firstAssetCode: string | null; lastAssetCode: string | null; holderKind: string | null; dposWarning?: string | null;
 };
 type Summary = { total: number; okCount: number; errorCount: number; equipmentCount: number; skippedExamples?: number };
 type Result = { dryRun: boolean; committed: boolean; alreadyImported: boolean; batchId: string | null; fileName: string; canCommit: boolean; summary: Summary; rows: Row[]; todoLink?: { linked: boolean; error?: string } };
@@ -135,13 +134,15 @@ function goConfirm(batchId: string | null) { openGaPage("ga-property-confirm", u
 // ======================= 單筆新增
 const blank = () => ({
   part_code: "", item_category_code: "", name: "", spec: "", brand: "", model: "", serial_number: "", acquired_at: "", amount_gross: "", amount_net: "", quantity: "1",
-  asset_class_code: "", useful_life_years: "", equipment_category_code: "", legacy_property_no: "", location_detail: "", status: "ACTIVE", notes: "", part_category_code: "",
+  asset_class_code: "", useful_life_years: "", legacy_property_no: "", location_detail: "", status: "", notes: "",
 });
 const form = ref(blank());
 const todo = ref<StocktakeTodo | null>(null);
 const todoDoneText = ref("");
 // 盤點補建卡：切到單筆新增並帶入名稱、序號與盤點註記；同一筆待辦不會重複帶入
 function applyTodo(payload: unknown) {
+  // 從「新增設備」頁帶過來：直接切到單筆新增
+  if ((payload as { mode?: string } | undefined)?.mode === "single") mode.value = "single";
   const t = (payload as { stocktakeTodo?: StocktakeTodo } | undefined)?.stocktakeTodo;
   if (!t || typeof t.id !== "string" || todo.value?.id === t.id) return;
   todo.value = t;
@@ -164,6 +165,8 @@ function dropTodo() {
 }
 watch(() => props.tab.payload, (v) => applyTodo(v));
 const where = ref<"store" | "department" | "location">("store");
+// 庫存中只能放庫存位置：改放別處時把狀態還原成自動
+watch(where, (w) => { if (w !== "location" && form.value.status === "IN_STOCK") form.value.status = ""; });
 const place = ref({ store_code: "", department: "", custodian: "", location: "" });
 const singleKey = ref(crypto.randomUUID());
 const preview = ref<Result | null>(null);
@@ -287,7 +290,7 @@ const previewRow = computed(() => preview.value?.rows[0] || null);
                     <td class="mono">{{ r.partCode || "—" }}<span v-if="r.partCreated" class="tag">新建</span></td>
                     <td>{{ r.propertyType ? propertyTypeText(r.propertyType) : "—" }}</td>
                     <td class="mono">{{ numberText(r) }}</td><td class="mono">{{ cardText(r) }}</td>
-                    <td><span v-if="r.ok" class="ok">通過</span><ul v-else class="errs"><li v-for="(m, i) in r.errors" :key="i">{{ m }}</li></ul></td>
+                    <td><span v-if="r.ok" class="ok">通過</span><ul v-else class="errs"><li v-for="(m, i) in r.errors" :key="i">{{ m }}</li></ul><p v-if="r.dposWarning" class="dpos-warn" data-testid="import-dpos-warning">警告：{{ r.dposWarning }}</p></td>
                   </tr>
                   <tr v-if="!shownRows.length"><td colspan="8" class="empty">沒有符合的資料列</td></tr>
                 </tbody>
@@ -315,6 +318,7 @@ const previewRow = computed(() => preview.value?.rows[0] || null);
           </p>
           <fieldset>
             <legend>品項</legend>
+            <p class="hint">設備卡號由系統依「品類代碼＋取得日期＋流水」自動產生，不用填。</p>
             <div class="grid">
               <label>品類（沒有品號時選這個，系統建新品號）
                 <input v-model="form.item_category_code" list="dl-items" placeholder="例如 MONI" autocomplete="off" data-testid="f-category" />
@@ -325,10 +329,11 @@ const previewRow = computed(() => preview.value?.rows[0] || null);
               <label>廠牌<input v-model="form.brand" maxlength="100" /></label>
               <label>型號<input v-model="form.model" maxlength="100" /></label>
               <label>序號（數量 1 才能填）<input v-model="form.serial_number" maxlength="100" /></label>
-              <label>設備分類（用來產生設備卡號）<input v-model="form.equipment_category_code" list="dl-eqcat" autocomplete="off" placeholder="例如 IC01" data-testid="f-eqcat" /></label>
             </div>
             <p v-if="itemCat" class="hint" data-testid="cat-hint">
               {{ itemCat.name }}（管理分類 {{ itemCat.mgmt_code }}）：預設資產分類碼 {{ itemCat.default_asset_class_code || "未設定" }}、預設耐用 {{ itemCat.default_useful_life_years ?? "未設定" }} 年、標籤 {{ LABEL_TEXT[itemCat.label_spec] || itemCat.label_spec }}<template v-if="itemCat.is_info_storage">、資訊儲存設備（至少列管）</template>。
+              <template v-if="itemCat.mgmt_code === '07'">這是設施品類，每一件都會建設備卡。</template>
+              <template v-if="itemCat.requires_brand || itemCat.requires_model || itemCat.requires_serial_number">這個品類要求填：{{ [itemCat.requires_brand && "品牌", itemCat.requires_model && "型號", itemCat.requires_serial_number && "序號（庫存中的卡可先不填）"].filter(Boolean).join("、") }}。</template>
               <template v-if="['03', '04', '05'].includes(itemCat.mgmt_code) && !itemCat.is_info_storage">這個管理分類單件含稅達 20,000 才建設備卡，未達只做數量管理。</template>
             </p>
           </fieldset>
@@ -344,7 +349,7 @@ const previewRow = computed(() => preview.value?.rows[0] || null);
               </label>
               <label>耐用年數（空白＝品類預設）<input v-model="form.useful_life_years" inputmode="decimal" /></label>
               <label>舊財產編號<input v-model="form.legacy_property_no" maxlength="60" /></label>
-              <label>狀態<select v-model="form.status"><option value="ACTIVE">使用中</option><option value="TEMPORARILY_STOPPED">暫停使用</option><option value="SPARE">備品</option><option value="RETIRED">退役</option></select></label>
+              <label>狀態<select v-model="form.status" data-testid="f-status"><option value="">（自動：庫存位置＝庫存中，其餘＝使用中）</option><option value="ACTIVE">使用中</option><option value="IN_STOCK" :disabled="where !== 'location'">庫存中（只能放庫存位置）</option><option value="TEMPORARILY_STOPPED">暫停使用</option><option value="SPARE">備品</option><option value="RETIRED">退役</option></select></label>
             </div>
           </fieldset>
           <fieldset>
@@ -384,7 +389,6 @@ const previewRow = computed(() => preview.value?.rows[0] || null);
       </template>
 
       <datalist id="dl-items"><option v-for="c in ref0?.itemCategories || []" :key="c.id" :value="c.code">{{ c.name }}（{{ c.mgmt_code }}）</option></datalist>
-      <datalist id="dl-eqcat"><option v-for="c in ref0?.equipmentCategories || []" :key="c.code" :value="c.code">{{ c.name }}</option></datalist>
       <datalist id="dl-stores"><option v-for="s in ref0?.stores || []" :key="s.id" :value="s.store_code">{{ storeText(s) }}</option></datalist>
       <datalist id="dl-depts"><option v-for="d in ref0?.departments || []" :key="d.id" :value="d.code">{{ d.name }}</option></datalist>
       <datalist id="dl-locs"><option v-for="l in ref0?.locations || []" :key="l.id" :value="l.code || l.name">{{ l.name }}</option></datalist>
@@ -411,6 +415,7 @@ tr.bad { background: #fdecec; }
 :root[data-theme="dark"] tr.bad { background: #4a1f1f; }
 .ok { color: var(--primary); font-weight: 600; }
 .errs { margin: 0; padding-left: 16px; color: var(--danger); }
+.dpos-warn { margin: 4px 0 0; color: #8a5a00; font-size: 13px; }
 .empty { text-align: center; color: var(--muted); padding: 18px; }
 .mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tag { margin-left: 6px; font-size: 12px; border: 1px solid var(--primary); color: var(--primary); border-radius: 999px; padding: 0 6px; }

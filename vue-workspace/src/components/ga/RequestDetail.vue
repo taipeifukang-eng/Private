@@ -4,12 +4,13 @@ import { api, ApiError } from "../../api";
 import Modal from "../Modal.vue";
 import ResourceAttachmentPanel from "./ResourceAttachmentPanel.vue";
 import RequestStockIssue from "./RequestStockIssue.vue";
+import CardIssuePrintSheet from "./CardIssuePrintSheet.vue";
 import RequestPurchaseReview from "./RequestPurchaseReview.vue";
 import WorkOrderSummary from "./WorkOrderSummary.vue";
 import { openGaPage } from "../../lib/ga";
 import { doneNotice } from "../../../../lib/workspace/general-affairs/notice-rules";
 import { fmtTime } from "../../lib/ga-inventory-stock";
-import { PO_STATUS_LABEL, money, num, reportedBackfilled, reportedDay, storeText, targetText, type CommentView, type EventView, type LinkedOrder, type RequestAbilities, type RequestRow } from "../../lib/ga-requests";
+import { PO_STATUS_LABEL, money, num, reportedBackfilled, reportedDay, storeText, targetText, type CardIssue, type CardIssueRequestInfo, type CommentView, type EventView, type LinkedOrder, type RequestAbilities, type RequestRow } from "../../lib/ga-requests";
 import {
   REJECTION_LABEL, REQUEST_STATUS_LABEL, REQUEST_TYPE_LABEL, RESOURCE_LABEL, ROLE_LABEL, ROUTE_LABEL, SUPPLEMENT_LABEL, acceptConflict, fulfillmentLabel,
 } from "../../../../lib/workspace/general-affairs/request-rules";
@@ -25,6 +26,9 @@ const comments = ref<CommentView[]>([]);
 const abilities = ref<RequestAbilities | null>(null);
 const orders = ref<LinkedOrder[]>([]);
 const fulfillment = ref<any | null>(null);
+// 選卡出庫的出庫單（可列印簽收）；只在料件庫存出庫的需求單才讀。
+const issues = ref<CardIssue[]>([]);
+const issueRequest = ref<CardIssueRequestInfo | null>(null);
 const loading = ref(true);
 const error = ref("");
 const notice = ref("");
@@ -44,10 +48,22 @@ async function load(keepNotice = false) {
     orders.value = res.purchase_orders || [];
     fulfillment.value = res.fulfillment || null;
     stale.value = false;
+    void loadIssues();
   } catch (e) {
     error.value = (e as Error).message;
   } finally {
     loading.value = false;
+  }
+}
+async function loadIssues() {
+  const r = row.value;
+  if (!r || r.resource_type !== "PART" || (r.intake_route && r.intake_route !== "STOCK_ISSUE")) { issues.value = []; return; }
+  try {
+    const res = await api<{ data: { request: CardIssueRequestInfo; issues: CardIssue[] } }>(`general-affairs/requests/${props.requestId}/card-issues`);
+    issues.value = res.data.issues || [];
+    issueRequest.value = res.data.request;
+  } catch {
+    issues.value = [];
   }
 }
 onMounted(() => void load());
@@ -231,6 +247,16 @@ const blockedHint = computed(() => {
         <p v-if="row.temporary_workaround" class="muted">暫時處理：{{ row.temporary_workaround }}</p>
         <p v-if="surface === 'GA_WORKBENCH' && row.internal_note" class="rd-internal" data-testid="detail-internal-note">內部備註（門市看不到）：{{ row.internal_note }}</p>
 
+        <section v-if="issues.length && issueRequest" class="rd-block" data-testid="card-issues">
+          <h3>設備出庫單</h3>
+          <ul class="rd-orders">
+            <li v-for="i in issues" :key="i.id" data-testid="card-issue">
+              <strong>{{ i.issue_no }}</strong>　{{ i.issued_count }} 張設備卡　{{ fmtTime(i.created_at) }}<span v-if="i.created_by_name">　{{ i.created_by_name }}</span>
+              <CardIssuePrintSheet :issue="i" :request="issueRequest" />
+            </li>
+          </ul>
+        </section>
+
         <section v-if="surface === 'GA_WORKBENCH' && (orders.length || fulfillment)" class="rd-block" data-testid="linked-orders">
           <h3>採購單與處理單</h3>
           <p v-if="fulfillment" class="rd-line">料件處理單 {{ fulfillment.fulfillment_no || "" }}：<strong>{{ fulfillmentLabel(fulfillment) }}</strong>（已處理 {{ num(fulfillment.fulfilled_quantity) }} / {{ num(fulfillment.requested_quantity) }} {{ fulfillment.unit }}）<button type="button" data-testid="open-fulfillment" @click="openFulfillment">開啟處理單</button></p>
@@ -329,7 +355,7 @@ const blockedHint = computed(() => {
       </template>
       <div class="dialog-actions"><button type="button" data-testid="detail-close" @click="emit('close')">關閉</button></div>
     </div>
-    <RequestStockIssue v-if="stockOpen && row" :request="row" @close="stockOpen = false" @done="afterSub('庫存出庫完成。')" />
+    <RequestStockIssue v-if="stockOpen && row" :request="row" :can-purchase="!!abilities?.purchaseReview" @close="stockOpen = false" @done="afterSub('庫存出庫完成。')" @purchase="stockOpen = false; reviewOpen = true" />
     <RequestPurchaseReview v-if="reviewOpen && row" :request="row" @close="reviewOpen = false" @done="afterSub('採購評估已儲存。')" />
   </Modal>
 </template>

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
-import { adminDb, assertGaBaseline, cleanupM7M8, m7Code, m7Name, seedLocation, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, m7Code, m7Name, seedLocation, seedPartWithCategory, stores } from '../support/m7m8-fixtures';
 import { callApi, disposePersonas, mkPersona, type Persona } from '../support/gaj-fixtures';
 import { openGaCenter, openGaSide, pageForUser, shell } from '../support/g01-ui';
 import { dialog } from '../support/g12-ui';
@@ -25,7 +25,7 @@ let ga: Persona;
 let oldSm: Persona;
 let newSm: Persona;
 let sid: Record<string, string> = {};
-let eqCat: any;
+let eqPart: any;
 const S = { plan: null as any, planName: '', order: null as any, custody: null as any, emp: null as any, eqNames: [] as string[] };
 
 test.beforeAll(async () => {
@@ -38,14 +38,15 @@ test.beforeAll(async () => {
   ga = await mkPersona('ps_ga', ['general_affairs.service_center.access', 'general_affairs.stocktake.manage', 'general_affairs.stocktake.view', 'general_affairs.equipment.view', 'general_affairs.handover.manage', 'general_affairs.custody.view'], { fullName: 'GAPS 總務' });
   oldSm = await mkPersona('ps_old', ['general_affairs.handover.sign'], { storeCode: 'VW001', fullName: 'GAPS 舊店長' });
   newSm = await mkPersona('ps_new', ['general_affairs.handover.sign'], { fullName: 'GAPS 新店長' });
-  eqCat = (await db().from('ga_equipment_categories').select('id').eq('code', 'IC0201').is('deleted_at', null).single()).data;
+  // 第二批：設備分類已退役，設備卡由品號（品類 MONI 螢幕）建立，卡號由資料庫依品類＋取得日期產生或沿用測試指定值
+  eqPart = await seedPartWithCategory('MONI', 'PS-P');
   // VW001 設備 30 件（含超長名稱）讓清單跨頁，驗證表頭重複與不切斷列；VW002 再放 3 件，盤點表有兩個單位。
   const rows: any[] = [];
   for (let n = 1; n <= 30; n++) {
     const long = n % 7 === 0 ? '（超長名稱測試）多功能事務機含雙面列印網路掃描傳真與裝訂功能組合' : '';
-    rows.push({ store_id: sid.VW001, category_id: eqCat.id, name: m7Name(`PS-${String(n).padStart(2, '0')}${long}`), brand: `品牌${n}`, model: `型號-${n}`, serial_number: `SN${100000 + n}`, asset_code: m7Code(`P${String(n).padStart(2, '0')}`) });
+    rows.push({ store_id: sid.VW001, part_id: eqPart.id, name: m7Name(`PS-${String(n).padStart(2, '0')}${long}`), brand: `品牌${n}`, model: `型號-${n}`, serial_number: `SN${100000 + n}`, asset_code: m7Code(`P${String(n).padStart(2, '0')}`) });
   }
-  for (let n = 1; n <= 3; n++) rows.push({ store_id: sid.VW002, category_id: eqCat.id, name: m7Name(`PS-B${n}`), brand: '品牌B', model: `B-${n}`, asset_code: m7Code(`PB${n}`) });
+  for (let n = 1; n <= 3; n++) rows.push({ store_id: sid.VW002, part_id: eqPart.id, name: m7Name(`PS-B${n}`), brand: '品牌B', model: `B-${n}`, asset_code: m7Code(`PB${n}`) });
   const ins = await db().from('ga_equipment').insert(rows).select('name');
   expect(ins.error, JSON.stringify(ins.error)).toBeNull();
   S.eqNames = (ins.data || []).map((r: any) => r.name);
@@ -305,7 +306,7 @@ test('人員設備交接單列印（既有版面）：資訊、設備清單與�
   expect(e.error, JSON.stringify(e.error)).toBeNull();
   S.emp = e.data;
   const loc = await seedLocation(null, 'PS-HQ');
-  const eqRows = [1, 2, 3, 4, 5, 6].map((n) => ({ store_id: null, inventory_location_id: loc.id, custodian_employee_id: S.emp.id, category_id: eqCat.id, name: m7Name(`PS 總部設備${n}`), brand: 'PS', model: `M${n}`, serial_number: `SNC${n}`, asset_code: m7Code(`PC${n}`) }));
+  const eqRows = [1, 2, 3, 4, 5, 6].map((n) => ({ store_id: null, inventory_location_id: loc.id, custodian_employee_id: S.emp.id, part_id: eqPart.id, name: m7Name(`PS 總部設備${n}`), brand: 'PS', model: `M${n}`, serial_number: `SNC${n}`, asset_code: m7Code(`PC${n}`) }));
   const ins = await db().from('ga_equipment').insert(eqRows);
   expect(ins.error, JSON.stringify(ins.error)).toBeNull();
   const r = await callApi(ga, 'POST', 'custody-handovers', { employee_id: S.emp.id, reason_kind: 'RESIGNATION', note: m7Name('PS 離職交接') });

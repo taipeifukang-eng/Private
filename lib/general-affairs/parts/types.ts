@@ -1,13 +1,4 @@
-export const PART_COMPATIBILITY_TYPES = [
-  'EQUIPMENT_TEMPLATE',
-  'VENDOR_SERIES',
-  'BRAND_MODEL',
-] as const;
-
-export type PartCompatibilityType = typeof PART_COMPATIBILITY_TYPES[number];
-
 export type PartPayload = {
-  category_id: string;
   name: string;
   part_code?: string | null;
   barcode?: string | null;
@@ -26,18 +17,9 @@ export type PartPayload = {
   tags?: string[];
   is_active?: boolean;
   notes?: string | null;
-  equipment_template_id?: string | null;
-};
-
-export type PartCompatibilityPayload = {
-  part_id?: string;
-  compatibility_type: PartCompatibilityType;
-  equipment_template_id?: string | null;
-  vendor_name?: string | null;
-  series_name?: string | null;
-  brand?: string | null;
-  model?: string | null;
-  notes?: string | null;
+  default_warranty_months?: number | null;
+  label_position_note?: string | null;
+  dpos_code?: string | null;
 };
 
 export type PartWarning = {

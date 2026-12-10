@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { gaNavTo, noPageOverflow, openGaCenter, pageFor, sideLabels, visibleHeading } from '../support/g01-ui';
+import { gaNavTo, noPageOverflow, openGaCenter, pageFor, sideLabels, visibleHeading, openGaKind } from '../support/g01-ui';
 
 // M7/M8 第 2 批 G06 冒煙層：設備清冊、新增設備、貼標待辦、貼標複核的導覽進入、標題、主要 API 200、無 pageerror、無水平溢出；
 // 店長只有設備清冊與貼標待辦；沒有權限的帳號看不到入口。只讀測試：不建立任何資料。
@@ -14,7 +14,7 @@ test('總務：側欄「設備清冊」「新增設備」開新版頁籤，「�
     await expect(visibleHeading(page, '設備清冊')).toBeVisible();
     await expect(page.getByRole('button', { name: '新增設備' }).locator('visible=true')).toBeVisible();
     await expect(page.getByRole('list', { name: '設備統計' }).locator('visible=true')).toBeVisible();
-    await gaNavTo(page, '新增設備', '設備管理');
+    await openGaKind(page, 'ga-equipment-create'); // 整併第一批：選單已拿掉入口，改用深連結
     await expect(visibleHeading(page, '新增設備')).toBeVisible();
     await gaNavTo(page, '貼標待辦');
     await expect(visibleHeading(page, '貼標待辦')).toBeVisible();

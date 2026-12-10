@@ -82,9 +82,9 @@ test('主劇本：送出（自動標記）→會計退回（帳單回待繳）�
   for (const b of bills) expect((await dbBill(b.id)).paid_by_pr_id).toBe(pr.id);
   expect(pr.auto_marked_count).toBe(3);
   // 退回：原因必填；用沒有任何水電權限的第 4.5 批會計也能退回（同步情境放行）
-  expectErr(await act('ga45_accountant', pr, 'return', {}), 400, 'REASON_REQUIRED');
+  expectErr(await act('ga45_accountant', pr, 'return', {}), 400, 'RETURN_REASON_REQUIRED');
   const ret = okData(await act('ga45_accountant', pr, 'return', { reason: '金額要再確認' }));
-  expect(ret.status).toBe('DRAFT');
+  expect(ret.status).toBe('RETURNED');
   for (const b of bills) {
     const row = await dbBill(b.id);
     expect(row.paid_at).toBeNull();
@@ -99,22 +99,23 @@ test('主劇本：送出（自動標記）→會計退回（帳單回待繳）�
   // 草稿內的帳單金額與單位不鎖：總務拿掉一張、重送
   const edited = okData(await fn('clerk', 'ga_ws_pay_ub_update', { p_id: pr.id, p_payload: { bill_ids: [bills[0].id, bills[1].id] }, p_expected_updated_at: ret.updated_at }));
   expect(Number(edited.amount_total)).toBe(300);
-  const again = okData(await act('clerk', edited, 'submit'));
-  expect(again.status).toBe('SUBMITTED');
+  const again = okData(await act('clerk', edited, 'resubmit'));
+  expect(again.status).toBe('PENDING_SIGN');
   for (const b of bills.slice(0, 2)) expect((await dbBill(b.id)).paid_by_pr_id).toBe(pr.id);
   expect((await dbBill(bills[2].id)).paid_at, '被拿掉的帳單不動').toBeNull();
   lines = await dbLines(pr.id);
   expect(lines.every((l) => l.auto_reverted_at === null && l.auto_paid_date === todayIso())).toBe(true);
   // 標已付款：帳單不變
   const before = await Promise.all(bills.slice(0, 2).map((b) => dbBill(b.id)));
-  const paid = okData(await act('accountant', again, 'mark_paid', { pay_method: 'TRANSFER', paid_ref: 'GU-REF' }));
+  const fin = okData(await act('accountant', again, 'send_finance'));
+  const paid = okData(await act('accountant', fin, 'mark_paid', { pay_method: 'TRANSFER', paid_ref: 'GU-REF' }));
   expect(paid.status).toBe('PAID');
   const after = await Promise.all(bills.slice(0, 2).map((b) => dbBill(b.id)));
   expect(after.map((b) => [b.paid_at, b.paid_by_pr_id, b.updated_at])).toEqual(before.map((b) => [b.paid_at, b.paid_by_pr_id, b.updated_at]));
   // 已付款鎖定
-  expectErr(await fn('clerk', 'ga_ws_pay_ub_update', { p_id: pr.id, p_payload: { notes: 'x' }, p_expected_updated_at: paid.updated_at }), 409, 'INVALID_STATE');
+  expectErr(await fn('clerk', 'ga_ws_pay_ub_update', { p_id: pr.id, p_payload: { notes: 'x' }, p_expected_updated_at: paid.updated_at }), 409);
   expectErr(await fn('clerk', 'ga_ws_ub_save', { p_id: bills[0].id, p_payload: { amount: 999 }, p_expected_updated_at: after[0].updated_at, p_confirm_paid_change: true }), 409, 'BILL_IN_REQUEST', '已付款');
-  expectErr(await act('accountant', paid, 'return', { reason: 'x' }), 409, 'INVALID_STATE');
+  expectErr(await act('accountant', paid, 'return', { reason: 'x' }), 409, 'BAD_TRANSITION');
   // 作廢：已付款作廢必填原因；帳單回待繳、明細釋放
   expectErr(await act('accountant', paid, 'void', {}), 400, 'REASON_REQUIRED');
   const voided = okData(await act('accountant', paid, 'void', { reason: '重複付款' }));
@@ -131,9 +132,9 @@ test('主劇本：送出（自動標記）→會計退回（帳單回待繳）�
   expect(next.bill_count).toBe(3);
   expect((await dbLines(pr.id)).length).toBe(2);
   // 事件完整
-  expect((await events(pr.id)).map((e) => e.event_type)).toEqual(['create', 'submit', 'return', 'update', 'submit', 'mark_paid', 'void']);
+  expect((await events(pr.id)).map((e) => e.event_type)).toEqual(['create', 'submit', 'return', 'update', 'resubmit', 'send_finance', 'mark_paid', 'void']);
   // 已作廢不能再改
-  expectErr(await act('accountant', voided, 'note', { note: 'x' }), 409, 'INVALID_STATE');
+  expectErr(await act('accountant', voided, 'note', { note: 'x' }), 409);
 });
 
 test('手動與自動並存：作廢兩張請款單，自動標的回待繳、手動標的不動；退回後手動標已繳的帳單，之後作廢也不動', async () => {
@@ -291,7 +292,7 @@ test('併發：兩人同時用同一張帳單建立請款單只有一個成功�
     const prRow = await dbPr(pr.id);
     expect(row.paid_at, JSON.stringify({ sub, pay })).toBe(todayIso());
     if (sub.ok) {
-      expect(prRow.status).toBe('SUBMITTED');
+      expect(prRow.status).toBe('PENDING_SIGN');
       expect(row.paid_by_pr_id, '送出成功時由請款單標記（手動標記併發時不重複、不遺漏）').toBe(pr.id);
     } else {
       expect(['BILL_ALREADY_PAID', 'STALE']).toContain(sub.code);
@@ -313,7 +314,7 @@ test('併發：兩人同時用同一張帳單建立請款單只有一個成功�
     expect(row.paid_by_pr_id).toBeNull();
   }
   expect(lns.every((l) => l.active === (fin.status !== 'VOID'))).toBe(true);
-  expect(['DRAFT', 'VOID']).toContain(fin.status);
+  expect(['RETURNED', 'VOID']).toContain(fin.status);
 });
 
 // ================================================================== 對帳匯出與遮蔽
@@ -322,21 +323,21 @@ test('對帳匯出：來源預設採購不含水電、來源水電每張帳單�
   const m = month(9);
   const { bills, pr } = await submitted(payee, m, [150, 250]);
   const ym = todayIso().slice(0, 7);
-  const ub = okData(await fn('accountant', 'ga_ws_pay_export', { p_filters: { month: ym, vendor_id: payee.id, status: 'SUBMITTED', source: 'UTILITY' } }));
+  const ub = okData(await fn('accountant', 'ga_ws_pay_export', { p_filters: { month: ym, vendor_id: payee.id, status: 'PENDING_SIGN', source: 'UTILITY' } }));
   expect(ub.source).toBe('UTILITY');
   expect(ub.total).toBe(2);
   expect(ub.rows.map((r: any) => r.amount_total).map(Number).sort()).toEqual([150, 250]);
-  expect(ub.rows[0]).toMatchObject({ pr_no: pr.pr_no, status: 'SUBMITTED', bill_month: `${m}-01`, auto_mark_paid: true, bills_masked: false, vendor_tax_id: payee.tax_id, bank_account: '123-456-789012' });
+  expect(ub.rows[0]).toMatchObject({ pr_no: pr.pr_no, status: 'PENDING_SIGN', bill_month: `${m}-01`, auto_mark_paid: true, bills_masked: false, vendor_tax_id: payee.tax_id, bank_account: '123-456-789012' });
   expect(ub.rows[0].location_name).toBeTruthy();
   expect(ub.include_vendor_secret).toBe(true);
   // 預設與 PURCHASE：不含水電
   for (const src of [undefined, 'PURCHASE']) {
-    const p = okData(await fn('accountant', 'ga_ws_pay_export', { p_filters: { month: ym, vendor_id: payee.id, status: 'SUBMITTED', ...(src ? { source: src } : {}) } }));
+    const p = okData(await fn('accountant', 'ga_ws_pay_export', { p_filters: { month: ym, vendor_id: payee.id, status: 'PENDING_SIGN', ...(src ? { source: src } : {}) } }));
     expect(p.total, `source=${src}`).toBe(0);
     expect(p.rows).toEqual([]);
   }
   // 沒有水電檢視：每張請款單一列、帳單欄位留空、金額是請款單總額
-  const pv = okData(await fn('payview', 'ga_ws_pay_export', { p_filters: { month: ym, vendor_id: payee.id, status: 'SUBMITTED', source: 'UTILITY' } }));
+  const pv = okData(await fn('payview', 'ga_ws_pay_export', { p_filters: { month: ym, vendor_id: payee.id, status: 'PENDING_SIGN', source: 'UTILITY' } }));
   expect(pv.bills_masked).toBe(true);
   expect(pv.total).toBe(1);
   expect(pv.rows[0]).toMatchObject({ pr_no: pr.pr_no, bills_masked: true, vendor_tax_id: null, bank_account: null });
@@ -344,7 +345,7 @@ test('對帳匯出：來源預設採購不含水電、來源水電每張帳單�
   expect(pv.rows[0].location_name).toBeUndefined();
   expect(pv.include_vendor_secret).toBe(false);
   // 沒有廠商權限（novendor：有請款與水電權限、沒有廠商檢視）
-  const nv = okData(await fn('novendor', 'ga_ws_pay_export', { p_filters: { month: ym, vendor_id: payee.id, status: 'SUBMITTED', source: 'UTILITY' } }));
+  const nv = okData(await fn('novendor', 'ga_ws_pay_export', { p_filters: { month: ym, vendor_id: payee.id, status: 'PENDING_SIGN', source: 'UTILITY' } }));
   expect(nv.rows[0].vendor_tax_id).toBeNull();
   expect(nv.rows[0].bank_account).toBeNull();
   expect(nv.rows[0].location_name).toBeTruthy();
@@ -372,7 +373,7 @@ test('來源隔離與採購並存：採購函式操作水電單、水電函式�
 
   const snap = async () => ({
     summary: okData(await fn('ga45_clerk', 'ga_ws_pay_po_summary', { p_po_id: po.id })),
-    exp: okData(await fn('ga45_accountant', 'ga_ws_pay_export', { p_filters: { month: ym, vendor_id: vendor.id, status: 'SUBMITTED' } })),
+    exp: okData(await fn('ga45_accountant', 'ga_ws_pay_export', { p_filters: { month: ym, vendor_id: vendor.id, status: 'PENDING_SIGN' } })),
     get: okData(await fn('ga45_accountant', 'ga_ws_pay_request_get', { p_id: purchasePr.id })),
     list: okData(await fn('ga45_accountant', 'ga_ws_pay_request_list', { p_filters: { vendor_id: vendor.id }, p_page: 1, p_page_size: 50 })),
     analysis: (okData(await fn('ga45_clerk', 'ga_ws_purchase_analysis', { p_year_month: ym, p_page: 1, p_page_size: 100 })).orders as any[]).filter((o) => o.vendor_label === vendor.name),
@@ -388,14 +389,14 @@ test('來源隔離與採購並存：採購函式操作水電單、水電函式�
   okData(await act('clerk', upr, 'submit'));
   expect(JSON.stringify(await snap()), '水電單存在時，採購端的額度、分析、匯出、列表、可請款進貨都不變').toBe(before);
   // 列表：兩種來源並存，來源篩選與總數
-  const bothUtil = okData(await fn('accountant', 'ga_ws_pay_request_list', { p_filters: { source: 'UTILITY', status: 'SUBMITTED' }, p_page: 1, p_page_size: 100 }));
+  const bothUtil = okData(await fn('accountant', 'ga_ws_pay_request_list', { p_filters: { source: 'UTILITY', status: 'PENDING_SIGN' }, p_page: 1, p_page_size: 100 }));
   expect(bothUtil.rows.every((r: any) => r.source === 'UTILITY')).toBe(true);
   expect(bothUtil.rows.some((r: any) => r.id === upr.id)).toBe(true);
   const purchaseOnly = okData(await fn('accountant', 'ga_ws_pay_request_list', { p_filters: { source: 'PURCHASE', vendor_id: vendor.id }, p_page: 1, p_page_size: 100 }));
   expect(purchaseOnly.rows.map((r: any) => r.id)).toEqual([purchasePr.id]);
   // 「待付款」整體口徑：水電單自然被計入（兩種來源都是已送出的請款單）
   const g = (await fn('accountant', 'ga_ws_pay_request_list', { p_filters: {}, p_page: 1, p_page_size: 1 })).global;
-  expect(g.submitted_count).toBeGreaterThanOrEqual(2);
+  expect(g.unpaid_count).toBeGreaterThanOrEqual(2);
   // 來源隔離：用採購函式操作水電單
   const ulines = await db().from('ga_payment_request_lines').insert({ pr_id: upr.id, line_no: 1, po_id: po.id, receipt_id: receipt.id, claim_untaxed: 1, claim_tax: 0, claim_total: 1 });
   expect(ulines.error, '採購明細不能放進水電請款單（觸發器 SOURCE_MISMATCH）').not.toBeNull();

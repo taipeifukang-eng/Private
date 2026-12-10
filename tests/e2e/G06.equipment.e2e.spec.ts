@@ -1,9 +1,9 @@
 import { expect, type Page, test } from '@playwright/test';
 import {
-  adminDb, apiForUser, assertGaBaseline, cleanupM7M8, m7Name, row, rowsWhere, seedCategory, seedEquipment, seedEquipmentTemplate, seedFacility, seedPart, seedRepairRequest, setupM7Users, stores,
+  adminDb, apiForUser, assertGaBaseline, cleanupM7M8, m7Name, row, rowsWhere, seedEquipment, seedFacilityCard, seedItemCategory, seedPartWithCategory, seedRepairRequest, setupM7Users, stores,
   type M7User,
 } from '../support/m7m8-fixtures';
-import { gaNavTo, noPageOverflow, openGaCenter, pageFor, pageForUser } from '../support/g01-ui';
+import { gaNavTo, noPageOverflow, openGaCenter, pageFor, pageForUser, openGaKind } from '../support/g01-ui';
 import { makePng } from '../support/png';
 import { apiAs } from '../support/auth';
 
@@ -11,9 +11,8 @@ import { apiAs } from '../support/auth';
 // 桌機 1440 與手機 390 各跑一次；店長一律是真正的 store_manager 角色（VW001），總務是 ga_works。
 let users: Record<string, M7User> = {};
 let teardownUsers: () => Promise<string[]> = async () => [];
-let eqCat: { id: string; code: string; name: string };
-let facCat: { id: string };
-let partCat: { id: string };
+// 第二批整併：設備卡由品號建立（品類在品號上），沒有設備分類、設施分類、型號範本；測試用既有品類 MONI（01 螢幕）、PAPR（03 紙）、SIGN（07 招牌）。
+const EQ_CAT = 'MONI';
 
 test.beforeAll(async () => {
   test.setTimeout(240_000);
@@ -23,9 +22,6 @@ test.beforeAll(async () => {
   const s = await setupM7Users(['real_store_manager']);
   users = s.users;
   teardownUsers = s.teardown;
-  eqCat = await seedCategory('equipment', 'EC');
-  facCat = await seedCategory('facility', 'FC');
-  partCat = await seedCategory('part', 'PC');
 });
 test.afterAll(async () => {
   expect(await cleanupM7M8(), '清除總務測試資料').toEqual([]);
@@ -58,60 +54,26 @@ const managerState = async () => {
 };
 const png = () => makePng({ width: 120, height: 80, inkPixels: 20 });
 
-test('G07 新增設備畫面：驗證提示、一次 3 台各自獨立、離開前有未儲存內容會確認', async ({ browser }, testInfo) => {
+test('G07 新增設備畫面（整併第一批 A1）：只剩說明與按鈕，按下去直接到期初建檔的單筆新增，不再有建設備的表單', async ({ browser }, testInfo) => {
   const { ctx: c, page, errors } = await pageFor(browser, 'ga_works', testInfo);
   try {
     await openGaCenter(page);
-    await gaNavTo(page, '新增設備', '設備管理');
+    await openGaKind(page, 'ga-equipment-create'); // 整併第一批：選單已拿掉入口，改用深連結
     await expect(heading(page, '新增設備')).toBeVisible();
-    const form = page.locator('form.ga-create:visible');
-    // 缺欄位會在畫面上提示，不送出
-    await form.getByRole('button', { name: '新增設備' }).click();
-    await expect(form.getByText('請選擇門市')).toBeVisible();
-    await expect(form.getByText('請選擇設備分類')).toBeVisible();
-    await expect(form.getByText('請輸入設備名稱')).toBeVisible();
-    await form.getByLabel('新增數量').fill('101');
-    await form.getByRole('button', { name: '新增設備' }).click();
-    await expect(form.getByText('新增數量必須是 1 至 100 的整數')).toBeVisible();
-    // 填寫
-    await form.getByRole('combobox', { name: /所屬門市/ }).fill('ZT04');
-    await form.getByRole('option').filter({ hasText: 'ZT04' }).first().getByRole('button').click();
-    await pickCategory(page, form, '設備分類', eqCat.code);
-    const name = m7Name('E2E-新增');
-    await form.getByLabel('設備名稱').fill(name);
-    await form.getByLabel('品牌', { exact: true }).fill('E2E品牌');
-    await form.getByLabel('放置位置').fill('收銀台旁');
-    await form.getByLabel('購買金額（每台）').fill('4500');
-    await form.getByLabel('購買來源／供應商').fill('某供應商');
-    await form.getByLabel('新增數量').fill('3');
-    // 一次多台不能指定同一個資產編號
-    await form.getByLabel('資產編號').fill('SAME-CODE');
-    await form.getByRole('button', { name: '新增設備' }).click();
-    await expect(form.getByText('一次新增多台時不能指定同一個資產編號')).toBeVisible();
-    await form.getByLabel('資產編號').fill('');
-    // 離開前確認：有未儲存內容時關閉頁籤會跳出確認
-    await page.getByRole('button', { name: '關閉 新增設備' }).click();
-    await expect(page.getByText('以下工作尚未儲存')).toBeVisible();
-    await page.getByRole('button', { name: '繼續編輯' }).click();
-    await expect(form.getByLabel('設備名稱')).toHaveValue(name);
-    await form.getByRole('button', { name: '新增設備' }).click();
-    await expect(notice(page, '已新增 3 台設備')).toBeVisible();
-    const created = await rowsWhere('ga_equipment', 'name', name);
-    expect(created).toHaveLength(3);
-    expect(new Set(created.map((r) => r.qr_token)).size).toBe(3);
-    expect(created[0]).toMatchObject({ brand: 'E2E品牌', location_detail: '收銀台旁', purchase_amount: 4500 });
-    expect(created[0].specs.purchase_source_supplier).toBe('某供應商');
-    // 儲存後頁籤不再顯示未儲存標記
-    await expect(page.getByLabel('尚未儲存')).toHaveCount(0);
+    await expect(page.getByText('新增設備請改用「商品與財產 → 期初建檔」的單筆新增，才會有品號與財產編號。').locator('visible=true')).toBeVisible();
+    await expect(page.locator('form.ga-create:visible')).toHaveCount(0);
+    // ga_works 沒有「期初建檔」權限（general_affairs.property.manage）：按鈕停用並說明；有權限者按下去到單筆新增，見 GAC1 劇本。
+    await expect(page.getByTestId('go-property-opening').locator('visible=true')).toBeDisabled();
+    await expect(page.getByText('你目前沒有期初建檔的使用權限，請聯絡總務主管開通。').locator('visible=true')).toBeVisible();
     expect(await noPageOverflow(page)).toBe(true);
-    expect(errors.filter((e) => !/status of 400/.test(e))).toEqual([]);
+    expect(errors).toEqual([]);
   } finally {
     await c.close();
   }
 });
 
 test('G06 設備清冊畫面：搜尋（含逗號括號）、詳情、編輯只送有改的欄位（供應商與保固申請方式保留）、改資產編號提醒標籤重印、離開未儲存的編輯要確認', async ({ browser }, testInfo) => {
-  const eq = await seedEquipment('ZT04', eqCat.id, 'E2E-編輯', {
+  const eq = await seedEquipment('ZT04', EQ_CAT, 'E2E-編輯', {
     asset_code: `E2E-AC-${Date.now()}`, location_detail: '倉庫', has_warranty: true, warranty_end_date: '2031-05-05', purchase_amount: 1200, notes: '舊備註',
     specs: { entry_mode: 'NEW_PURCHASE', purchase_source_supplier: '原廠直營', warranty_claim_method: 'ONLINE_REGISTRATION', warranty_claim_notes: null },
   });
@@ -135,7 +97,7 @@ test('G06 設備清冊畫面：搜尋（含逗號括號）、詳情、編輯只�
     await dialog(page).getByRole('button', { name: '取消' }).click();
     await expect(dialog(page)).toContainText('有尚未儲存的修改');
     await dialog(page).getByRole('button', { name: '繼續編輯' }).click();
-    await dialog(page).getByLabel('資產編號').fill(`${eq.asset_code}-NEW`);
+    await dialog(page).getByLabel('設備卡號').fill(`${eq.asset_code}-NEW`);
     await dialog(page).getByRole('button', { name: '儲存' }).click();
     await expect(notice(page, `已儲存設備「${eq.name}」`)).toBeVisible();
     await expect(notice(page, '已印出的 QR 標籤編號要重新列印')).toBeVisible();
@@ -160,7 +122,7 @@ test('G06 設備清冊畫面：搜尋（含逗號括號）、詳情、編輯只�
 });
 
 test('Q10／Q8 畫面：有未結案單時刪除被擋並顯示張數、可改為報廢；報廢後總務恢復使用並沿用原 QR；更正所屬門市（原因必填、寫異動紀錄）；結案後可刪除', async ({ browser }, testInfo) => {
-  const eq = await seedEquipment('ZT04', eqCat.id, 'E2E-刪除');
+  const eq = await seedEquipment('ZT04', EQ_CAT, 'E2E-刪除');
   const req = await seedRepairRequest('ZT04', { equipmentId: eq.id }, 'E2E-open', 'IN_PROGRESS', users.real_store_manager.id);
   const token = eq.qr_token;
   const { ctx: c, page, errors } = await pageFor(browser, 'ga_works', testInfo);
@@ -223,8 +185,8 @@ test('Q10／Q8 畫面：有未結案單時刪除被擋並顯示張數、可改�
 });
 
 test('Q5 店長看設備清冊：只有自己門市設備的基本資料（沒有金額、供應商、備註、序號），沒有新增、編輯、刪除；他店設備看不到；手機是一筆一張卡片', async ({ browser }, testInfo) => {
-  const mine = await seedEquipment('VW001', eqCat.id, 'E2E-店長', { serial_number: 'SN-E2E-秘', purchase_amount: 77777, notes: '內部備註-秘', specs: { purchase_source_supplier: '秘密供應商' }, area: '賣場', location_detail: '大門口' });
-  const theirs = await seedEquipment('ZT01', eqCat.id, 'E2E-他店');
+  const mine = await seedEquipment('VW001', EQ_CAT, 'E2E-店長', { serial_number: 'SN-E2E-秘', purchase_amount: 77777, notes: '內部備註-秘', specs: { purchase_source_supplier: '秘密供應商' }, area: '賣場', location_detail: '大門口' });
+  const theirs = await seedEquipment('ZT01', EQ_CAT, 'E2E-他店');
   const { ctx: c, page, errors } = await pageForUser(browser, await managerState(), testInfo);
   try {
     await openGaCenter(page);
@@ -260,8 +222,8 @@ test('Q5 店長看設備清冊：只有自己門市設備的基本資料（沒�
 });
 
 test('貼標流程：店長手機逐台上傳設備照與貼標照（設備與設施）→ 總務複核退回（必填原因）→ 店長看到原因兩張都重傳 → 總務通過 → 完成；店長沒有複核頁', async ({ browser }, testInfo) => {
-  const eq = await seedEquipment('VW001', eqCat.id, 'E2E-貼標設備');
-  const fac = await seedFacility('VW001', facCat.id, 'E2E-貼標設施');
+  const eq = await seedEquipment('VW001', EQ_CAT, 'E2E-貼標設備');
+  const fac = await seedFacilityCard('VW001', 'E2E-貼標設施');
   const state = await managerState();
   const mgr = await pageForUser(browser, state, testInfo);
   const ga = await pageFor(browser, 'ga_works', testInfo);
@@ -272,7 +234,7 @@ test('貼標流程：店長手機逐台上傳設備照與貼標照（設備與�
     await expect(heading(mgr.page, '貼標待辦')).toBeVisible();
     const card = (p: Page, name: string) => p.locator('[data-testid="onb-card"]:visible', { hasText: name });
     await expect(card(mgr.page, eq.name)).toBeVisible();
-    await expect(card(mgr.page, fac.name)).toContainText('設施');
+    await expect(card(mgr.page, fac.name)).toBeVisible(); // 設施也是設備卡（07），貼標待辦一律顯示「設備」
     await expect(card(mgr.page, eq.name)).toContainText('第 1 步');
     // 店長沒有複核頁
     await expect(mgr.page.locator('[data-testid="ga-shell"]:visible aside .ga-link', { hasText: '貼標複核' })).toHaveCount(0);
@@ -291,7 +253,7 @@ test('貼標流程：店長手機逐台上傳設備照與貼標照（設備與�
     await expect(card(mgr.page, eq.name)).toHaveCount(0); // 已離開「待我處理」
     await upload(fac.name, '接著請上傳貼標位置照片');
     await upload(fac.name, '等總務複核');
-    expect((await row('ga_facilities', fac.id)).onboarding_status).toBe('PENDING_GA_REVIEW');
+    expect((await row('ga_equipment', fac.id)).onboarding_status).toBe('PENDING_GA_REVIEW');
     expect(await noPageOverflow(mgr.page)).toBe(true);
 
     // 總務：貼標複核
@@ -312,7 +274,7 @@ test('貼標流程：店長手機逐台上傳設備照與貼標照（設備與�
     await rcard(fac.name).getByRole('button', { name: '通過' }).click();
     await dialog(ga.page).getByRole('button', { name: '確認通過' }).click();
     await expect(notice(ga.page, '已通過')).toBeVisible();
-    expect((await row('ga_facilities', fac.id)).onboarding_status).toBe('COMPLETED');
+    expect((await row('ga_equipment', fac.id)).onboarding_status).toBe('COMPLETED');
 
     // 店長：看到退回原因，兩張都要重傳
     await mgr.page.getByRole('tab', { name: '等總務複核' }).click();
@@ -345,7 +307,7 @@ test('貼標流程：店長手機逐台上傳設備照與貼標照（設備與�
 });
 
 test('解讀 (d) 料件列表：手機（390）一筆一張卡片、操作按鈕在卡片底部且高度不小於 44px、不水平捲動；桌機維持表格', async ({ browser }, testInfo) => {
-  const part = await seedPart(partCat.id, 'E2E-卡片料件', { brand: '卡片品牌', model: '卡片型號', specification: '卡片規格' });
+  const part = await seedPartWithCategory('PAPR', 'E2E-卡片料件', { brand: '卡片品牌', model: '卡片型號', specification: '卡片規格' });
   const { ctx: c, page, errors } = await pageFor(browser, 'ga_works', testInfo);
   try {
     await openGaCenter(page);
@@ -373,36 +335,26 @@ test('解讀 (d) 料件列表：手機（390）一筆一張卡片、操作按鈕
   }
 });
 
-test('編輯料件、編輯公司設備型號：已有分類在子層時也要顯示分類名稱（不是搜尋框提示、沒有自動展開的選單），不改分類直接儲存分類不變', async ({ browser }, testInfo) => {
-  const pParent = await seedCategory('part', 'PPAR');
-  const pChild = await seedCategory('part', 'PCHD', { parent_id: pParent.id });
-  const part = await seedPart(pChild.id, 'E2E-分類顯示料件');
-  const eParent = await seedCategory('equipment', 'TPAR');
-  const eChild = await seedCategory('equipment', 'TCHD', { parent_id: eParent.id });
-  const tpl = await seedEquipmentTemplate(eChild.id, 'E2E-分類顯示型號');
+test('編輯料件：品號的品類要顯示在「品類與品號」區（品號不能改品類），不改分類直接儲存，品號與品類都不變（PATCH 不送 item_category_id）', async ({ browser }, testInfo) => {
+  // 第二批整併：料件分類（含子層）與公司設備型號（範本）已退場，品類由品號帶出；品牌、型號、保固月數、貼標說明都在品號上。
+  const cat = await seedItemCategory('E2E-品類顯示', { mgmt_code: '03' });
+  const part = await seedPartWithCategory(cat.id, 'E2E-品類顯示料件');
   const { ctx: c, page, errors } = await pageFor(browser, 'ga_works', testInfo);
   try {
     await openGaCenter(page);
-    // 料件
     await gaNavTo(page, '料件列表', '料件管理');
     await searchBox(page).fill(part.name);
     await page.locator('tr:visible, li.part-card:visible', { hasText: part.name }).getByRole('button', { name: '編輯', exact: true }).click();
     await expect(dialog(page).getByRole('heading', { name: '編輯料件' })).toBeVisible();
-    await expect(dialog(page).locator('.cat-selected')).toContainText(pChild.name);
-    await expect(dialog(page).getByRole('combobox', { name: /料件分類/ })).toHaveCount(0);
-    await expect(dialog(page).locator('.cat-pop')).toHaveCount(0);
-    await dialog(page).getByLabel('品牌', { exact: true }).fill('分類顯示品牌');
+    await expect(dialog(page).getByTestId('part-code-final')).toContainText(part.part_code);
+    await expect(dialog(page).getByTestId('part-code-final')).toContainText(cat.name);
+    await expect(dialog(page).getByTestId('part-item-category')).toHaveCount(0); // 已有新品號：不能改品類
+    await dialog(page).getByLabel('品牌', { exact: true }).fill('品類顯示品牌');
     const patch = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().includes(`/parts/${part.id}`));
     await dialog(page).getByRole('button', { name: '儲存' }).click();
-    expect((await patch).postDataJSON().category_id).toBe(pChild.id); // 料件編輯本來就整份送出：送的是原本的分類，沒有被清掉或改掉
+    expect(Object.keys((await patch).postDataJSON())).not.toContain('item_category_id');
     await expect(notice(page, `已儲存料件「${part.name}」`)).toBeVisible();
-    expect(await row('ga_parts', part.id)).toMatchObject({ category_id: pChild.id, brand: '分類顯示品牌' });
-    // 公司設備型號
-    await gaNavTo(page, '公司設備型號', '設備管理');
-    await page.locator('tr:visible, li:visible', { hasText: tpl.name }).getByRole('button', { name: '編輯', exact: true }).first().click();
-    await expect(dialog(page).locator('.cat-selected')).toContainText(eChild.name);
-    await expect(dialog(page).getByRole('combobox', { name: /設備分類/ })).toHaveCount(0);
-    await expect(dialog(page).locator('.cat-pop')).toHaveCount(0);
+    expect(await row('ga_parts', part.id)).toMatchObject({ item_category_id: cat.id, part_code: part.part_code, brand: '品類顯示品牌' });
     expect(errors).toEqual([]);
   } finally {
     await c.close();
@@ -410,7 +362,7 @@ test('編輯料件、編輯公司設備型號：已有分類在子層時也要�
 });
 
 test('B9 畫面：有進行中轉移單時，編輯畫面的報廢／退役選項停用並提示（附轉移單連結）、刪除對話框的「改為報廢」停用並提示；取消轉移單後恢復可用', async ({ browser }, testInfo) => {
-  const eq = await seedEquipment('ZT04', eqCat.id, 'E2E-B9');
+  const eq = await seedEquipment('ZT04', EQ_CAT, 'E2E-B9');
   await seedRepairRequest('ZT04', { equipmentId: eq.id }, 'E2E-B9open', 'IN_PROGRESS', users.real_store_manager.id);
   const api = await apiAs('ga_works');
   const toStore = (await stores()).VW002.id;
@@ -432,7 +384,7 @@ test('B9 畫面：有進行中轉移單時，編輯畫面的報廢／退役選�
     await expect(status.locator('option[value="TEMPORARILY_STOPPED"]')).toHaveJSProperty('disabled', false);
     const hint = dialog(page).getByTestId('status-locked-hint');
     await expect(hint).toContainText(t.transfer_no);
-    await expect(hint.getByRole('link', { name: '到轉移單取消' })).toHaveAttribute('href', '#/open/ga-transfers');
+    await expect(hint.getByRole('link', { name: '到設備轉移單取消' })).toHaveAttribute('href', '#/open/ga-transfers');
     // 版面：提示在狀態欄下方，同排的重要程度與條碼上緣仍與狀態欄對齊（桌機三欄；手機一欄直排，不比對）
     if ((page.viewportSize()?.width ?? 0) > 700) {
       const tops = await Promise.all([status, dialog(page).getByLabel('重要程度'), dialog(page).getByLabel('條碼')].map(async (l) => (await l.boundingBox())!.y));
@@ -442,7 +394,7 @@ test('B9 畫面：有進行中轉移單時，編輯畫面的報廢／退役選�
     // 刪除對話框：有未結案單又有轉移單時，轉移單提示優先，「改為報廢」停用，沒有「確認刪除」
     await dialog(page).getByRole('button', { name: '刪除', exact: true }).click();
     const del = dialog(page);
-    await expect(del.getByTestId('delete-open-transfer')).toContainText('有進行中的轉移單');
+    await expect(del.getByTestId('delete-open-transfer')).toContainText('有進行中的設備轉移單');
     await expect(del.getByRole('button', { name: '改為報廢' })).toHaveCount(0);
     await expect(del.getByRole('button', { name: '確認刪除' })).toHaveCount(0);
     await del.getByRole('button', { name: '關閉' }).click();
@@ -465,42 +417,38 @@ test('B9 畫面：有進行中轉移單時，編輯畫面的報廢／退役選�
   }
 });
 
-test('編輯設備：已有分類（即使是停用、又在子層的分類）要顯示分類名稱，不動分類直接儲存不會清掉或改掉分類（PATCH 不送 category_id）', async ({ browser }, testInfo) => {
-  const parent = await seedCategory('equipment', 'EPAR');
-  const child = await seedCategory('equipment', 'ECHD', { parent_id: parent.id }); // 在子層：不在最上層瀏覽清單內
-  const eq = await seedEquipment('ZT04', child.id, 'E2E-分類顯示', { location_detail: '倉庫' });
-  expect((await adminDb().from('ga_equipment_categories').update({ is_active: false }).eq('id', child.id)).error).toBeNull(); // 建檔後才停用：停用的分類不會出現在選單
+test('編輯設備：品類來自品號，詳情顯示品類名稱與品號；不動欄位直接儲存不送出；品類停用後改其他欄位仍可儲存，PATCH 不送 part_id／item_category_id，品號與品類不被改掉', async ({ browser }, testInfo) => {
+  // 第二批整併：設備卡沒有「設備分類」欄位，也沒有分類選單；品類與品牌型號由品號帶出，編輯表單不能改品號。
+  const cat = await seedItemCategory('E2E-停用品類', { mgmt_code: '01' });
+  const part = await seedPartWithCategory(cat.id, 'E2E-停用品號');
+  const eq = await seedEquipment('ZT04', { partId: part.id }, 'E2E-品類顯示', { location_detail: '倉庫' });
+  expect(eq.asset_code, '設備卡號由資料庫依品類碼＋日期＋流水產生').toMatch(new RegExp(`^${cat.code}\\d{8}\\d{3}$`));
+  expect((await adminDb().from('ga_item_categories').update({ is_active: false }).eq('id', cat.id)).error).toBeNull(); // 建檔後才停用
   const { ctx: c, page, errors } = await pageFor(browser, 'ga_works', testInfo);
   try {
     await openGaCenter(page);
     await gaNavTo(page, '設備清冊', '設備管理');
     await openAsset(page, eq.name);
+    await expect(dialog(page)).toContainText(cat.name); // 詳情的「品類」
+    await expect(dialog(page)).toContainText(part.part_code); // 詳情的「品號」
     await dialog(page).getByRole('button', { name: '編輯' }).click();
     await expect(dialog(page).getByRole('heading', { name: '編輯設備' })).toBeVisible();
-    // 顯示分類名稱，不是搜尋框提示，也沒有自動展開的選單
-    await expect(dialog(page).locator('.cat-selected')).toContainText(child.name);
-    await expect(dialog(page).getByRole('combobox', { name: /設備分類/ })).toHaveCount(0);
-    await expect(dialog(page).locator('.cat-pop')).toHaveCount(0);
-    // 完全沒改就儲存：不送出任何欄位（不會呼叫伺服器，所以分類停用也沒關係）
+    await expect(dialog(page).getByRole('combobox', { name: /設備分類|品類/ })).toHaveCount(0); // 編輯表單沒有分類選單
+    // 完全沒改就儲存：不送出任何欄位（不會呼叫伺服器）
     await dialog(page).getByRole('button', { name: '儲存' }).click();
     await expect(notice(page, '沒有修改任何欄位')).toBeVisible();
-    expect((await row('ga_equipment', eq.id)).category_id).toBe(child.id);
-    // C13（第 3 批）：分類停用後，不換分類仍可修改其他欄位（資料庫規則放寬），畫面提示這個分類已停用
-    // 只改位置再儲存：PATCH 內容沒有 category_id，資料庫分類不變（分類維持停用）
-    await dialog(page).getByRole('button', { name: '編輯' }).click();
-    await expect(dialog(page).locator('.cat-selected')).toContainText(child.name);
-    await expect(dialog(page).getByTestId('category-inactive-hint')).toContainText('這個分類已停用');
+    expect(await row('ga_equipment', eq.id)).toMatchObject({ part_id: part.id });
+    await dialog(page).getByRole('button', { name: '編輯' }).click(); // 沒改欄位儲存後回到詳情，再按編輯
+    // 只改位置再儲存：品類停用不影響修改其他欄位，PATCH 內容沒有品號／品類
     await dialog(page).getByLabel('放置位置').fill('收銀台旁');
     const patch = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().includes(`/equipment/${eq.id}`));
     await dialog(page).getByRole('button', { name: '儲存' }).click();
-    expect(Object.keys((await patch).postDataJSON())).not.toContain('category_id');
+    const keys = Object.keys((await patch).postDataJSON());
+    for (const k of ['part_id', 'item_category_id', 'category_id', 'template_id']) expect(keys).not.toContain(k);
     await expect(notice(page, `已儲存設備「${eq.name}」`)).toBeVisible();
-    expect(await row('ga_equipment', eq.id)).toMatchObject({ category_id: child.id, location_detail: '收銀台旁' });
-    expect((await row('ga_equipment_categories', child.id)).is_active).toBe(false); // 分類仍是停用，修改照樣成功（C13）
-    // 詳情與再次編輯仍顯示分類名稱
-    await expect(dialog(page)).toContainText(child.name);
-    await dialog(page).getByRole('button', { name: '編輯' }).click();
-    await expect(dialog(page).locator('.cat-selected')).toContainText(child.name);
+    expect(await row('ga_equipment', eq.id)).toMatchObject({ part_id: part.id, location_detail: '收銀台旁', asset_code: eq.asset_code });
+    expect((await row('ga_item_categories', cat.id)).is_active).toBe(false); // 品類仍是停用，修改照樣成功
+    await expect(dialog(page)).toContainText(cat.name);
     expect(errors).toEqual([]);
   } finally {
     await c.close();

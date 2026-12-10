@@ -22,16 +22,16 @@ describe('F4 取消直接報廢捷徑', () => {
     expect(v).toContain("value === 'SCRAPPED' ||");
     expect(v).toContain('status-scrap-hint');
   });
-  it('新版 API：改設備與新增設備帶報廢回 USE_SCRAP_ORDER；刪除訊息指向報廢單', () => {
+  it('新版 API：改設備帶報廢回 USE_SCRAP_ORDER（新增設備整併第一批 A1 起一律關閉）；刪除訊息指向報廢單', () => {
     const a = rd('lib/workspace/general-affairs/assets.ts');
-    expect((a.match(/USE_SCRAP_ORDER/g) || []).length).toBeGreaterThanOrEqual(2);
+    expect((a.match(/USE_SCRAP_ORDER/g) || []).length).toBeGreaterThanOrEqual(1);
     expect(a).toContain('要淘汰請改開設備報廢單');
     // 順序：進行中轉移單的 409 先於報廢捷徑的 400（維持 B9 既有行為）
     expect(a.indexOf('OPEN_TRANSFER')).toBeLessThan(a.indexOf('USE_SCRAP_ORDER', a.indexOf('OPEN_TRANSFER')));
   });
-  it('舊版 Next API 的 PATCH 與 POST 也回友善 400', () => {
+  it('舊版 Next API 的 PATCH 回友善 400；POST 已整個關閉（整併第一批 A1，一律回 400 請走期初建檔）', () => {
     expect(rd('app/api/general-affairs/equipment/[id]/route.ts')).toContain('報廢請改用設備報廢單');
-    expect(rd('app/api/general-affairs/equipment/route.ts')).toContain('報廢請改用設備報廢單');
+    expect(rd('app/api/general-affairs/equipment/route.ts')).toContain('EQUIPMENT_CREATE_CLOSED_MESSAGE, 400');
   });
   it('資料庫守門錯誤碼對映為 409', () => {
     const s = rd('lib/workspace/general-affairs/server.ts');
@@ -47,10 +47,10 @@ describe('F4 Excel 匯入不能直接建立報廢設備', () => {
     expect(c).not.toContain('報廢: "SCRAPPED"');
     expect(c).toContain('報廢請改開設備報廢單');
   });
-  it('狀態填「報廢」或 SCRAPPED 列為該列錯誤，白話說明改走報廢單', () => {
+  it('設備列狀態填「報廢」或 SCRAPPED：整列擋下（整併第一批 A2：設備一律改走期初建檔，更不能直接報廢）', () => {
     for (const v of ['報廢', 'SCRAPPED', 'scrapped']) {
       const r = mapImportRow({ row_no: 2, cells: cells(v) } as any);
-      expect(r.errors.join('；'), v).toContain('報廢請改用設備報廢單');
+      expect(r.errors.join('；'), v).toContain('設備請改用期初建檔匯入');
       expect(r.row, v).toBeFalsy();
     }
   });

@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext } from '@playwright/test';
 import { apiAs, TEST_ORIGIN } from '../support/auth';
 import { addDays, taipeiToday } from '../../lib/workspace/general-affairs/asset-fields';
 import {
-  adminDb, assertGaBaseline, cleanupM7M8, m7Name, row, rowsWhere, rpcClientFor, seedCategory, seedEquipment, seedFacility, seedRepairRequest, stores,
+  adminDb, assertGaBaseline, cleanupM7M8, m7Name, row, rowsWhere, rpcClientFor, seedEquipment, seedFacilityCard, seedItemCategory, seedPartWithCategory, seedRepairRequest, stores,
 } from '../support/m7m8-fixtures';
 
 // M7/M8 第 2 批 G06／G08 設備與設施主檔 API（/api/workspace/general-affairs/equipment、facilities）整合層。
@@ -12,9 +12,7 @@ import {
 const BASE = '/api/workspace/general-affairs';
 const apis: Record<string, APIRequestContext> = {};
 const ROLES = ['ga_works', 'ga_equipment_view', 'ga_equipment_edit', 'ga_facility_view', 'ga_facility_edit', 'store_manager', 'ga_store_manager_b', 'denied'];
-let eqCat: { id: string; code: string; name: string };
-let facCat: { id: string; code: string; name: string };
-let codedCat: { id: string };
+const EQ_CAT = 'MONI'; // 第二批整併：設備卡由品號（品類 MONI＝01 螢幕）建立，沒有設備分類與型號範本
 let sid: Record<string, string> = {};
 let managerA = '';
 const rpcClients: Record<string, any> = {};
@@ -29,13 +27,6 @@ test.beforeAll(async () => {
   for (const k of ['ga_works', 'store_manager']) rpcClients[k] = await rpcClientFor(k);
   sid = Object.fromEntries(Object.entries(await stores()).map(([k, v]) => [k, v.id]));
   managerA = (await rpcClients.store_manager.auth.getUser()).data.user.id;
-  eqCat = await seedCategory('equipment', 'EC');
-  facCat = await seedCategory('facility', 'FC');
-  const cats = ((await adminDb().from('ga_equipment_categories').select('id,code,parent_id').is('deleted_at', null).eq('is_active', true)).data || []) as any[];
-  const byId = new Map(cats.map((c) => [c.id, c]));
-  const l2 = cats.find((c) => /^[A-Z]{2}[0-9]{2}$/.test(c.code) && c.parent_id && byId.get(c.parent_id) && !byId.get(c.parent_id).parent_id);
-  if (!l2) throw new Error('DEV 找不到可自動產生資產編號的第二層設備分類，停止');
-  codedCat = { id: l2.id };
 });
 test.afterAll(async () => {
   for (const c of Object.values(apis)) await c.dispose();
@@ -45,7 +36,7 @@ test.afterAll(async () => {
 const j = async (r: any) => ({ status: r.status(), body: await r.json().catch(() => ({})) });
 const get = async (k: string, p: string) => j(await apis[k].get(`${BASE}/${p}`));
 const send = async (k: string, method: 'post' | 'patch' | 'put' | 'delete', p: string, data?: unknown) => j(await (apis[k] as any)[method](`${BASE}/${p}`, data === undefined ? {} : { data }));
-const eqPayload = (suffix: string, storeCode: string, over: Record<string, unknown> = {}) => ({ store_id: sid[storeCode], category_id: eqCat.id, name: m7Name(suffix), brand: 'B', ...over });
+const eqPayload = (suffix: string, storeCode: string, over: Record<string, unknown> = {}) => ({ store_id: sid[storeCode], name: m7Name(suffix), brand: 'B', ...over });
 const SENSITIVE = ['purchase_amount', 'serial_number', 'barcode', 'notes', 'specs', 'qr_token', 'qr_scan_path', 'purchased_at', 'brand', 'model', 'tags', 'purpose', 'criticality'];
 
 // ----------------------------------------------------------------------------- 權限
@@ -53,13 +44,13 @@ test('G06 未登入 401；沒有任何設備權限且不是名單店長的帳號
   const anon = await (await import('@playwright/test')).request.newContext({ baseURL: TEST_ORIGIN });
   expect((await anon.get(`${BASE}/equipment`)).status()).toBe(401);
   await anon.dispose();
-  const eq = await seedEquipment('ZT01', eqCat.id, 'PERM');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'PERM');
   for (const p of ['equipment', `equipment/${eq.id}`, `equipment/${eq.id}/events`, 'onboarding/tasks', 'onboarding/progress']) expect((await get('denied', p)).status, p).toBe(403);
   expect((await send('denied', 'post', 'equipment', eqPayload('x', 'ZT01'))).status).toBe(403);
   expect(await rowsWhere('ga_equipment', 'name', m7Name('x'))).toEqual([]);
-  // 設施帳號沒有設備權限、也不是名單店長：設備清單 403
-  expect((await get('ga_facility_view', 'equipment')).status).toBe(403);
-  expect((await get('ga_facility_view', 'facilities')).status).toBe(200);
+  // 設施帳號沒有設備權限、也不是名單店長：設備清單只開放 07 設施卡（D11，詳見 GAB2.facility-07）；舊設施 API 一律 410
+  expect((await get('ga_facility_view', 'equipment')).status).toBe(200);
+  expect((await get('ga_facility_view', 'facilities')).status).toBe(410);
 });
 
 test('G06 session：店長（名單身分）看得到設備清冊與貼標待辦入口，但沒有新增、複核；設備查看沒有新增；總務全有', async () => {
@@ -76,8 +67,8 @@ test('G06 session：店長（名單身分）看得到設備清冊與貼標待辦
 
 // ----------------------------------------------------------------------------- Q5 欄位可見範圍
 test('Q5 店長只看自己門市設備的基本欄位（資料庫端不取敏感欄位）；他店設備清單看不到、詳情 404、搜尋序號探測不到', async () => {
-  const a = await seedEquipment('ZT01', eqCat.id, 'Q5A', { serial_number: 'SN-Q5-ZT', purchase_amount: 98765, notes: '祕密備註', barcode: 'BC-Q5', specs: { purchase_source_supplier: '祕密供應商' }, area: '賣場', location_detail: '門口', has_warranty: true, warranty_end_date: addDays(taipeiToday(), 200) });
-  const b = await seedEquipment('VW001', eqCat.id, 'Q5B', { serial_number: 'SN-Q5-VW' });
+  const a = await seedEquipment('ZT01', EQ_CAT, 'Q5A', { serial_number: 'SN-Q5-ZT', purchase_amount: 98765, notes: '祕密備註', barcode: 'BC-Q5', specs: { purchase_source_supplier: '祕密供應商' }, area: '賣場', location_detail: '門口', has_warranty: true, warranty_end_date: addDays(taipeiToday(), 200) });
+  const b = await seedEquipment('VW001', EQ_CAT, 'Q5B', { serial_number: 'SN-Q5-VW' });
   const list = await get('store_manager', 'equipment?pageSize=100');
   expect(list.status).toBe(200);
   expect(list.body.permissions).toMatchObject({ level: 'basic', seeFull: false, manage: false });
@@ -104,7 +95,10 @@ test('Q5 店長只看自己門市設備的基本欄位（資料庫端不取敏�
   for (const k of ['ga_works', 'ga_equipment_view']) {
     const full = await get(k, `equipment/${a.id}`);
     expect(full.status, k).toBe(200);
-    expect(full.body.data).toMatchObject({ purchase_amount: 98765, serial_number: 'SN-Q5-ZT', notes: '祕密備註', specs: { purchase_source_supplier: '祕密供應商' } });
+    expect(full.body.data).toMatchObject({ serial_number: 'SN-Q5-ZT', notes: '祕密備註', specs: { purchase_source_supplier: '祕密供應商' } });
+    // 第一期 A 組（補丁 119）：購入金額只給有 general_affairs.asset_cost.view 的人（總務有；只有設備查看的沒有，連鍵都沒有）
+    if (k === 'ga_works') expect(full.body.data.purchase_amount).toBe(98765);
+    else expect(full.body.data).not.toHaveProperty('purchase_amount');
     expect(full.body.permissions.level).toBe('full');
   }
   // 店長不能新增、編輯、刪除
@@ -120,12 +114,12 @@ test('Q5 店長只看自己門市設備的基本欄位（資料庫端不取敏�
 test('G06 清單：搜尋含逗號括號不壞、分頁與精確筆數、分類含子孫、排序白名單、保固篩選用台北日期、統計卡', async () => {
   const today = taipeiToday();
   const rows = {
-    expired: await seedEquipment('VW002', eqCat.id, 'W-exp', { has_warranty: true, warranty_end_date: addDays(today, -1) }),
-    today: await seedEquipment('VW002', eqCat.id, 'W-today', { has_warranty: true, warranty_end_date: today }),
-    soon: await seedEquipment('VW002', eqCat.id, 'W-soon', { has_warranty: true, warranty_end_date: addDays(today, 30) }),
-    ok: await seedEquipment('VW002', eqCat.id, 'W-ok', { has_warranty: true, warranty_end_date: addDays(today, 31) }),
-    missing: await seedEquipment('VW002', eqCat.id, 'W-missing', { has_warranty: true }),
-    none: await seedEquipment('VW002', eqCat.id, 'W-none', { has_warranty: false }),
+    expired: await seedEquipment('VW002', EQ_CAT, 'W-exp', { has_warranty: true, warranty_end_date: addDays(today, -1) }),
+    today: await seedEquipment('VW002', EQ_CAT, 'W-today', { has_warranty: true, warranty_end_date: today }),
+    soon: await seedEquipment('VW002', EQ_CAT, 'W-soon', { has_warranty: true, warranty_end_date: addDays(today, 30) }),
+    ok: await seedEquipment('VW002', EQ_CAT, 'W-ok', { has_warranty: true, warranty_end_date: addDays(today, 31) }),
+    missing: await seedEquipment('VW002', EQ_CAT, 'W-missing', { has_warranty: true }),
+    none: await seedEquipment('VW002', EQ_CAT, 'W-none', { has_warranty: false }),
   };
   const ids = (r: any) => r.body.data.map((x: any) => x.id);
   const q = (w: string) => get('ga_works', `equipment?storeId=${sid.VW002}&warranty=${w}&pageSize=100&search=${encodeURIComponent('W-')}`);
@@ -152,76 +146,38 @@ test('G06 清單：搜尋含逗號括號不壞、分頁與精確筆數、分類�
   expect(stat.body.stats).toMatchObject({ total: 6, warrantyAttention: 4 });
   // 排序白名單：不在名單內的欄位退回預設排序，不會報錯也不會被注入
   expect((await get('ga_works', 'equipment?sortBy=notes;drop&sortDir=asc')).status).toBe(200);
-  // 分類含子孫
-  const parent = await seedCategory('equipment', 'PARENT');
-  const child = (await adminDb().from('ga_equipment_categories').insert({ name: m7Name('CHILD'), code: `${parent.code}C`.toUpperCase(), parent_id: parent.id, sort_order: 1, is_active: true }).select('id').single()).data;
-  const inChild = await seedEquipment('VW002', child.id, 'CAT-child');
-  const byParent = await get('ga_works', `equipment?categoryId=${parent.id}&pageSize=100`);
-  expect(ids(byParent)).toEqual([inChild.id]);
+  // 品類與管理分類篩選（沒有「設備分類」樹了：品類來自品號，itemCategoryId 與舊參數名 categoryId 都收）
+  const cat = await seedItemCategory('CAT', { mgmt_code: '01' });
+  const catPart = await seedPartWithCategory(cat.id, 'CAT-part');
+  const inCat = await seedEquipment('VW002', { partId: catPart.id }, 'CAT-card');
+  expect(ids(await get('ga_works', `equipment?itemCategoryId=${cat.id}&pageSize=100`))).toEqual([inCat.id]);
+  expect(ids(await get('ga_works', `equipment?categoryId=${cat.id}&pageSize=100`))).toEqual([inCat.id]);
+  expect(ids(await get('ga_works', `equipment?mgmtCode=01&search=${encodeURIComponent(m7Name('CAT-'))}&pageSize=100`))).toEqual([inCat.id]);
+  expect(ids(await get('ga_works', `equipment?mgmtCode=07&search=${encodeURIComponent(m7Name('CAT-'))}&pageSize=100`))).toEqual([]);
+  expect((await get('ga_works', 'equipment?itemCategoryId=not-a-uuid')).status).toBe(400);
   expect((await get('ga_works', 'equipment?categoryId=not-a-uuid')).status).toBe(400);
+  expect((await get('ga_works', 'equipment?mgmtCode=abc')).status).toBe(400);
   expect((await get('ga_works', 'equipment?storeId=not-a-uuid')).status).toBe(400);
-  await adminDb().from('ga_equipment').delete().eq('id', inChild.id);
+  await adminDb().from('ga_equipment').delete().eq('id', inCat.id);
 });
 
 // ----------------------------------------------------------------------------- 新增
-test('G07 新增：一次 1-100 台各自獨立、數量與欄位驗證、權限；資產編號自動產生；任一編號重複整批失敗（全成或全不變）', async () => {
-  const one = await send('ga_works', 'post', 'equipment', eqPayload('C1', 'ZT02', { serial_number: 'SN-C1', specs: { entry_mode: 'NEW_PURCHASE', purchase_source_supplier: '供應商甲', warranty_claim_method: 'ONLINE_REGISTRATION' } }));
-  expect(one.status).toBe(201);
-  expect(one.body.createdCount).toBe(1);
-  const created = await row('ga_equipment', one.body.data.id);
-  expect(created).toMatchObject({ store_id: sid.ZT02, category_id: eqCat.id, serial_number: 'SN-C1', status: 'ACTIVE' });
-  expect(created.specs).toMatchObject({ purchase_source_supplier: '供應商甲', warranty_claim_method: 'ONLINE_REGISTRATION' });
-  expect(created.created_by).toBeTruthy();
-  expect(created.qr_token).toMatch(/^[a-z0-9]{24,64}$/);
-
-  const many = await send('ga_works', 'post', 'equipment', eqPayload('CM', 'ZT02', { quantity: 5, serial_number: 'SN-IGNORED', barcode: 'BC-IGNORED' }));
-  expect(many.status).toBe(201);
-  expect(many.body.createdCount).toBe(5);
-  const manyRows = await rowsWhere('ga_equipment', 'name', m7Name('CM'));
-  expect(manyRows).toHaveLength(5);
-  expect(new Set(manyRows.map((r) => r.qr_token)).size).toBe(5); // 每台各自的 QR
-  expect(manyRows.every((r) => r.serial_number === null && r.barcode === null)).toBe(true); // 多台時序號與條碼不複製
-
-  for (const q of [0, 101, 1.5, 'x']) {
-    const bad = await send('ga_works', 'post', 'equipment', eqPayload('CBAD', 'ZT02', { quantity: q }));
-    expect(bad.status, String(q)).toBe(400);
+test('整併第一批 A1：設備單筆新增 API 已關閉（400 白話訊息、不建任何資料）；沒權限仍是 403（設施新增 API 第二批起也停用，見設施卡測試）', async () => {
+  const msg = '新增設備請改用「商品與財產 → 期初建檔」的單筆新增，才會有品號與財產編號';
+  for (const payload of [eqPayload('C1', 'ZT02'), eqPayload('CM', 'ZT02', { quantity: 5 }), eqPayload('CBAD', 'ZT02', { quantity: 0 }), { ...eqPayload('CV', 'ZT02'), name: ' ' }]) {
+    const r = await send('ga_works', 'post', 'equipment', payload);
+    expect(r.status).toBe(400);
+    expect(r.body.error).toContain(msg);
+    expect(r.body.code).toBe('USE_PROPERTY_OPENING');
   }
-  expect(await rowsWhere('ga_equipment', 'name', m7Name('CBAD'))).toEqual([]);
-  expect((await send('ga_works', 'post', 'equipment', { ...eqPayload('CV', 'ZT02'), name: ' ' })).status).toBe(400);
-  expect((await send('ga_works', 'post', 'equipment', { ...eqPayload('CV', 'ZT02'), store_id: 'x' })).status).toBe(400);
-  expect((await send('ga_works', 'post', 'equipment', eqPayload('CV', 'ZT02', { has_warranty: false, warranty_end_date: '2030-01-01' }))).status).toBe(400);
-  expect((await send('ga_works', 'post', 'equipment', eqPayload('CV2', 'ZT02', { quantity: 2, asset_code: 'SAME-CODE' }))).status).toBe(400);
   expect((await send('ga_equipment_view', 'post', 'equipment', eqPayload('CV3', 'ZT02'))).status).toBe(403);
   expect((await send('ga_facility_edit', 'post', 'equipment', eqPayload('CV4', 'ZT02'))).status).toBe(403);
-  for (const s of ['CV', 'CV2', 'CV3', 'CV4']) expect(await rowsWhere('ga_equipment', 'name', m7Name(s))).toEqual([]);
-
-  // 有購買日期且分類代碼合格：資產編號自動產生，每台不同
-  const auto = await send('ga_works', 'post', 'equipment', { store_id: sid.ZT02, category_id: codedCat.id, name: m7Name('AUTO'), quantity: 3, purchased_at: '2026-11-10' });
-  expect(auto.status).toBe(201);
-  const codes = auto.body.items.map((i: any) => i.asset_code);
-  expect(codes.every((c: string) => /^[A-Z]{2}[0-9]{2}20261110[0-9]{3}$/.test(c))).toBe(true);
-  expect(new Set(codes).size).toBe(3);
-
-  // 指定的資產編號重複：409，且沒有留下任何一台
-  const withCode = await send('ga_works', 'post', 'equipment', eqPayload('CODE1', 'ZT02', { asset_code: `AC-DUP-${Date.now()}` }));
-  expect(withCode.status).toBe(201);
-  const dup = await send('ga_works', 'post', 'equipment', eqPayload('CODE2', 'ZT02', { asset_code: withCode.body.data.asset_code }));
-  expect(dup.status).toBe(409);
-  expect(await rowsWhere('ga_equipment', 'name', m7Name('CODE2'))).toEqual([]);
-
-  // 整批全成或全不變：同一個 insert 陳述式裡有一台編號重複，整批都不建立
-  const before = (await adminDb().from('ga_equipment').select('id', { count: 'exact', head: true }).like('name', `${m7Name('ATOM')}%`)).count;
-  const batch = await rpcClients.ga_works.from('ga_equipment').insert([
-    { store_id: sid.ZT02, category_id: eqCat.id, name: m7Name('ATOM-1'), asset_code: `${withCode.body.data.asset_code}-N` },
-    { store_id: sid.ZT02, category_id: eqCat.id, name: m7Name('ATOM-2'), asset_code: withCode.body.data.asset_code },
-  ]);
-  expect(batch.error).toBeTruthy();
-  expect((await adminDb().from('ga_equipment').select('id', { count: 'exact', head: true }).like('name', `${m7Name('ATOM')}%`)).count).toBe(before);
+  for (const s of ['C1', 'CM', 'CBAD', 'CV', 'CV3', 'CV4']) expect(await rowsWhere('ga_equipment', 'name', m7Name(s))).toEqual([]);
 });
 
 // ----------------------------------------------------------------------------- 編輯
 test('編輯只更新有改的欄位：specs 合併（不再清空供應商與保固申請方式）、sets 空物件不清資料、版本衝突、編號可改並提醒重印', async () => {
-  const eq = await seedEquipment('ZT03', eqCat.id, 'E1', { asset_code: `AC-${Date.now()}`, specs: { entry_mode: 'X', purchase_source_supplier: '原廠', warranty_claim_method: 'ONLINE_REGISTRATION', warranty_claim_notes: null }, has_warranty: true, warranty_end_date: '2031-01-01', notes: '舊備註' });
+  const eq = await seedEquipment('ZT03', EQ_CAT, 'E1', { asset_code: `AC-${Date.now()}`, specs: { entry_mode: 'X', purchase_source_supplier: '原廠', warranty_claim_method: 'ONLINE_REGISTRATION', warranty_claim_notes: null }, has_warranty: true, warranty_end_date: '2031-01-01', notes: '舊備註' });
   // 舊版整包送 specs: {} 會清空；新版 specs 合併，什麼都沒改就不寫入
   let r = await send('ga_works', 'patch', `equipment/${eq.id}`, { name: eq.name, specs: {}, expected_updated_at: eq.updated_at });
   expect(r.status).toBe(200);
@@ -266,7 +222,7 @@ test('編輯只更新有改的欄位：specs 合併（不再清空供應商與�
   expect(r.status).toBe(200);
   expect(r.body.warnings.map((w: any) => w.code)).toContain('LABEL_REPRINT');
   expect((await row('ga_equipment', eq.id)).asset_code).toBe(newCode);
-  const other = await seedEquipment('ZT03', eqCat.id, 'E1-other', { asset_code: `AC-OTHER-${Date.now()}` });
+  const other = await seedEquipment('ZT03', EQ_CAT, 'E1-other', { asset_code: `AC-OTHER-${Date.now()}` });
   db = await row('ga_equipment', eq.id);
   expect((await send('ga_works', 'patch', `equipment/${eq.id}`, { asset_code: other.asset_code, expected_updated_at: db.updated_at })).status).toBe(409);
   // 取消「有保固」一併清掉到期日；無保固不可單獨填到期日
@@ -289,7 +245,7 @@ test('編輯只更新有改的欄位：specs 合併（不再清空供應商與�
 
 // ----------------------------------------------------------------------------- Q10 刪除、更正；Q8 恢復
 test('Q10 刪除：有未結案單 409 並回張數（可改報廢）；已結案才可刪、原因必填；刪除後 QR 作廢', async () => {
-  const eq = await seedEquipment('ZT04', eqCat.id, 'D1');
+  const eq = await seedEquipment('ZT04', EQ_CAT, 'D1');
   const req = await seedRepairRequest('ZT04', { equipmentId: eq.id }, 'D1-open', 'IN_PROGRESS', managerA);
   const orders = await get('ga_works', `equipment/${eq.id}/open-orders`);
   expect(orders.body.data).toMatchObject({ open_count: 1, open_transfer_id: null });
@@ -325,7 +281,7 @@ test('Q10 刪除：有未結案單 409 並回張數（可改報廢）；已結�
 });
 
 test('Q10 更正所屬門市：必填原因、不能同店、版本衝突、寫入異動紀錄（含未結案單數）；沒有管理權限做不到', async () => {
-  const eq = await seedEquipment('ZT05', eqCat.id, 'CS');
+  const eq = await seedEquipment('ZT05', EQ_CAT, 'CS');
   await seedRepairRequest('ZT05', { equipmentId: eq.id }, 'CS-open', 'ACCEPTED', managerA);
   const url = `equipment/${eq.id}/correct-store`;
   expect((await send('ga_works', 'post', url, { to_store_id: sid.VW002, reason: ' ', expected_updated_at: eq.updated_at })).status).toBe(400);
@@ -349,7 +305,7 @@ test('Q10 更正所屬門市：必填原因、不能同店、版本衝突、寫�
 });
 
 test('Q8 恢復使用並重新啟用 QR：報廢後 QR 作廢，總務恢復後沿用原 token；原因必填；不需恢復或已刪除不可；沒有管理權限做不到', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'RS');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'RS');
   const token = eq.qr_token;
   const url = `equipment/${eq.id}/restore`;
   expect((await send('ga_works', 'post', url, { reason: '還好好的', expected_updated_at: eq.updated_at })).status).toBe(409); // 不需恢復
@@ -378,56 +334,73 @@ test('Q8 恢復使用並重新啟用 QR：報廢後 QR 作廢，總務恢復後�
 });
 
 // ----------------------------------------------------------------------------- 設施（同規則）
-test('G08 設施：同樣的欄位挑選、保固（specs）篩選、新增與編輯（specs 合併）、刪除被未結案單擋下、退役後恢復；權限', async () => {
+test('G08 設施卡（07）：設備清冊 API 的欄位挑選與保固篩選；設施權限只能看／改 07 卡（D11）；舊設施 API 一律 410；刪除被未結案單擋下', async () => {
   const today = taipeiToday();
-  const f1 = await seedFacility('ZT01', facCat.id, 'F1', { specs: { facility_has_warranty: true, facility_warranty_end_date: addDays(today, -2), facility_warranty_claim_method: 'OTHER' }, notes: '設施祕密備註', purchase_amount: 55555 });
-  const f2 = await seedFacility('VW001', facCat.id, 'F2', { specs: { facility_has_warranty: false } });
-  const sm = await get('store_manager', 'facilities?pageSize=100');
+  // 設施併入設備卡：保固放在卡的 has_warranty／warranty_end_date（不再放 specs.facility_*）
+  const f1 = await seedFacilityCard('ZT01', 'F1', { has_warranty: true, warranty_end_date: addDays(today, -2), specs: { warranty_claim_method: 'OTHER' }, notes: '設施祕密備註', purchase_amount: 55555 });
+  const f2 = await seedFacilityCard('VW001', 'F2', { has_warranty: false });
+  const plain = await seedEquipment('ZT01', EQ_CAT, 'F3-一般設備');
+  const sm = await get('store_manager', 'equipment?pageSize=100&mgmtCode=07');
   expect(sm.status).toBe(200);
   expect(sm.body.permissions.level).toBe('basic');
   const mine = sm.body.data.find((r: any) => r.id === f1.id);
   expect(mine).toBeTruthy();
-  expect(sm.body.data.find((r: any) => r.id === f2.id)).toBeUndefined();
+  expect(sm.body.data.find((r: any) => r.id === f2.id)).toBeUndefined(); // 他店
+  expect(sm.body.data.find((r: any) => r.id === plain.id)).toBeUndefined(); // 不是 07
   expect(JSON.stringify(sm.body)).not.toMatch(/55555|祕密|claim|OTHER/);
   expect(mine.warranty.state).toBe('expired');
+  expect(mine.is_facility).toBe(true);
   for (const k of ['specs', 'notes', 'purchase_amount', 'qr_token']) expect(mine, k).not.toHaveProperty(k);
-  const full = await get('ga_facility_view', `facilities/${f1.id}`);
-  expect(full.body.data).toMatchObject({ purchase_amount: 55555, notes: '設施祕密備註' });
-  expect((await get('ga_facility_view', `equipment?pageSize=1`)).status).toBe(403);
+
+  // 舊設施 API：有權限、沒權限都是 410（路由還在，只回白話說明）
+  for (const k of ['ga_works', 'ga_facility_view', 'ga_facility_edit']) {
+    const r = await get(k, 'facilities');
+    expect(r.status, k).toBe(410);
+    expect(r.body.code).toBe('FACILITY_RETIRED');
+  }
+  expect((await send('ga_works', 'post', 'facilities', { store_id: sid.ZT02, name: m7Name('FCY') })).status).toBe(410);
+
+  // D11：只有設施查看／管理權限的人，設備清冊只看得到 07 卡；詳情看得到完整欄位；一般設備卡 404
+  const search = encodeURIComponent(m7Name('F'));
+  const fv = await get('ga_facility_view', `equipment?pageSize=100&search=${search}`);
+  expect(fv.status, JSON.stringify(fv.body)).toBe(200);
+  expect(fv.body.data.map((x: any) => x.id).sort()).toEqual([f1.id, f2.id].sort());
+  const full = await get('ga_facility_view', `equipment/${f1.id}`);
+  expect(full.status).toBe(200);
+  expect(full.body.data).toMatchObject({ notes: '設施祕密備註' });
+  expect(full.body.data).not.toHaveProperty('purchase_amount'); // 第一期 A 組：設施查看沒有金額權限，看不到購入金額
+  expect((await get('ga_facility_view', `equipment/${plain.id}`)).status).toBe(404);
   // 保固篩選
-  const expired = await get('ga_facility_edit', `facilities?warranty=expired&search=${encodeURIComponent(m7Name('F'))}`);
+  const expired = await get('ga_facility_edit', `equipment?warranty=expired&search=${search}`);
   expect(expired.body.data.map((x: any) => x.id)).toEqual([f1.id]);
-  expect((await get('ga_facility_edit', `facilities?warranty=none&search=${encodeURIComponent(m7Name('F'))}`)).body.data.map((x: any) => x.id)).toEqual([f2.id]);
-  // 新增／編輯（specs 合併、拒收 store_id）
-  const created = await send('ga_facility_edit', 'post', 'facilities', { store_id: sid.ZT02, category_id: facCat.id, name: m7Name('FC1'), specs: { facility_has_warranty: true, facility_warranty_end_date: '2032-02-02', facility_warranty_claim_method: 'INVOICE_OR_RECEIPT' } });
-  expect(created.status).toBe(201);
-  const id = created.body.data.id;
-  let db = await row('ga_facilities', id);
-  expect((await send('ga_facility_view', 'post', 'facilities', { store_id: sid.ZT02, category_id: facCat.id, name: m7Name('FCX') })).status).toBe(403);
-  expect((await send('ga_works', 'post', 'facilities', { store_id: sid.ZT02, category_id: facCat.id, name: m7Name('FCY') })).status).toBe(201); // 總務同時有設施管理
-  let r = await send('ga_facility_edit', 'patch', `facilities/${id}`, { area: '後場', specs: {}, expected_updated_at: db.updated_at });
-  expect(r.status).toBe(200);
-  db = await row('ga_facilities', id);
+  expect((await get('ga_facility_edit', `equipment?warranty=none&search=${search}`)).body.data.map((x: any) => x.id)).toEqual([f2.id]);
+  // 設施管理：可以改 07 卡（specs 合併、拒收 store_id）；不能改一般設備卡；只讀不能改
+  let db = await row('ga_equipment', f1.id);
+  let r = await send('ga_facility_edit', 'patch', `equipment/${f1.id}`, { area: '後場', specs: {}, expected_updated_at: db.updated_at });
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  db = await row('ga_equipment', f1.id);
   expect(db.area).toBe('後場');
-  expect(db.specs).toMatchObject({ facility_has_warranty: true, facility_warranty_claim_method: 'INVOICE_OR_RECEIPT' });
-  r = await send('ga_facility_edit', 'patch', `facilities/${id}`, { store_id: sid.VW001, expected_updated_at: db.updated_at });
+  expect(db.specs).toMatchObject({ warranty_claim_method: 'OTHER' });
+  r = await send('ga_facility_edit', 'patch', `equipment/${f1.id}`, { store_id: sid.VW001, expected_updated_at: db.updated_at });
   expect(r.status).toBe(400);
-  // 刪除被未結案單擋下
-  const open = await seedRepairRequest('ZT02', { facilityId: id }, 'F-open', 'WAITING_GA_REVIEW', managerA);
-  const blocked = await send('ga_facility_edit', 'delete', `facilities/${id}`, { reason: '不要了', expected_updated_at: db.updated_at });
+  expect([403, 404]).toContain((await send('ga_facility_edit', 'patch', `equipment/${plain.id}`, { area: '越權', expected_updated_at: plain.updated_at })).status);
+  expect((await send('ga_facility_view', 'patch', `equipment/${f1.id}`, { area: '只讀', expected_updated_at: db.updated_at })).status).toBe(403);
+  // 刪除、更正門市、恢復仍需要設備管理權限（設施權限不放行）；總務刪除被未結案單擋下
+  expect((await send('ga_facility_edit', 'delete', `equipment/${f1.id}`, { reason: '越權', expected_updated_at: db.updated_at })).status).toBe(403);
+  const open = await seedRepairRequest('ZT01', { equipmentId: f1.id }, 'F-open', 'WAITING_GA_REVIEW', managerA);
+  const blocked = await send('ga_works', 'delete', `equipment/${f1.id}`, { reason: '不要了', expected_updated_at: db.updated_at });
   expect(blocked.status).toBe(409);
   expect(blocked.body).toMatchObject({ code: 'OPEN_ORDERS', open_count: 1 });
-  expect((await send('ga_facility_view', 'delete', `facilities/${id}`, { reason: '不要了' })).status).toBe(403);
-  // 退役後 QR 作廢，可恢復
-  db = await row('ga_facilities', id);
-  expect((await send('ga_facility_edit', 'patch', `facilities/${id}`, { status: 'RETIRED', expected_updated_at: db.updated_at })).status).toBe(200);
-  db = await row('ga_facilities', id);
+  // 設施卡報廢後 QR 作廢，總務可恢復；結案後可更正所屬門市
+  expect((await adminDb().from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', f1.id)).error).toBeNull();
+  db = await row('ga_equipment', f1.id);
   expect(db.qr_token_revoked_at).toBeTruthy();
   const token = db.qr_token;
-  expect((await send('ga_facility_edit', 'post', `facilities/${id}/restore`, { reason: '誤退役', expected_updated_at: db.updated_at })).status).toBe(200);
-  expect(await row('ga_facilities', id)).toMatchObject({ status: 'ACTIVE', qr_token: token, qr_token_revoked_at: null });
+  expect((await send('ga_facility_edit', 'post', `equipment/${f1.id}/restore`, { reason: '越權', expected_updated_at: db.updated_at })).status).toBe(403);
+  expect((await send('ga_works', 'post', `equipment/${f1.id}/restore`, { reason: '誤報廢', expected_updated_at: db.updated_at })).status).toBe(200);
+  expect(await row('ga_equipment', f1.id)).toMatchObject({ status: 'ACTIVE', qr_token: token, qr_token_revoked_at: null });
   await adminDb().from('ga_service_requests').update({ main_status: 'COMPLETED' }).eq('id', open.id);
-  db = await row('ga_facilities', id);
-  expect((await send('ga_facility_edit', 'post', `facilities/${id}/correct-store`, { to_store_id: sid.VW002, reason: '建檔錯誤', expected_updated_at: db.updated_at })).status).toBe(200);
-  expect((await row('ga_facilities', id)).store_id).toBe(sid.VW002);
+  db = await row('ga_equipment', f1.id);
+  expect((await send('ga_works', 'post', `equipment/${f1.id}/correct-store`, { to_store_id: sid.VW002, reason: '建檔錯誤', expected_updated_at: db.updated_at })).status).toBe(200);
+  expect((await row('ga_equipment', f1.id)).store_id).toBe(sid.VW002);
 });

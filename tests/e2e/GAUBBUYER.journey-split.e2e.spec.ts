@@ -296,9 +296,9 @@ test('步驟 3 建立請款單：預覽「將產生 3 張請款單」→ 一次�
     await expect(vis(page, 'pu-status')).toHaveText('草稿');
     await vis(page, 'pu-submit').click();
     await vis(page, 'act-confirm').click();
-    await expect(vis(page, 'pu-status')).toHaveText('已送出', { timeout: 15_000 });
+    await expect(vis(page, 'pu-status')).toHaveText('待送簽', { timeout: 15_000 });
     const subB = (await db().from('ga_payment_requests').select('status,buyer_title_snapshot,buyer_tax_id_snapshot').eq('id', rb.id).single()).data as any;
-    expect(subB).toMatchObject({ status: 'SUBMITTED', buyer_title_snapshot: B.name, buyer_tax_id_snapshot: B.tax_id });
+    expect(subB).toMatchObject({ status: 'PENDING_SIGN', buyer_title_snapshot: B.name, buyer_tax_id_snapshot: B.tax_id });
     // A、C 各自送出（會計角色流程由資料庫函式走完）：A 標已付款；A 的帳單自動標已繳、B 的不受影響
     const act = async (id: string, action: string, payload: Record<string, unknown> = {}) => {
       const cur = (await callFn(users.clerk.client, 'ga_ws_pay_request_get', { p_id: id })).data;
@@ -307,9 +307,10 @@ test('步驟 3 建立請款單：預覽「將產生 3 張請款單」→ 一次�
     const ra = created.find((x) => x.buyer_company_id === A.id)!;
     const rc = created.find((x) => x.buyer_company_id === C.id)!;
     for (const id of [ra.id, rc.id]) expect((await act(id, 'submit')).ok).toBe(true);
+    expect((await act(ra.id, 'send_finance')).ok).toBe(true);
     expect((await act(ra.id, 'mark_paid', { pay_method: 'TRANSFER', paid_date: new Date().toISOString().slice(0, 10), paid_ref: 'E2E' })).ok).toBe(true);
     const now = ((await db().from('ga_payment_requests').select('id,status').eq('vendor_id', payee.id)).data || []) as any[];
-    expect(new Map(now.map((x) => [x.id, x.status]))).toEqual(new Map([[ra.id, 'PAID'], [rb.id, 'SUBMITTED'], [rc.id, 'SUBMITTED']]));
+    expect(new Map(now.map((x) => [x.id, x.status]))).toEqual(new Map([[ra.id, 'PAID'], [rb.id, 'PENDING_SIGN'], [rc.id, 'PENDING_SIGN']]));
     const paid = ((await db().from('ga_utility_bills').select('id,paid_at').in('id', bills.map((b) => b.id))).data || []) as any[];
     expect(paid.filter((x) => x.paid_at).length).toBe(10); // 三張都送出且勾自動標記：10 張都已繳
     expect(real(errors), errors.join('\n')).toEqual([]);

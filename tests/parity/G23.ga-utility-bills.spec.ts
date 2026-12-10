@@ -62,7 +62,7 @@ test.afterAll(async () => {
 async function pair(over: Record<string, unknown> = {}, nativeOver: Record<string, unknown> = {}) {
   const siteLabel = ((await db().from('stores').select('store_code,short_name,store_name').eq('id', st.VW001.id).single()).data as any);
   const loc = `${siteLabel.store_code} ${siteLabel.short_name || siteLabel.store_name}`;
-  const base = { store_id: st.VW001.id, location_name: loc, expense_type: 'WATER', billing_month: '2038-10', provider_name: ga6Name('PP'), amount: 1234.5, due_date: '2038-11-20', reference_no: 'R-1', notes: '對等測試', ...over };
+  const base = { store_id: st.VW001.id, location_name: loc, expense_type: 'WATER', billing_month: '2038-10', provider_name: ga6Name('PP'), amount: 1234.5, due_date: '2038-11-20', reference_no: 'R-1', notes: '對等測試', service_period_start: '2038-09-01', service_period_end: '2038-09-30', ...over };
   const lr = await api.post(L, { data: { ...base, service_identifier: ident('L') } });
   const nr = await api.post(N, { data: { ...base, ...nativeOver, service_identifier: ident('N') } });
   expect(lr.status(), JSON.stringify(await j(lr))).toBe(201);
@@ -116,7 +116,7 @@ test('新增帳單：同一份輸入，兩邊寫入後的資料列逐欄相同�
   cmp(diffs, 'bill', l, n, BILL_COLS.filter((c) => c !== 'created_by' && c !== 'updated_by' && c !== 'service_identifier')); // 識別號碼兩邊刻意不同（避免撞到唯一鍵）
   cmp(diffs, 'bill', { created_by: l.created_by === users.util_mgr.id, updated_by: l.updated_by === users.util_mgr.id }, { created_by: n.created_by === users.util_mgr.id, updated_by: n.updated_by === users.util_mgr.id }, ['created_by', 'updated_by']);
   // 重複帳單
-  const dupBody = { store_id: st.VW001.id, location_name: l.location_name, expense_type: 'ELECTRICITY', billing_month: '2038-10', provider_name: l.provider_name, amount: 1, service_identifier: l.service_identifier };
+  const dupBody = { store_id: st.VW001.id, location_name: l.location_name, expense_type: 'ELECTRICITY', billing_month: '2038-10', provider_name: l.provider_name, amount: 1, electricity_kwh: 100, service_identifier: l.service_identifier, service_period_start: '2038-09-01', service_period_end: '2038-09-30' };
   const dupL = await api.post(L, { data: dupBody });
   const dupN = await api.post(N, { data: { ...dupBody, service_identifier: n.service_identifier } });
   statusDiff(diffs, 'duplicate-status', dupL.status(), dupN.status());
@@ -226,7 +226,7 @@ test('費用報表：同一個月份，啟用門市與四類費用、合計、�
   await pair({ billing_month: month, expense_type: 'PHONE', amount: 250 });
   const names = ['QA-GA6 Foo 倉庫', '  qa-ga6   foo  倉庫 ', 'ＱＡ-ＧＡ６ ＦＯＯ 倉庫'];
   for (const [i, name] of names.entries()) for (const [url, tag] of [[L, 'L'], [N, 'N']] as const) {
-    const r = await api.post(url, { data: { store_id: null, location_name: name, expense_type: 'WATER', billing_month: month, provider_name: ga6Name('PP'), service_identifier: ident(tag), amount: 1000 * (i + 1) } });
+    const r = await api.post(url, { data: { store_id: null, location_name: name, expense_type: 'WATER', billing_month: month, provider_name: ga6Name('PP'), service_identifier: ident(tag), amount: 1000 * (i + 1), service_period_start: '2038-10-01', service_period_end: '2038-10-31' } });
     expect(r.status(), JSON.stringify(await j(r))).toBe(201);
   }
   const lr = await api.get(`${L}/report?mode=month&year=2038&period=${month}`);

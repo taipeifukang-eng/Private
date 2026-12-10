@@ -161,15 +161,15 @@ const cards = computed(() => [
   <header class="page-heading">
     <div>
       <p class="eyebrow">總務服務中心 / 庫存管理</p>
-      <h1>庫存調撥單</h1>
-      <p class="muted">把料件庫存從一個位置搬到另一個位置：來源確認交出時扣來源庫存，目的位置確認收貨時才增加目的庫存。這裡是「料件庫存調撥單」，不是設備轉移單。</p>
+      <h1>庫存調撥與收貨</h1>
+      <p class="muted">把料件庫存從一個位置搬到另一個位置：來源確認交出時扣來源庫存，目的位置確認收貨時才增加目的庫存。這裡是料件的「庫存調撥與收貨」，不是設備轉移單。</p>
     </div>
     <div class="head-actions">
       <button v-if="perms.canSetOverdue" type="button" data-testid="open-setting" @click="openSetting">逾期天數設定</button>
       <button v-if="perms.canCreate" class="primary" type="button" data-testid="open-create" @click="openCreate">建立調撥單</button>
     </div>
   </header>
-  <GaShell :tab="tab" :crumbs="['總務服務中心', '庫存管理', '調撥與收貨']">
+  <GaShell :tab="tab" :crumbs="['總務服務中心', '庫存管理', '庫存調撥與收貨']">
     <p v-if="prefillError" class="notice error" role="alert" data-testid="prefill-error">網址帶入的內容沒有開啟建單視窗：{{ prefillError }}</p>
     <p v-if="!perms.canCreate && loaded && !perms.internal" class="notice" role="status" data-testid="readonly-note">您目前是唯讀檢視：只會看到跟自己門市有關的調撥單，內部備註不顯示。目的門市名單上的店長、督導、區經理可以在已交出的調撥單上「回報問題」。</p>
     <p v-else-if="!perms.canCreate && loaded && perms.problem" class="notice" role="status" data-testid="readonly-note">您不能建立或處理調撥單。{{ perms.problem }}</p>

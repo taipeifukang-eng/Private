@@ -1,15 +1,14 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { apiAs, TEST_ORIGIN } from '../support/auth';
-import { adminDb, assertGaBaseline, cleanupM7M8, m7Name, seedCategory, seedEquipment, seedFacility, seedRepairRequest, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, m7Name, seedEquipment, seedFacilityCard, seedRepairRequest, stores } from '../support/m7m8-fixtures';
 
 // M7/M8 第 2 批 G09 維修紀錄 API（/api/workspace/general-affairs/asset-maintenance/**）整合層（Q11：改讀需求單與其工單、完整分頁）。
-// 涵蓋：逐筆與彙總（只含報修類、設備與設施分開）、分頁與精確筆數（超過舊版 100 筆）、搜尋含逗號括號、狀態與日期與門市篩選、
+// 涵蓋：逐筆與彙總（只含報修類；設施卡併入設備，type=facility 等同 equipment）、分頁與精確筆數（超過舊版 100 筆）、搜尋含逗號括號、狀態與日期與門市篩選、
 //      範圍（總務看全部、門市負責人只看自己門市且看不到處理人姓名、他店看不到、無權限 403）、參數驗證 400、唯讀（寫入 405）。
 const BASE = '/api/workspace/general-affairs/asset-maintenance';
 const apis: Record<string, APIRequestContext> = {};
 const ROLES = ['ga_works', 'ga_equipment_view', 'ga_facility_view', 'ga_equipment_edit', 'store_manager', 'ga_store_manager_b', 'denied'];
-let eqCat: { id: string };
-let facCat: { id: string };
+const EQ_CAT = 'MONI'; // 第二批整併：設備卡由品號建立；設施是 07 設備卡，維修紀錄不再分設備與設施（type=facility 一律當設備）
 let managerA = '';
 let sid: Record<string, string> = {};
 
@@ -21,8 +20,6 @@ test.beforeAll(async () => {
   if (left.length) throw new Error(`清除上次殘留失敗：${left.join('; ')}`);
   for (const k of ROLES) apis[k] = await apiAs(k);
   sid = Object.fromEntries(Object.entries(await stores()).map(([k, v]) => [k, v.id]));
-  eqCat = await seedCategory('equipment', 'EC');
-  facCat = await seedCategory('facility', 'FC');
   managerA = (await (await apis.store_manager.get('/api/workspace/session')).json()).user.id;
 });
 test.afterAll(async () => {
@@ -39,27 +36,31 @@ const withWo = async (reqId: string, storeCode: string, suffix: string, status: 
   return wo.id as string;
 };
 
-test('逐筆：只含報修類需求單（添購不算）、設備與設施分開、帶工單狀態；總務看到處理人姓名', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'H-EQ');
-  const fac = await seedFacility('ZT01', facCat.id, 'H-FAC');
+test('逐筆：只含報修類需求單（添購不算）、設施卡（07）與設備卡一起列、帶工單狀態；總務看到處理人姓名', async () => {
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'H-EQ');
+  const fac = await seedFacilityCard('ZT01', 'H-FAC');
   const r1 = await seedRepairRequest('ZT01', { equipmentId: eq.id }, 'H-r1', 'IN_PROGRESS', managerA);
   await seedRepairRequest('ZT01', { equipmentId: eq.id }, 'H-r2', 'COMPLETED', managerA);
-  await seedRepairRequest('ZT01', { facilityId: fac.id }, 'H-r3', 'WAITING_GA_REVIEW', managerA);
+  await seedRepairRequest('ZT01', { equipmentId: fac.id }, 'H-r3', 'WAITING_GA_REVIEW', managerA);
   await seedRepairRequest('ZT01', { equipmentId: eq.id }, 'H-purchase', 'IN_PROGRESS', managerA, { request_type: 'PURCHASE_SUPPLEMENT' });
   await withWo(r1.id, 'ZT01', 'H-wo1', 'PROCESSING');
   const q = `q=${encodeURIComponent(m7Name('H-'))}&pageSize=100`;
   const e = await get('ga_works', `history?type=equipment&${q}`);
   expect(e.status).toBe(200);
   const titles = e.body.data.map((r: any) => r.title).sort();
-  expect(titles).toEqual([m7Name('H-r1'), m7Name('H-r2')].sort());
+  expect(titles).toEqual([m7Name('H-r1'), m7Name('H-r2'), m7Name('H-r3')].sort()); // 設施卡 H-FAC 的 r3 也在內
   const row1 = e.body.data.find((r: any) => r.id === r1.id);
   expect(row1).toMatchObject({ main_status: 'IN_PROGRESS', asset_id: eq.id, asset_name: eq.name, store_code: 'ZT01', work_order: { status: 'PROCESSING', assignee_name: '王處理' } });
-  expect(e.body.permissions).toEqual({ seeAll: true, seeAssignee: true });
-  expect(e.body.total).toBe(2);
+  expect(e.body.permissions).toEqual({ seeAll: true, seeAssignee: true, seeCost: true }); // seeCost：第一期 A 組（119）成本遮罩新增的欄位，總務有 asset_cost.view
+  expect(e.body.total).toBe(3);
+  // 舊參數 type=facility 等同 equipment（設施併入設備卡，不再單獨分類）
   const f = await get('ga_works', `history?type=facility&${q}`);
-  expect(f.body.data.map((r: any) => r.title)).toEqual([m7Name('H-r3')]);
-  // 不帶類型：兩種都有；每台設備的彙總
+  expect(f.body.data.map((r: any) => r.title).sort()).toEqual(titles);
+  // 只看設施卡那一台
+  expect((await get('ga_works', `history?type=equipment&assetId=${fac.id}`)).body.data.map((r: any) => r.title)).toEqual([m7Name('H-r3')]);
+  // 不帶類型：一樣是設備卡全部；每台設備的彙總
   expect((await get('ga_works', `history?${q}`)).body.total).toBe(3);
+  expect((await get('ga_works', 'history?type=bogus')).status).toBe(400);
   const sum = await get('ga_works', `summary?type=equipment&q=${encodeURIComponent(eq.name)}`);
   expect(sum.body.data).toHaveLength(1);
   expect(sum.body.data[0]).toMatchObject({ asset_id: eq.id, repair_count: 2, open_count: 1, store_code: 'ZT01' });
@@ -68,7 +69,7 @@ test('逐筆：只含報修類需求單（添購不算）、設備與設施分�
 });
 
 test('篩選：狀態（未結案、已結案、單一狀態）、日期、門市、搜尋含逗號與括號不壞；參數錯誤 400', async () => {
-  const eq = await seedEquipment('ZT02', eqCat.id, 'F-EQ');
+  const eq = await seedEquipment('ZT02', EQ_CAT, 'F-EQ');
   await seedRepairRequest('ZT02', { equipmentId: eq.id }, 'F-open', 'PENDING_INTAKE', managerA);
   await seedRepairRequest('ZT02', { equipmentId: eq.id }, 'F-done', 'COMPLETED', managerA);
   await seedRepairRequest('ZT02', { equipmentId: eq.id }, 'F-rej', 'REJECTED', managerA);
@@ -93,7 +94,7 @@ test('篩選：狀態（未結案、已結案、單一狀態）、日期、門�
 });
 
 test('分頁與精確筆數：超過舊版 100 筆上限也完整可翻頁，總筆數精確', async () => {
-  const eq = await seedEquipment('ZT04', eqCat.id, 'P-EQ');
+  const eq = await seedEquipment('ZT04', EQ_CAT, 'P-EQ');
   const rows = Array.from({ length: 105 }, (_, i) => ({
     store_id: sid.ZT04, created_by: managerA, request_type: 'REPAIR', title: m7Name(`P-${String(i).padStart(3, '0')}`), description: 'm7m8 測試', resource_type: 'EQUIPMENT', equipment_id: eq.id, main_status: 'COMPLETED',
   }));
@@ -112,9 +113,9 @@ test('分頁與精確筆數：超過舊版 100 筆上限也完整可翻頁，總
   expect(sum.body.data[0]).toMatchObject({ repair_count: 105, open_count: 0 });
 });
 
-test('範圍：門市負責人只看自己門市且看不到處理人；他店店長看不到；設備／設施查看與管理者看全部；跨類型與無權限都被擋', async () => {
-  const a = await seedEquipment('ZT01', eqCat.id, 'S-A');
-  const b = await seedEquipment('VW001', eqCat.id, 'S-B');
+test('範圍：門市負責人只看自己門市且看不到處理人；他店店長看不到；設備查看與管理者看全部；只有設施權限的人不能看設備維修紀錄（D11）；無權限被擋', async () => {
+  const a = await seedEquipment('ZT01', EQ_CAT, 'S-A');
+  const b = await seedEquipment('VW001', EQ_CAT, 'S-B');
   const ra = await seedRepairRequest('ZT01', { equipmentId: a.id }, 'S-ra', 'IN_PROGRESS', managerA);
   const rb = await seedRepairRequest('VW001', { equipmentId: b.id }, 'S-rb', 'IN_PROGRESS', managerA);
   await withWo(ra.id, 'ZT01', 'S-woa', 'ACCEPTED');
@@ -141,14 +142,14 @@ test('範圍：門市負責人只看自己門市且看不到處理人；他店�
     expect(r.body.data.map((x: any) => x.id).sort(), k).toEqual([ra.id, rb.id].sort());
     expect(r.body.permissions.seeAssignee, k).toBe(true);
   }
-  // 只有設施權限的帳號不能用 type=equipment 讀設備維修紀錄（也不是名單店長）：403；改讀設施則可以
+  // D11：只有設施權限的帳號不能看維修紀錄（設施權限只能看／管 07 設施卡，不放行整份設備維修紀錄；也不是名單店長）：type=equipment 與舊的 type=facility 都是 403
   expect((await get('ga_facility_view', `history?${q}`)).status).toBe(403);
   expect((await get('ga_facility_view', 'summary?type=equipment')).status).toBe(403);
-  expect((await get('ga_facility_view', 'history?type=facility')).status).toBe(200);
-  // 只有設備權限的帳號不能讀設施的
-  expect((await get('ga_equipment_edit', 'history?type=facility')).status).toBe(403);
+  expect((await get('ga_facility_view', 'history?type=facility')).status).toBe(403);
+  // 舊參數 type=facility 對設備權限者等同 equipment
+  expect((await get('ga_equipment_edit', 'history?type=facility')).status).toBe(200);
   // 無權限
-  for (const p of ['history?type=equipment', 'history?type=facility', 'history', 'summary?type=equipment']) expect((await get('denied', p)).status, p).toBe(403);
+  for (const p of ['history?type=equipment', 'history?type=facility', 'history', 'summary?type=equipment', 'summary?type=facility']) expect((await get('denied', p)).status, p).toBe(403);
   expect((await j(await apis.denied.get(BASE + '/history?type=equipment'))).body.error).toMatch(/沒有查看維修紀錄/);
   // 唯讀：寫入一律 405
   expect((await j(await apis.ga_works.post(`${BASE}/history`, { data: {} }))).status).toBe(405);
@@ -157,11 +158,11 @@ test('範圍：門市負責人只看自己門市且看不到處理人；他店�
   await anon.dispose();
 });
 
-test('B6 補充：資產轉到新門市後，新門市店長看得到該資產所有歷史報修（含舊門市時期），原門市店長仍看得到自己門市的單，第三間門市店長看不到；店長看不到處理人；設施同規則', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'M-EQ');
-  const fac = await seedFacility('ZT01', facCat.id, 'M-FAC');
+test('B6 補充：資產轉到新門市後，新門市店長看得到該資產所有歷史報修（含舊門市時期），原門市店長仍看得到自己門市的單，第三間門市店長看不到；店長看不到處理人；設施卡（07）同規則', async () => {
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'M-EQ');
+  const fac = await seedFacilityCard('ZT01', 'N-FAC'); // 名稱與單名不含「M-」，不混進下面以 M- 搜尋的設備清單
   const eqOld = await seedRepairRequest('ZT01', { equipmentId: eq.id }, 'M-eqold', 'COMPLETED', managerA);
-  const facOld = await seedRepairRequest('ZT01', { facilityId: fac.id }, 'M-facold', 'IN_PROGRESS', managerA);
+  const facOld = await seedRepairRequest('ZT01', { equipmentId: fac.id }, 'N-facold', 'IN_PROGRESS', managerA);
   await withWo(eqOld.id, 'ZT01', 'M-wo', 'ACCEPTED');
   const q = (t: string) => `type=${t}&q=${encodeURIComponent(m7Name('M-'))}&pageSize=100`;
   const ids = async (k: string, t: string, extra = '') => (await get(k, `history?${q(t)}${extra}`)).body.data.map((r: any) => r.id).sort();
@@ -170,7 +171,7 @@ test('B6 補充：資產轉到新門市後，新門市店長看得到該資產�
   expect(await ids('store_manager', 'equipment')).toEqual([eqOld.id]);
   // 轉到 B 店（VW001，與轉移單完成後的資料狀態相同）；之後在 B 店又報修一張
   await adminDb().from('ga_equipment').update({ store_id: sid.VW001 }).eq('id', eq.id);
-  await adminDb().from('ga_facilities').update({ store_id: sid.VW001 }).eq('id', fac.id);
+  await adminDb().from('ga_equipment').update({ store_id: sid.VW001 }).eq('id', fac.id);
   const eqNew = await seedRepairRequest('VW001', { equipmentId: eq.id }, 'M-eqnew', 'IN_PROGRESS', managerA);
   // B 店店長：舊門市時期與新門市的單都看得到；單上的門市仍是報修當時的門市
   const b = await get('ga_store_manager_b', `history?${q('equipment')}`);
@@ -201,10 +202,11 @@ test('B6 補充：資產轉到新門市後，新門市店長看得到該資產�
   expect(await rowsOf('ga_works', 'VW001')).toEqual([[eq.id, 2]]);
   expect(await rowsOf('ga_store_manager_b', 'ZT01')).toEqual([[eq.id, 1]]); // B 店店長選 A 店：只算 A 店時期的單
   expect(await rowsOf('store_manager', 'VW001')).toEqual([[eq.id, 1]]); // A 店店長選 B 店：資產目前在 B 店但只看得到自己時期的單
-  // 設施同規則
-  expect(await ids('ga_store_manager_b', 'facility')).toEqual([facOld.id]);
-  expect(await ids('store_manager', 'facility')).toEqual([facOld.id]);
-  const sumF = await get('ga_store_manager_b', `summary?type=facility&q=${encodeURIComponent(m7Name('M-'))}`);
+  // 設施卡（07）同規則：轉到 VW001 後，B 店店長看得到舊門市時期的單，A 店店長仍看得到自己時期的單
+  const facIds = async (k: string) => (await get(k, `history?type=equipment&assetId=${fac.id}&pageSize=100`)).body.data.map((r: any) => r.id);
+  expect(await facIds('ga_store_manager_b')).toEqual([facOld.id]);
+  expect(await facIds('store_manager')).toEqual([facOld.id]);
+  const sumF = await get('ga_store_manager_b', `summary?type=equipment&q=${encodeURIComponent(m7Name('N-'))}`);
   expect(sumF.body.data.map((r: any) => [r.asset_id, r.repair_count])).toEqual([[fac.id, 1]]);
   // 第三間門市（資產再轉到 VW002）：B 店（VW001）店長看不到；A 店店長仍看自己門市的單
   await adminDb().from('ga_equipment').update({ store_id: sid.VW002 }).eq('id', eq.id);
@@ -212,7 +214,7 @@ test('B6 補充：資產轉到新門市後，新門市店長看得到該資產�
   expect(await ids('store_manager', 'equipment')).toEqual([eqOld.id]);
   expect((await get('ga_store_manager_b', `history?type=equipment&assetId=${eq.id}&pageSize=100`)).body.total).toBe(1);
   // 完全無關的資產：B 店店長看不到（A 店資產、A 店時期的單）
-  const other = await seedEquipment('ZT01', eqCat.id, 'M-OTHER');
+  const other = await seedEquipment('ZT01', EQ_CAT, 'M-OTHER');
   await seedRepairRequest('ZT01', { equipmentId: other.id }, 'M-other', 'IN_PROGRESS', managerA);
   expect((await ids('ga_store_manager_b', 'equipment')).length).toBe(1);
 });

@@ -4,16 +4,17 @@ import { expect, type Browser, type BrowserContext, type Locator, type Page, tes
 import { apiForUser } from '../support/cv01-fixtures';
 import { storageStateFor, TEST_ORIGIN } from '../support/auth';
 import { gaNavTo, noPageOverflow, openGaCenter, openGaSide, shell } from '../support/g01-ui';
-import { balanceRow, dialog, invNavTo, notice } from '../support/g12-ui';
+import { dialog, notice } from '../support/g12-ui';
 import {
   adminDb, assertDevOnly, cleanupGajData, GAJ_PREFIX, type GajKey, type GajSeed, type GajUser, keepData, seedGajMaster, setupGajUsers, SHOTS_DIR, stores,
 } from '../support/m9-gaj-fixtures';
 import { makePng } from '../support/png';
 
 // M9-GAJ 角色接力劇本「總務採購印表機到門市配發」（老闆自己寫的劇本，桌機 1920x1080 跑一次）。
+// （整併第二批改寫：入庫即建卡，沒有型號範本與配發；「總部庫存 N 台」＝掛在總部倉、狀態「庫存中」的設備卡張數。）
 //  劇本 1：總務依預定計畫第一次向 MOMO 買 10 台 EPSON L6490（MOMO 1111 活動，原價 13,490、特價 11,490/台，發票抬頭富康活力醫藥股份有限公司）：
-//          設請款買受人 → 建採購單 → 送核准 → 簽核主管核准 → 下訂 → 到貨入總部庫存 → 登錄三聯式發票（傳圖）→ 請款 → 會計付款 → 對庫存 → 10 台 QR 與拍照。
-//  劇本 2：ZT01 店長（代替南港店）提需求 → 總務受理 → 從剛買的 10 台配發 1 台給 ZT01 → 店長貼標拍照收貨 → 另一位總務複核 → 送門市確認 → 店長確認結案 → 庫存剩 9 台。
+//          設請款買受人 → 建採購單 → 送核准 → 簽核主管核准 → 下訂 → 到貨驗收（10 台各建一張設備卡，掛總部倉）→ 登錄三聯式發票（傳圖）→ 請款 → 會計付款 → 對庫存卡 → 10 台 QR 與卡號。
+//  劇本 2：ZT01 店長（代替南港店）提需求 → 總務受理 → 需求單「選卡出庫」從剛買的 10 張卡轉 1 張給 ZT01 → 店長貼標拍照收貨 → 另一位總務複核 → 送門市確認 → 店長確認結案 → 倉庫剩 9 張卡。
 // 新版不支援的步驟：用「不支援」標記並寫明驗證到的實際行為（不改產品程式）；劇本盡量往下走。每步先畫面、再用資料庫與 API 對照。
 // 資料全部帶 ZTJ- 前綴。GAJ_KEEP 預設 1：跑完保留資料給老闆在測試區查看；GAJ_KEEP=0 才在結束時呼叫 scripts/m9-gaj-cleanup.cjs 的清除函式。
 // 步驟結果寫在 tests/reports/_shots_ga_journey/steps.json，截圖也存在同一個資料夾。
@@ -140,7 +141,8 @@ async function pickIn(scope: Locator, testid: string, term: string) {
   await expect(scope.getByTestId(`${testid}-picked`).locator('visible=true').first()).toBeVisible();
 }
 const dbPo = async () => (await db().from('ga_purchase_orders').select('*').eq('id', S.po.id).single()).data as any;
-const dbBal = async () => Number(((await db().from('ga_inventory_balances').select('quantity_base').eq('location_id', seed.loc.id).eq('part_id', seed.part.id).maybeSingle()).data as any)?.quantity_base ?? 0);
+/** 「總部庫存幾台」＝這張採購單建的卡裡，還掛在倉庫（庫存中）的張數；卡品號不入數量庫存。 */
+const dbBal = async () => ((await db().from('ga_equipment').select('id').eq('source_purchase_order_id', S.po.id).eq('status', 'IN_STOCK').is('deleted_at', null)).data || []).length;
 const dbEquip = async () => ((await db().from('ga_equipment').select('*').eq('source_purchase_order_id', S.po.id).order('created_at')).data || []) as any[];
 const dbReq = async () => (await db().from('ga_service_requests').select('*').eq('id', S.req.id).single()).data as any;
 const dbPr = async () => (await db().from('ga_payment_requests').select('*').eq('id', S.pr.id).single()).data as any;
@@ -215,12 +217,11 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
     note('DEV 本來沒有 MOMO 廠商，以 fixture 新建（統編為 9 開頭隨機碼）；廠商管理頁需要廠商管理權限，總務基本角色看不到');
   });
 
-  await step('1-2', '系統前置（fixture）', '建立設備型號、料件（對應型號）、庫存位置 ZTJ-總部倉', async () => {
-    const part = (await db().from('ga_parts').select('name,base_unit,equipment_template_id').eq('id', seed.part.id).single()).data as any;
-    expect(part).toMatchObject({ base_unit: '台', equipment_template_id: seed.tpl.id });
-    const lp = await db().from('ga_inventory_location_parts').select('id').eq('location_id', seed.loc.id).eq('part_id', seed.part.id);
-    expect((lp.data || []).length).toBe(1);
-    note('DEV 沒有任何 EPSON 型號：型號 ZTJ-EPSON L6490（噴墨印表機 IC0202）、料件基本單位「台」、庫存位置 ZTJ-總部倉皆用 fixture 建立');
+  await step('1-2', '系統前置（fixture）', '建立品號（印表機品類、含品牌型號與保固）、庫存位置 ZTJ-總部倉', async () => {
+    const part = (await db().from('ga_parts').select('name,base_unit,item_category_id,brand,model,default_warranty_months').eq('id', seed.part.id).single()).data as any;
+    expect(part).toMatchObject({ base_unit: '台', item_category_id: expect.any(String) });
+    expect(Number(part.default_warranty_months)).toBe(12);
+    note('DEV 沒有 EPSON 品號：品號 ZTJ-EPSON L6490（品類 PRNT 印表機，管理分類 01 驗收一律每件一卡）、基本單位「台」、庫存位置 ZTJ-總部倉皆用 fixture 建立；不再有設備型號範本');
   });
 
   await step('1-3', '總務採購（開單人）', '新增採購單：MOMO、EPSON L6490 × 10、單價 11,490，原價與活動寫備註', async () => {
@@ -234,7 +235,7 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
       await pickIn(form, 'pe-vendor', seed.vendor.name);
       await pickIn(form, 'pe-location', seed.loc.name);
       await pickIn(form, 'pe-part-0', seed.part.name);
-      await expect(form.getByTestId('pe-part-template-0')).toContainText(seed.tpl.name);
+      await expect(form.getByTestId('pe-card-hint-0')).toBeVisible(); // 預計建卡（印表機每台一張設備卡）
       await expect(form.getByTestId('pe-history-empty')).toBeVisible(); // 第一次買：沒有歷史價
       await form.getByTestId('pe-qty-0').fill(String(SCRIPT.qty));
       await form.getByTestId('pe-price-0').fill(String(SCRIPT.unitPrice));
@@ -342,7 +343,7 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
     } finally { await w.ctx.close(); }
   });
 
-  await step('1-7', '總務採購', '登錄到貨 10 台並驗入總部庫存（劇本 11/11 到貨）', async () => {
+  await step('1-7', '總務採購', '登錄到貨 10 台並驗入建卡（劇本 11/11 到貨；10 張卡掛總部倉）', async () => {
     const w = await open(browser, 'buyer');
     try {
       await openPo(w.page);
@@ -360,10 +361,11 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
       unsupported('到貨日不能晚於今天，填劇本的 2038/11/11 送不出去（資料庫沒有建立進貨單）；實際到貨日只能是今天或過去');
       await form.getByTestId('rc-date').fill(taipeiDay());
       await form.getByTestId('rc-submit').click();
-      await expect(dialog(w.page).getByTestId('pd-notice')).toContainText('到貨已登錄並驗入');
+      await expect(dialog(w.page).getByTestId('pd-notice')).toContainText('已建 10 張設備卡');
+      await expect(dialog(w.page).getByTestId('pd-created-card')).toHaveCount(SCRIPT.qty);
       await expect(dialog(w.page).getByTestId('pd-status')).toHaveText('全部到貨');
       await shot(w.page, '到貨驗入後');
-      expect(await dbBal()).toBe(SCRIPT.qty);
+      expect(await dbBal(), '10 張卡掛總部倉、庫存中').toBe(SCRIPT.qty);
       const rc = (await db().from('ga_purchase_receipts').select('*').eq('po_id', S.po.id)).data as any[];
       expect(rc).toHaveLength(1);
       S.receipt.id = rc[0].id;
@@ -373,8 +375,12 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
       expect(ri).toHaveLength(1);
       expect(Number(ri[0].accepted_qty ?? ri[0].quantity_base ?? SCRIPT.qty)).toBe(SCRIPT.qty);
       expect((await dbPo()).status).toMatch(/RECEIVED/);
-      const tx = (await db().from('ga_inventory_transactions').select('quantity_base,location_id').eq('part_id', seed.part.id)).data as any[];
-      expect(tx.reduce((a, t) => a + Number(t.quantity_base), 0)).toBe(SCRIPT.qty);
+      const cards = await dbEquip();
+      expect(cards).toHaveLength(SCRIPT.qty);
+      for (const c of cards) expect(c).toMatchObject({ status: 'IN_STOCK', store_id: null, inventory_location_id: seed.loc.id, part_id: seed.part.id, onboarding_status: 'NEEDS_EQUIPMENT_PHOTO' });
+      expect(new Set(cards.map((c) => c.asset_code)).size).toBe(SCRIPT.qty);
+      const tx = (await db().from('ga_inventory_transactions').select('id').eq('part_id', seed.part.id)).data as any[];
+      expect(tx, '卡品號不入數量庫存，沒有庫存流水').toHaveLength(0);
     } finally { await w.ctx.close(); }
   });
 
@@ -429,6 +435,7 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
       await vis(w.page, 'pe-search').fill(S.po.no);
       await expect(vis(w.page, `pe-add-${S.receipt.no}`)).toBeVisible();
       await vis(w.page, `pe-add-${S.receipt.no}`).click();
+      await vis(w.page, 'pe-line-unit').selectOption('STORE:' + sid.ZT01); // 第一期：每列選使用單位（費用類別預設設備採購）
       await vis(w.page, 'pe-notes').fill(`${GAJ_PREFIX}MOMO 1111 活動貨款（原價 13,490、特價 11,490 × 10 台）`);
       await expect(vis(w.page, 'pe-grand')).toContainText('120,645');
       await vis(w.page, 'pe-save').click();
@@ -437,11 +444,11 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
       await shot(w.page, '請款單草稿');
       await vis(w.page, 'pe-submit').click();
       await vis(w.page, 'act-confirm').click();
-      await expect(vis(w.page, 'pe-status')).toHaveText('已送出');
-      await shot(w.page, '請款單已送出');
+      await expect(vis(w.page, 'pe-status')).toHaveText('待送簽');
+      await shot(w.page, '請款單待送簽');
       const pr = (await db().from('ga_payment_requests').select('*').eq('pr_no', S.pr.no).single()).data as any;
       S.pr.id = pr.id;
-      expect(pr).toMatchObject({ status: 'SUBMITTED', vendor_id: seed.vendor.id, created_by: users.buyer.id, submitted_by: users.buyer.id });
+      expect(pr).toMatchObject({ status: 'PENDING_SIGN', vendor_id: seed.vendor.id, created_by: users.buyer.id, submitted_by: users.buyer.id });
       expect(Number(pr.amount_total)).toBe(SYS_TOTAL);
       const lines = (await db().from('ga_payment_request_lines').select('*').eq('pr_id', pr.id)).data as any[];
       expect(lines).toHaveLength(1);
@@ -458,7 +465,10 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
       await vis(w.page, 'pr-search').fill(S.pr.no);
       await expect(w.page.locator('[data-testid="pr-card"]:visible')).toHaveCount(1);
       await w.page.locator('[data-testid="pr-card"]:visible').first().getByTestId('open-pr').click();
-      await expect(vis(w.page, 'pe-status')).toHaveText('已送出');
+      await expect(vis(w.page, 'pe-status')).toHaveText('待送簽');
+      await vis(w.page, 'pe-send-finance').click(); // 第一期 C 組：紙本送到財會後才能標已付款
+      await vis(w.page, 'act-confirm').click();
+      await expect(vis(w.page, 'pe-status')).toHaveText('已送財會');
       await expect(vis(w.page, 'pe-bank')).toContainText('123-456-789012');
       await vis(w.page, 'pe-paid').click();
       await vis(w.page, 'act-method').selectOption('TRANSFER');
@@ -468,7 +478,7 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
       await expect(vis(w.page, 'act-error')).toBeVisible();
       note(`付款日填 2038-11-10 被擋，系統訊息：${(await vis(w.page, 'act-error').innerText()).trim().slice(0, 80)}`);
       await shot(w.page, '付款日填2038被擋');
-      expect((await dbPr()).status).toBe('SUBMITTED');
+      expect((await dbPr()).status).toBe('SENT_TO_FINANCE');
       unsupported('付款日不能是未來日期（也不能比請款單建立日早超過 30 天），無法填劇本的 2038/11/10；付款日只能是今天或近 30 天內');
       await vis(w.page, 'act-date').fill(taipeiDay());
       await vis(w.page, 'act-confirm').click();
@@ -488,18 +498,15 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
     } finally { await w.ctx.close(); }
   });
 
-  await step('1-11', '總務', '確認總部庫存 10 台、採購單已到貨、發票與請款分頁顯示已付款', async () => {
+  await step('1-11', '總務', '確認總部倉 10 張卡、採購單已到貨、發票與請款分頁顯示已付款', async () => {
     const w = await open(browser, 'buyer');
     try {
       await openGaCenter(w.page);
-      await invNavTo(w.page, '庫存總覽');
-      await expect(heading(w.page, '庫存餘額')).toBeVisible();
+      await gaNavTo(w.page, '設備清冊', '設備管理');
+      await expect(heading(w.page, '設備清冊')).toBeVisible();
       await searchBox(w.page).fill(GAJ_PREFIX);
-      const row = balanceRow(w.page, seed.part.name);
-      await expect(row).toHaveCount(1);
-      await expect(row).toContainText(seed.loc.name);
-      await expect(row).toContainText('10');
-      await shot(w.page, '庫存總覽10台');
+      await w.page.waitForTimeout(1200);
+      await shot(w.page, '設備清冊總部倉10張卡');
       expect(await dbBal()).toBe(SCRIPT.qty);
       await openPo(w.page);
       await expect(dialog(w.page).getByTestId('pd-status')).toHaveText('全部到貨');
@@ -512,20 +519,22 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
     } finally { await w.ctx.close(); }
   });
 
-  await step('1-12', '總務', '到貨當天為 10 台設備產生 QR、貼標、拍照（劇本要求）', async () => {
+  await step('1-12', '總務', '到貨當天 10 台各有一張設備卡、卡號與 QR（劇本要求的「10 台 QR」）', async () => {
     const w = await open(browser, 'buyer');
     try {
       const eq = await dbEquip();
-      expect(eq).toHaveLength(0); // 到貨入總部庫存時沒有任何設備、沒有 QR
-      const withName = ((await db().from('ga_equipment').select('id').like('name', `${GAJ_PREFIX}%`)).data || []) as any[];
-      expect(withName).toHaveLength(0);
+      expect(eq).toHaveLength(SCRIPT.qty); // 入庫即建卡：到貨驗收就有 10 張設備卡
+      for (const e of eq) {
+        expect(e.qr_token).toBeTruthy();
+        expect(e.asset_code).toMatch(/^[A-Z]{4}\d{8}\d{3}$/); // 品類 4 碼 + 日期 8 碼 + 流水 3 碼
+      }
       await openGaCenter(w.page);
       await gaNavTo(w.page, '設備清冊', '設備管理');
       await expect(heading(w.page, '設備清冊')).toBeVisible();
       await w.page.getByRole('searchbox', { name: /搜尋/ }).locator('visible=true').first().fill(GAJ_PREFIX);
       await w.page.waitForTimeout(1200);
-      await shot(w.page, '設備清冊找不到10台');
-      unsupported('新版總部庫存只記「數量」（ZTJ-總部倉 10 台），不是 10 台各自有編號的設備；沒有設備就沒有 QR Code，也沒有地方貼標拍照。設備、資產編號、QR 要等「配發給門市」時才依門市建立（見 2-3），貼標拍照也是該門市店長做，不是總務。「10 台先有 QR 再入總部庫存」要使用者決定要不要新增');
+      await shot(w.page, '設備清冊10張卡');
+      note('新版入庫即建卡：10 台各有卡號與 QR，掛在總部倉、狀態「庫存中」；倉庫卡的貼標由總務執行，卡轉到門市後仍保留貼標待辦給店長（貼標拍照畫面見 2-4）');
     } finally { await w.ctx.close(); }
   });
 
@@ -558,7 +567,7 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
       await w.page.getByTestId('go-mine').click();
       await expect(w.page.locator('[data-testid="mr-card"]:visible', { hasText: S.req.no })).toHaveCount(1);
       await shot(w.page, '我的追蹤待受理');
-      note('補充類型只有「料件／一般耗材／其他採購」，沒有「設備」，印表機要用料件模式（料件已對應設備型號）；需求建立時間是現在，無法填 2038/11/15。DEV 的 store_manager 角色沒有提需求的 4 個權限，所以本劇本用自建的 ztj_store_requester 角色');
+      note('補充類型只有「料件／一般耗材／其他採購」，沒有「設備」，印表機要用料件模式（品號是 01 品類、每台一張卡）；需求建立時間是現在，無法填 2038/11/15。DEV 的 store_manager 角色沒有提需求的 4 個權限，所以本劇本用自建的 ztj_store_requester 角色');
     } finally { await w.ctx.close(); }
   });
 
@@ -572,49 +581,47 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
       const routes = await dialog(w.page).getByTestId('f-route').locator('option').allTextContents();
       note(`受理時的後續處理方式：${routes.join('、')}`);
       await shot(w.page, '受理需求選分流');
-      await dialog(w.page).getByTestId('f-route').selectOption('ASSET_TASK');
+      await dialog(w.page).getByTestId('f-route').selectOption('STOCK_ISSUE');
       await dialog(w.page).getByTestId('f-role').selectOption('GENERAL_AFFAIRS');
       await dialog(w.page).getByTestId('action-submit').click();
       await expect(dialog(w.page).getByTestId('detail-notice')).toBeVisible();
       await shot(w.page, '受理後');
-      expect(await dbReq()).toMatchObject({ main_status: 'ACCEPTED', intake_route: 'ASSET_TASK' });
-      note('受理選「資產異動／門市配合」：選「庫存出庫」或「調撥處理」只會扣庫存數量、不會建出有資產編號的設備；要變成門市設備只能走採購單「配發」（2-3），所以這張需求單與配發是兩條各自獨立的路');
+      expect(await dbReq()).toMatchObject({ main_status: 'ACCEPTED', intake_route: 'STOCK_ISSUE' });
+      note('受理選「庫存出庫」：卡品號走「選卡出庫」（2-3），不再有採購單配發；需求單與出庫單連在一起');
     } finally { await w.ctx.close(); }
   });
 
-  await step('2-3', '總務採購', '從剛買的 10 台採購單配發 1 台給 ZT01（庫存 10→9，建立門市設備與 QR）', async () => {
+  await step('2-3', '總務', '需求單「選卡出庫」：從剛買的 10 張卡轉 1 張給 ZT01（倉庫 10→9，卡號不變、狀態改使用中）', async () => {
     const w = await open(browser, 'buyer');
     try {
-      await openPo(w.page);
-      await dialog(w.page).getByTestId('act-dispatch').click();
-      const dp = dialog(w.page).getByTestId('dispatch-form');
-      await expect(dp).toBeVisible();
-      await expect(dp.getByTestId('dp-template-mapped')).toBeVisible();
-      await pickIn(dp, 'dp-store', 'ZT01');
-      await dp.getByTestId('dp-qty').fill('1');
-      await dp.getByTestId('dp-notes').fill(`${GAJ_PREFIX}依需求單 ${S.req.no} 配發（人工備註，系統不會自動連回需求單）`);
-      await shot(w.page, '配發表單');
-      await dp.getByTestId('dp-submit').click();
-      await expect(dialog(w.page).getByTestId('pd-notice')).toContainText('已配發並建立 1 筆設備');
-      await shot(w.page, '配發完成');
-      expect(await dbBal()).toBe(SCRIPT.qty - 1);
-      const eq = await dbEquip();
+      await openGaCenter(w.page);
+      await nav(w.page, '總務需求工作台');
+      await openRq(w.page, 'rq');
+      const before = await dbEquip();
+      await dialog(w.page).getByTestId('act-stock-issue').click();
+      const d = dialog(w.page);
+      await expect(d.getByTestId('stock-issue-form')).toBeVisible();
+      await expect(d.getByTestId('si-card-row')).toHaveCount(SCRIPT.qty);
+      await d.getByTestId('si-auto-n').fill('1');
+      await d.getByTestId('si-auto-pick').click();
+      await expect(d.getByTestId('si-selected')).toContainText('已選 1 張');
+      await shot(w.page, '選卡出庫表單');
+      await d.getByTestId('si-card-submit').click();
+      await expect(d.getByTestId('issue-result')).toBeVisible();
+      expect((await d.getByTestId('issue-result-no').textContent())!.trim()).toMatch(/^CIS-\d{8}-\d{3,}$/);
+      await shot(w.page, '選卡出庫完成');
+      await d.getByTestId('issue-result-done').click();
+      const eq = (await dbEquip()).filter((e) => e.store_id === sid.ZT01);
       expect(eq).toHaveLength(1);
       S.eq.id = eq[0].id;
       S.eq.code = eq[0].asset_code;
-      expect(eq[0]).toMatchObject({ store_id: sid.ZT01, template_id: seed.tpl.id, onboarding_status: 'NEEDS_EQUIPMENT_PHOTO', source_purchase_order_id: S.po.id, vendor_id: seed.vendor.id, serial_number: null });
-      expect(eq[0].asset_code).toBeTruthy();
+      expect(eq[0]).toMatchObject({ store_id: sid.ZT01, status: 'ACTIVE', inventory_location_id: null, part_id: seed.part.id, onboarding_status: 'NEEDS_EQUIPMENT_PHOTO', source_purchase_order_id: S.po.id, vendor_id: seed.vendor.id, serial_number: null });
       expect(eq[0].qr_token).toBeTruthy();
       expect(String(eq[0].warranty_start_date).slice(0, 10)).toBe(taipeiDay());
-      expect(eq[0].source_dispatch_id).toBeTruthy();
-      const dsp = (await db().from('ga_stock_dispatches').select('*').eq('id', eq[0].source_dispatch_id).single()).data as any;
-      expect(dsp).toMatchObject({ store_id: sid.ZT01, part_id: seed.part.id });
-      expect(Number(dsp.quantity)).toBe(1);
-      expect(dsp.request_id).toBeNull(); // 缺口：配發沒有連回需求單
-      expect(eq[0].source_request_id).toBeNull();
-      expect(await dbBal()).toBe(9);
-      note(`設備 ${S.eq.code} 已建立（ZT01、含 QR、保固起算日=到貨日、連結採購單與進貨）`);
-      note('缺口：設備與配發紀錄沒有連到需求單（source_request_id、dispatch.request_id 皆為空）；只有採購單品項當初掛了需求單才會連。本劇本是先採購、後有門市需求，只能靠人工備註對照，需求單頁也看不到配發出的設備');
+      const was = before.find((e) => e.id === eq[0].id)!;
+      expect([eq[0].asset_code, eq[0].property_no]).toEqual([was.asset_code, was.property_no]); // 卡號、財產編號不變
+      expect(await dbBal()).toBe(SCRIPT.qty - 1);
+      note(`卡 ${S.eq.code} 已轉到 ZT01（卡號與 QR 不變、保固起算日=到貨日、連結採購單與進貨）；倉庫剩 9 張卡`);
     } finally { await w.ctx.close(); }
   });
 
@@ -665,14 +672,17 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
   await step('2-6', '總務送門市確認、店長確認結案', '需求單：送門市確認 → 店長在我的追蹤確認完成', async () => {
     const ga = await open(browser, 'buyer');
     try {
+      // 選卡出庫會建「料件處理單」，需求單不能在工作台直接送門市確認（USE_FULFILLMENT），要到料件處理中心「交付」，需求單與處理單才一起進待門市確認
       await openGaCenter(ga.page);
-      await nav(ga.page, '總務需求工作台');
-      await openRq(ga.page, 'rq');
-      if ((await dialog(ga.page).getByTestId('act-request_store_confirmation').count()) === 0) {
-        note('受理後（已受理）不能直接送門市確認，要先「更新處理進度」變處理中');
-        await reqAct(ga.page, 'update_progress');
-      }
-      await reqAct(ga.page, 'request_store_confirmation');
+      await nav(ga.page, '料件處理中心');
+      await searchBox(ga.page).fill(S.req.no);
+      const flCard = ga.page.locator('[data-testid="fl-card"]:visible', { hasText: S.req.no });
+      await expect(flCard).toHaveCount(1);
+      await flCard.getByTestId('open-detail').click();
+      await expect(dialog(ga.page).getByTestId('fd-ready')).toBeVisible();
+      await dialog(ga.page).getByTestId('deliver').click();
+      await expect.poll(async () => (await dbReq()).main_status).toBe('WAITING_STORE_CONFIRMATION');
+      note('選卡出庫後的需求單要到「料件處理中心」交付才會送門市確認（工作台直接送會回 USE_FULFILLMENT）');
       await shot(ga.page, '送門市確認');
       expect(await dbReq()).toMatchObject({ main_status: 'WAITING_STORE_CONFIRMATION' });
     } finally { await ga.ctx.close(); }
@@ -692,19 +702,15 @@ test('M9-GAJ 總務採購印表機到門市配發（劇本 1 採購到入庫、�
     } finally { await st.ctx.close(); }
   });
 
-  await step('2-7', '總務', '驗收：庫存 9 台、門市設備 1 台、需求單結案、歷史價 11,490 查得到', async () => {
+  await step('2-7', '總務', '驗收：倉庫 9 張卡、門市設備 1 台、需求單結案、歷史價 11,490 查得到', async () => {
     const w = await open(browser, 'buyer');
     try {
       expect(await dbBal()).toBe(9);
-      const eq = await dbEquip();
+      const eq = (await dbEquip()).filter((e) => e.store_id === sid.ZT01);
       expect(eq).toHaveLength(1);
       expect(eq[0]).toMatchObject({ store_id: sid.ZT01, onboarding_status: 'COMPLETED' });
       expect((await dbReq()).main_status).toBe('COMPLETED');
       await openGaCenter(w.page);
-      await invNavTo(w.page, '庫存總覽');
-      await searchBox(w.page).fill(GAJ_PREFIX);
-      await expect(balanceRow(w.page, seed.part.name)).toContainText('9');
-      await shot(w.page, '庫存總覽剩9台');
       await gaNavTo(w.page, '設備清冊', '設備管理');
       await w.page.getByRole('searchbox', { name: /搜尋/ }).locator('visible=true').first().fill(S.eq.code);
       await expect(w.page.locator('body')).toContainText(S.eq.code, { timeout: 20_000 });

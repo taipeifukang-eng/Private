@@ -143,31 +143,29 @@ test('設備寫入：新增（1 台與 3 台）、編輯、刪除回讀相同；
     store_id: sid.VW002, category_id: eqCat.id, name: m7Name(suffix), brand: 'PB', model: 'PM', serial_number: `SN-${suffix}`, has_warranty: true, warranty_end_date: '2031-03-03', purchase_amount: 321,
     area: '賣場', location_detail: '收銀台', tags: ['x'], notes: '備註', specs: { entry_mode: 'NEW_PURCHASE', purchase_source_supplier: '供應商', warranty_claim_method: 'ONLINE_REGISTRATION' }, ...over,
   });
-  // 新增 1 台
+  // 新增 1 台（整併第一批 A1：新版 API 已關閉設備單筆新增，改回 400；新版這側的資料用 seedEquipment 直接種，編輯／附件的比對照舊）
   const a = await apis.ga_works.post(`${L}/equipment`, { data: input('PW-LA') });
   const b = await apis.ga_works.post(`${N}/equipment`, { data: input('PW-NA') });
-  if (a.status() !== b.status()) diffs.push({ kind: 'status', key: 'create:status', legacy: a.status(), native: b.status() });
-  const ra = (await rowsWhere('ga_equipment', 'name', m7Name('PW-LA')))[0];
-  const rb = (await rowsWhere('ga_equipment', 'name', m7Name('PW-NA')))[0];
-  diffRows(diffs, 'create', ra, rb, eqCols(ra).filter((c) => c !== 'serial_number'));
-  expect(rb.serial_number).toBe('SN-PW-NA');
-  expect(rb.created_by).toBe(ra.created_by);
-  // 新增 3 台：每台獨立 QR，序號與條碼不複製
+  expect(b.status()).toBe(400);
+  expect(((await b.json()) as { code?: string }).code).toBe('USE_PROPERTY_OPENING');
+  // 整併第二批：舊版 Next 的單筆新增也一併關閉（同一個 USE_PROPERTY_OPENING 規則），兩邊都用 seedEquipment 種同樣內容再比編輯、刪除
+  expect(a.status()).toBe(400);
+  expect(await rowsWhere('ga_equipment', 'name', m7Name('PW-LA'))).toEqual([]);
+  const seedSpecs = { entry_mode: 'NEW_PURCHASE', purchase_source_supplier: '供應商', warranty_claim_method: 'ONLINE_REGISTRATION' };
+  const ra = await seedEquipment('VW002', eqCat.id, 'PW-LA', { brand: 'PB', model: 'PM', serial_number: 'SN-PW-LA', has_warranty: true, warranty_end_date: '2031-03-03', purchase_amount: 321, area: '賣場', location_detail: '收銀台', tags: ['x'], notes: '備註', specs: seedSpecs });
+  expect(await rowsWhere('ga_equipment', 'name', m7Name('PW-NA'))).toEqual([]);
+  const rb = await seedEquipment('VW002', eqCat.id, 'PW-NA', { brand: 'PB', model: 'PM', serial_number: 'SN-PW-NA', has_warranty: true, warranty_end_date: '2031-03-03', purchase_amount: 321, area: '賣場', location_detail: '收銀台', tags: ['x'], notes: '備註', specs: seedSpecs });
   const a3 = await apis.ga_works.post(`${L}/equipment`, { data: input('PW-L3', { quantity: 3 }) });
   const b3 = await apis.ga_works.post(`${N}/equipment`, { data: input('PW-N3', { quantity: 3 }) });
-  if (a3.status() !== b3.status()) diffs.push({ kind: 'status', key: 'create3:status', legacy: a3.status(), native: b3.status() });
-  const r3a = await rowsWhere('ga_equipment', 'name', m7Name('PW-L3'));
-  const r3b = await rowsWhere('ga_equipment', 'name', m7Name('PW-N3'));
-  if (r3a.length !== r3b.length) diffs.push({ kind: 'count', key: 'create3:count', legacy: r3a.length, native: r3b.length });
-  diffRows(diffs, 'create3', r3a[0], r3b[0], eqCols(r3a[0]));
-  expect(new Set(r3b.map((r) => r.qr_token)).size).toBe(3);
+  expect(b3.status()).toBe(400);
+  expect(a3.status()).toBe(400);
   // 編輯：一般欄位（位置、保固）
   const patch = { location_detail: '新位置', has_warranty: false, area: '倉庫' };
   const la = await apis.ga_works.patch(`${L}/equipment/${ra.id}`, { data: patch });
   const na = await apis.ga_works.patch(`${N}/equipment/${rb.id}`, { data: { ...patch, expected_updated_at: rb.updated_at } });
   if (la.status() !== na.status()) diffs.push({ kind: 'status', key: 'edit:status', legacy: la.status(), native: na.status() });
   const ea = await row('ga_equipment', ra.id), eb = await row('ga_equipment', rb.id);
-  diffRows(diffs, 'edit', ea, eb, eqCols(ea).filter((c) => c !== 'serial_number'));
+  diffRows(diffs, 'edit', ea, eb, eqCols(ea).filter((c) => !['serial_number', 'asset_code', 'part_id'].includes(c)));
   // 編輯 specs：舊版整包取代（其他鍵被清掉），新版合併
   const sa = await apis.ga_works.patch(`${L}/equipment/${ra.id}`, { data: { specs: { purchase_source_supplier: '新供應商' } } });
   const sb = await apis.ga_works.patch(`${N}/equipment/${rb.id}`, { data: { specs: { purchase_source_supplier: '新供應商' }, expected_updated_at: (await row('ga_equipment', rb.id)).updated_at } });

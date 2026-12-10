@@ -1,6 +1,8 @@
 // 財產目錄、建檔確認、期初建檔共用的型別與小工具（純前端，不碰 API）。
 export type { CatalogRow } from "../../../lib/workspace/general-affairs/property-register-rules";
-export { EQUIPMENT_STATUS_LABELS, HOLDER_LABELS, REGISTRATION_LABELS, brandSerialText, propertyTypeText, specModelText } from "../../../lib/workspace/general-affairs/property-register-rules";
+export { EQUIPMENT_STATUS_LABELS, HOLDER_LABELS, REGISTRATION_LABELS, brandSerialText, onboardingStatusText, propertyTypeText, specModelText } from "../../../lib/workspace/general-affairs/property-register-rules";
+
+export { ONBOARDING_LABEL, ONBOARDING_STATUSES } from "../../../lib/workspace/general-affairs/asset-fields";
 
 export type PropertyRef = {
   stores: { id: string; store_code: string; store_name: string; short_name: string | null }[];

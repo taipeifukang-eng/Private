@@ -57,7 +57,7 @@ load();
       </li>
     </ul>
     <p v-else class="muted">尚未選擇料件。</p>
-    <label>加入料件<input v-model="query" type="search" :disabled="disabled" placeholder="搜尋名稱、代碼、品牌、型號、規格" /></label>
+    <label>加入料件<input v-model="query" type="search" :disabled="disabled" placeholder="搜尋名稱、品號、舊代碼、品牌、型號、規格" /></label>
     <p v-if="error" class="field-error" role="alert">{{ error }}</p>
     <p v-if="loading" class="muted" role="status">搜尋中…</p>
     <ul v-else class="results" aria-label="料件搜尋結果">

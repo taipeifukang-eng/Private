@@ -2,7 +2,6 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { api, ApiError } from "../../api";
 import Modal from "../../components/Modal.vue";
-import AssetCategoryPicker from "../../components/ga/AssetCategoryPicker.vue";
 import GaShell from "../../components/ga/GaShell.vue";
 import PartForm from "../../components/ga/PartForm.vue";
 import ResourceAttachmentPanel from "../../components/ga/ResourceAttachmentPanel.vue";
@@ -21,8 +20,23 @@ const page = ref(1);
 const pageSize = 20;
 const search = ref("");
 const debounced = useDebounced(search, 300);
-const categoryId = ref("");
+const mgmtCode = ref("");
+const itemCategoryId = ref("");
+type ItemCat = { id: string; mgmt_code: string; code: string; name: string; is_active: boolean; requires_warranty?: boolean };
+const itemCats = ref<ItemCat[]>([]);
+const mgmts = ref<{ code: string; name: string }[]>([]);
+const catsInMgmt = computed(() => itemCats.value.filter((c) => !mgmtCode.value || c.mgmt_code === mgmtCode.value));
+async function loadFilters() {
+  try {
+    const [c, m] = await Promise.all([api<{ data: ItemCat[] }>("general-affairs/item-categories"), api<{ data: { code: string; name: string }[] }>("general-affairs/item-mgmt-categories")]);
+    itemCats.value = c.data || [];
+    mgmts.value = m.data || [];
+  } catch { /* 篩選清單讀不到不影響列表 */ }
+}
+watch(mgmtCode, () => { if (itemCategoryId.value && !catsInMgmt.value.some((c) => c.id === itemCategoryId.value)) itemCategoryId.value = ""; });
 const activeFilter = ref("");
+// 第一期 B 組：只看還沒填 DPOS 貨號的品號（DPOS 選填，讓總務慢慢補）
+const missingDpos = ref(false);
 const canManage = ref(false);
 const seeNotes = ref(false);
 const loading = ref(false);
@@ -39,8 +53,10 @@ async function load() {
   try {
     const q = new URLSearchParams({ page: String(page.value), pageSize: String(pageSize) });
     if (debounced.value.trim()) q.set("search", debounced.value.trim());
-    if (categoryId.value) q.set("categoryId", categoryId.value);
+    if (itemCategoryId.value) q.set("itemCategoryId", itemCategoryId.value);
+    else if (mgmtCode.value) q.set("mgmtCode", mgmtCode.value);
     if (activeFilter.value) q.set("isActive", activeFilter.value);
+    if (missingDpos.value) q.set("missingDpos", "1");
     const res = await api<{ data: Part[]; meta: { total: number }; permissions: { manage: boolean; seeNotes: boolean } }>("general-affairs/parts?" + q);
     if (!latest.isLatest(n)) return;
     rows.value = res.data;
@@ -56,9 +72,10 @@ async function load() {
     if (latest.isLatest(n)) loading.value = false;
   }
 }
-watch([debounced, categoryId, activeFilter], () => { page.value = 1; load(); });
+watch([debounced, mgmtCode, itemCategoryId, activeFilter, missingDpos], () => { page.value = 1; load(); });
 watch(page, load);
-onMounted(load);
+// 店長身分只看基本資料，讀不到品類篩選清單（403 會在主控台出現紅字）；所以列表回來、確認有看備註或管理權限才載入篩選。
+onMounted(() => { void load().then(() => { if (seeNotes.value || canManage.value) void loadFilters(); }); });
 
 // ---- 編輯
 const editing = ref<Part | null>(null);
@@ -87,7 +104,7 @@ async function openEdit(p: Part) {
 }
 async function save() {
   if (!editing.value || saving.value) return;
-  formErrors.value = validatePartForm(form.value);
+  formErrors.value = validatePartForm(form.value, { requiresWarranty: itemCats.value.find((c) => c.id === form.value.item_category_id)?.requires_warranty === true });
   if (unitLocked.value) { delete formErrors.value.base_unit; delete formErrors.value.purchase_to_base_rate; }
   if (Object.keys(formErrors.value).length) return;
   saving.value = true;
@@ -173,7 +190,7 @@ async function confirmDelete() {
     <div>
       <p class="eyebrow">總務服務中心 / 料件管理</p>
       <h1>料件列表</h1>
-      <p class="muted">用關鍵字搜尋（名稱、代碼、條碼、品牌、型號、規格）或依分類篩選。{{ seeNotes || !rows.length ? "" : "店長身分只顯示料件基本資料，不含內部備註。" }}</p>
+      <p class="muted">用關鍵字搜尋（名稱、品號、DPOS 貨號、舊代碼、條碼、品牌、型號、規格）或依管理分類、品類篩選。{{ seeNotes || !rows.length ? "" : "店長身分只顯示料件基本資料，不含內部備註。" }}</p>
     </div>
     <button v-if="canManage" class="primary" @click="openGaPage('ga-part-create')">新增料件</button>
   </header>
@@ -181,19 +198,22 @@ async function confirmDelete() {
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <p v-if="notice" class="notice success" role="status">{{ notice }}</p>
     <div class="filter-bar">
-      <label class="grow">搜尋<input v-model="search" type="search" placeholder="名稱、代碼、條碼、品牌、型號、規格（可含逗號、括號）" /></label>
-      <div class="filter-cat"><AssetCategoryPicker v-model="categoryId" type="part" label="分類" /></div>
+      <label class="grow">搜尋<input v-model="search" type="search" placeholder="名稱、品號、DPOS 貨號、舊代碼、條碼、品牌、型號、規格（可含逗號、括號）" /></label>
+      <label>管理分類<select v-model="mgmtCode" data-testid="part-filter-mgmt"><option value="">全部</option><option v-for="m in mgmts" :key="m.code" :value="m.code">{{ m.code }} {{ m.name }}</option></select></label>
+      <label>品類<select v-model="itemCategoryId" data-testid="part-filter-category"><option value="">全部</option><option v-for="c in catsInMgmt" :key="c.id" :value="c.id">{{ c.name }}（{{ c.code }}）</option></select></label>
       <label>狀態<select v-model="activeFilter"><option value="">全部</option><option value="true">啟用中</option><option value="false">已停用</option></select></label>
+      <label class="dpos-check"><input v-model="missingDpos" type="checkbox" data-testid="part-filter-missing-dpos" />只看缺 DPOS 貨號</label>
     </div>
     <div class="list-meta"><span>共 {{ total }} 筆</span><span v-if="loading" role="status">載入中…</span></div>
     <div class="table-scroll part-table">
       <table>
-        <thead><tr><th>料件</th><th>品牌／型號／規格</th><th>分類</th><th>單位</th><th>狀態</th><th v-if="seeNotes">內部備註</th><th v-if="canManage">操作</th></tr></thead>
+        <thead><tr><th>料件／品號</th><th>DPOS 貨號</th><th>品牌／型號／規格</th><th>品類</th><th>單位</th><th>狀態</th><th v-if="seeNotes">內部備註</th><th v-if="canManage">操作</th></tr></thead>
         <tbody>
           <tr v-for="p in rows" :key="p.id">
-            <td><strong>{{ p.name }}</strong><small>{{ [p.part_code, p.barcode].filter(Boolean).join(" / ") || "未設定代碼" }}</small><small v-if="p.legacy_part_code" class="legacy">舊代碼 {{ p.legacy_part_code }}</small></td>
+            <td><strong>{{ p.name }}</strong><small>{{ [p.part_code, p.barcode].filter(Boolean).join(" / ") || "未設定品號" }}</small><small v-if="p.legacy_part_code" class="legacy">舊代碼 {{ p.legacy_part_code }}</small></td>
+            <td data-testid="part-dpos-cell">{{ p.dpos_code || "—" }}</td>
             <td>{{ [p.brand, p.model, p.specification].filter(Boolean).join(" / ") || "—" }}</td>
-            <td>{{ p.category?.name || "—" }}<small v-if="p.item_category" class="legacy">品類 {{ p.item_category.name }}（{{ p.item_category.code }}）</small></td>
+            <td>{{ p.item_category ? `${p.item_category.name}（${p.item_category.code}）` : "尚未指定品類" }}</td>
             <td>{{ p.base_unit }}<small v-if="p.purchase_unit">採購：{{ p.purchase_unit }}（×{{ p.purchase_to_base_rate }}）</small></td>
             <td><span class="state-text" :class="{ done: p.is_active }">{{ p.is_active ? "啟用中" : "已停用" }}</span></td>
             <td v-if="seeNotes">{{ p.notes || "—" }}</td>
@@ -203,15 +223,16 @@ async function confirmDelete() {
               <button type="button" class="danger" @click="askDelete(p)">刪除</button>
             </div></td>
           </tr>
-          <tr v-if="!rows.length && !loading"><td :colspan="4 + (seeNotes ? 1 : 0) + (canManage ? 1 : 0) + 1" class="empty">{{ error ? "資料載入失敗" : search.trim() || categoryId || activeFilter ? "找不到符合的料件" : "還沒有料件" }}</td></tr>
+          <tr v-if="!rows.length && !loading"><td :colspan="5 + (seeNotes ? 1 : 0) + (canManage ? 1 : 0) + 1" class="empty">{{ error ? "資料載入失敗" : search.trim() || mgmtCode || itemCategoryId || activeFilter || missingDpos ? "找不到符合的料件" : "還沒有料件" }}</td></tr>
         </tbody>
       </table>
     </div>
     <ul class="part-cards" aria-label="料件清單">
       <li v-for="p in rows" :key="p.id" class="part-card">
-        <div class="card-title"><strong>{{ p.name }}</strong><small>{{ [p.part_code, p.barcode].filter(Boolean).join(" / ") || "未設定代碼" }}</small><small v-if="p.legacy_part_code">舊代碼 {{ p.legacy_part_code }}</small></div>
+        <div class="card-title"><strong>{{ p.name }}</strong><small>{{ [p.part_code, p.barcode].filter(Boolean).join(" / ") || "未設定品號" }}</small><small v-if="p.legacy_part_code">舊代碼 {{ p.legacy_part_code }}</small></div>
+        <p v-if="p.dpos_code" class="card-line muted">DPOS 貨號 {{ p.dpos_code }}</p>
         <p class="card-line">{{ [p.brand, p.model, p.specification].filter(Boolean).join(" / ") || "—" }}</p>
-        <p class="card-line muted">{{ p.category?.name || "—" }} · 單位 {{ p.base_unit }}<template v-if="p.purchase_unit">（採購 {{ p.purchase_unit }} ×{{ p.purchase_to_base_rate }}）</template></p>
+        <p class="card-line muted">{{ p.item_category ? p.item_category.name : "尚未指定品類" }} · 單位 {{ p.base_unit }}<template v-if="p.purchase_unit">（採購 {{ p.purchase_unit }} ×{{ p.purchase_to_base_rate }}）</template></p>
         <p v-if="seeNotes && p.notes" class="card-line muted">內部備註：{{ p.notes }}</p>
         <span class="state-text" :class="{ done: p.is_active }">{{ p.is_active ? "啟用中" : "已停用" }}</span>
         <div v-if="canManage" class="card-actions">
@@ -220,7 +241,7 @@ async function confirmDelete() {
           <button type="button" class="danger" @click="askDelete(p)">刪除</button>
         </div>
       </li>
-      <li v-if="!rows.length && !loading" class="card-empty">{{ error ? "資料載入失敗" : search.trim() || categoryId || activeFilter ? "找不到符合的料件" : "還沒有料件" }}</li>
+      <li v-if="!rows.length && !loading" class="card-empty">{{ error ? "資料載入失敗" : search.trim() || mgmtCode || itemCategoryId || activeFilter ? "找不到符合的料件" : "還沒有料件" }}</li>
     </ul>
     <footer class="pagination">
       <span>第 {{ page }} / {{ pages }} 頁</span>
@@ -259,6 +280,8 @@ async function confirmDelete() {
 
 <style scoped>
 .legacy { display: block; color: var(--muted); font-size: 12px; }
+.dpos-check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; min-height: 36px; }
+.dpos-check input { width: auto; min-height: 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .actions button { min-height: 30px; padding: 3px 10px; font-size: 12px; }
 .filter-cat { min-width: 240px; flex: 1; }

@@ -28,9 +28,9 @@ export const RQ = {
 } as const;
 export const PR = { view: "general_affairs.purchase_review.view", manage: "general_affairs.purchase_review.manage", txn: "general_affairs.inventory_transaction.manage", approve: "general_affairs.purchase_order.approve" } as const;
 
-const BASE_COLUMNS = "id,request_no,store_id,created_by,request_type,title,description,resource_type,equipment_id,facility_id,part_id,desired_quantity,desired_unit,desired_spec,impact_description,temporary_workaround,contact_name,contact_phone,main_status,intake_route,assignee_role,assignee_name,maintenance_request_id,public_progress,rejection_reason,rejection_note,supplement_type,supplement_note,completed_at,reported_on,created_at,updated_at,created_by_name";
+const BASE_COLUMNS = "id,request_no,store_id,created_by,request_type,title,description,resource_type,equipment_id,part_id,desired_quantity,desired_unit,desired_spec,impact_description,temporary_workaround,contact_name,contact_phone,main_status,intake_route,assignee_role,assignee_name,maintenance_request_id,public_progress,rejection_reason,rejection_note,supplement_type,supplement_note,completed_at,reported_on,created_at,updated_at,created_by_name";
 const INTERNAL_COLUMNS = ",internal_note,assignee_user_id,cancel_reason,reopened_count,waiting_confirm_since";
-const REL = ",store:stores(id,store_code,store_name,short_name),equipment:ga_equipment(id,name,asset_code,area,location_detail),facility:ga_facilities(id,name,facility_code,area,location_detail),part:ga_parts(id,name,part_code,base_unit)";
+const REL = ",store:stores(id,store_code,store_name,short_name),equipment:ga_equipment(id,name,asset_code,area,location_detail),part:ga_parts(id,name,part_code,base_unit)";
 const NIL = "00000000-0000-0000-0000-000000000000";
 
 export async function managerStoreIds(ctx: Context): Promise<string[]> {
@@ -95,6 +95,11 @@ export async function requestsApi(ctx: Context, request: NextRequest, rest: stri
     }
     if (b === "store-actions" && m === "POST") return storeAction(ctx, request, a);
     if (b === "stock-issue" && m === "POST") return stockIssue(ctx, request, a);
+    // 第二批 M3：選卡出庫（卡品號 01／02／06／07 只能走這裡；03／04／05 數量出庫與選卡並存）。
+    if (b === "issue-pools" && m === "GET") return issuePools(ctx, a, new URL(request.url));
+    if (b === "card-issue" && m === "GET") return cardIssuable(ctx, a, new URL(request.url));
+    if (b === "card-issue" && m === "POST") return cardIssue(ctx, request, a);
+    if (b === "card-issues" && m === "GET") return cardIssues(ctx, a);
     if (b === "purchase-review") {
       if (m === "GET") return reviewGet(ctx, a);
       if (m === "POST") return reviewSave(ctx, request, a);
@@ -138,7 +143,7 @@ async function create(ctx: Context, request: NextRequest) {
   return respond({ data: r.data, replay: !!(r as any).replay }, r.status === 201 ? 201 : 200);
 }
 
-// 建立需求單時的標的選擇（設備與設施，依門市）。
+// 建立需求單時的標的選擇（設備卡含設施，依門市）。
 export async function requestTargets(ctx: Context, url: URL) {
   const s = await requestScope(ctx);
   if (!s.create) throw new GaError(403, "沒有建立總務需求單權限");
@@ -148,15 +153,13 @@ export async function requestTargets(ctx: Context, url: URL) {
   const search = (url.searchParams.get("search") || "").trim();
   const admin: any = adminClient();
   let eq = admin.from("ga_equipment").select("id,name,asset_code,barcode,brand,model,area,location_detail").eq("store_id", storeId).is("deleted_at", null);
-  let fq = admin.from("ga_facilities").select("id,name,facility_code,area,location_detail").eq("store_id", storeId).is("deleted_at", null);
   if (search) {
     eq = eq.or(orIlike(["name", "asset_code", "brand", "model", "barcode"], search));
-    fq = fq.or(orIlike(["name", "facility_code", "area"], search));
   }
-  const [e, f] = await Promise.all([eq.order("name").limit(100), fq.order("name").limit(100)]);
+  // 第二批：設施（管理分類 07）已併入設備卡，標的只剩設備；facilities 固定空陣列，只為相容舊畫面。
+  const e = await eq.order("name").limit(100);
   if (e.error) throw dbError(e.error);
-  if (f.error) throw dbError(f.error);
-  return respond({ equipment: e.data || [], facilities: f.data || [] });
+  return respond({ equipment: e.data || [], facilities: [] });
 }
 
 // ---------------------------------------------------------------- 列表
@@ -401,6 +404,50 @@ async function stockIssue(ctx: Context, request: NextRequest, id: string) {
   return respond({ data: r.data }, r.status === 201 ? 201 : 200);
 }
 
+// ---------------------------------------------------------------- 選卡出庫（第二批 M3）
+/** 出庫畫面的庫存來源：各位置可出幾張卡、數量庫存、剩餘需求量、是不是只能選卡。 */
+async function issuePools(ctx: Context, id: string, url: URL) {
+  const partId = (url.searchParams.get("partId") || "").trim();
+  if (partId && !isUuid(partId)) throw new GaError(400, "料件格式錯誤");
+  const r = await rpc(ctx, "ga_ws_req_issue_pools", { p_id: id, p_part_id: partId || null });
+  return respond({ data: r.data });
+}
+/** 可選的設備卡（最舊的在前），每張附能不能出與被擋原因。 */
+async function cardIssuable(ctx: Context, id: string, url: URL) {
+  const p = url.searchParams;
+  const partId = (p.get("partId") || "").trim();
+  const locationId = (p.get("locationId") || "").trim();
+  if (partId && !isUuid(partId)) throw new GaError(400, "料件格式錯誤");
+  if (locationId && !isUuid(locationId)) throw new GaError(400, "出庫位置格式錯誤");
+  const limit = Math.min(Math.max(Math.trunc(Number(p.get("limit"))) || 500, 1), 1000);
+  const r = await rpc(ctx, "ga_ws_req_issuable_cards", { p_id: id, p_part_id: partId || null, p_location_id: locationId || null, p_limit: limit });
+  return respond({ data: r.data });
+}
+async function cardIssue(ctx: Context, request: NextRequest, id: string) {
+  const b = await body(request);
+  const ids: unknown = b.equipment_ids;
+  if (!Array.isArray(ids) || !ids.length) throw new GaError(400, "請選擇要出庫的設備卡");
+  if (ids.length > 200) throw new GaError(400, "一次最多出庫 200 張卡，請分次處理");
+  if (!ids.every((x) => isUuid(x))) throw new GaError(400, "設備卡識別碼格式錯誤");
+  if (new Set(ids as string[]).size !== ids.length) throw new GaError(400, "選到重複的設備卡，請重新選擇");
+  const key = String(b.idempotency_key ?? "").trim();
+  if (!key) throw new GaError(400, "缺少防重複識別碼，請重新整理畫面後再送出");
+  const r = await rpc(ctx, "ga_ws_req_card_issue", { p_id: id, p_equipment_ids: ids, p_substitute_reason: b.substitute_reason ?? null, p_notes: b.notes ?? null, p_key: key });
+  return respond({ data: r.data, idempotent_replay: !!(r as any).idempotent_replay }, r.status === 201 ? 201 : 200);
+}
+/** 這張需求單的出庫單（含每張卡的卡號、財產編號、序號），給列印簽收用；資料庫唯讀政策決定誰看得到（料件處理查看／管理，或該門市成員）。 */
+async function cardIssues(ctx: Context, id: string) {
+  const s = await requestScope(ctx);
+  requireRead(s);
+  const req = (await must((ctx.auth as any).from("ga_service_requests").select("id,request_no,title,store_id,desired_quantity,desired_unit,part:ga_parts(id,name,part_code),store:stores(id,store_code,store_name,short_name)").eq("id", id).is("deleted_at", null).maybeSingle())) as any;
+  if (!req) throw new GaError(404, "找不到需求單");
+  const rows = ((await must((ctx.auth as any).from("ga_card_issues")
+    .select("id,issue_no,issued_count,substitute_reason,notes,created_by_name,created_at,items:ga_card_issue_items(id,equipment_id,asset_code,property_no,serial_number,part_name,from_place)")
+    .eq("request_id", id).order("created_at", { ascending: false }))) as any[]) || [];
+  const issues = rows.map((r) => ({ ...r, items: ((r.items as any[]) || []).sort((a, b) => String(a.asset_code || "").localeCompare(String(b.asset_code || ""))) }));
+  return respond({ data: { request: { id: req.id, request_no: req.request_no, title: req.title, desired_quantity: req.desired_quantity, desired_unit: req.desired_unit, part: req.part, store: req.store }, issues } });
+}
+
 // ---------------------------------------------------------------- 採購評估
 const vendorStub = (v: any) => ({ id: v.id, name: v.name, alias: v.alias, status: v.status, contact_name: v.contact_name ?? null, contact_phone: v.contact_phone ?? null });
 async function reviewGet(ctx: Context, id: string) {
@@ -415,8 +462,8 @@ async function reviewGet(ctx: Context, id: string) {
       : Promise.resolve([]),
     linkedOrders(id, true),
   ]);
-  // F2：需求標的若是料件，該料件有沒有對應設備型號（有＝買的是設備類，前端要提醒改入庫方式）。
-  const partHasEquipmentTemplate = await requestPartHasTemplate(id);
+  // 第二批：需求標的若是料件，該品號到貨驗收時會不會自動建設備卡（前端提醒）。
+  const partNeedsCard = await requestPartNeedsCard(ctx, id);
   // 評估單上目前選的廠商（可能已暫停或停用，不在合作中清單裡）：改由伺服端函式帶 id 取回，原本的 ga_vendors 內嵌查詢在 RLS 收緊後會是空的。
   const rv = review as any;
   let reviewOut: any = rv;
@@ -424,14 +471,15 @@ async function reviewGet(ctx: Context, id: string) {
     const hit = (vendors || []).find((v: any) => v.id === rv.vendor_id) ?? (await fetchVendorOptions(ctx, { includeIds: [rv.vendor_id] })).map(vendorStub).find((v: any) => v.id === rv.vendor_id) ?? null;
     reviewOut = { ...rv, vendor: hit ? { id: hit.id, name: hit.name, alias: hit.alias, status: hit.status } : null };
   }
-  return respond({ data: { review: reviewOut, vendors: vendors || [], inventoryLocations: locations || [], purchase_orders: orders, part_has_equipment_template: partHasEquipmentTemplate } });
+  return respond({ data: { review: reviewOut, vendors: vendors || [], inventoryLocations: locations || [], purchase_orders: orders, part_needs_card: partNeedsCard } });
 }
-/** F2 提醒用：需求單標的是料件且該料件設有 equipment_template_id。 */
-async function requestPartHasTemplate(requestId: string): Promise<boolean> {
+/** 提醒用：需求單標的是料件，且該品號到貨驗收時要建設備卡（資料庫 ga_part_needs_card，與 TS needsEquipmentCard 等價）。 */
+async function requestPartNeedsCard(ctx: Context, requestId: string): Promise<boolean> {
   const req = (await must((adminClient() as any).from("ga_service_requests").select("resource_type,part_id").eq("id", requestId).maybeSingle())) as any;
   if (!req?.part_id) return false;
-  const part = (await must((adminClient() as any).from("ga_parts").select("equipment_template_id").eq("id", req.part_id).maybeSingle())) as any;
-  return !!part?.equipment_template_id;
+  const { data, error } = await (ctx.auth as any).rpc("ga_part_needs_card", { p_part_id: req.part_id });
+  if (error) throw dbError(error);
+  return data === true;
 }
 async function reviewSave(ctx: Context, request: NextRequest, id: string) {
   const s = await requestScope(ctx);

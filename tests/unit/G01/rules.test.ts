@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  categoryPath, categoryUsageText, changedUnitFields, duplicateKey, orIlike, pagingMeta, parsePaging,
-  partColumns, partDeleteBlockText, rehomeDiff, stripNotes, isUuid,
+  changedUnitFields, duplicateKey, orIlike, pagingMeta, parsePaging,
+  partColumns, partDeleteBlockText, stripNotes, isUuid,
 } from '@/lib/workspace/general-affairs/rules';
 
 describe('G01 搜尋條件：逗號、括號、引號不再讓查詢壞掉', () => {
@@ -62,31 +62,6 @@ describe('Q6 料件規則', () => {
     expect(partDeleteBlockText({ stock_locations: 0, open_requests: 0, open_transfers: 0, open_fulfillments: 0 })).toBe('');
     expect(partDeleteBlockText({ stock_locations: 2, open_requests: 1, open_transfers: 0, open_fulfillments: 3 })).toContain('2 個位置仍有庫存');
     expect(partDeleteBlockText({ stock_locations: 0, open_requests: 1, open_transfers: 2, open_fulfillments: 0 })).toContain('需求單 1 張、調撥單 2 張');
-  });
-});
-
-describe('Q4 分類', () => {
-  it('路徑由上到下，並能防止循環', () => {
-    const m = new Map([['a', { name: '設備', parent_id: null }], ['b', { name: '冷氣', parent_id: 'a' }], ['c', { name: '濾網', parent_id: 'b' }]]);
-    expect(categoryPath('c', m)).toBe('設備 › 冷氣 › 濾網');
-    const loop = new Map([['x', { name: 'X', parent_id: 'y' }], ['y', { name: 'Y', parent_id: 'x' }]]);
-    expect(categoryPath('x', loop)).toBe('Y › X');
-    expect(categoryPath('zzz', m)).toBe('');
-  });
-  it('停用只看啟用中的、刪除看全部', () => {
-    const u = { children_total: 3, children_active: 0, items_total: 5, items_active: 0 };
-    expect(categoryUsageText(u, 'disable')).toContain('可以停用');
-    expect(categoryUsageText(u, 'delete')).toBe('底下還有 3 個子分類、5 個項目，不能刪除。');
-    expect(categoryUsageText({ ...u, children_active: 1, items_active: 2 }, 'disable')).toBe('底下還有 1 個啟用中的子分類、2 個啟用中的項目，不能停用。');
-    expect(categoryUsageText({ children_total: 0, children_active: 0, items_total: 0, items_active: 0 }, 'delete')).toContain('可以刪除');
-  });
-});
-
-describe('Q7 設備歸戶預覽：逐台列出原值與新值', () => {
-  it('標出有變動的欄位', () => {
-    const d = rehomeDiff({ name: '舊冷氣', brand: 'A', model: 'M1', category_id: 'c1' }, { name: '新冷氣', brand: 'A', model: 'M2', category_id: 'c1' });
-    expect(d.map((x) => [x.field, x.changed])).toEqual([['name', true], ['brand', false], ['model', true], ['category_id', false]]);
-    expect(d[0]).toMatchObject({ from: '舊冷氣', to: '新冷氣', label: '名稱' });
   });
 });
 

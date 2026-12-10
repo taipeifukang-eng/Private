@@ -41,16 +41,17 @@ describe('側欄：調撥與收貨', () => {
     const hrefs = Object.keys(GA_PAGE_BY_HREF).filter((h) => h.startsWith('/general-affairs/inventory'));
     expect(hrefs.sort()).toEqual(['/general-affairs/inventory', '/general-affairs/inventory/locations', '/general-affairs/inventory/transfers', '/general-affairs/inventory?view=transactions'].sort());
   });
-  it('有調撥權限：舊側欄在「作業管理」與「庫存管理」各有一個調撥與收貨入口，都指向同一頁；沒有任何相關權限：沒有', () => {
+  it('有調撥權限：新版選單只留「庫存管理」底下一個庫存調撥與收貨入口（作業管理那個重複入口已拿掉）；沒有任何相關權限：沒有', () => {
     const list = items(access(['general_affairs.service_center.access', 'general_affairs.inventory_transfer.manage'])).filter((i) => i.kind === 'ga-inventory-transfers');
-    expect(list).toHaveLength(2);
+    expect(list).toHaveLength(1);
+    expect(list[0].label).toBe('庫存調撥與收貨');
     expect(list.every((i) => i.href === '/general-affairs/inventory/transfers')).toBe(true);
     expect(items(access(['general_affairs.service_center.access'])).filter((i) => i.kind === 'ga-inventory-transfers')).toHaveLength(0);
   });
   it('只憑門市名單身分（舊側欄不列）：補一個「調撥與收貨」入口（唯讀）；有店長角色時舊側欄已列，不再補', () => {
     const r = items(access([SC]), { rosterMember: true }).filter((i) => i.kind === 'ga-inventory-transfers');
     expect(r).toHaveLength(1);
-    expect(r[0]).toMatchObject({ label: '調撥與收貨' });
+    expect(r[0]).toMatchObject({ label: '庫存調撥與收貨' });
     const sm = items(access([SC], { roleCode: 'store_manager' }), { rosterMember: true }).filter((i) => i.kind === 'ga-inventory-transfers');
     expect(sm.length).toBeGreaterThan(0);
     expect(sm.every((i) => i.href === '/general-affairs/inventory/transfers')).toBe(true);

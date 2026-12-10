@@ -16,12 +16,12 @@ const allowed = useGaGuard(props.tab);
 const session = useSession();
 
 type Store = { id: string; store_code: string; store_name: string; short_name: string | null };
-type Target = { id: string; kind: "EQUIPMENT" | "FACILITY"; name: string; code: string | null; sub: string };
+type Target = { id: string; kind: "EQUIPMENT"; name: string; code: string | null; sub: string; facility?: boolean };
 const stores = ref<Store[]>([]);
 const loadingStores = ref(true);
 const type = ref<"REPAIR" | "PURCHASE_SUPPLEMENT">("REPAIR");
 const f = reactive({
-  storeId: "", repairKind: "EQUIPMENT" as "EQUIPMENT" | "FACILITY" | "UNKNOWN", targetId: "", resourceType: "PART", partId: "", title: "", description: "", impact: "", workaround: "",
+  storeId: "", repairKind: "EQUIPMENT" as "EQUIPMENT" | "UNKNOWN", targetId: "", resourceType: "PART", partId: "", title: "", description: "", impact: "", workaround: "",
   contactName: "", contactPhone: "", quantity: "", unit: "", spec: "", reportedOn: "",
 });
 // F1 實際提出日（補登用，選填）：可選範圍是今天往前 60 天（台北）；沒填＝今天。伺服端與資料庫再檢查一次。
@@ -61,10 +61,9 @@ async function loadTargets() {
   try {
     const q = new URLSearchParams({ storeId: f.storeId });
     if (debouncedTarget.value.trim()) q.set("search", debouncedTarget.value.trim());
-    const res = await api<{ equipment: any[]; facilities: any[] }>("general-affairs/request-targets?" + q);
-    targets.value = f.repairKind === "EQUIPMENT"
-      ? res.equipment.map((x) => ({ id: x.id, kind: "EQUIPMENT" as const, name: x.name, code: x.asset_code, sub: [x.brand, x.model, x.area, x.location_detail].filter(Boolean).join(" / ") }))
-      : res.facilities.map((x) => ({ id: x.id, kind: "FACILITY" as const, name: x.name, code: x.facility_code, sub: [x.area, x.location_detail].filter(Boolean).join(" / ") }));
+    // 設施（管理分類 07）也是設備卡：伺服端回 is_facility 時在下拉標示「設施」。
+    const res = await api<{ equipment: any[] }>("general-affairs/request-targets?" + q);
+    targets.value = res.equipment.map((x) => ({ id: x.id, kind: "EQUIPMENT" as const, name: x.name, code: x.asset_code, facility: x.is_facility === true, sub: [x.brand, x.model, x.area, x.location_detail].filter(Boolean).join(" / ") }));
   } catch (e) {
     error.value = (e as Error).message;
   }
@@ -94,17 +93,17 @@ async function applyAssetToken() {
   try {
     const res = await api<{ data: any }>(`general-affairs/assets/scan/${encodeURIComponent(token)}`);
     const d = res.data;
-    if (d.type !== "EQUIPMENT" && d.type !== "FACILITY") throw new Error("QR Code 對應的標的不是設備或設施");
+    if (d.type !== "EQUIPMENT") throw new Error("QR Code 對應的標的不是設備（含設施）");
     if (!d.id || !d.store?.id) throw new Error("QR Code 標的缺少門市或資產資料，請回設備主檔確認");
     if (!stores.value.some((s) => s.id === d.store.id)) stores.value = [...stores.value, { id: d.store.id, store_code: d.store.store_code || "", store_name: d.store.store_name || d.store.short_name || "", short_name: d.store.short_name || null }];
     f.storeId = d.store.id;
-    f.repairKind = d.type;
+    f.repairKind = "EQUIPMENT";
     f.targetId = d.id;
     prefillLabel.value = [d.code, d.name].filter(Boolean).join(" - ");
-    if (!f.title) f.title = `${d.name || "設備/設施"} 維修回報`;
+    if (!f.title) f.title = `${d.name || "設備"} 維修回報`;
     prefillNote.value = "已由 QR Code 帶入維修標的。";
     await loadTargets();
-    if (!targets.value.some((t) => t.id === d.id)) targets.value = [{ id: d.id, kind: d.type, name: d.name, code: d.code, sub: "" }, ...targets.value];
+    if (!targets.value.some((t) => t.id === d.id)) targets.value = [{ id: d.id, kind: "EQUIPMENT" as const, name: d.name, code: d.code, facility: d.is_facility === true, sub: "" }, ...targets.value];
   } catch (e) {
     prefillNote.value = "";
     error.value = (e as Error).message;
@@ -123,7 +122,7 @@ function validate() {
     if (!(Number(f.quantity) > 0)) fieldErrors.quantity = "請填寫希望數量（大於 0）";
     if (f.resourceType === "PART" && !f.partId) fieldErrors.part = "請選擇要補充的料件";
   } else if (f.repairKind !== "UNKNOWN" && !f.targetId) {
-    fieldErrors.target = "請選擇設備或設施；不確定可選「我不確定，讓總務判斷」";
+    fieldErrors.target = "請選擇設備（含店內設施）；不確定可選「我不確定，讓總務判斷」";
   }
   return !Object.keys(fieldErrors).length;
 }
@@ -140,7 +139,7 @@ async function submit() {
     };
     if (f.reportedOn.trim()) payload.reported_on = f.reportedOn.trim();
     if (repair) {
-      if (f.repairKind !== "UNKNOWN") { payload.resource_type = f.repairKind; payload[f.repairKind === "EQUIPMENT" ? "equipment_id" : "facility_id"] = f.targetId; }
+      if (f.repairKind !== "UNKNOWN") { payload.resource_type = "EQUIPMENT"; payload.equipment_id = f.targetId; }
     } else {
       payload.resource_type = f.resourceType;
       payload.desired_quantity = Number(f.quantity);
@@ -196,13 +195,13 @@ const PURCHASE_RESOURCES = ["PART", "GENERAL_SUPPLY", "OTHER_PURCHASE"] as const
 
       <template v-if="type === 'REPAIR'">
         <label>壞的是什麼
-          <select v-model="f.repairKind" aria-label="標的類型" data-testid="f-kind" @change="f.targetId = ''"><option value="EQUIPMENT">設備</option><option value="FACILITY">店內設施／環境</option><option value="UNKNOWN">我不確定，讓總務判斷</option></select>
+          <select v-model="f.repairKind" aria-label="標的類型" data-testid="f-kind" @change="f.targetId = ''"><option value="EQUIPMENT">設備或店內設施</option><option value="UNKNOWN">我不確定，讓總務判斷</option></select>
         </label>
         <div v-if="f.repairKind !== 'UNKNOWN'" class="grp">
           <label>搜尋標的<input v-model="targetSearch" type="search" placeholder="名稱、資產編號、品牌、型號" data-testid="f-target-search" /></label>
           <p v-if="prefillLabel" class="muted" data-testid="prefill-label">QR 帶入：{{ prefillLabel }}</p>
           <label>標的
-            <select v-model="f.targetId" aria-label="標的" data-testid="f-target"><option value="">{{ f.storeId ? "請選擇" : "請先選擇門市" }}</option><option v-for="t in targets" :key="t.id" :value="t.id">{{ t.code ? t.code + " - " : "" }}{{ t.name }}{{ t.sub ? "（" + t.sub + "）" : "" }}</option></select>
+            <select v-model="f.targetId" aria-label="標的" data-testid="f-target"><option value="">{{ f.storeId ? "請選擇" : "請先選擇門市" }}</option><option v-for="t in targets" :key="t.id" :value="t.id">{{ t.code ? t.code + " - " : "" }}{{ t.facility ? "［設施］" : "" }}{{ t.name }}{{ t.sub ? "（" + t.sub + "）" : "" }}</option></select>
             <small v-if="fieldErrors.target" class="field-error" role="alert">{{ fieldErrors.target }}</small>
           </label>
         </div>
@@ -212,7 +211,7 @@ const PURCHASE_RESOURCES = ["PART", "GENERAL_SUPPLY", "OTHER_PURCHASE"] as const
           <select v-model="f.resourceType" aria-label="補充類型" data-testid="f-resource"><option v-for="r in PURCHASE_RESOURCES" :key="r" :value="r">{{ RESOURCE_LABEL[r] }}</option></select>
         </label>
         <div v-if="f.resourceType === 'PART'" class="grp">
-          <label>搜尋料件<input v-model="partSearch" type="search" placeholder="名稱、料號、品牌" data-testid="f-part-search" /></label>
+          <label>搜尋料件<input v-model="partSearch" type="search" placeholder="名稱、品號、品牌" data-testid="f-part-search" /></label>
           <label>料件
             <select v-model="f.partId" aria-label="料件" data-testid="f-part" @change="pickedPartLabel = parts.find((p) => p.id === f.partId)?.name || ''; if (!f.unit) f.unit = parts.find((p) => p.id === f.partId)?.base_unit || ''"><option value="">請選擇料件</option><option v-for="p in parts" :key="p.id" :value="p.id">{{ p.name }}{{ p.part_code ? "（" + p.part_code + "）" : "" }}</option></select>
             <small v-if="fieldErrors.part" class="field-error" role="alert">{{ fieldErrors.part }}</small>

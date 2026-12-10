@@ -164,13 +164,13 @@ describe('補丁 108 與 DEV 遷移檔', () => {
     const t = read('supabase/workspace-dev/20261204140000_ga_handover.sql');
     expect(t).not.toContain('general_affairs.handover.view');
   });
-  it('DEV 套用腳本有環境守衛；README 有 108 段落且寫明在 107 之後、尚未套用', () => {
+  it('DEV 套用腳本有環境守衛；README 有 108 段落且寫明在 107 之後', () => {
     const s = read('scripts/apply-workspace-ga-handover-view-dev.cjs');
     expect(s).toContain('assertDevEnvironment');
     expect(s).toContain("startsWith(\"mjpd\")");
     const readme = read('docs/vue-workspace/parity-plan/m9-sql/README.md');
     expect(readme).toContain('108_ga_handover_view');
-    expect(readme).toMatch(/108[\s\S]{0,300}尚未套用/);
+    expect(readme).toMatch(/108[\s\S]{0,300}107/);
   });
   it('正式區 103 檔的函式本體沒有被 108 改動（108 不含 103 的任何函式名）', () => {
     for (const f of [`${PROD}.sql`, `${PROD}.rollback.sql`]) expect(read(f)).not.toMatch(/ga_ws_(custody_)?(handover|holding)/);

@@ -2,20 +2,19 @@ import { expect, test, type APIRequestContext } from '@playwright/test';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { apiAs } from '../support/auth';
-import { adminDb, assertGaBaseline, cleanupM7M8, seedCategory, seedEquipment, seedFacility, seedRepairRequest, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, seedEquipment, seedFacilityCard, seedRepairRequest, stores } from '../support/m7m8-fixtures';
 import { makePng } from '../support/png';
 
-// M7/M8 第 2 批 Q28 設備／設施轉移單 API（/api/workspace/general-affairs/transfers/**）整合層。
+// M7/M8 第 2 批 Q28 設備轉移單 API（含設施卡）（/api/workspace/general-affairs/transfers/**）整合層。
 // 流程：總務發起（不換店）→ A 店店長（ZT01）確認交出 → B 店店長（VW001）確認收到（同一交易換店）；QR 沿用；全程寫入異動紀錄。
 // 涵蓋：全流程與讀回資料庫、待我處理範圍、照片（張數／格式／失敗不留檔案）、越權（總務不能代替店長、他店店長、督導不算、無權限者 403）、
-//      重複發起 409、取消（原因必填、資產不動）、更正門市後收到 409、未結案單張數警示（第 4 批 G27 起維修類未結案單隨設備搬到新門市）、設施同規則。
+//      重複發起 409、取消（原因必填、資產不動）、更正門市後收到 409、未結案單張數警示（第 4 批 G27 起維修類未結案單隨設備搬到新門市）、設施卡（07）同規則（D10 只能轉到門市、D11 設施權限只能發起 07 卡）。
 const nodeRequire = createRequire(path.join(__dirname, 'G10.transfers-api.spec.ts'));
 const accountId = (k: string) => (nodeRequire('../support/credentials.cjs') as { getAccount: (k: string) => { userId: string } }).getAccount(k).userId;
 const BASE = '/api/workspace/general-affairs';
 const apis: Record<string, APIRequestContext> = {};
 const ROLES = ['ga_works', 'ga_equipment_view', 'ga_equipment_edit', 'ga_facility_edit', 'store_manager', 'ga_store_manager_b', 'denied'];
-let eqCat: { id: string };
-let facCat: { id: string };
+const EQ_CAT = 'MONI'; // 第二批整併：設備卡由品號建立（品類 MONI）；設施是 07 設備卡，資產類型只剩 EQUIPMENT
 let sid: Record<string, string> = {};
 const png = makePng({ width: 64, height: 64, inkPixels: 10 });
 const photo = (name = 'p.png') => ({ name, mimeType: 'image/png', buffer: png });
@@ -28,8 +27,6 @@ test.beforeAll(async () => {
   if (left.length) throw new Error(`清除上次殘留失敗：${left.join('; ')}`);
   for (const k of ROLES) apis[k] = await apiAs(k);
   sid = Object.fromEntries(Object.entries(await stores()).map(([k, v]) => [k, v.id]));
-  eqCat = await seedCategory('equipment', 'TE');
-  facCat = await seedCategory('facility', 'TF');
 });
 test.afterAll(async () => {
   for (const c of Object.values(apis)) await c.dispose();
@@ -58,12 +55,11 @@ const step = async (k: string, id: string, which: 'handover' | 'receive', fields
 };
 const create = (k: string, assetType: string, assetId: string, to: string, reason = '營運調整') => post(k, 'transfers', { assetType, assetId, toStoreId: sid[to], reason });
 const eqRow = async (id: string) => (await adminDb().from('ga_equipment').select('*').eq('id', id).single()).data as any;
-const facRow = async (id: string) => (await adminDb().from('ga_facilities').select('*').eq('id', id).single()).data as any;
 const events = async (assetId: string) => ((await adminDb().from('ga_asset_events').select('*').eq('asset_id', assetId).order('created_at')).data || []) as any[];
 const storageList = async (prefix: string) => ((await adminDb().storage.from('general-affairs-attachments').list(prefix)).data || []) as any[];
 
 test('全流程：總務發起不換店 → A 店店長交出 → B 店店長收到才換店；QR 沿用；異動紀錄與照片完整；舊設備詳情讀回新門市', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'TR-流程');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'TR-流程');
   const made = await create('ga_works', 'EQUIPMENT', eq.id, 'VW001', '分店調撥');
   expect(made.status).toBe(201);
   expect(made.body.data.transfer_no).toMatch(/^AT\d{8}-\d{4}$/);
@@ -130,7 +126,7 @@ test('全流程：總務發起不換店 → A 店店長交出 → B 店店長收
 });
 
 test('權限：總務不能代替店長、他店店長不算、店長／設備查看／無權限者不能發起或取消；讀取範圍', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'TR-權限');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'TR-權限');
   // 發起：店長、設備查看、設施管理（對設備）、無權限 -> 403
   for (const k of ['store_manager', 'ga_equipment_view', 'ga_facility_edit', 'denied']) {
     const r = await create(k, 'EQUIPMENT', eq.id, 'VW001');
@@ -166,7 +162,7 @@ test('權限：總務不能代替店長、他店店長不算、店長／設備�
 });
 
 test('照片規則：最多 3 張、只收圖片、單檔 4MB；失敗不留檔案也不改狀態', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'TR-照片');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'TR-照片');
   const id = (await create('ga_works', 'EQUIPMENT', eq.id, 'VW001')).body.data.id as string;
   const four = [photo('1.png'), photo('2.png'), photo('3.png'), photo('4.png')];
   const tooMany = await step('store_manager', id, 'handover', { files: four });
@@ -188,7 +184,7 @@ test('照片規則：最多 3 張、只收圖片、單檔 4MB；失敗不留檔�
 });
 
 test('發起規則：原因必填、同店、已報廢、重複進行中、資產類型；取消需原因且資產不動，取消後可重新發起', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'TR-規則');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'TR-規則');
   expect((await post('ga_works', 'transfers', { assetType: 'EQUIPMENT', assetId: eq.id, toStoreId: sid.VW001, reason: '  ' })).status).toBe(400);
   expect((await create('ga_works', 'EQUIPMENT', eq.id, 'ZT01')).status).toBe(400); // 同店
   expect((await post('ga_works', 'transfers', { assetType: 'PART', assetId: eq.id, toStoreId: sid.VW001, reason: 'x' })).status).toBe(400);
@@ -211,14 +207,14 @@ test('發起規則：原因必填、同店、已報廢、重複進行中、資�
   // 取消後可重新發起
   expect((await create('ga_works', 'EQUIPMENT', eq.id, 'VW002')).status).toBe(201);
   // 已報廢不能轉
-  const dead = await seedEquipment('ZT01', eqCat.id, 'TR-報廢');
+  const dead = await seedEquipment('ZT01', EQ_CAT, 'TR-報廢');
   await adminDb().from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', dead.id);
   const r = await create('ga_works', 'EQUIPMENT', dead.id, 'VW001');
   expect(r.status).toBe(409);
 });
 
 test('交出後總務更正門市或刪除：收到被擋（整步不生效）；總務取消後資產不動', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'TR-衝突');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'TR-衝突');
   const id = (await create('ga_works', 'EQUIPMENT', eq.id, 'VW001')).body.data.id as string;
   // 有進行中轉移單：更正門市與刪除都被擋
   const cur = await eqRow(eq.id);
@@ -235,8 +231,8 @@ test('交出後總務更正門市或刪除：收到被擋（整步不生效）�
   expect(await storageList(`asset-transfers/${id}/receive`)).toEqual([]);
 });
 
-test('未結案單張數：發起時記錄並顯示，換店後維修類未結案單跟著轉到新門市（第 4 批 G27）；設施同規則', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'TR-未結');
+test('未結案單張數：發起時記錄並顯示，換店後維修類未結案單跟著轉到新門市（第 4 批 G27）；設施卡（07）同規則', async () => {
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'TR-未結');
   const uid = accountId('store_manager');
   const req = await seedRepairRequest('ZT01', { equipmentId: eq.id }, 'TR-未結單', 'IN_PROGRESS', uid);
   const made = await create('ga_works', 'EQUIPMENT', eq.id, 'VW001');
@@ -249,22 +245,24 @@ test('未結案單張數：發起時記錄並顯示，換店後維修類未結�
   expect(reqAfter!.store_id).toBe(sid.VW001); // 第 4 批 G27（D20、D21）：維修類未結案單隨設備轉到新門市；舊解讀 (h) 作廢
   expect((await events(eq.id)).find((e) => e.event_type === 'STORE_TRANSFER').open_request_count).toBe(1);
 
-  // 設施：設施管理者發起、店長交出收到、QR 沿用
-  const fac = await seedFacility('ZT01', facCat.id, 'TR-設施');
-  expect((await create('ga_equipment_edit', 'FACILITY', fac.id, 'VW001')).status).toBe(403);
-  const fm = await create('ga_facility_edit', 'FACILITY', fac.id, 'VW001');
-  expect(fm.status).toBe(201);
+  // 設施卡（07）：設施管理者可發起（D11）、店長交出收到、QR 沿用；只讀設施權限與已不存在的 FACILITY 類型都被擋
+  const fac = await seedFacilityCard('ZT01', 'TR-設施');
+  expect((await create('ga_equipment_view', 'EQUIPMENT', fac.id, 'VW001')).status).toBe(403);
+  expect((await create('ga_works', 'FACILITY', fac.id, 'VW001')).status).toBe(400);
+  const fm = await create('ga_facility_edit', 'EQUIPMENT', fac.id, 'VW001');
+  expect(fm.status, JSON.stringify(fm.body)).toBe(201);
   const fid = fm.body.data.id as string;
   expect((await step('store_manager', fid, 'handover', { files: photo() })).status).toBe(200);
   expect((await step('ga_store_manager_b', fid, 'receive', {})).status).toBe(200);
-  const f2 = await facRow(fac.id);
+  const f2 = await eqRow(fac.id);
   expect(f2.store_id).toBe(sid.VW001);
   expect(f2.qr_token).toBe(fac.qr_token);
-  expect((await get('ga_facility_edit', `facilities/${fac.id}/events`)).body.data.map((e: any) => e.event_type)).toContain('STORE_TRANSFER');
+  expect((await get('ga_works', `equipment/${fac.id}/events`)).body.data.map((e: any) => e.event_type)).toContain('STORE_TRANSFER');
+  // D11：只有設施管理權限的人，對一般設備卡發起不了（見上面權限測試）；對 07 卡要轉到門市以外的地點會被擋（見 GAB2.facility-07）
 });
 
 test('清單：篩選、搜尋（逗號括號不壞）、分頁、參數錯誤', async () => {
-  const a = await seedEquipment('ZT01', eqCat.id, 'TR-清單甲');
+  const a = await seedEquipment('ZT01', EQ_CAT, 'TR-清單甲');
   const made = await create('ga_works', 'EQUIPMENT', a.id, 'VW001');
   const all = await get('ga_works', 'transfers?status=PENDING_HANDOVER,PENDING_RECEIVE&pageSize=100');
   expect(all.status).toBe(200);
@@ -275,7 +273,8 @@ test('清單：篩選、搜尋（逗號括號不壞）、分頁、參數錯誤',
   expect((await get('ga_works', 'transfers?status=BOGUS')).status).toBe(400);
   expect((await get('ga_works', 'transfers?assetType=PART')).status).toBe(400);
   expect((await get('ga_works', 'transfers?storeId=x')).status).toBe(400);
-  expect((await get('ga_works', `transfers?assetType=FACILITY&storeId=${sid.ZT01}`)).body.data.map((r: any) => r.id)).not.toContain(made.body.data.id);
+  expect((await get('ga_works', `transfers?assetType=FACILITY&storeId=${sid.ZT01}`)).status).toBe(400); // 沒有「設施」資產類型
+  expect((await get('ga_works', `transfers?assetType=EQUIPMENT&storeId=${sid.ZT01}`)).body.data.map((r: any) => r.id)).toContain(made.body.data.id);
   expect((await get('ga_works', 'transfers/not-a-uuid')).status).toBe(400);
   expect((await get('ga_works', 'transfers/00000000-0000-4000-8000-000000000000')).status).toBe(404);
   // 他店店長看不到這張單
@@ -286,7 +285,7 @@ test('清單：篩選、搜尋（逗號括號不壞）、分頁、參數錯誤',
 });
 
 test('交出後設備 QR 被作廢：確認收到被擋，資產不換店；總務取消後可收尾', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'TR-報廢');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'TR-報廢');
   const id = (await create('ga_works', 'EQUIPMENT', eq.id, 'VW001')).body.data.id as string;
   expect((await step('store_manager', id, 'handover', {})).status).toBe(200);
   // B9 之後有進行中轉移單時不能把狀態改成報廢（見下一個測試）；這裡只模擬「QR 被作廢」（例如舊資料或其他路徑），確認收到的既有防線仍在。
@@ -297,13 +296,13 @@ test('交出後設備 QR 被作廢：確認收到被擋，資產不換店；總�
   expect((await get('ga_works', `transfers/${id}`)).body.data.status).toBe('PENDING_RECEIVE');
 });
 
-test('B9 有進行中轉移單不能報廢／退役：API 409 白話訊息、資料庫觸發器也擋；取消轉移單後可報廢；其他狀態與欄位照常可改', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'TR-B9設備');
-  const fac = await seedFacility('ZT01', facCat.id, 'TR-B9設施');
+test('B9 有進行中設備轉移單不能報廢／退役（設備卡與設施卡同規則）：API 409 白話訊息、資料庫觸發器也擋；取消設備轉移單後可報廢；其他狀態與欄位照常可改', async () => {
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'TR-B9設備');
+  const fac = await seedFacilityCard('ZT01', 'TR-B9設施');
   const t1 = (await create('ga_works', 'EQUIPMENT', eq.id, 'VW001')).body.data;
-  const t2 = (await create('ga_works', 'FACILITY', fac.id, 'VW001')).body.data;
+  const t2 = (await create('ga_works', 'EQUIPMENT', fac.id, 'VW001')).body.data;
   const patch = async (path: string, data: Record<string, unknown>) => {
-    const cur = path.startsWith('equipment') ? await eqRow(eq.id) : await facRow(fac.id);
+    const cur = path.startsWith(`equipment/${eq.id}`) ? await eqRow(eq.id) : await eqRow(fac.id);
     return j(await apis.ga_works.patch(`${BASE}/${path}`, { data: { ...data, expected_updated_at: cur.updated_at } }));
   };
   // 設備：報廢、退役都擋，訊息帶轉移單號
@@ -311,19 +310,20 @@ test('B9 有進行中轉移單不能報廢／退役：API 409 白話訊息、資
     const r = await patch(`equipment/${eq.id}`, { status });
     expect(r.status).toBe(409);
     expect(r.body.code).toBe('OPEN_TRANSFER');
-    expect(r.body.error ?? r.body.message).toBe(`這台設備有進行中的轉移單 ${t1.transfer_no}，請先取消轉移單再${verb}`);
+    expect(r.body.error ?? r.body.message).toBe(`這台設備有進行中的設備轉移單 ${t1.transfer_no}，請先取消設備轉移單再${verb}`);
   }
-  // 設施：退役擋
-  const rf = await patch(`facilities/${fac.id}`, { status: 'RETIRED' });
+  // 設施卡（07）：和設備卡同規則，退役擋（舊的 facilities API 已是 410）
+  const rf = await patch(`equipment/${fac.id}`, { status: 'RETIRED' });
   expect(rf.status).toBe(409);
-  expect(rf.body.error ?? rf.body.message).toBe(`這台設施有進行中的轉移單 ${t2.transfer_no}，請先取消轉移單再退役`);
+  expect(rf.body.error ?? rf.body.message).toBe(`這台設備有進行中的設備轉移單 ${t2.transfer_no}，請先取消設備轉移單再退役`);
+  expect((await patch(`facilities/${fac.id}`, { status: 'RETIRED' })).status).toBe(410);
   expect((await eqRow(eq.id)).status).toBe('ACTIVE');
   expect((await eqRow(eq.id)).qr_token_revoked_at).toBeNull();
-  expect((await facRow(fac.id)).status).toBe('ACTIVE');
+  expect((await eqRow(fac.id)).status).toBe('ACTIVE');
   // 資料庫層也擋（直接更新，不經 API）
   const direct = await adminDb().from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', eq.id);
   expect(direct.error?.message).toContain(t1.transfer_no);
-  const directF = await adminDb().from('ga_facilities').update({ status: 'RETIRED' }).eq('id', fac.id);
+  const directF = await adminDb().from('ga_equipment').update({ status: 'RETIRED' }).eq('id', fac.id);
   expect(directF.error?.message).toContain(t2.transfer_no);
   expect((await eqRow(eq.id)).status).toBe('ACTIVE');
   // 刪除也擋（既有規則）
@@ -342,9 +342,9 @@ test('B9 有進行中轉移單不能報廢／退役：API 409 白話訊息、資
   expect((await adminDb().from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', eq.id)).error).toBeNull();
   expect((await eqRow(eq.id)).qr_token_revoked_at).not.toBeNull();
   expect((await post('ga_works', `transfers/${t2.id}/cancel`, { reason: '改退役' })).status).toBe(200);
-  expect((await patch(`facilities/${fac.id}`, { status: 'RETIRED' })).status).toBe(200);
+  expect((await patch(`equipment/${fac.id}`, { status: 'RETIRED' })).status).toBe(200);
   // 轉移完成換店不受影響（沒有狀態變更）
-  const eq2 = await seedEquipment('ZT01', eqCat.id, 'TR-B9完成');
+  const eq2 = await seedEquipment('ZT01', EQ_CAT, 'TR-B9完成');
   const t3 = (await create('ga_works', 'EQUIPMENT', eq2.id, 'VW001')).body.data;
   await step('store_manager', t3.id, 'handover', {});
   expect((await step('ga_store_manager_b', t3.id, 'receive', {})).status).toBe(200);

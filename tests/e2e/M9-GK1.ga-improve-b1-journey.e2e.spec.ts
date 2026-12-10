@@ -382,9 +382,12 @@ test('M9-GK1 ga-improve-b1 多角色劇本（多家抬頭、含稅採購單與�
       expect(pre).toMatchObject({ pay_kind: 'PREPAY', prepay_po_id: S.po1.id, status: 'DRAFT', buyer_company_id: S.companyA.id });
       expect(Number(pre.amount_total)).toBe(SCRIPT.total);
       await confirmAction(w.page, 'pe-submit');
-      await expect(vis(w.page, 'pe-status')).toHaveText('已送出');
+      await expect(vis(w.page, 'pe-status')).toHaveText('待送簽');
+      await vis(w.page, 'pe-send-finance').click(); // 第一期 C 組：紙本送到財會後才能標已付款
+      await vis(w.page, 'act-confirm').click();
+      await expect(vis(w.page, 'pe-status')).toHaveText('已送財會');
       await shot(w.page, '預付請款單已送出');
-      expect((await dbPr(S.prepay1.id)).status).toBe('SUBMITTED');
+      expect((await dbPr(S.prepay1.id)).status).toBe('SENT_TO_FINANCE');
       note(`預付請款單 ${S.prepay1.no}：採購單 ${S.po1.no} 下訂後、還沒到貨就開得出來（單據類型「預付款」）`);
     } finally { await w.ctx.close(); }
   });
@@ -520,6 +523,7 @@ test('M9-GK1 ga-improve-b1 多角色劇本（多家抬頭、含稅採購單與�
       await vis(w.page, 'new-pr').click();
       await vis(w.page, 'pe-search').fill(S.po3.no);
       await vis(w.page, 'pe-add-' + S.receipt3.no).click();
+      await vis(w.page, 'pe-line-unit').selectOption('STORE:' + (await stores()).VW001.id); // 第一期：每列選使用單位（費用類別預設設備採購）
       await vis(w.page, 'pe-notes').fill(`${GK1_PREFIX}同仁甲代墊影印紙，錢還給同仁`);
       await vis(w.page, 'pe-payee-employee').check();
       await vis(w.page, 'pe-payee-search').fill(users.staffA.name);
@@ -537,7 +541,10 @@ test('M9-GK1 ga-improve-b1 多角色劇本（多家抬頭、含稅採購單與�
       S.pr3.id = pr.id;
       expect(pr).toMatchObject({ payee_type: 'EMPLOYEE', payee_profile_id: users.staffA.id, vendor_id: seed.vendor.id });
       await confirmAction(w.page, 'pe-submit');
-      await expect(vis(w.page, 'pe-status')).toHaveText('已送出');
+      await expect(vis(w.page, 'pe-status')).toHaveText('待送簽');
+      await vis(w.page, 'pe-send-finance').click(); // 第一期 C 組：紙本送到財會後才能標已付款
+      await vis(w.page, 'act-confirm').click();
+      await expect(vis(w.page, 'pe-status')).toHaveText('已送財會');
       await shot(w.page, '同仁代墊請款單已送出');
       const sent = await dbPr(S.pr3.id);
       expect(sent.payee_account_snapshot?.bank_account || JSON.stringify(sent.payee_account_snapshot)).toContain('123-456-789012');
@@ -605,7 +612,10 @@ test('M9-GK1 ga-improve-b1 多角色劇本（多家抬頭、含稅採購單與�
       await vis(w.page, 'pu-refresh-bank').click();
       await expect(vis(w.page, 'pu-payee-account').or(vis(w.page, 'pu-payee-masked'))).toBeVisible();
       await confirmAction(w.page, 'pu-submit');
-      await expect(vis(w.page, 'pu-status')).toHaveText('已送出');
+      await expect(vis(w.page, 'pu-status')).toHaveText('待送簽');
+      await vis(w.page, 'pu-send-finance').click(); // 第一期 C 組：紙本送到財會後才能標已付款
+      await vis(w.page, 'act-confirm').click();
+      await expect(vis(w.page, 'pu-status')).toHaveText('已送財會');
       await shot(w.page, '水電代墊請款單已送出');
       const b = (await db().from('ga_utility_bills').select('paid_at,paid_by_pr_id').eq('id', S.bill.id).single()).data as any;
       expect(b.paid_at).not.toBeNull();
@@ -655,6 +665,7 @@ test('M9-GK1 ga-improve-b1 多角色劇本（多家抬頭、含稅採購單與�
       await vis(w.page, 'new-pr').click();
       await vis(w.page, 'pe-search').fill(S.po4.no);
       await vis(w.page, 'pe-add-' + S.receipt4.no).click();
+      await vis(w.page, 'pe-line-unit').selectOption('STORE:' + (await stores()).VW001.id); // 第一期：每列選使用單位（費用類別預設設備採購）
       await vis(w.page, 'pe-notes').fill(`${GK1_PREFIX}辦公用品網購，請款抬頭改開乙公司`);
       await vis(w.page, 'pe-buyer').selectOption(S.companyB.id);
       await shot(w.page, '請款單選乙公司抬頭');
@@ -663,7 +674,10 @@ test('M9-GK1 ga-improve-b1 多角色劇本（多家抬頭、含稅採購單與�
       S.pr4.no = await prNoOnPage(w.page);
       S.pr4.id = (await db().from('ga_payment_requests').select('id').eq('pr_no', S.pr4.no).single()).data!.id;
       await confirmAction(w.page, 'pe-submit');
-      await expect(vis(w.page, 'pe-status')).toHaveText('已送出');
+      await expect(vis(w.page, 'pe-status')).toHaveText('待送簽');
+      await vis(w.page, 'pe-send-finance').click(); // 第一期 C 組：紙本送到財會後才能標已付款
+      await vis(w.page, 'act-confirm').click();
+      await expect(vis(w.page, 'pe-status')).toHaveText('已送財會');
       const sent = await dbPr(S.pr4.id);
       expect(sent.buyer_company_id).toBe(S.companyB.id);
       expect([sent.buyer_title_snapshot, sent.buyer_tax_id_snapshot]).toEqual([S.companyB.name, S.companyB.tax]);

@@ -1,15 +1,14 @@
 import crypto from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
 import { apiAs } from '../support/auth';
-import { assertGaBaseline, cleanupM7M8, m7Name, seedCategory, seedEquipmentTemplate, seedLocation, seedLocationPart, seedPart } from '../support/m7m8-fixtures';
+import { assertGaBaseline, cleanupM7M8, m7Name, seedItemCategory, seedLocation, seedPartWithCategory } from '../support/m7m8-fixtures';
 import { seedVendor } from '../support/m7m8-po-fixtures';
-import { adminDb } from '../support/m7m8-fixtures';
 import { noPageOverflow, openGaCenter, openGaSide, pageFor, shell } from '../support/g01-ui';
 import { dialog } from '../support/g12-ui';
 
 // M7/M8 第 4 批 G25 版面鎖定（桌機 1440 與手機 390 各跑一次，比照 G10.layout／G13.layout）：
 //  - 採購單頁：11 張統計卡（桌機最多三列、手機兩欄六列）、無水平溢出；手機卡片按鈕高度 >= 44px。
-//  - 詳情視窗（含動作面板）、登錄到貨視窗、配發視窗、核准設定視窗：不超出視窗寬度、主要按鈕可捲到並在視窗內。
+//  - 詳情視窗（含動作面板）、登錄到貨視窗（入庫即建卡）、建卡結果區塊、核准設定視窗：不超出視窗寬度、主要按鈕可捲到並在視窗內。
 //  - 新增採購單表單與待簽核頁：無水平溢出；供應商選擇器清單不撐開版面。
 test.use({ actionTimeout: 20_000, navigationTimeout: 30_000 });
 let no = '';
@@ -21,14 +20,11 @@ test.beforeAll(async () => {
   await assertGaBaseline();
   const left = await cleanupM7M8();
   if (left.length) throw new Error(`清除上次殘留失敗：${left.join('; ')}`);
-  const cat = await seedCategory('part', 'G25L');
-  const eqCat = await adminDb().from('ga_equipment_categories').select('id').eq('code', 'IC0201').is('deleted_at', null).single();
-  if (!eqCat.data) throw new Error('DEV 沒有設備分類 IC0201（雷射印表機）');
-  const tpl = await seedEquipmentTemplate(eqCat.data.id, 'G25L-T1', { default_warranty_months: 12 });
-  const part = await seedPart(cat.id, 'G25L-很長很長的料件名稱用來檢查版面是否會被撐開不要超出視窗', { base_unit: '台', equipment_template_id: tpl.id });
+  // 整併第二批：要建卡的品號（自己專屬的 01 品類），入庫即建卡，驗收後詳情視窗會出現「這次建立的設備卡」區塊。
+  const cat = await seedItemCategory('G25L', { mgmt_code: '01', default_asset_class_code: '71', label_spec: 'SMALL' });
+  const part = await seedPartWithCategory(cat.id, 'G25L-很長很長的料件名稱用來檢查版面是否會被撐開不要超出視窗', { base_unit: '台', default_warranty_months: 12 });
   partName = part.name;
   const loc = await seedLocation(null, 'G25L-總部倉');
-  await seedLocationPart(loc.id, part.id);
   const vendor = await seedVendor('G25L');
   const api = await apiAs('ga_po_purchaser');
   const c = await api.post('/api/workspace/general-affairs/purchase-orders', {
@@ -107,15 +103,14 @@ test('採購單頁版面：統計卡排列、無水平溢出、手機卡片按�
     await inViewport(page, 'rc-cancel');
     expect(await noPageOverflow(page)).toBe(true);
     await dialog(page).getByTestId('rc-submit').click(); // 全收：不用原因
-    await expect(dialog(page).getByTestId('pd-notice')).toContainText('到貨已登錄並驗入');
+    await expect(dialog(page).getByTestId('pd-notice')).toContainText('已建 2 張設備卡');
 
-    // 配發視窗
-    await dialog(page).getByTestId('act-dispatch').click();
-    await expect(dialog(page).getByTestId('dispatch-form')).toBeVisible();
+    // 建卡結果區塊（取代舊的配發視窗）：2 張卡、不超出視窗；已沒有配發入口
+    await expect(dialog(page).getByTestId('pd-created-cards')).toBeVisible();
+    await expect(dialog(page).getByTestId('pd-created-card')).toHaveCount(2);
+    await expect(dialog(page).getByTestId('act-dispatch')).toHaveCount(0);
     await dialogFits(page);
-    await inViewport(page, 'dp-submit');
     expect(await noPageOverflow(page)).toBe(true);
-    await dialog(page).getByTestId('dp-cancel').click();
     await dialog(page).getByTestId('pd-close').click();
 
     // 新增採購單表單：供應商選擇器清單展開、長料件名稱都不撐開版面

@@ -56,14 +56,14 @@ export function judgeProperty(input: JudgeInput, t: PropertyThresholds = DEFAULT
   return "NONE";
 }
 
-/** 管理分類 01、02、06 每件建卡；03、04、05 含稅單價達列管門檻或品類為資訊儲存設備才建卡。 */
+/** 管理分類 01、02、06、07（設施）每件建卡；03、04、05 含稅單價達列管門檻或品類為資訊儲存設備才建卡。 */
 export function needsEquipmentCard(
   mgmtCode: string,
   priceGross: number | null | undefined,
   isInfoStorage = false,
   t: PropertyThresholds = DEFAULT_PROPERTY_THRESHOLDS,
 ): boolean {
-  if (mgmtCode === "01" || mgmtCode === "02" || mgmtCode === "06") return true;
+  if (mgmtCode === "01" || mgmtCode === "02" || mgmtCode === "06" || mgmtCode === "07") return true;
   if (mgmtCode === "03" || mgmtCode === "04" || mgmtCode === "05") return !!isInfoStorage || (Number(priceGross ?? 0) || 0) >= t.controlThreshold;
   return false;
 }

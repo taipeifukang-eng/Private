@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import { adminDb, assertGaBaseline, cleanupM7M8, m7Code, m7Name, seedEquipment, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, m7Code, m7Name, seedEquipment, seedPartWithCategory, stores } from '../support/m7m8-fixtures';
 import { callApi, disposePersonas, mkPersona, type Persona } from '../support/gaj-fixtures';
 import { openGaCenter, openGaSide, pageForUser, shell } from '../support/g01-ui';
 import { dialog } from '../support/g12-ui';
@@ -33,9 +33,10 @@ test.beforeAll(async () => {
   sm = await mkPersona('j2_sm', ['general_affairs.service_center.access', 'general_affairs.stocktake.count'], { storeCode: 'VW001', fullName: 'GAJ2 店長' });
   other = await mkPersona('j2_other', ['general_affairs.service_center.access', 'general_affairs.stocktake.count'], { storeCode: 'ZT01', fullName: 'GAJ2 別店店長' });
   boss = await mkPersona('j2_boss', ['general_affairs.service_center.access', 'general_affairs.stocktake.approve', 'general_affairs.stocktake.view', 'general_affairs.inventory_transaction.manage', 'general_affairs.part.view'], { fullName: 'GAJ2 主管' });
-  const eqCat = (await db().from('ga_equipment_categories').select('id').eq('code', 'IC0201').is('deleted_at', null).single()).data;
-  for (const k of ['A', 'B', 'C', 'D', 'F']) S.eq[k] = await seedEquipment('VW001', eqCat.id, `GJ2-${k}`, { asset_code: m7Code(`J2${k}`) });
-  S.eq.E = await seedEquipment('VW002', eqCat.id, 'GJ2-E', { asset_code: m7Code('J2E') });
+  // 第二批：設備分類已退役，設備卡由品號（品類 MONI 螢幕）建立；卡號仍用測試專屬值，方便用卡號輸入盤點
+  const eqPart = await seedPartWithCategory('MONI', 'GJ2-P');
+  for (const k of ['A', 'B', 'C', 'D', 'F']) S.eq[k] = await seedEquipment('VW001', { partId: eqPart.id }, `GJ2-${k}`, { asset_code: m7Code(`J2${k}`) });
+  S.eq.E = await seedEquipment('VW002', { partId: eqPart.id }, 'GJ2-E', { asset_code: m7Code('J2E') });
 });
 test.afterAll(async () => {
   expect(await cleanupM7M8(), '清除總務測試資料').toEqual([]);
@@ -305,7 +306,7 @@ test('補建卡待辦：總務在計畫內容取消一筆（填原因）、另�
   expect(cat, 'DEV 沒有可用的品類').toBeTruthy();
   const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
   const newName = m7Name('GJ2 補建卡建立的設備');
-  const row = { name: newName, item_category_code: cat.code, acquired_at: today, amount_gross: '1000', store_code: 'VW001', equipment_category_code: 'IC0201', quantity: '1' };
+  const row = { name: newName, item_category_code: cat.code, acquired_at: today, amount_gross: '1000', store_code: 'VW001', quantity: '1' };
   const dry = await callApi(ga, 'POST', 'property/opening/single', { row, dryRun: true, stocktakeTodoId: todo.id });
   expect(dry.status, JSON.stringify(dry.body)).toBe(200);
   expect((await db().from('ga_stocktake_card_todos').select('status').eq('id', todo.id).single()).data?.status, '預檢不結案').toBe('OPEN');

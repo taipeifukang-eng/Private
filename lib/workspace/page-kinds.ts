@@ -46,6 +46,8 @@ export const WORKSPACE_NAV_KINDS = [
   "users",
   // M7/M8 G01：總務服務中心（外殼與入口頁）。其餘總務頁由外殼側欄開啟（明細 kind）。
   "ga-center",
+  // 整併第二批：全域選單「庫存管理」改開新版庫存總覽（庫存餘額與流水同一頁）。
+  "ga-inventory",
   // 第 5 批 G19：跨部門「總務組」維修頁（舊 /cross-dept/maintenance，最小移植）。
   "cross-dept-maintenance",
 ] as const;
@@ -85,30 +87,20 @@ export const WORKSPACE_DETAIL_KINDS = [
   "performance-thresholds",
   "performance-prescription",
   "performance-bonus",
-  // M7/M8 第 1 批（G02-G05）：總務分類、料件、型號與架型、適用料件對照。
-  "ga-equipment-categories",
-  "ga-facility-categories",
-  "ga-part-categories",
+  // M7/M8 第 1 批（G02-G05）：總務料件。（分類、型號與架型、適用料件對照已在整併第二批退場。）
   "ga-parts",
   "ga-part-create",
-  "ga-part-compat",
-  "ga-equipment-templates",
-  "ga-facility-templates",
   // 第 2 批：設備清冊、新增設備、建檔貼標待辦與複核。
   "ga-equipment",
   "ga-equipment-create",
   // 第 2 批 G08／G09：設施清冊、新增設施、設備與設施的保固頁與維修紀錄。
   "ga-facilities",
-  "ga-facility-create",
   "ga-equipment-warranties",
-  "ga-facility-warranties",
   "ga-equipment-history",
-  "ga-facility-history",
   "ga-onboarding-tasks",
   "ga-onboarding-review",
   // 第 2 批 G10：QR 標籤列印（設備、設施）與資產掃描頁（QR 永久網址的新版頁面）。
   "ga-equipment-labels",
-  "ga-facility-labels",
   "ga-asset-scan",
   // 第 2 批 Q28：設備／設施轉移單。
   "ga-transfers",
@@ -119,8 +111,6 @@ export const WORKSPACE_DETAIL_KINDS = [
   "ga-asset-import",
   // 第 3 批 G11：庫存位置與料件設定（G12、G13 之後補）。
   "ga-inventory-locations",
-  // 第 3 批 G12：庫存餘額、流水、過帳、持有狀態（庫存總覽與庫存流水同一頁）。
-  "ga-inventory",
   // 第 3 批 G13：庫存調撥單（調撥與收貨）。
   "ga-inventory-transfers",
   // 第 4 批 G14 至 G17：回報建立、我的追蹤、需求單工作台、料件處理中心。

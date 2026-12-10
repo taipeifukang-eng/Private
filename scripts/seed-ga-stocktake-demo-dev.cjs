@@ -23,12 +23,15 @@ const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { createClient } = require('@supabase/supabase-js');
 const { assertDevEnvironment } = require('../tests/support/env-guard.cjs');
+const flow = require('./ga-demo-flow-dev.cjs');
 
 const root = path.resolve(__dirname, '..');
 const CRED_FILE = path.join(root, '.tmp-check', 'ga-demo-accounts.json');
 const SNAP_FILE = path.join(root, '.tmp-check', 'ga-demo-snapshot.json');
 const MARK = '[示範]';
 const STORE = { store_code: 'DEMO1', store_name: '示範中山店', short_name: '中山店', address: '台北市中山區示範路 100 號', is_active: true };
+// 第二店：只給手冊示範「設施轉到另一家門市」「設備轉移單」用
+const STORE2 = { store_code: 'DEMO2', store_name: '示範大安店', short_name: '大安店', address: '台北市大安區示範路 200 號', is_active: true };
 const ORGS = [
   { code: 'DEMO-ADM', name: '行政部', type: 'department', sort_order: 9001 },
   { code: 'DEMO-FIN', name: '財務部', type: 'department', sort_order: 9002 },
@@ -48,6 +51,11 @@ const PERSONAS = [
       'general_affairs.service_center.access', 'general_affairs.item_master.view', 'general_affairs.item_master.manage',
       'general_affairs.property.manage', 'general_affairs.property.view', 'general_affairs.stocktake.manage', 'general_affairs.stocktake.view',
       'general_affairs.handover.manage', 'general_affairs.equipment.view', 'general_affairs.equipment.manage',
+      // 第二批（採購入庫即建卡、需求單選卡出庫、設備轉移單、設施）
+      'general_affairs.part.view', 'general_affairs.part.manage', 'general_affairs.purchase_review.manage', 'general_affairs.purchase_review.view',
+      'general_affairs.inventory_transaction.manage', 'general_affairs.inventory_location.manage', 'general_affairs.vendor.view',
+      'general_affairs.request.manage', 'general_affairs.request.view_all', 'general_affairs.part_fulfillment.manage', 'general_affairs.part_fulfillment.view',
+      'general_affairs.facility.view', 'general_affairs.facility.manage',
     ],
   },
   {
@@ -61,6 +69,28 @@ const PERSONAS = [
     perms: ['general_affairs.service_center.access', 'general_affairs.stocktake.count', 'general_affairs.handover.sign'],
   },
 ];
+
+PERSONAS.push(
+  {
+    key: 'smb', email: 'ga-demo-smb@example.test', fullName: '示範大安店長', jobTitle: '店長', department: null, manages: 'DEMO2',
+    role: { code: 'ga_demo_store_manager', name: '店長（示範）' },
+    perms: ['general_affairs.service_center.access', 'general_affairs.stocktake.count', 'general_affairs.handover.sign'],
+  },
+  {
+    key: 'buyer', email: 'ga-demo-buyer@example.test', fullName: '示範採購', jobTitle: '採購專員', department: '總務部',
+    role: { code: 'ga_demo_buyer', name: '採購人員（示範）' },
+    perms: [
+      'general_affairs.service_center.access', 'general_affairs.purchase_review.manage', 'general_affairs.purchase_review.view', 'general_affairs.inventory_transaction.manage',
+      'general_affairs.part.view', 'general_affairs.part.manage', 'general_affairs.part_fulfillment.manage', 'general_affairs.part_fulfillment.view',
+      'general_affairs.request.manage', 'general_affairs.request.view_all', 'general_affairs.vendor.view', 'general_affairs.equipment.view', 'general_affairs.equipment.manage',
+    ],
+  },
+  {
+    key: 'boss', email: 'ga-demo-boss@example.test', fullName: '示範總務主管', jobTitle: '總務主管', department: '總務部',
+    role: { code: 'ga_demo_boss', name: '總務主管（示範）' },
+    perms: ['general_affairs.service_center.access', 'general_affairs.purchase_order.approve', 'general_affairs.purchase_review.view'],
+  },
+);
 
 const args = new Set(process.argv.slice(2));
 const ok = (r, what) => { if (r.error) throw new Error(`${what} 失敗：${r.error.code || ''} ${r.error.message}`); return r.data; };
@@ -88,7 +118,7 @@ function runSql(sql) {
 
 // 示範資料範圍的 SQL 片段（清除與查核共用）
 const SCOPE = `
-  v_store uuid[] := ARRAY(SELECT id FROM stores WHERE store_code = 'DEMO1');
+  v_store uuid[] := ARRAY(SELECT id FROM stores WHERE store_code IN ('DEMO1', 'DEMO2'));
   v_org uuid[] := ARRAY(SELECT id FROM organization_units WHERE code LIKE 'DEMO-%');
   v_loc uuid[] := ARRAY(SELECT id FROM ga_inventory_locations WHERE code = 'DEMOWH');
   v_emp uuid[] := ARRAY(SELECT id FROM store_employees WHERE employee_code LIKE 'DEMO0%');
@@ -100,7 +130,7 @@ const SCOPE = `
   v_hold uuid[];
   v_scrap uuid[];
   v_parts uuid[];
-  v_pb uuid[];`;
+  v_pb uuid[];${flow.SCOPE_DECL}`;
 const EQ_SCOPE = `
   v_eq := ARRAY(SELECT id FROM ga_equipment e WHERE e.store_id = ANY (v_store) OR e.use_department_id = ANY (v_org) OR e.inventory_location_id = ANY (v_loc)
                   OR e.custodian_employee_id = ANY (v_emp) OR e.notes LIKE '[示範]%');
@@ -111,7 +141,7 @@ const EQ_SCOPE = `
   v_hold := ARRAY(SELECT id FROM ga_custody_holdings WHERE source_handover_id = ANY (v_ch) OR origin_employee_id = ANY (v_emp));
   v_scrap := ARRAY(SELECT id FROM ga_equipment_scrap_orders WHERE equipment_id = ANY (v_eq) OR store_id = ANY (v_store));
   v_parts := ARRAY(SELECT DISTINCT part_id FROM ga_equipment WHERE id = ANY (v_eq) AND part_id IS NOT NULL);
-  v_pb := ARRAY(SELECT DISTINCT property_batch_id FROM ga_equipment WHERE id = ANY (v_eq) AND property_batch_id IS NOT NULL);`;
+  v_pb := ARRAY(SELECT DISTINCT property_batch_id FROM ga_equipment WHERE id = ANY (v_eq) AND property_batch_id IS NOT NULL);${flow.SCOPE_COMPUTE}`;
 
 function snapshotAt() {
   try { return JSON.parse(fs.readFileSync(SNAP_FILE, 'utf8')).at; } catch { return new Date(Date.now() - 86400000).toISOString(); }
@@ -142,9 +172,10 @@ ${EQ_SCOPE}
   ALTER TABLE ga_property_events ENABLE TRIGGER trg_ga_property_events_immutable;
   UPDATE ga_equipment SET installed_in_equipment_id = NULL WHERE installed_in_equipment_id = ANY (v_eq);
   DELETE FROM ga_resource_attachments WHERE resource_id = ANY (v_eq);
+${flow.RB_PRE}
   DELETE FROM ga_equipment WHERE id = ANY (v_eq);
   GET DIAGNOSTICS v_n = ROW_COUNT;
-  RAISE NOTICE 'equipment deleted: %', v_n;
+  RAISE NOTICE 'equipment deleted: %', v_n;${flow.RB_POST}
   DELETE FROM ga_property_batches WHERE id = ANY (v_pb) AND NOT EXISTS (SELECT 1 FROM ga_equipment e WHERE e.property_batch_id = ga_property_batches.id);
   DELETE FROM ga_property_import_batches WHERE file_name LIKE '%示範資料%' OR created_by_name LIKE '示範%';
   -- 期初建檔自動建立的品號（只刪沒有任何參照者；有其他單據參照的會被外鍵擋下而略過）
@@ -156,8 +187,10 @@ ${EQ_SCOPE}
      AND NOT EXISTS (SELECT 1 FROM ga_stocktake_items si WHERE si.part_id = p.id);
   -- 編號流水表：示範匯入會替新的「分類＋日期」「財產類別＋資產分類」「品類」開出流水列；設備與品號清掉後，沒有任何設備／品號使用的流水列一併清掉
   -- （取號函式都是「流水表與現有最大號取大者」，刪掉沒有使用者的列不會造成重號）
+  IF to_regclass('public.ga_asset_code_sequences') IS NOT NULL THEN
   DELETE FROM ga_asset_code_sequences q WHERE q.resource_type = 'EQUIPMENT' AND q.created_at >= '${snapshotAt()}'::timestamptz
      AND NOT EXISTS (SELECT 1 FROM ga_equipment e WHERE left(e.asset_code, 12) = q.level2_category_code || to_char(q.purchase_date, 'YYYYMMDD'));
+  END IF;
   -- 財產流水：別人測試留下的財產批次（ga_property_batches）仍占著流水號，不能整列刪掉重來；沒有任何批次與設備用的才刪，其餘校正回「現有最大號」
   DELETE FROM ga_property_serials ps WHERE NOT EXISTS (SELECT 1 FROM ga_equipment e WHERE e.property_type = ps.property_type AND e.asset_class_code = ps.asset_class_code)
      AND NOT EXISTS (SELECT 1 FROM ga_property_batches b WHERE b.property_type = ps.property_type AND b.asset_class_code = ps.asset_class_code);
@@ -184,7 +217,7 @@ ${EQ_SCOPE}
   r := jsonb_build_object(
     '門市(DEMO1)', cardinality(v_store), '使用單位(DEMO-*)', cardinality(v_org), '庫存位置(DEMOWH)', cardinality(v_loc), '示範員工(DEMO0*)', cardinality(v_emp),
     '示範帳號(ga-demo-*)', cardinality(v_users),
-    '設備', cardinality(v_eq),
+    '設備', cardinality(v_eq),${flow.VERIFY_EXTRA}
     '財產事件', (SELECT count(*) FROM ga_property_events WHERE equipment_id = ANY (v_eq)),
     '保管事件', (SELECT count(*) FROM ga_custody_events WHERE equipment_id = ANY (v_eq)),
     '品號(示範設備用)', cardinality(v_parts), '財產批次', cardinality(v_pb),
@@ -269,7 +302,7 @@ async function ensurePersona(db, p, ids) {
   ok(await db.from('user_roles').insert({ user_id: u.id, role_id: roleId, is_active: true }), '綁角色');
   if (p.manages) {
     ok(await db.from('store_managers').delete().eq('user_id', u.id), '重設店長綁定');
-    ok(await db.from('store_managers').insert({ user_id: u.id, store_id: ids.storeId, role_type: 'store_manager', is_primary: true }), '綁店長');
+    ok(await db.from('store_managers').insert({ user_id: u.id, store_id: p.manages === 'DEMO2' ? ids.store2Id : ids.storeId, role_type: 'store_manager', is_primary: true }), '綁店長');
   }
   return { key: p.key, email: p.email, password, id: u.id, name: p.fullName };
 }
@@ -288,6 +321,8 @@ async function seed(env) {
   }
   let store = ok(await db.from('stores').select('id').eq('store_code', STORE.store_code).maybeSingle(), '查門市');
   if (!store) store = ok(await db.from('stores').insert(STORE).select('id').single(), '建門市');
+  let store2 = ok(await db.from('stores').select('id').eq('store_code', STORE2.store_code).maybeSingle(), '查第二門市');
+  if (!store2) store2 = ok(await db.from('stores').insert(STORE2).select('id').single(), '建第二門市');
   for (const o of ORGS) {
     const ex = ok(await db.from('organization_units').select('id').eq('code', o.code).maybeSingle(), '查組織');
     if (!ex) ok(await db.from('organization_units').insert({ ...o, status: 'active' }), `建組織 ${o.code}`);
@@ -299,12 +334,16 @@ async function seed(env) {
     if (!ex) ok(await db.from('store_employees').insert({ ...e, store_id: null, employment_type: 'full_time', is_active: true, start_date: '2023-04-01' }), `建員工 ${e.employee_code}`);
   }
   const accounts = {};
-  for (const p of PERSONAS) accounts[p.key] = await ensurePersona(db, p, { storeId: store.id });
+  for (const p of PERSONAS) accounts[p.key] = await ensurePersona(db, p, { storeId: store.id, store2Id: store2.id });
   // 人資主管示範角色與帳號：沿用既有腳本
   const hr = spawnSync(process.execPath, [path.join(__dirname, 'seed-ga-demo-hr-role-dev.cjs'), '--with-account'], { cwd: root, encoding: 'utf8' });
   if (hr.status) throw new Error(`人資示範角色建立失敗：${hr.stderr || hr.stdout}`);
   const hrCred = JSON.parse(fs.readFileSync(path.join(root, '.tmp-check', 'ga-demo-hr-account.json'), 'utf8'));
   accounts.hr = { key: 'hr', email: hrCred.email, password: hrCred.password, name: '示範人資主管' };
+  if (args.has('--flow')) {
+    const locRow = ok(await db.from('ga_inventory_locations').select('id').eq('code', LOCATION.code).single(), '讀庫存位置');
+    await flow.seedFlow({ env, db, storeId: store.id, loc: locRow, accounts });
+  }
   fs.writeFileSync(CRED_FILE, JSON.stringify({ note: 'DEV 示範帳號；用 --rollback 清除', storeCode: STORE.store_code, accounts }, null, 2));
   console.log(`示範底稿已就緒：門市 ${STORE.store_name}、使用單位 ${ORGS.map((o) => o.name).join('／')}、庫存位置 ${LOCATION.name}、員工 ${EMPLOYEES.map((e) => e.employee_name).join('／')}`);
   console.log(`示範帳號：${Object.values(accounts).map((a) => `${a.name}(${a.email})`).join('、')}；密碼在 .tmp-check/ga-demo-accounts.json`);

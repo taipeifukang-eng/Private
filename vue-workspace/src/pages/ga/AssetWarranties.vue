@@ -8,15 +8,12 @@ import { formatDate, storeLabel, WARRANTY_CLAIM_METHODS, WARRANTY_FILTER_OPTIONS
 import { useDebounced, useGaGuard, useLatest } from "../../lib/ga";
 import type { WorkTab } from "../../stores";
 
-// G09 設備／設施保固管理（同一個頁面，依頁籤 kind 區分）：保固狀態、申請保固方式、保固文件（發票、單據、圖片、PDF）。
+// G09 設備保固管理（含設施卡＝管理分類 07）：保固狀態、申請保固方式、保固文件（發票、單據、圖片、PDF）。
 // 與舊版不同：伺服端分頁與精確筆數（舊版只載入前 100 筆）、保固到期用台北時間（到期日當天結束才算過期）、
 // 保固文件一次查完（舊版每一台各送一次請求）、統計卡是整個查詢範圍的精確筆數；設施保固頁同樣可用。
 const props = defineProps<{ tab: WorkTab }>();
 const allowed = useGaGuard(props.tab);
-const isFacility = computed(() => props.tab.kind === "ga-facility-warranties");
-const noun = computed(() => (isFacility.value ? "設施" : "設備"));
-const path = computed(() => (isFacility.value ? "facilities" : "equipment"));
-const codeKey = computed(() => (isFacility.value ? "facility_code" : "asset_code"));
+const noun = computed(() => "設備");
 type Doc = { id: string; file_name: string; content_type: string; signed_url: string | null };
 type Row = Record<string, any> & { id: string; name: string; warranty: { tone: string; label: string; state: string; end_date: string | null }; warranty_documents: Doc[] };
 
@@ -44,7 +41,7 @@ async function load() {
     if (debounced.value.trim()) q.set("search", debounced.value.trim());
     if (storeId.value) q.set("storeId", storeId.value);
     if (warranty.value) q.set("warranty", warranty.value);
-    const res = await api<{ data: Row[]; total: number; stats: { warrantyBuckets?: Record<string, number> } }>(`general-affairs/${path.value}?` + q);
+    const res = await api<{ data: Row[]; total: number; stats: { warrantyBuckets?: Record<string, number> } }>("general-affairs/equipment?" + q);
     if (!latest.isLatest(n)) return;
     rows.value = res.data;
     total.value = res.total;
@@ -64,11 +61,11 @@ watch(page, load);
 onMounted(load);
 
 const claimLabel = (r: Row) => {
-  const v = isFacility.value ? r.specs?.facility_warranty_claim_method : r.specs?.warranty_claim_method;
+  const v = r.specs?.warranty_claim_method;
   return WARRANTY_CLAIM_METHODS.find((m) => m.value === (v || ""))?.label || "未設定";
 };
-const claimNotes = (r: Row) => String((isFacility.value ? r.specs?.facility_warranty_claim_notes : r.specs?.warranty_claim_notes) || "");
-const assetInfo = (r: Row) => [r[codeKey.value], isFacility.value ? r.specs?.facility_brand : r.brand, isFacility.value ? r.specs?.facility_model : r.model].filter(Boolean).join(" / ") || "未填資產資訊";
+const claimNotes = (r: Row) => String(r.specs?.warranty_claim_notes || "");
+const assetInfo = (r: Row) => [r.asset_code, r.brand, r.model].filter(Boolean).join(" / ") || "未填資產資訊";
 const kpis = computed(() => [
   { id: "total", label: `${noun.value}總數`, value: Object.values(buckets.value).reduce((a, b) => a + b, 0), hint: "目前查詢範圍內" },
   { id: "active", label: "保固中", value: buckets.value.active ?? 0, hint: "保固日期超過 30 天" },
@@ -92,7 +89,7 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : "目前�
       <li v-for="k in kpis" :key="k.id"><span>{{ k.label }}</span><strong>{{ k.value }}</strong><small class="muted">{{ k.hint }}</small></li>
     </ul>
     <div class="filter-bar">
-      <label class="grow">搜尋<input v-model="search" type="search" :placeholder="`搜尋${noun}、${isFacility ? '設施編號、區域、位置' : '品牌、型號、資產編號、序號'}（可含逗號、括號）`" /></label>
+      <label class="grow">搜尋<input v-model="search" type="search" :placeholder="`搜尋${noun}、${'品牌、型號、設備卡號、序號'}（可含逗號、括號）`" /></label>
       <div class="filter-pick"><AssetSitePicker v-model="storeId" label="門市" /></div>
       <label>保固狀態<select v-model="warranty"><option v-for="o in WARRANTY_FILTER_OPTIONS" :key="o.value" :value="o.value">{{ o.value ? o.label : "全部保固狀態" }}</option></select></label>
     </div>

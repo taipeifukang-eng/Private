@@ -14,19 +14,11 @@ export type GeneralAffairsFeatureKey =
   | 'inventory_transactions'
   | 'inventory_locations'
   | 'equipment'
-  | 'equipment_categories'
   | 'equipment_new'
-  | 'equipment_templates'
   | 'equipment_warranties'
   | 'equipment_maintenance_history'
   | 'facilities'
-  | 'facility_categories'
-  | 'facility_new'
-  | 'facility_templates'
-  | 'facility_warranties'
-  | 'facility_maintenance_history'
   | 'parts'
-  | 'part_categories'
   | 'part_new'
   | 'part_usage_history'
   | 'vendors'
@@ -35,7 +27,6 @@ export type GeneralAffairsFeatureKey =
   | 'vendor_stats'
   | 'vendor_purchase_analysis'
   | 'category_settings'
-  | 'part_compatibilities'
   | 'utility_bills';
 
 export type GeneralAffairsFeatureAvailability = {
@@ -81,24 +72,11 @@ export const GENERAL_AFFAIRS_FEATURES: Record<GeneralAffairsFeatureKey, GeneralA
   inventory_transactions: { key: 'inventory_transactions', label: '庫存流水', status: 'available' },
   inventory_locations: { key: 'inventory_locations', label: '庫存位置', status: 'available' },
   equipment: { key: 'equipment', label: '設備管理', status: 'available' },
-  equipment_categories: { key: 'equipment_categories', label: '設備分類', status: 'available' },
   equipment_new: { key: 'equipment_new', label: '新增設備', status: 'available' },
-  equipment_templates: {
-    key: 'equipment_templates',
-    label: '設備範本',
-    status: 'temporarily_unavailable',
-    message: '設備主檔不採用範本流程；總務直接依門市、分類、品牌型號與照片建立設備。',
-  },
   equipment_warranties: { key: 'equipment_warranties', label: '保固管理', status: 'available' },
   equipment_maintenance_history: { key: 'equipment_maintenance_history', label: '設備維修紀錄', status: 'available' },
   facilities: { key: 'facilities', label: '設施管理', status: 'available' },
-  facility_categories: { key: 'facility_categories', label: '設施分類', status: 'available' },
-  facility_new: { key: 'facility_new', label: '新增設施', status: 'available' },
-  facility_templates: { key: 'facility_templates', label: '設施架型', status: 'available' },
-  facility_warranties: { key: 'facility_warranties', label: '設施保固管理', status: 'available' },
-  facility_maintenance_history: { key: 'facility_maintenance_history', label: '設施維修紀錄', status: 'available' },
   parts: { key: 'parts', label: '料件中心', status: 'available' },
-  part_categories: { key: 'part_categories', label: '料件分類', status: 'available' },
   part_new: {
     key: 'part_new',
     label: '新增料件',
@@ -120,11 +98,6 @@ export const GENERAL_AFFAIRS_FEATURES: Record<GeneralAffairsFeatureKey, GeneralA
     label: '分類設定',
     status: 'temporarily_unavailable',
     message: '分類設定目前分散在各主檔分類 API，尚未收斂成獨立設定頁。',
-  },
-  part_compatibilities: {
-    key: 'part_compatibilities',
-    label: '相容性管理',
-    status: 'available',
   },
   utility_bills: { key: 'utility_bills', label: '水電電話網路費', status: 'available' },
 };

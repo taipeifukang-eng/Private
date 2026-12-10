@@ -147,7 +147,7 @@ test('角色接力：總務從需求單網址建單（C8 被擋→前往位置�
 
     // ---- 2. 確認交出、運送中
     await openGaCenter(page);
-    await invNavTo(page, '調撥與收貨');
+    await invNavTo(page, '庫存調撥與收貨');
     await openDetail(page, no);
     await expect(statusBadge(page)).toHaveText('待來源確認交出');
     await expect(dialog(page).getByTestId('d-notes')).toContainText(NOTE_SECRET); // 總務看得到內部備註
@@ -173,7 +173,7 @@ test('角色接力：總務從需求單網址建單（C8 被擋→前往位置�
     const page = mgr.page;
     await page.setViewportSize({ width: 390, height: 844 });
     await openGaCenter(page);
-    await invNavTo(page, '調撥與收貨');
+    await invNavTo(page, '庫存調撥與收貨');
     await expect(page.getByTestId('open-create')).toHaveCount(0);
     await expect(page.getByTestId('readonly-note').locator('visible=true')).toContainText('唯讀檢視');
     await openDetail(page, no);
@@ -204,7 +204,7 @@ test('角色接力：總務從需求單網址建單（C8 被擋→前往位置�
   try {
     const page = staff2.page;
     await openGaCenter(page);
-    await invNavTo(page, '調撥與收貨');
+    await invNavTo(page, '庫存調撥與收貨');
     await page.getByRole('searchbox', { name: /^搜尋$/ }).locator('visible=true').first().fill(reason);
     await expect(trRow(page, no).getByTestId('row-reported')).toBeVisible();
     await expect(page.getByTestId('stat-reported').locator('visible=true')).toHaveText('1');
@@ -232,7 +232,7 @@ test('角色接力：總務從需求單網址建單（C8 被擋→前往位置�
   try {
     const page = works.page;
     await openGaCenter(page);
-    await invNavTo(page, '調撥與收貨');
+    await invNavTo(page, '庫存調撥與收貨');
     await openDetail(page, no);
     await expect(dialog(page).getByTestId('flag-unreceived')).toBeVisible();
     await runAction(page, 'receive', '確認收貨完成', '門市已點收');
@@ -259,7 +259,7 @@ test('角色接力：總務從需求單網址建單（C8 被擋→前往位置�
   try {
     const page = sup.page;
     await openGaCenter(page);
-    await invNavTo(page, '調撥與收貨');
+    await invNavTo(page, '庫存調撥與收貨');
     await expect(page.getByTestId('open-create')).toHaveCount(0);
     await openDetail(page, no);
     const d = dialog(page);
@@ -298,7 +298,7 @@ test('異常路線：取消勾退回來源庫存（紅字提醒）、異常終�
   const { ctx, page, errors } = await pageFor(browser, 'ga_staff', testInfo);
   try {
     await openGaCenter(page);
-    await invNavTo(page, '調撥與收貨');
+    await invNavTo(page, '庫存調撥與收貨');
     // (a) 取消＋退回來源庫存：沒勾時有紅字提醒，勾了提醒消失
     await openDetail(page, a.no);
     let d = dialog(page);
@@ -381,7 +381,7 @@ test('C11 逾期：交出超過天數標紅、卡片與篩選、逾期天數設�
   const { ctx, page, errors } = await pageFor(browser, 'ga_staff', testInfo);
   try {
     await openGaCenter(page);
-    await invNavTo(page, '調撥與收貨');
+    await invNavTo(page, '庫存調撥與收貨');
     await page.getByRole('searchbox', { name: /^搜尋$/ }).locator('visible=true').first().fill(tag);
     await expect(page.getByTestId('stat-all').locator('visible=true')).toHaveText('3');
     await expect(page.getByTestId('stat-overdue').locator('visible=true')).toHaveText('1');
@@ -427,7 +427,7 @@ test('沒權限做不到：只有查看、只有交易管理、只有調撥管�
     const { ctx, page, errors } = await pageFor(browser, role, testInfo);
     try {
       await openGaCenter(page);
-      await invNavTo(page, '調撥與收貨');
+      await invNavTo(page, '庫存調撥與收貨');
       await openDetail(page, t.no);
       const d = dialog(page);
       await expect(d.getByTestId('ability-problem'), role).toContainText(missing);

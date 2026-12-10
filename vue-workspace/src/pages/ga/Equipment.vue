@@ -22,7 +22,8 @@ import { handoverWaitText, transferStatusLabel } from "../../lib/ga-transfers";
 import { openGaPage, useDebounced, useGaGuard, useLatest } from "../../lib/ga";
 import { useSession, type WorkTab } from "../../stores";
 
-// G06 設備清冊：搜尋（含逗號、括號）、分頁（伺服端精確筆數）、保固與貼標篩選、詳情、編輯、刪除、更正所屬門市、恢復使用。
+// G06 設備清冊：搜尋（含逗號、括號）、分頁（伺服端精確筆數）、品類／管理分類、保固與貼標篩選、詳情、編輯、刪除、更正所屬門市、恢復使用。
+// 整併第二批：設施（管理分類 07）也是設備卡。「設施清冊」(ga-facilities) 開同一頁並預帶管理分類 07；設備卡沒有「設備分類」與「型號範本」，品類來自品號。
 // Q5：店長身分（沒有設備查看／管理權限）只看自己門市的基本欄位；Q8：報廢後總務可恢復並沿用原 QR 標籤；Q10：有未結案單不能刪除，編輯不能改所屬門市。
 const props = defineProps<{ tab: WorkTab }>();
 const allowed = useGaGuard(props.tab);
@@ -38,10 +39,16 @@ const stats = ref({ total: 0, attention: 0, warrantyAttention: 0 });
 const canManage = ref(false);
 const transferring = ref(false);
 const seeFull = ref(false);
+// 第一期 A 組：沒有「看設備與財產購入／取得金額」權限時，伺服器根本不送出金額欄位；看得到欄位才顯示欄位與表頭（不是顯示 ＊＊＊）。
+const hasCost = (row: unknown) => !!row && typeof row === "object" && Object.prototype.hasOwnProperty.call(row, "purchase_amount");
+const facilityOnly = ref(false); // 只有設施權限：沒有品類主檔讀取權，不顯示品類選單
 const search = ref(String(props.tab.payload?.search || ""));
 const debounced = useDebounced(search, 300);
 const storeId = ref("");
 const categoryId = ref("");
+// 管理分類篩選：目前只提供「只看設施（07）」；設施清冊入口預帶 07。
+const mgmtCode = ref(String(props.tab.payload?.mgmtCode || (props.tab.kind === "ga-facilities" ? "07" : "")));
+const facilityView = computed(() => mgmtCode.value === "07");
 const status = ref("");
 const warranty = ref("");
 const onboarding = ref("");
@@ -60,17 +67,19 @@ async function load() {
     const q = new URLSearchParams({ page: String(page.value), pageSize: String(pageSize) });
     if (debounced.value.trim()) q.set("search", debounced.value.trim());
     if (storeId.value) q.set("storeId", storeId.value);
-    if (categoryId.value) q.set("categoryId", categoryId.value);
+    if (categoryId.value) q.set("itemCategoryId", categoryId.value);
+    if (mgmtCode.value) q.set("mgmtCode", mgmtCode.value);
     if (status.value) q.set("status", status.value);
     if (warranty.value) q.set("warranty", warranty.value);
     if (onboarding.value) q.set("onboardingStatus", onboarding.value);
-    const res = await api<{ data: Asset[]; total: number; stats: typeof stats.value; permissions: { manage: boolean; seeFull: boolean } }>("general-affairs/equipment?" + q);
+    const res = await api<{ data: Asset[]; total: number; stats: typeof stats.value; permissions: { manage: boolean; seeFull: boolean; facilityOnly?: boolean } }>("general-affairs/equipment?" + q);
     if (!latest.isLatest(n)) return;
     rows.value = res.data;
     total.value = res.total;
     stats.value = res.stats;
     canManage.value = res.permissions.manage;
     seeFull.value = res.permissions.seeFull;
+    facilityOnly.value = res.permissions.facilityOnly === true;
   } catch (e) {
     if (latest.isLatest(n)) {
       rows.value = [];
@@ -80,7 +89,7 @@ async function load() {
     if (latest.isLatest(n)) loading.value = false;
   }
 }
-watch([debounced, storeId, categoryId, status, warranty, onboarding], () => { page.value = 1; load(); });
+watch([debounced, storeId, categoryId, mgmtCode, status, warranty, onboarding], () => { page.value = 1; load(); });
 watch(page, load);
 onMounted(load);
 
@@ -302,17 +311,17 @@ const holderLabel = (a: Asset) => (a.store ? storeLabel(a.store) : [a.custody?.u
 const propertyKind = (a: Asset) => (a.property_type === "LEDGER" ? "列帳" : a.property_type === "CONTROL" ? "列管" : "");
 const propertyTag = (a: Asset) => (a.property_no ? `財產 ${a.property_no}` : "");
 const where = (a: Asset) => [a.area, a.location_detail].filter(Boolean).join(" / ") || "—";
-const emptyText = computed(() => (error.value ? "資料載入失敗" : search.value.trim() || storeId.value || categoryId.value || status.value || warranty.value || onboarding.value ? "找不到符合的設備" : "還沒有設備"));
+const emptyText = computed(() => (error.value ? "資料載入失敗" : search.value.trim() || storeId.value || categoryId.value || status.value || warranty.value || onboarding.value ? "找不到符合的設備" : facilityView.value ? "還沒有設施" : "還沒有設備"));
 </script>
 
 <template>
   <header class="page-heading">
     <div>
       <p class="eyebrow">總務服務中心 / 設備管理</p>
-      <h1>設備清冊</h1>
-      <p class="muted">用關鍵字搜尋（名稱、資產編號、品牌、型號、序號）或依分類、狀態、保固、貼標進度篩選。{{ seeFull ? "" : "店長身分只顯示自己門市設備的基本資料（名稱、位置、狀態、保固）。" }}</p>
+      <h1>{{ facilityView ? "設施清冊" : "設備清冊" }}</h1>
+      <p class="muted">{{ facilityView ? "設施（招牌、空調、貨櫃、裝修等管理分類 07）和設備一樣是設備卡，這裡只列設施。" : "" }}用關鍵字搜尋（名稱、設備卡號、品牌、型號、序號）或依品類、狀態、保固、貼標進度篩選。{{ seeFull ? "" : "店長身分只顯示自己門市設備的基本資料（名稱、位置、狀態、保固）。" }}</p>
     </div>
-    <button v-if="canManage" class="primary" @click="openGaPage('ga-equipment-create')">新增設備</button>
+    <button v-if="canManage" class="primary" @click="openGaPage('ga-equipment-create')">{{ facilityView ? "新增設施" : "新增設備" }}</button>
   </header>
   <GaShell :tab="tab" :crumbs="['總務服務中心', '設備管理', '設備清冊']">
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
@@ -323,9 +332,10 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
       <li><span>保固需確認</span><strong>{{ stats.warrantyAttention }}</strong></li>
     </ul>
     <div class="filter-bar">
-      <label class="grow">搜尋<input v-model="search" type="search" placeholder="名稱、資產編號、財產編號、品牌、型號、序號（可含逗號、括號）" /></label>
+      <label class="grow">搜尋<input v-model="search" type="search" placeholder="名稱、設備卡號、財產編號、品牌、型號、序號（可含逗號、括號）" /></label>
       <div v-if="seeFull" class="filter-pick"><AssetSitePicker v-model="storeId" label="門市" /></div>
-      <div class="filter-pick"><AssetCategoryPicker v-model="categoryId" type="equipment" label="分類" /></div>
+      <div v-if="seeFull && !facilityOnly" class="filter-pick"><AssetCategoryPicker v-model="categoryId" :type="facilityView ? 'facility' : 'part'" label="品類" /></div>
+      <label>管理分類<select v-model="mgmtCode" aria-label="管理分類"><option value="">全部設備卡</option><option value="07">只看設施（07）</option></select></label>
       <label>狀態<select v-model="status"><option value="">全部</option><option v-for="(label, value) in EQUIPMENT_STATUS_LABEL" :key="value" :value="value">{{ label }}</option></select></label>
       <label>保固<select v-model="warranty"><option v-for="o in WARRANTY_FILTER_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option></select></label>
       <label>貼標進度<select v-model="onboarding"><option value="">全部</option><option v-for="s in ONBOARDING_STATUSES" :key="s" :value="s">{{ ONBOARDING_LABEL[s].equipment }}</option></select></label>
@@ -334,10 +344,10 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
 
     <div class="table-scroll asset-table">
       <table>
-        <thead><tr><th>設備</th><th>門市</th><th>位置</th><th>狀態</th><th>保固</th><th>貼標進度</th><th>操作</th></tr></thead>
+        <thead><tr><th>{{ facilityView ? "設施" : "設備" }}</th><th>門市</th><th>位置</th><th>狀態</th><th>保固</th><th>貼標進度</th><th>操作</th></tr></thead>
         <tbody>
           <tr v-for="a in rows" :key="a.id">
-            <td class="who"><img v-if="a.thumbnail_url" :src="a.thumbnail_url" alt="" /><span class="who-text"><strong>{{ a.name }}</strong><small>{{ a.asset_code || "尚無資產編號" }}<template v-if="seeFull && (a.brand || a.model)"> · {{ [a.brand, a.model].filter(Boolean).join(" ") }}</template></small><small v-if="seeFull && (propertyTag(a) || a.part?.part_code)" data-testid="eq-row-property">{{ [a.part?.part_code ? `品號 ${a.part.part_code}` : "", propertyTag(a), propertyKind(a)].filter(Boolean).join(" · ") }}</small></span></td>
+            <td class="who"><img v-if="a.thumbnail_url" :src="a.thumbnail_url" alt="" /><span class="who-text"><strong>{{ a.name }}</strong><small>{{ a.asset_code || "尚無設備卡號" }}<template v-if="seeFull && (a.brand || a.model)"> · {{ [a.brand, a.model].filter(Boolean).join(" ") }}</template></small><small v-if="seeFull && (propertyTag(a) || a.part?.part_code)" data-testid="eq-row-property">{{ [a.part?.part_code ? `品號 ${a.part.part_code}` : "", propertyTag(a), propertyKind(a)].filter(Boolean).join(" · ") }}</small></span></td>
             <td>{{ holderLabel(a) }}</td>
             <td>{{ where(a) }}</td>
             <td><span class="state-text" :class="{ done: a.status === 'ACTIVE' }">{{ EQUIPMENT_STATUS_LABEL[a.status] || a.status }}</span></td>
@@ -353,7 +363,7 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
       <li v-for="a in rows" :key="a.id" class="asset-card">
         <div class="card-top">
           <img v-if="a.thumbnail_url" :src="a.thumbnail_url" alt="" />
-          <div class="card-title"><strong>{{ a.name }}</strong><small>{{ a.asset_code || "尚無資產編號" }}<template v-if="seeFull && a.property_no"> · {{ propertyTag(a) }} · {{ propertyKind(a) }}</template></small><small>{{ holderLabel(a) }} · {{ where(a) }}</small></div>
+          <div class="card-title"><strong>{{ a.name }}</strong><small>{{ a.asset_code || "尚無設備卡號" }}<template v-if="seeFull && a.property_no"> · {{ propertyTag(a) }} · {{ propertyKind(a) }}</template></small><small>{{ holderLabel(a) }} · {{ where(a) }}</small></div>
         </div>
         <div class="card-tags"><span class="state-text" :class="{ done: a.status === 'ACTIVE' }">{{ EQUIPMENT_STATUS_LABEL[a.status] || a.status }}</span><span class="tag" :class="'tone-' + a.warranty.tone">{{ a.warranty.label }}</span></div>
         <button type="button" class="card-btn" :aria-label="`查看 ${a.name}`" @click="openDetail(a)">查看詳情</button>
@@ -374,14 +384,14 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
         <h3 class="d-name">{{ detail.name }}</h3>
         <p v-for="w in detailWarnings" :key="w.code" class="notice" role="status">{{ w.message }}</p>
         <p v-if="scrapLink" class="notice" role="status" data-testid="equip-scrap-note">這台設備有報廢單 <a href="#" data-testid="equip-scrap-link" @click.prevent="scrapId = scrapLink.id">{{ scrapLink.scrap_no }}（{{ (SCRAP_STATUS_LABEL as Record<string, string>)[scrapLink.status] || scrapLink.status }}）</a>。</p>
-        <p v-if="detail.open_transfer" class="notice" role="status">這台設備有進行中的轉移單 {{ detail.open_transfer.transfer_no }}（{{ transferStatusLabel(detail.open_transfer.status, detail.open_transfer.from_kind, detail.open_transfer.to_kind) }}）。</p>
+        <p v-if="detail.open_transfer" class="notice" role="status">這台設備有進行中的設備轉移單 {{ detail.open_transfer.transfer_no }}（{{ transferStatusLabel(detail.open_transfer.status, detail.open_transfer.from_kind, detail.open_transfer.to_kind) }}）。</p>
         <p v-if="needsRestore(detail)" class="notice" role="status">這台設備已報廢，QR 標籤目前作廢（掃描會顯示說明）。{{ canManage ? "若是誤操作，可以「恢復使用並重新啟用 QR」，原標籤會繼續可用。" : "如需恢復請洽總務。" }}</p>
         <dl class="info">
           <div><dt>所屬門市／放置處</dt><dd>{{ holderLabel(detail) }}</dd></div>
           <div><dt>狀態</dt><dd>{{ EQUIPMENT_STATUS_LABEL[detail.status] || detail.status }}</dd></div>
-          <div><dt>資產編號</dt><dd>{{ detail.asset_code || "尚無" }}</dd></div>
+          <div><dt>設備卡號</dt><dd>{{ detail.asset_code || "尚無" }}</dd></div>
           <div><dt>位置</dt><dd>{{ where(detail) }}</dd></div>
-          <div><dt>分類</dt><dd>{{ detail.category?.name || "—" }}</dd></div>
+          <div><dt>品類</dt><dd>{{ detail.item_category?.name || "—" }}<template v-if="detail.is_facility">（設施）</template></dd></div>
           <div><dt>保固</dt><dd><span class="tag" :class="'tone-' + detail.warranty.tone">{{ detail.warranty.label }}</span><template v-if="detail.warranty.end_date"> 到期日 {{ detail.warranty.end_date }}</template></dd></div>
           <template v-if="seeFull">
             <div><dt>品牌／型號</dt><dd>{{ [detail.brand, detail.model].filter(Boolean).join(" / ") || "—" }}</dd></div>
@@ -389,14 +399,14 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
             <div><dt>重要程度</dt><dd>{{ CRITICALITY_LABEL[detail.criticality] || detail.criticality }}</dd></div>
             <div><dt>用途</dt><dd>{{ detail.purpose || "—" }}</dd></div>
             <div><dt>購買日期／安裝日期</dt><dd>{{ formatDate(detail.purchased_at) }} / {{ formatDate(detail.installed_at) }}</dd></div>
-            <div><dt>購買金額</dt><dd>{{ formatMoney(detail.purchase_amount) }}</dd></div>
+            <div v-if="hasCost(detail)" data-testid="eq-cost"><dt>購買金額</dt><dd>{{ formatMoney(detail.purchase_amount) }}</dd></div>
             <div><dt>購買來源／供應商</dt><dd>{{ detail.specs?.purchase_source_supplier || "—" }}</dd></div>
             <div><dt>申請保固方式</dt><dd>{{ claimLabel(detail.specs?.warranty_claim_method) }}<template v-if="detail.specs?.warranty_claim_notes">（{{ detail.specs.warranty_claim_notes }}）</template></dd></div>
-            <div><dt>型號（公司設備）</dt><dd>{{ detail.template?.name || "未歸戶" }}</dd></div>
+            <div><dt>品號</dt><dd>{{ detail.part ? [detail.part.part_code, detail.part.name].filter(Boolean).join(" ") : "—" }}</dd></div>
             <div class="wide"><dt>備註</dt><dd>{{ detail.notes || "—" }}</dd></div>
           </template>
         </dl>
-        <EquipmentPropertyPanel v-if="seeFull" :asset="detail" :can-property="canProperty" :can-manage="canManage" @changed="openDetail(detail!); load()" />
+        <EquipmentPropertyPanel v-if="seeFull" :asset="detail" :show-cost="hasCost(detail)" :can-property="canProperty" :can-manage="canManage" @changed="openDetail(detail!); load()" />
         <div class="onb-box"><AssetOnboardingBar :status="detail.onboarding_status" />
           <p v-if="detail.onboarding_review_note" class="muted">總務複核說明：{{ detail.onboarding_review_note }}</p></div>
         <ResourceAttachmentPanel v-if="seeFull" class="equip-attachments" resource-type="EQUIPMENT" :resource-id="detail.id" title="設備照片與文件" :can-upload="canManage" :can-delete="canManage" />
@@ -412,7 +422,7 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
         <div class="dialog-actions">
           <template v-if="canManage">
             <button type="button" class="danger" :disabled="detailBusy" @click="askDelete(detail)">刪除</button>
-            <button v-if="!detail.open_transfer && !needsRestore(detail)" type="button" :disabled="detailBusy" @click="transferring = true">發起轉移</button>
+            <button v-if="!detail.open_transfer && !needsRestore(detail)" type="button" :disabled="detailBusy" @click="transferring = true">發起設備轉移單</button>
             <button v-if="detail.store_id" type="button" :disabled="detailBusy" @click="askCorrect(detail)">更正所屬門市</button>
             <button v-if="needsRestore(detail)" type="button" :disabled="detailBusy" @click="askRestore(detail)">恢復使用並重新啟用 QR</button>
             <button type="button" class="primary" :disabled="detailBusy" @click="startEdit">編輯</button>
@@ -421,8 +431,8 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
         </div>
       </template>
       <form v-else @submit.prevent="save">
-        <p class="notice" role="note">所屬門市（{{ storeLabel(detail.store) }}）不能在這裡修改：平常換店請發起「轉移單」，建檔選錯門市請用「更正所屬門市」。只會送出你有改的欄位。</p>
-        <EquipmentFormFields v-model="form" mode="edit" :disabled="saving" :errors="errors" :open-transfer-no="detail.open_transfer?.transfer_no || null" />
+        <p class="notice" role="note">所屬門市（{{ storeLabel(detail.store) }}）不能在這裡修改：平常換店請發起「設備轉移單」，建檔選錯門市請用「更正所屬門市」。只會送出你有改的欄位。</p>
+        <EquipmentFormFields v-model="form" mode="edit" :show-cost="hasCost(detail)" :disabled="saving" :errors="errors" :open-transfer-no="detail.open_transfer?.transfer_no || null" />
         <p v-if="discardAsk" class="notice" role="alertdialog" aria-label="放棄未儲存的修改">有尚未儲存的修改。要放棄這些修改嗎？
           <button type="button" class="danger" @click="discardAsk = false; mode = 'view'">放棄修改</button>
           <button type="button" @click="discardAsk = false">繼續編輯</button></p>
@@ -435,10 +445,9 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
 
     <TransferCreateDialog
       v-if="transferring && detail"
-      :asset="{ id: detail.id, name: detail.name, code: detail.asset_code || null, store_id: detail.store_id, store: detail.store, type: 'EQUIPMENT', place: detail.store ? undefined : holderLabel(detail) }"
-      :can-equipment="true" :can-facility="false"
+      :asset="{ id: detail.id, name: detail.name, code: detail.asset_code || null, store_id: detail.store_id, store: detail.store, type: 'EQUIPMENT', place: detail.store ? undefined : holderLabel(detail), facility: detail.is_facility === true }"
       @close="transferring = false"
-      @created="(info) => { transferring = false; openDetail(detail!); notice = `已發起轉移單 ${info.transfer_no}，${handoverWaitText(info.from_store)}`; }"
+      @created="(info) => { transferring = false; openDetail(detail!); notice = `已發起設備轉移單 ${info.transfer_no}，${handoverWaitText(info.from_store)}`; }"
     />
 
     <EquipmentScrapDetailDialog v-if="scrapId" :id="scrapId" @close="scrapId = ''" @changed="load" />
@@ -446,7 +455,7 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
     <Modal v-if="deleting" title="刪除設備" :busy="deleteBusy" @cancel="deleting = null">
       <p><strong>{{ deleting.name }}</strong>（{{ deleting.asset_code || "尚無資產編號" }}）</p>
       <p v-if="deleteBusy && !deleteOrders" class="muted" role="status">檢查未結案單中…</p>
-      <p v-if="deleteOrders?.open_transfer_id" class="notice error" role="alert" data-testid="delete-open-transfer">這台設備有進行中的轉移單，請先<a href="#/open/ga-transfers">到轉移單取消</a>，才能刪除。</p>
+      <p v-if="deleteOrders?.open_transfer_id" class="notice error" role="alert" data-testid="delete-open-transfer">這台設備有進行中的設備轉移單，請先<a href="#/open/ga-transfers">到設備轉移單取消</a>，才能刪除。</p>
       <p v-else-if="deleteOrders && deleteOrders.open_count > 0" class="notice error" role="alert">還有 {{ deleteOrders.open_count }} 張未結案單，不能刪除。要淘汰這台設備，請到「<a href="#/open/ga-equipment-scraps" data-testid="delete-scrap-hint">設備報廢</a>」開報廢單。</p>
       <template v-else-if="deleteOrders">
         <p class="muted">刪除後這台設備不會再出現在清冊，QR 標籤同時作廢，也不能還原。請填寫刪除原因。</p>
@@ -460,10 +469,10 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
     </Modal>
 
     <Modal v-if="correcting" title="更正所屬門市（建檔錯誤用）" :busy="correctBusy" @cancel="correcting = null">
-      <p class="muted">只用在「建檔時選錯門市」。設備真的搬到別的門市，請發起轉移單。這次更正會寫入異動紀錄。</p>
+      <p class="muted">只用在「建檔時選錯門市」。設備真的搬到別的門市，請發起設備轉移單。這次更正會寫入異動紀錄。</p>
       <p><strong>{{ correcting.name }}</strong>　目前所屬：{{ storeLabel(correcting.store) }}</p>
       <p v-if="correctBusy && !correctOrders" class="muted" role="status">檢查未結案單中…</p>
-      <p v-if="correctOrders?.open_transfer_id" class="notice error" role="alert">這台設備有進行中的轉移單，請先完成或取消轉移單再更正。</p>
+      <p v-if="correctOrders?.open_transfer_id" class="notice error" role="alert">這台設備有進行中的設備轉移單，請先完成或取消設備轉移單再更正。</p>
       <template v-else>
         <AssetSitePicker v-model="toStoreId" label="更正為" required @select="(s) => (toStoreName = s ? `${s.store_code} ${s.short_name || s.store_name}` : '')" />
         <p v-if="toStoreId" class="notice" role="status">{{ storeLabel(correcting.store) }} → {{ toStoreName }}。目前還有 {{ correctOrders?.open_count ?? 0 }} 張未結案單。</p>

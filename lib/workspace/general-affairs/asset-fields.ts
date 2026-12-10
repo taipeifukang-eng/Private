@@ -1,23 +1,23 @@
+import { maskAssetCost } from "./asset-cost-rules";
+
 // 設備／設施欄位可見範圍（Q5）與保固狀態（台北時間）：純函式，伺服端與單元測試共用，無相依。
 // Q5：門市負責人（店長）只看基本欄位（名稱、位置、狀態、保固、所屬門市等識別資訊）；金額、供應商、備註、序號、採購日、保固申請方式
 //     只給有設備／設施查看或管理權限的人。由伺服端挑欄位（資料庫不改），清單、詳情、掃描頁、貼標任務都經過 pickAssetFields。
 
-export type AssetKind = "equipment" | "facilities";
+// 整併第二批：設施（管理分類 07）併入設備卡，資產類型只剩設備；舊的設施類型不再存在。
+export type AssetKind = "equipment";
 export type AssetLevel = "full" | "basic";
-export const ASSET_TYPE: Record<AssetKind, "EQUIPMENT" | "FACILITY"> = { equipment: "EQUIPMENT", facilities: "FACILITY" };
-export const ASSET_TABLE: Record<AssetKind, string> = { equipment: "ga_equipment", facilities: "ga_facilities" };
+export const ASSET_TYPE: Record<AssetKind, "EQUIPMENT"> = { equipment: "EQUIPMENT" };
+export const ASSET_TABLE: Record<AssetKind, string> = { equipment: "ga_equipment" };
 
-/** 基本欄位（資料庫實際欄位名）。設施的保固存在 specs，另外由 specs 取出，不整包回傳。 */
+/** 基本欄位（資料庫實際欄位名）。 */
 export const BASIC_COLUMNS: Record<AssetKind, readonly string[]> = {
-  equipment: ["id", "store_id", "category_id", "name", "asset_code", "status", "area", "location_detail", "has_warranty", "warranty_end_date", "onboarding_status", "updated_at"],
-  facilities: ["id", "store_id", "category_id", "name", "facility_code", "status", "area", "location_detail", "specs", "onboarding_status", "updated_at"],
+  equipment: ["id", "store_id", "part_id", "name", "asset_code", "status", "area", "location_detail", "has_warranty", "warranty_end_date", "onboarding_status", "updated_at"],
 };
 
-/** 巢狀關聯（門市、分類）本身都是名稱類資料，兩種層級都可看。 */
-export const RELATION_KEYS = ["store", "category"] as const;
-const BASIC_EXTRA_KEYS = ["thumbnail_url", "open_transfer"] as const;
-
-const FACILITY_WARRANTY_KEYS = { has: "facility_has_warranty", end: "facility_warranty_end_date" } as const;
+/** 巢狀關聯（門市、品類）本身都是名稱類資料，兩種層級都可看。 */
+export const RELATION_KEYS = ["store", "item_category"] as const;
+const BASIC_EXTRA_KEYS = ["thumbnail_url", "open_transfer", "is_facility"] as const;
 
 // --------------------------------------------------------------------------- 台北日期
 const TAIPEI = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -49,12 +49,9 @@ export function warrantyState(input: { has_warranty: boolean | null | undefined;
   return { state: "active", days_left: days, label: end, tone: "green", has_warranty: true, end_date: end };
 }
 
-/** 取出保固輸入：設備在欄位，設施在 specs。 */
-export function warrantyInput(kind: AssetKind, row: Record<string, any>) {
-  if (kind === "equipment") return { has_warranty: row.has_warranty, end_date: row.warranty_end_date };
-  const specs = row.specs && typeof row.specs === "object" ? row.specs : {};
-  const end = specs[FACILITY_WARRANTY_KEYS.end];
-  return { has_warranty: specs[FACILITY_WARRANTY_KEYS.has] === true, end_date: typeof end === "string" && end ? end : null };
+/** 取出保固輸入（設施也是設備卡，保固都在欄位）。 */
+export function warrantyInput(_kind: AssetKind, row: Record<string, any>) {
+  return { has_warranty: row.has_warranty, end_date: row.warranty_end_date };
 }
 
 /** 保固篩選對應的日期條件（台北今天為基準）。回傳給查詢組合器用，純資料。 */
@@ -67,25 +64,20 @@ export function warrantyRanges(now: Date = new Date()) {
 
 // --------------------------------------------------------------------------- 欄位挑選
 /** 一般列（清單、詳情、掃描頁、貼標任務）依層級挑欄位。basic 一律不含金額、供應商、備註、序號、條碼、採購日、QR 與 specs 內容。 */
-export function pickAssetFields(kind: AssetKind, row: Record<string, any>, level: AssetLevel, now: Date = new Date()) {
+export function pickAssetFields(kind: AssetKind, row: Record<string, any>, level: AssetLevel, now: Date = new Date(), canSeeCost = false) {
   const warranty = warrantyState(warrantyInput(kind, row), now);
   if (level === "full") {
-    const out: Record<string, any> = { ...row, warranty };
+    // 第一期 A 組：預設不含購入／取得金額（沒有 general_affairs.asset_cost.view 的人，伺服器連鍵都不送出）；有權限的呼叫端明確傳 canSeeCost = true。
+    const out: Record<string, any> = { ...maskAssetCost(row, canSeeCost), warranty };
     out.qr_scan_path = row.qr_token ? `/general-affairs/assets/scan/${row.qr_token}` : null;
     return out;
   }
   const out: Record<string, any> = {};
   for (const key of BASIC_COLUMNS[kind]) {
-    if (key === "specs") continue; // 設施 specs 含保固申請方式等內部資料，只取保固
     if (key in row) out[key] = row[key];
   }
   for (const key of RELATION_KEYS) if (key in row) out[key] = row[key];
   for (const key of BASIC_EXTRA_KEYS) if (key in row) out[key] = row[key];
-  if (kind === "facilities") {
-    const w = warrantyInput(kind, row);
-    out.has_warranty = w.has_warranty;
-    out.warranty_end_date = w.end_date;
-  }
   out.warranty = warranty;
   return out;
 }
@@ -97,8 +89,7 @@ export function basicSelect(kind: AssetKind) {
 
 /** 判斷資料列是否還含有 basic 不該有的鍵（測試與防呆用）。 */
 export const FULL_ONLY_KEYS: Record<AssetKind, readonly string[]> = {
-  equipment: ["barcode", "brand", "model", "serial_number", "purchase_amount", "purchased_at", "installed_at", "activated_at", "notes", "specs", "tags", "purpose", "qr_token", "qr_scan_path", "template_id", "criticality", "template"],
-  facilities: ["purchase_amount", "purchase_unit_amount", "purchased_at", "installed_at", "notes", "specs", "tags", "description", "qr_token", "qr_scan_path", "facility_template_id", "criticality", "quantity", "unit"],
+  equipment: ["barcode", "brand", "model", "serial_number", "purchase_amount", "acquisition_amount_gross", "acquisition_amount_net", "purchased_at", "installed_at", "activated_at", "notes", "specs", "tags", "purpose", "qr_token", "qr_scan_path", "criticality"],
 };
 
 // --------------------------------------------------------------------------- 編輯：只更新有改的欄位
@@ -128,16 +119,15 @@ export function diffAssetPatch(current: Record<string, any>, patch: Record<strin
   return out;
 }
 
-/** 編輯畫面不再能直接改所屬門市（改走轉移單；建檔錯誤用「更正所屬門市」）。 */
-export const STORE_ID_EDIT_MESSAGE = "不能直接修改所屬門市：平常換店請發起「轉移單」，建檔選錯門市請用「更正所屬門市」";
-/** 已報廢（設備）或已退役（設施）會自動作廢 QR，狀態要恢復請用「恢復使用並重新啟用 QR」。 */
-export const TERMINAL_STATUS: Record<AssetKind, string> = { equipment: "SCRAPPED", facilities: "RETIRED" };
+/** 編輯畫面不再能直接改所屬門市（改走設備轉移單；建檔錯誤用「更正所屬門市」）。 */
+export const STORE_ID_EDIT_MESSAGE = "不能直接修改所屬門市：平常換店請發起「設備轉移單」，建檔選錯門市請用「更正所屬門市」";
+/** 已報廢會自動作廢 QR，狀態要恢復請用「恢復使用並重新啟用 QR」。 */
+export const TERMINAL_STATUS: Record<AssetKind, string> = { equipment: "SCRAPPED" };
 export const RESTORE_REQUIRED_MESSAGE = "已報廢或已退役的資產要用「恢復使用並重新啟用 QR」，才能沿用原標籤";
-/** B9：有進行中轉移單時不能改成的狀態（設備：退役、報廢；設施：退役）。與資料庫觸發器 ga_block_terminal_status_with_open_transfer 相同。 */
-export const OPEN_TRANSFER_BLOCKED_STATUS: Record<AssetKind, string[]> = { equipment: ["RETIRED", "SCRAPPED"], facilities: ["RETIRED"] };
-export function openTransferBlockMessage(kind: AssetKind, status: string, transferNo: string): string {
-  const noun = kind === "equipment" ? "設備" : "設施";
-  return `這台${noun}有進行中的轉移單 ${transferNo}，請先取消轉移單再${status === "SCRAPPED" ? "報廢" : "退役"}`;
+/** B9：有進行中設備轉移單時不能改成的狀態（退役、報廢）。與資料庫觸發器 ga_block_terminal_status_with_open_transfer 相同。 */
+export const OPEN_TRANSFER_BLOCKED_STATUS: Record<AssetKind, string[]> = { equipment: ["RETIRED", "SCRAPPED"] };
+export function openTransferBlockMessage(_kind: AssetKind, status: string, transferNo: string): string {
+  return `這台設備有進行中的設備轉移單 ${transferNo}，請先取消設備轉移單再${status === "SCRAPPED" ? "報廢" : "退役"}`;
 }
 export const LABEL_REPRINT_MESSAGE = "已修改資產編號：已印出的 QR 標籤上的編號要重新列印";
 

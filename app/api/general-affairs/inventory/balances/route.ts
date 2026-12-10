@@ -52,7 +52,7 @@ export async function GET(request: NextRequest) {
         ),
         part:ga_parts(
           id,
-          category_id,
+          item_category_id,
           name,
           part_code,
           brand,

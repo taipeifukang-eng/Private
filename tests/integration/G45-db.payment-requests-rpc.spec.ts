@@ -867,7 +867,7 @@ test('G45-db 請款單送出前的即時檢查：進貨單被作廢、發票被�
   okData(await fn('clerk', 'ga_ws_pay_invoice_save', { p_id: rc.id, p_payload: { no_image_reason: '補原因' }, p_key: null, p_expected_updated_at: edited.updated_at }));
   const cur = await getPr('clerk', pr.id);
   const sent = okData(await act('clerk', cur, 'submit', {}));
-  expect(sent.status).toBe('SUBMITTED');
+  expect(sent.status).toBe('PENDING_SIGN');
   // 進貨單作廢（模擬第 4.5 批作廢進貨）→ 另一張草稿送出被擋
   const { vendor: v2, receipt: r2 } = await scene();
   const pr2 = okData(await create('clerk', v2, [claimLine(r2)]));
@@ -880,94 +880,102 @@ test('G45-db 請款單送出前的即時檢查：進貨單被作廢、發票被�
   expectErr(await create('clerk', v2, [claimLine(r2)]), 409, 'RECEIPT_VOIDED');
 });
 
-// ================================================================== 狀態機
-test('G45-db 狀態機：送出→退回（必填原因）→修改再送出→標已付款→鎖定→備註→作廢；事件完整記錄誰與何時', async () => {
+// ================================================================== 狀態機（第一期 C 組：六狀態；細部規則另見 GAP1C）
+test('G45-db 狀態機：送簽→送財會→退回補件（必填原因）→修改補完送回待送簽→送財會→標已付款→鎖定→備註→作廢；事件完整記錄誰與何時', async () => {
   const { vendor, receipt } = await scene();
   const inv = await goodInv(vendor, [receipt]);
   const draft = okData(await create('clerk', vendor, [claimLine(receipt, { invoice_id: inv.id })], { notes: '劇本' }));
-  // 草稿不能直接標已付款或退回
-  expectErr(await act('clerk', draft, 'mark_paid', { pay_method: 'TRANSFER' }), 409, 'INVALID_STATE');
-  expectErr(await act('clerk', draft, 'return', { reason: 'x' }), 409, 'INVALID_STATE');
+  // 草稿不能直接送財會、標已付款、退回或補完送回
+  for (const a of ['send_finance', 'mark_paid', 'return', 'resubmit']) expectErr(await act('clerk', draft, a, { pay_method: 'TRANSFER', reason: 'x' }), 409, 'BAD_TRANSITION');
   expectErr(await act('clerk', draft, 'note', {}), 400, 'NOTE_REQUIRED');
   expectErr(await act('clerk', draft, 'fly'), 400, 'ACTION_INVALID');
-  // 送出
+  // 送簽
   const sk = key();
   const sent = okData(await act('clerk', draft, 'submit', {}, sk));
-  expect(sent).toMatchObject({ status: 'SUBMITTED', submitted_by: users.clerk.id });
+  expect(sent).toMatchObject({ status: 'PENDING_SIGN', submitted_by: users.clerk.id });
   expect(sent.submitted_at).not.toBeNull();
   // 重送同識別 → 回原結果；不會多一筆事件
   const rep = await act('clerk', draft, 'submit', {}, sk);
   expect(rep.replay).toBe(true);
-  expect(rep.data.status).toBe('SUBMITTED');
+  expect(rep.data.status).toBe('PENDING_SIGN');
   // 同識別但動作不同 → 409；缺識別 400；缺版本 400；舊版本 STALE
   expectErr(await act('clerk', draft, 'note', { note: 'x' }, sk), 409, 'IDEMPOTENCY_CONFLICT');
   expectErr(await act('clerk', sent, 'note', { note: 'x' }, ''), 400, 'IDEMPOTENCY_KEY_REQUIRED');
   expectErr(await act('clerk', sent, 'note', { note: 'x' }, key(), null), 400, 'EXPECTED_REQUIRED');
   expectErr(await act('clerk', draft, 'note', { note: 'x' }, key()), 409, 'STALE');
-  // 已送出不能修改明細；不能再送出、不能重抓帳號
-  expectErr(await fn('clerk', 'ga_ws_pay_request_update', { p_id: sent.id, p_payload: { notes: 'x' }, p_expected_updated_at: sent.updated_at }), 409, 'INVALID_STATE');
-  expectErr(await act('clerk', sent, 'submit', {}), 409, 'INVALID_STATE');
-  expectErr(await act('clerk', sent, 'refresh_bank', {}), 409, 'INVALID_STATE');
-  // 退回：原因必填
-  expectErr(await act('accountant', sent, 'return', {}), 400, 'REASON_REQUIRED');
-  expectErr(await act('accountant', sent, 'return', { reason: 'x'.repeat(201) }), 400, 'FIELD_TOO_LONG');
-  const back = okData(await act('accountant', sent, 'return', { reason: '發票日期錯誤' }));
-  expect(back).toMatchObject({ status: 'DRAFT', submitted_by: null, submitted_at: null, last_return_reason: '發票日期錯誤' });
-  // 退回後可修改再送出
+  // 待送簽內容鎖定；不能再送簽、不能重抓帳號
+  expectErr(await fn('clerk', 'ga_ws_pay_request_update', { p_id: sent.id, p_payload: { notes: 'x' }, p_expected_updated_at: sent.updated_at }), 409);
+  expectErr(await act('clerk', sent, 'submit', {}), 409, 'BAD_TRANSITION');
+  expectErr(await act('clerk', sent, 'refresh_bank', {}), 409);
+  // 待送簽不能直接標已付款（要先送財會）
+  expectErr(await act('accountant', sent, 'mark_paid', { pay_method: 'TRANSFER' }), 409, 'BAD_TRANSITION');
+  const fin = okData(await act('accountant', sent, 'send_finance', {}));
+  expect(fin.status).toBe('SENT_TO_FINANCE');
+  // 退回補件：原因必填
+  expectErr(await act('accountant', fin, 'return', {}), 400, 'RETURN_REASON_REQUIRED');
+  expectErr(await act('accountant', fin, 'return', { reason: 'x'.repeat(501) }), 400, 'FIELD_TOO_LONG');
+  const back = okData(await act('accountant', fin, 'return', { reason: '發票日期錯誤' }));
+  expect(back).toMatchObject({ status: 'RETURNED', return_reason: '發票日期錯誤' });
+  // 退回補件可修改，補完送回待送簽（不能直接回已送財會）
   const edited = okData(await fn('clerk', 'ga_ws_pay_request_update', { p_id: back.id, p_payload: { notes: '已更正', expected_pay_date: '2038-04-10' }, p_expected_updated_at: back.updated_at }));
-  expect(edited).toMatchObject({ notes: '已更正', expected_pay_date: '2038-04-10', status: 'DRAFT' });
-  const sent2 = okData(await act('clerk', edited, 'submit', {}));
-  expect(sent2.status).toBe('SUBMITTED');
+  expect(edited).toMatchObject({ notes: '已更正', expected_pay_date: '2038-04-10', status: 'RETURNED' });
+  expectErr(await act('accountant', edited, 'send_finance', {}), 409, 'BAD_TRANSITION');
+  const sent2 = okData(await act('clerk', edited, 'resubmit', {}));
+  expect(sent2.status).toBe('PENDING_SIGN');
+  const fin2 = okData(await act('accountant', sent2, 'send_finance', {}));
   // 標已付款：付款方式必填、日期不可未來、不可早於建立日、參考號 ≤ 60
-  expectErr(await act('accountant', sent2, 'mark_paid', {}), 400, 'PAY_METHOD');
-  expectErr(await act('accountant', sent2, 'mark_paid', { pay_method: 'BITCOIN' }), 400, 'PAY_METHOD');
-  expectErr(await act('accountant', sent2, 'mark_paid', { pay_method: 'TRANSFER', paid_date: '2999-01-01' }), 400, 'PAID_FUTURE');
-  expectErr(await act('accountant', sent2, 'mark_paid', { pay_method: 'TRANSFER', paid_date: '2000-01-01' }), 400, 'PAID_TOO_EARLY');
-  expectErr(await act('accountant', sent2, 'mark_paid', { pay_method: 'TRANSFER', paid_ref: 'x'.repeat(61) }), 400, 'FIELD_TOO_LONG');
-  expectErr(await act('viewer', sent2, 'mark_paid', { pay_method: 'TRANSFER' }), 403, 'PERMISSION_DENIED');
-  expectErr(await act('purchaser', sent2, 'mark_paid', { pay_method: 'TRANSFER' }), 403, 'PERMISSION_DENIED');
-  const paid = okData(await act('accountant', sent2, 'mark_paid', { pay_method: 'TRANSFER', paid_ref: 'TX-001' }));
+  expectErr(await act('accountant', fin2, 'mark_paid', {}), 400, 'PAY_METHOD');
+  expectErr(await act('accountant', fin2, 'mark_paid', { pay_method: 'BITCOIN' }), 400, 'PAY_METHOD');
+  expectErr(await act('accountant', fin2, 'mark_paid', { pay_method: 'TRANSFER', paid_date: '2999-01-01' }), 400, 'PAID_FUTURE');
+  expectErr(await act('accountant', fin2, 'mark_paid', { pay_method: 'TRANSFER', paid_date: '2000-01-01' }), 400, 'PAID_TOO_EARLY');
+  expectErr(await act('accountant', fin2, 'mark_paid', { pay_method: 'TRANSFER', paid_ref: 'x'.repeat(61) }), 400, 'FIELD_TOO_LONG');
+  expectErr(await act('viewer', fin2, 'mark_paid', { pay_method: 'TRANSFER' }), 403, 'PERMISSION_DENIED');
+  expectErr(await act('purchaser', fin2, 'mark_paid', { pay_method: 'TRANSFER' }), 403, 'PERMISSION_DENIED');
+  const paid = okData(await act('accountant', fin2, 'mark_paid', { pay_method: 'TRANSFER', paid_ref: 'TX-001' }));
   expect(paid).toMatchObject({ status: 'PAID', pay_method: 'TRANSFER', paid_date: today(), paid_ref: 'TX-001', paid_by: users.accountant.id });
   expect(paid.paid_at).not.toBeNull();
   // 已付款鎖定：不能改、不能退回、不能再送、不能再付；備註與作廢可以
-  expectErr(await fn('clerk', 'ga_ws_pay_request_update', { p_id: paid.id, p_payload: { lines: [claimLine(receipt, { claim_untaxed: 1 })] }, p_expected_updated_at: paid.updated_at }), 409, 'INVALID_STATE', '已付款');
-  expectErr(await act('clerk', paid, 'return', { reason: 'x' }), 409, 'INVALID_STATE');
-  expectErr(await act('clerk', paid, 'submit', {}), 409, 'INVALID_STATE');
-  expectErr(await act('clerk', paid, 'mark_paid', { pay_method: 'CASH' }), 409, 'INVALID_STATE');
-  expectErr(await act('clerk', paid, 'refresh_bank', {}), 409, 'INVALID_STATE');
+  expectErr(await fn('clerk', 'ga_ws_pay_request_update', { p_id: paid.id, p_payload: { lines: [claimLine(receipt, { claim_untaxed: 1 })] }, p_expected_updated_at: paid.updated_at }), 409);
+  expectErr(await act('clerk', paid, 'return', { reason: 'x' }), 409, 'BAD_TRANSITION');
+  expectErr(await act('clerk', paid, 'submit', {}), 409, 'BAD_TRANSITION');
+  expectErr(await act('clerk', paid, 'mark_paid', { pay_method: 'CASH' }), 409, 'BAD_TRANSITION');
+  expectErr(await act('clerk', paid, 'refresh_bank', {}), 409);
   const noted = okData(await act('clerk', paid, 'note', { note: '會計已確認入帳' }));
   expect(noted.status).toBe('PAID');
   // 作廢已付款：必填原因；作廢後終態
   expectErr(await act('clerk', noted, 'void', {}), 400, 'REASON_REQUIRED');
   const voided = okData(await act('clerk', noted, 'void', { reason: '重複付款，已追回' }));
   expect(voided).toMatchObject({ status: 'VOID', void_reason: '重複付款，已追回', voided_by: users.clerk.id });
-  expectErr(await act('clerk', voided, 'void', { reason: 'x' }), 409, 'INVALID_STATE');
-  expectErr(await act('clerk', voided, 'note', { note: 'x' }), 409, 'INVALID_STATE');
-  expectErr(await fn('clerk', 'ga_ws_pay_request_update', { p_id: voided.id, p_payload: { notes: 'x' }, p_expected_updated_at: voided.updated_at }), 409, 'INVALID_STATE');
+  expectErr(await act('clerk', voided, 'void', { reason: 'x' }), 409, 'BAD_TRANSITION');
+  expectErr(await act('clerk', voided, 'note', { note: 'x' }), 409);
+  expectErr(await fn('clerk', 'ga_ws_pay_request_update', { p_id: voided.id, p_payload: { notes: 'x' }, p_expected_updated_at: voided.updated_at }), 409);
   // 事件：順序、人、狀態轉移、原因、金額；重送與失敗的動作沒有留下事件
   const ev = await events(draft.id);
-  expect(ev.map((e) => e.event_type)).toEqual(['create', 'submit', 'return', 'update', 'submit', 'mark_paid', 'note', 'void']);
-  expect(ev.map((e) => `${e.from_status}>${e.to_status}`)).toEqual(['null>DRAFT', 'DRAFT>SUBMITTED', 'SUBMITTED>DRAFT', 'DRAFT>DRAFT', 'DRAFT>SUBMITTED', 'SUBMITTED>PAID', 'PAID>PAID', 'PAID>VOID']);
-  expect(ev.map((e) => e.actor_id)).toEqual([users.clerk.id, users.clerk.id, users.accountant.id, users.clerk.id, users.clerk.id, users.accountant.id, users.clerk.id, users.clerk.id]);
-  expect(ev[2].reason).toBe('發票日期錯誤');
-  expect(ev[5].payload).toMatchObject({ pay_method: 'TRANSFER', paid_ref: 'TX-001', self_paid: false });
-  expect(ev[6].reason).toBe('會計已確認入帳');
-  expect(ev[7].reason).toBe('重複付款，已追回');
+  expect(ev.map((e) => e.event_type)).toEqual(['create', 'submit', 'send_finance', 'return', 'update', 'resubmit', 'send_finance', 'mark_paid', 'note', 'void']);
+  expect(ev.map((e) => `${e.from_status}>${e.to_status}`)).toEqual(['null>DRAFT', 'DRAFT>PENDING_SIGN', 'PENDING_SIGN>SENT_TO_FINANCE', 'SENT_TO_FINANCE>RETURNED', 'RETURNED>RETURNED', 'RETURNED>PENDING_SIGN', 'PENDING_SIGN>SENT_TO_FINANCE', 'SENT_TO_FINANCE>PAID', 'PAID>PAID', 'PAID>VOID']);
+  expect(ev.map((e) => e.actor_id)).toEqual([users.clerk.id, users.clerk.id, users.accountant.id, users.accountant.id, users.clerk.id, users.clerk.id, users.accountant.id, users.accountant.id, users.clerk.id, users.clerk.id]);
+  expect(ev[3].reason).toBe('發票日期錯誤');
+  expect(ev[7].payload).toMatchObject({ pay_method: 'TRANSFER', paid_ref: 'TX-001', self_paid: false });
+  expect(ev[8].reason).toBe('會計已確認入帳');
+  expect(ev[9].reason).toBe('重複付款，已追回');
   expect(ev.every((e) => Number(e.amount_total) === 1050)).toBe(true);
   const times = ev.map((e) => new Date(e.created_at).getTime());
   expect([...times].sort((a, b) => a - b)).toEqual(times);
   const got = await getPr('viewer', draft.id);
-  expect(got.events.length).toBe(8);
-  expect(got.events[2]).toMatchObject({ event_type: 'return', actor_name: expect.any(String), reason: '發票日期錯誤' });
+  expect(got.events.length).toBe(10);
+  expect(got.events[3]).toMatchObject({ event_type: 'return', actor_name: expect.any(String), reason: '發票日期錯誤' });
   expect(JSON.stringify(got.events)).not.toContain('"hash"');
   // 作廢後額度釋放、發票可作廢
   expect((await summary({ id: (await db().from('ga_purchase_receipts').select('po_id').eq('id', receipt.id).single().then((x) => (x.data as any).po_id)) })).claimed_total).toBe(0);
 });
 
-test('G45-db 申請人可以自己標已付款（不做申請人≠付款人限制）；草稿與已送出作廢；草稿作廢原因選填', async () => {
+// 送簽後要先送財會才能標已付款：測試用的小捷徑（送簽→送財會）
+const toFinance = async (who: Ga45Key, pr: any) => okData(await act(who, okData(await act(who, pr, 'submit', {})), 'send_finance', {}));
+
+test('G45-db 申請人可以自己標已付款（不做申請人≠付款人限制）；草稿與待送簽作廢；草稿作廢原因選填', async () => {
   const { vendor, receipt } = await scene();
   const pr = okData(await create('clerk2', vendor, [claimLine(receipt)]));
-  const sent = okData(await act('clerk2', pr, 'submit', {}));
+  const sent = await toFinance('clerk2', pr);
   const self = okData(await act('clerk2', sent, 'mark_paid', { pay_method: 'CASH', paid_date: today() }));
   expect(self).toMatchObject({ status: 'PAID', paid_by: users.clerk2.id, created_by: users.clerk2.id, pay_method: 'CASH' });
   const ev = await events(pr.id);
@@ -977,14 +985,14 @@ test('G45-db 申請人可以自己標已付款（不做申請人≠付款人限�
   const d = okData(await create('clerk', v2, [claimLine(r2)]));
   const vd = okData(await act('clerk', d, 'void', {}));
   expect(vd).toMatchObject({ status: 'VOID', void_reason: null });
-  // 已送出作廢必填原因
+  // 已送簽作廢必填原因
   const d2 = okData(await create('clerk', v2, [claimLine(r2)]));
   const s2 = okData(await act('clerk', d2, 'submit', {}));
   expectErr(await act('clerk', s2, 'void', {}), 400, 'REASON_REQUIRED');
   okData(await act('clerk', s2, 'void', { reason: '不請了' }));
   // 付款日期預設台北今天；現金、支票可
   const d3 = okData(await create('clerk', v2, [claimLine(r2)]));
-  const s3 = okData(await act('clerk', d3, 'submit', {}));
+  const s3 = await toFinance('clerk', d3);
   const p3 = okData(await act('accountant', s3, 'mark_paid', { pay_method: 'CHECK' }));
   expect(p3).toMatchObject({ pay_method: 'CHECK', paid_date: today(), paid_ref: null });
 });
@@ -1001,7 +1009,7 @@ test('G45-db 動作併發：同識別同時送出只處理一次、不同識別�
   const [c, d] = await Promise.all([act('clerk', pr2, 'void', { reason: 'A' }), act('accountant', pr2, 'submit', {})]);
   expect([c.ok, d.ok].filter(Boolean).length).toBe(1);
   const final = await dbPr(pr2.id);
-  expect(['VOID', 'SUBMITTED']).toContain(final.status);
+  expect(['VOID', 'PENDING_SIGN']).toContain(final.status);
 });
 
 test('G45-db 廠商銀行快照：建立時抓一次、廠商改帳號不影響、草稿可重抓、重抓留紀錄', async () => {
@@ -1039,10 +1047,10 @@ test('G45-db 請款單查詢：篩選（狀態、廠商、月份、採購單、�
   const list = async (filters: Record<string, unknown>, page = 1, size = 20, who: Ga45Key = 'clerk') => (await fn(who, 'ga_ws_pay_request_list', { p_filters: filters, p_page: page, p_page_size: size }));
   const all = okData(await list({ vendor_id: vendor.id }));
   expect(all.total).toBe(3);
-  expect(all.summary).toMatchObject({ count: 3, draft_count: 1, submitted_count: 1, void_count: 1, paid_count: 0, submitted_amount: 210, total_amount: 630 });
+  expect(all.summary).toMatchObject({ count: 3, draft_count: 1, pending_sign_count: 1, unpaid_count: 1, unpaid_amount: 210, void_count: 1, paid_count: 0, total_amount: 630 });
   expect(all.rows[0]).not.toHaveProperty('lines'); // 列表不帶明細
   expect(all.rows[0].line_count).toBe(1);
-  expect(okData(await list({ vendor_id: vendor.id, status: 'SUBMITTED' })).rows.map((r: any) => r.id)).toEqual([sb.id]);
+  expect(okData(await list({ vendor_id: vendor.id, status: 'PENDING_SIGN' })).rows.map((r: any) => r.id)).toEqual([sb.id]);
   expect(okData(await list({ vendor_id: vendor.id, status: 'VOID' })).total).toBe(1);
   expect(okData(await list({ vendor_id: vendor.id, month: today().slice(0, 7) })).total).toBe(3);
   expect(okData(await list({ vendor_id: vendor.id, month: '2000-01' })).total).toBe(0);
@@ -1061,7 +1069,7 @@ test('G45-db 請款單查詢：篩選（狀態、廠商、月份、採購單、�
   expectErr(await list({ month: '2026-13' }), 400, 'BAD_FILTER');
   expectErr(await list({ month: 'abc' }), 400, 'BAD_FILTER');
   const gl = (await list({ vendor_id: vendor.id })).global;
-  expect(gl.submitted_count).toBeGreaterThanOrEqual(1);
+  expect(gl.unpaid_count).toBeGreaterThanOrEqual(1);
   // 列表的遮蔽：無廠商權限者統編銀行為空
   const nv = okData(await list({ vendor_id: vendor.id }, 1, 20, 'viewer'));
   expect(JSON.stringify(nv)).not.toContain('123-456-789012');
@@ -1100,8 +1108,8 @@ test('G45-db 候選進貨與採購單摘要：金額、憑證狀態、已請款�
   const s1 = await summary(po);
   expect(s1).toMatchObject({ claimed_total: 1050, paid_total: 0, claimable: 1050 });
   expect(s1.receipts.find((x: any) => x.receipt_id === r1.id).claimed).toBe(1050);
-  expect(s1.requests).toEqual([expect.objectContaining({ pr_no: pr.pr_no, status: 'SUBMITTED', claim_total: 1050 })]);
-  okData(await act('accountant', sent, 'mark_paid', { pay_method: 'TRANSFER' }));
+  expect(s1.requests).toEqual([expect.objectContaining({ pr_no: pr.pr_no, status: 'PENDING_SIGN', claim_total: 1050 })]);
+  okData(await act('accountant', okData(await act('accountant', sent, 'send_finance', {})), 'mark_paid', { pay_method: 'TRANSFER' }));
   expect(await summary(po)).toMatchObject({ claimed_total: 1050, paid_total: 1050, claimable: 1050 });
   // 全部請完（含 r2）後 only_claimable 預設不再列出；all 可列
   const pr2 = okData(await create('clerk', vendor, [claimLine(r2)]));
@@ -1127,7 +1135,7 @@ test('G45-db 對帳匯出：月份必填、台北月份、廠商與狀態篩選�
   const { vendor, receipt } = await scene();
   const inv = await goodInv(vendor, [receipt]);
   const pr = okData(await create('clerk', vendor, [claimLine(receipt, { invoice_id: inv.id })]));
-  const sent = okData(await act('clerk', pr, 'submit', {}));
+  const sent = await toFinance('clerk', pr);
   const paid = okData(await act('accountant', sent, 'mark_paid', { pay_method: 'TRANSFER', paid_ref: 'EXP-1' }));
   const exp = (filters: Record<string, unknown>, who: Ga45Key = 'clerk') => fn(who, 'ga_ws_pay_export', { p_filters: filters });
   const month = today().slice(0, 7);

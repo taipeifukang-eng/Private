@@ -26,15 +26,14 @@ describe('A：gaCenter 旗標', () => {
   it('入口總開關：名單身分沒有 service_center.access，沒有 gaCenter，其他唯讀入口旗標也全部沒有', () => {
     const f = gaFlags(noSwitch().has, false, true, true);
     expect(f.gaCenter).toBe(false);
-    for (const k of ['gaParts', 'gaEquipment', 'gaFacilities', 'gaInventory', 'gaInventoryTransfers', 'gaInventoryLocations', 'gaTransfers', 'gaOnboardingTasks', 'gaOnboardingProgress', 'gaEquipmentScraps', 'gaEquipmentHistory', 'gaFacilityHistory'] as const) {
+    for (const k of ['gaParts', 'gaEquipment', 'gaFacilities', 'gaInventory', 'gaInventoryTransfers', 'gaInventoryLocations', 'gaTransfers', 'gaOnboardingTasks', 'gaOnboardingProgress', 'gaEquipmentScraps', 'gaEquipmentHistory'] as const) {
       expect(f[k], k).toBe(false);
     }
     expect(Object.values(f).every((v) => v === false)).toBe(true);
   });
   it('名單身分只多出唯讀入口：沒有任何需要總務權限的操作旗標', () => {
     const f = gaFlags(bare().has, false, true, true);
-    for (const k of ['gaEquipmentCategories', 'gaFacilityCategories', 'gaPartCategories', 'gaParts', 'gaPartCreate', 'gaPartCompat', 'gaEquipmentTemplates', 'gaFacilityTemplates',
-      'gaEquipmentCreate', 'gaFacilityCreate', 'gaEquipmentWarranties', 'gaFacilityWarranties', 'gaEquipmentLabels', 'gaFacilityLabels', 'gaOnboardingReview', 'gaAssetImport'] as const) {
+    for (const k of ['gaParts', 'gaPartCreate', 'gaEquipmentCreate', 'gaEquipmentWarranties', 'gaEquipmentLabels', 'gaOnboardingReview', 'gaAssetImport'] as const) {
       expect(f[k], k).toBe(false);
     }
     expect(f).toMatchObject({ gaInventory: true, gaInventoryTransfers: true, gaInventoryLocations: true });
@@ -46,8 +45,7 @@ describe('A：中心側欄', () => {
     const items = flat({ storeMember: true, rosterMember: true });
     const kinds = items.map((i: any) => i.kind);
     expect(kinds).toEqual(expect.arrayContaining(['ga-inventory', 'ga-inventory-transfers', 'ga-inventory-locations']));
-    for (const k of ['ga-equipment-create', 'ga-facility-create', 'ga-asset-import', 'ga-onboarding-review', 'ga-parts', 'ga-part-create', 'ga-equipment-categories', 'ga-facility-categories', 'ga-part-categories',
-      'ga-equipment-templates', 'ga-facility-templates', 'ga-equipment-labels', 'ga-facility-labels', 'ga-equipment-warranties', 'ga-facility-warranties', 'ga-part-compat']) {
+    for (const k of ['ga-equipment-create', 'ga-asset-import', 'ga-onboarding-review', 'ga-parts', 'ga-part-create', 'ga-equipment-labels', 'ga-equipment-warranties']) {
       expect(kinds, k).not.toContain(k);
     }
     // 沒有可點但實際不能用的「壞入口」：每個項目不是有新版頁面 kind，就是有舊版網址／停用說明／子項目
@@ -103,6 +101,14 @@ describe('A：左側選單的「服務中心首頁」', () => {
     expect(find(ctxWith([SC], ['store_manager']))).toBeTruthy();
     expect(find(ctxWith([SC], ['store_manager_role']))).toBeTruthy();
     expect(find(ctxWith([SC]))).toBeUndefined();
+  });
+  it('整併第二批：全域選單「庫存管理」開新版庫存總覽（kind 為 ga-inventory）；只有調撥權限的人不列入口', () => {
+    const find = (c: any) => workspaceNavigation(c, {}).flatMap((g: any) => g.items).find((i: any) => i.href === '/general-affairs/inventory');
+    expect(find(ctxWith(['general_affairs.inventory_balance.view', SC], ['store_manager']))).toMatchObject({ kind: 'ga-inventory' });
+    expect(find(ctxWith(['general_affairs.inventory_balance.view']))).toMatchObject({ kind: 'ga-inventory' });
+    // 只有調撥權限進不了庫存總覽頁，選單不再用調撥權限放行
+    expect(find(ctxWith(['general_affairs.inventory_transfer.view']))).toBeUndefined();
+    expect(find(ctxWith(['general_affairs.inventory_transfer.manage']))).toBeUndefined();
   });
   it('不會連帶多出舊版庫存管理入口（舊頁面本身不放行督導、區經理）', () => {
     const all = workspaceNavigation(ctx, { gaRosterMember: true }).flatMap((g: any) => g.items);

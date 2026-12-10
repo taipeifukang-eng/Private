@@ -12,22 +12,25 @@ const V = '22222222-2222-4222-8222-222222222222';
 
 describe('狀態機', () => {
   const legal: Array<[PrStatus, PrAction, PrStatus]> = [
-    ['DRAFT', 'submit', 'SUBMITTED'], ['SUBMITTED', 'return', 'DRAFT'], ['SUBMITTED', 'mark_paid', 'PAID'],
-    ['DRAFT', 'void', 'VOID'], ['SUBMITTED', 'void', 'VOID'], ['PAID', 'void', 'VOID'],
-    ['DRAFT', 'note', 'DRAFT'], ['SUBMITTED', 'note', 'SUBMITTED'], ['PAID', 'note', 'PAID'], ['DRAFT', 'refresh_bank', 'DRAFT'],
+    ['DRAFT', 'submit', 'PENDING_SIGN'], ['PENDING_SIGN', 'send_finance', 'SENT_TO_FINANCE'], ['PENDING_SIGN', 'return', 'RETURNED'], ['SENT_TO_FINANCE', 'return', 'RETURNED'],
+    ['RETURNED', 'resubmit', 'PENDING_SIGN'], ['SENT_TO_FINANCE', 'mark_paid', 'PAID'],
+    ['DRAFT', 'void', 'VOID'], ['PENDING_SIGN', 'void', 'VOID'], ['SENT_TO_FINANCE', 'void', 'VOID'], ['RETURNED', 'void', 'VOID'], ['PAID', 'void', 'VOID'],
+    ['DRAFT', 'note', 'DRAFT'], ['PENDING_SIGN', 'note', 'PENDING_SIGN'], ['SENT_TO_FINANCE', 'note', 'SENT_TO_FINANCE'], ['RETURNED', 'note', 'RETURNED'], ['PAID', 'note', 'PAID'],
+    ['DRAFT', 'refresh_bank', 'DRAFT'], ['RETURNED', 'refresh_bank', 'RETURNED'],
+    ['PENDING_SIGN', 'set_dimensions', 'PENDING_SIGN'], ['SENT_TO_FINANCE', 'set_dimensions', 'SENT_TO_FINANCE'], ['PAID', 'set_dimensions', 'PAID'],
   ];
   it.each(legal)('%s + %s -> %s', (from, action, to) => {
     expect(nextStatus(from, action)).toBe(to);
     expect(canTransition(from, action)).toBe(true);
   });
-  it('其餘組合全部非法（共 24 組，合法 10 組）', () => {
+  it('其餘組合全部非法（6 狀態 × 9 動作 = 54 組，合法 21 組、非法 33 組；不可跳步）', () => {
     let illegal = 0;
     for (const s of PR_STATUSES) for (const a of PR_ACTIONS) {
       const ok = legal.some(([f, ac]) => f === s && ac === a);
       expect(canTransition(s, a)).toBe(ok);
       if (!ok) illegal += 1;
     }
-    expect(illegal).toBe(14);
+    expect(illegal).toBe(33);
   });
   it('沒有核准關卡：草稿不能直接標已付款，已作廢什麼都不能做', () => {
     expect(canTransition('DRAFT', 'mark_paid')).toBe(false);
@@ -37,25 +40,36 @@ describe('狀態機', () => {
   it('已付款鎖定：不能退回、不能重付、不能改內容，只能備註與作廢', () => {
     expect(isLocked('PAID')).toBe(true);
     expect(isEditable('PAID')).toBe(false);
-    expect(availableActions('PAID', true).sort()).toEqual(['note', 'void']);
+    expect(availableActions('PAID', true).sort()).toEqual(['note', 'set_dimensions', 'void']);
     expect(canTransition('PAID', 'return')).toBe(false);
     expect(canTransition('PAID', 'mark_paid')).toBe(false);
   });
-  it('只有草稿可編輯；已送出要先退回', () => {
+  it('草稿與退回補件可編輯；待送簽、已送財會要先退回補件', () => {
     expect(isEditable('DRAFT')).toBe(true);
-    expect(isEditable('SUBMITTED')).toBe(false);
-    expect(availableActions('SUBMITTED', true).sort()).toEqual(['mark_paid', 'note', 'return', 'void']);
+    expect(isEditable('RETURNED')).toBe(true);
+    expect(isEditable('PENDING_SIGN')).toBe(false);
+    expect(isEditable('SENT_TO_FINANCE')).toBe(false);
+    expect(isLocked('PENDING_SIGN')).toBe(false);
+    expect(availableActions('PENDING_SIGN', true).sort()).toEqual(['note', 'return', 'send_finance', 'set_dimensions', 'void']);
+    expect(availableActions('SENT_TO_FINANCE', true).sort()).toEqual(['mark_paid', 'note', 'return', 'set_dimensions', 'void']);
+    expect(availableActions('RETURNED', true).sort()).toEqual(['note', 'refresh_bank', 'resubmit', 'void']);
     expect(availableActions('DRAFT', true).sort()).toEqual(['note', 'refresh_bank', 'submit', 'void']);
+  });
+  it('不能跳步：待送簽不能直接標已付款、退回補件不能直接回已送財會、草稿不能直接送財會', () => {
+    expect(canTransition('PENDING_SIGN', 'mark_paid')).toBe(false);
+    expect(nextStatus('RETURNED', 'resubmit')).toBe('PENDING_SIGN');
+    expect(canTransition('RETURNED', 'send_finance')).toBe(false);
+    expect(canTransition('DRAFT', 'send_finance')).toBe(false);
+    expect(canTransition('RETURNED', 'mark_paid')).toBe(false);
   });
   it('沒有管理權限一律沒有動作（P4：只分 view 與 manage）', () => {
     for (const s of PR_STATUSES) expect(availableActions(s, false)).toEqual([]);
   });
-  it('作廢原因：已送出與已付款必填，草稿可不填；作廢釋放額度', () => {
+  it('作廢原因：草稿以外都必填，草稿可不填；只有作廢釋放額度（退回補件仍占額度）', () => {
     expect(voidReasonRequired('DRAFT')).toBe(false);
-    expect(voidReasonRequired('SUBMITTED')).toBe(true);
-    expect(voidReasonRequired('PAID')).toBe(true);
+    for (const s of ['PENDING_SIGN', 'SENT_TO_FINANCE', 'RETURNED', 'PAID'] as const) expect(voidReasonRequired(s)).toBe(true);
     expect(holdsQuota('VOID')).toBe(false);
-    for (const s of ['DRAFT', 'SUBMITTED', 'PAID'] as const) expect(holdsQuota(s)).toBe(true);
+    for (const s of ['DRAFT', 'PENDING_SIGN', 'SENT_TO_FINANCE', 'RETURNED', 'PAID'] as const) expect(holdsQuota(s)).toBe(true);
   });
 });
 
@@ -182,22 +196,22 @@ describe('輸入驗證', () => {
     expect(validateUpdatePayload({ notes: '' })).toEqual({ notes: null });
   });
   it('退回必填原因；作廢原因依狀態；備註必填', () => {
-    expect(() => validateActionPayload('return', 'SUBMITTED', {})).toThrow('請填寫退回原因');
-    expect(validateActionPayload('return', 'SUBMITTED', { reason: ' 金額錯 ' })).toEqual({ reason: '金額錯' });
+    expect(() => validateActionPayload('return', 'PENDING_SIGN', {})).toThrow('請填寫退回補件原因');
+    expect(validateActionPayload('return', 'PENDING_SIGN', { reason: ' 金額錯 ' })).toEqual({ reason: '金額錯' });
     expect(() => validateActionPayload('void', 'PAID', {})).toThrow('請填寫作廢原因');
-    expect(() => validateActionPayload('void', 'SUBMITTED', { reason: '' })).toThrow('請填寫作廢原因');
+    expect(() => validateActionPayload('void', 'PENDING_SIGN', { reason: '' })).toThrow('請填寫作廢原因');
     expect(validateActionPayload('void', 'DRAFT', {})).toEqual({ reason: null });
     expect(() => validateActionPayload('note', 'PAID', {})).toThrow('請填寫備註內容');
-    expect(() => validateActionPayload('return', 'SUBMITTED', { reason: 'x'.repeat(201) })).toThrow('不可超過 200');
+    expect(() => validateActionPayload('return', 'PENDING_SIGN', { reason: 'x'.repeat(201) })).toThrow('不可超過 200');
   });
   it('標已付款：付款方式限三種、日期不可未來', () => {
     const now = new Date('2038-03-05T04:00:00Z');
-    for (const m of PAY_METHODS) expect(validateActionPayload('mark_paid', 'SUBMITTED', { pay_method: m.toLowerCase() }, now).pay_method).toBe(m);
-    expect(() => validateActionPayload('mark_paid', 'SUBMITTED', { pay_method: 'CREDIT' }, now)).toThrow('轉帳、現金或支票');
-    expect(() => validateActionPayload('mark_paid', 'SUBMITTED', {}, now)).toThrow('轉帳、現金或支票');
-    expect(() => validateActionPayload('mark_paid', 'SUBMITTED', { pay_method: 'CASH', paid_date: '2038-03-06' }, now)).toThrow('不能是未來');
-    expect(validateActionPayload('mark_paid', 'SUBMITTED', { pay_method: 'CASH', paid_date: '2038-03-05', paid_ref: ' 123 ' }, now)).toEqual({ pay_method: 'CASH', paid_date: '2038-03-05', paid_ref: '123' });
-    expect(validateActionPayload('mark_paid', 'SUBMITTED', { pay_method: 'CHECK' }, now).paid_date).toBeNull();
+    for (const m of PAY_METHODS) expect(validateActionPayload('mark_paid', 'SENT_TO_FINANCE', { pay_method: m.toLowerCase() }, now).pay_method).toBe(m);
+    expect(() => validateActionPayload('mark_paid', 'SENT_TO_FINANCE', { pay_method: 'CREDIT' }, now)).toThrow('轉帳、現金或支票');
+    expect(() => validateActionPayload('mark_paid', 'SENT_TO_FINANCE', {}, now)).toThrow('轉帳、現金或支票');
+    expect(() => validateActionPayload('mark_paid', 'SENT_TO_FINANCE', { pay_method: 'CASH', paid_date: '2038-03-06' }, now)).toThrow('不能是未來');
+    expect(validateActionPayload('mark_paid', 'SENT_TO_FINANCE', { pay_method: 'CASH', paid_date: '2038-03-05', paid_ref: ' 123 ' }, now)).toEqual({ pay_method: 'CASH', paid_date: '2038-03-05', paid_ref: '123' });
+    expect(validateActionPayload('mark_paid', 'SENT_TO_FINANCE', { pay_method: 'CHECK' }, now).paid_date).toBeNull();
   });
   it('篩選：狀態、月份、uuid 格式', () => {
     expect(parseRequestFilters(new URLSearchParams('status=paid&month=2038-03&vendorId=' + V + '&mine=1&q=甲'))).toEqual({ status: 'PAID', month: '2038-03', vendor_id: V, mine: true, search: '甲' });

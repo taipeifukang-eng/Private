@@ -2,13 +2,13 @@ import { expect, test, request as pwRequest, type APIRequestContext } from '@pla
 import crypto from 'node:crypto';
 import { TEST_ORIGIN } from '../support/auth';
 import { apiForUser } from '../support/cv01-fixtures';
-import { adminDb, assertGaBaseline, cleanupM7M8, m7Name, seedCategory, seedEquipment, seedFacility, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, m7Name, seedEquipment, seedFacilityCard, stores } from '../support/m7m8-fixtures';
 import { setupPoUsers, type PoKey, type PoUser } from '../support/m7m8-po-fixtures';
 import { isMovableRequest, legacyWorkOrderMatches, movedTimelineTitle } from '../../lib/workspace/general-affairs/asset-move';
 
 // M7/M8 第 4 批 G27（B6，D20、D21）整合：資產換店時，維修類未結案需求單與其工單一起搬到新門市。
 // 涵蓋：全流程（轉移收到才搬、搬與不搬的各類型與狀態、舊式工單只列清單、時間軸公開事件、不發通知、轉移單明細、舊店只剩已結案單、新店店長接手）、
-//      更正所屬門市也搬、設施同規則、確認視窗預覽、權限矩陣、Origin、400、409 STALE（併發：搬走後舊版本寫入被擋）、重複確認冪等、資料庫回讀。
+//      更正所屬門市也搬、設施卡（07）同規則、確認視窗預覽、權限矩陣、Origin、400、409 STALE（併發：搬走後舊版本寫入被擋）、重複確認冪等、資料庫回讀。
 // 所有資料帶 [自動測試]M7M8 標記，結束清除；與其他整合檔一樣循序執行。
 const BASE = '/api/workspace/general-affairs';
 const KEYS: PoKey[] = ['tf_ga', 'tf_view', 'eq_manage', 'rq_store_a', 'rq_store_b', 'nobody'];
@@ -16,8 +16,7 @@ let users: Record<string, PoUser> = {};
 let teardownUsers: () => Promise<string[]> = async () => [];
 const apis: Record<string, APIRequestContext> = {};
 let sid: Record<string, string> = {};
-let eqCat: { id: string };
-let facCat: { id: string };
+const EQ_CAT = 'MONI'; // 第二批整併：設備卡由品號建立（品類 MONI）；設施是 07 設備卡，需求單與轉移單的資產類型只剩 EQUIPMENT
 let seq = 0;
 const db = () => adminDb();
 const j = async (r: any) => ({ status: r.status(), body: await r.json().catch(() => ({})) });
@@ -29,18 +28,18 @@ const reqEvents = async (id: string) => ((await db().from('ga_service_request_ev
 const movedRows = async (assetId: string) => ((await db().from('ga_asset_transfer_moved_requests').select('*').eq('asset_id', assetId).order('created_at').order('kind')).data || []) as any[];
 
 /** 建一張維修需求單；with WO 時一併建連結工單（status 預設處理中）。 */
-async function mkRequest(storeCode: 'VW001' | 'ZT01', target: { equipmentId?: string; facilityId?: string }, status: string, opts: { type?: string; workOrder?: boolean } = {}) {
+async function mkRequest(storeCode: 'VW001' | 'ZT01', target: { equipmentId: string }, status: string, opts: { type?: string; workOrder?: boolean } = {}) {
   const n = (seq += 1);
   const creator = storeCode === 'VW001' ? users.rq_store_a.id : users.rq_store_b.id;
   const row = (await db().from('ga_service_requests').insert({
     store_id: sid[storeCode], created_by: creator, request_type: opts.type || 'REPAIR', title: m7Name(`G27-R${n}`), description: 'G27 搬單測試',
-    resource_type: target.equipmentId ? 'EQUIPMENT' : 'FACILITY', equipment_id: target.equipmentId ?? null, facility_id: target.facilityId ?? null, main_status: status,
+    resource_type: 'EQUIPMENT', equipment_id: target.equipmentId, main_status: status, // 設施卡也是設備卡，ga_service_requests 已沒有 facility_id
   }).select('*').single()).data as any;
   let wo: any = null;
   if (opts.workOrder) {
     wo = (await db().from('maintenance_requests').insert({
       store_id: sid[storeCode], title: m7Name(`G27-W${n}`), description: 'G27 工單', reported_by: creator, reporter_name: 'M7M8', priority: 'normal', status: 'PROCESSING',
-      resource_type: target.equipmentId ? 'equipment' : 'facility', progress_stage: 'INITIAL_REVIEW', ga_service_request_id: row.id,
+      resource_type: 'equipment', progress_stage: 'INITIAL_REVIEW', ga_service_request_id: row.id,
     }).select('*').single()).data as any;
     await db().from('ga_service_requests').update({ maintenance_request_id: wo.id }).eq('id', row.id);
   }
@@ -52,7 +51,7 @@ async function mkLegacy(storeCode: 'VW001' | 'ZT01', title: string, status = 'PR
     store_id: sid[storeCode], title: m7Name(title), description: '舊式工單', reported_by: users.rq_store_b.id, reporter_name: 'M7M8', priority: 'normal', status, resource_type: 'equipment',
   }).select('*').single()).data as any;
 }
-async function doTransfer(assetType: 'EQUIPMENT' | 'FACILITY', assetId: string, to: 'VW001' | 'ZT01', from: 'VW001' | 'ZT01') {
+async function doTransfer(assetType: 'EQUIPMENT', assetId: string, to: 'VW001' | 'ZT01', from: 'VW001' | 'ZT01') {
   const fromMgr = from === 'ZT01' ? 'rq_store_b' : 'rq_store_a';
   const toMgr = to === 'ZT01' ? 'rq_store_b' : 'rq_store_a';
   const made = await post('tf_ga', 'transfers', { assetType, assetId, toStoreId: sid[to], reason: 'G27 搬單測試' });
@@ -75,8 +74,6 @@ test.beforeAll(async () => {
   for (const k of KEYS) apis[k] = await apiForUser(users[k] as any);
   const st = await stores();
   sid = { VW001: st.VW001.id, ZT01: st.ZT01.id };
-  eqCat = await seedCategory('equipment', 'G27E');
-  facCat = await seedCategory('facility', 'G27F');
 });
 test.afterAll(async () => {
   for (const c of Object.values(apis)) await c.dispose();
@@ -86,7 +83,7 @@ test.afterAll(async () => {
 });
 
 test('全流程：轉移收到才搬；維修類未結案（含待門市確認、待補資料）連工單一起搬，添購與已結案不搬，舊式工單只列清單；時間軸公開事件；新店接手舊店只剩已結案', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'G27-流程');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'G27-流程');
   const A = await mkRequest('ZT01', { equipmentId: eq.id }, 'WAITING_STORE_CONFIRMATION', { workOrder: true });
   const B = await mkRequest('ZT01', { equipmentId: eq.id }, 'WAITING_STORE_SUPPLEMENT');
   const C = await mkRequest('ZT01', { equipmentId: eq.id }, 'IN_PROGRESS', { workOrder: true });
@@ -185,8 +182,8 @@ test('全流程：轉移收到才搬；維修類未結案（含待門市確認�
   expect((await reqEvents(A.req.id)).filter((e) => e.event_type === 'ASSET_STORE_MOVED')).toHaveLength(1);
 });
 
-test('更正所屬門市也搬（事件標「更正」）；只搬維修類未結案；設施同規則；預覽與結果一致', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'G27-更正');
+test('更正所屬門市也搬（事件標「更正」）；只搬維修類未結案；設施卡（07）同規則；預覽與結果一致', async () => {
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'G27-更正');
   const A = await mkRequest('ZT01', { equipmentId: eq.id }, 'ACCEPTED', { workOrder: true });
   const P = await mkRequest('ZT01', { equipmentId: eq.id }, 'IN_PROGRESS', { type: 'PURCHASE_SUPPLEMENT' });
   const D = await mkRequest('ZT01', { equipmentId: eq.id }, 'COMPLETED');
@@ -214,11 +211,11 @@ test('更正所屬門市也搬（事件標「更正」）；只搬維修類未�
   expect((await j(await apis.rq_store_b.get(`${BASE}/requests/${A.req.id}`))).status).toBeGreaterThanOrEqual(403);
   expect((await j(await apis.rq_store_a.get(`${BASE}/requests/${A.req.id}`))).status).toBe(200);
 
-  // 設施同規則（VW001 → ZT01 轉移）
-  const fac = await seedFacility('VW001', facCat.id, 'G27-設施');
-  const FA = await mkRequest('VW001', { facilityId: fac.id }, 'WAITING_STORE_CONFIRMATION', { workOrder: true });
-  const FD = await mkRequest('VW001', { facilityId: fac.id }, 'CANCELED');
-  const { rec } = await doTransfer('FACILITY', fac.id, 'ZT01', 'VW001');
+  // 設施卡（07）同規則（VW001 → ZT01 轉移，D10 只能轉到門市）
+  const fac = await seedFacilityCard('VW001', 'G27-設施');
+  const FA = await mkRequest('VW001', { equipmentId: fac.id }, 'WAITING_STORE_CONFIRMATION', { workOrder: true });
+  const FD = await mkRequest('VW001', { equipmentId: fac.id }, 'CANCELED');
+  const { rec } = await doTransfer('EQUIPMENT', fac.id, 'ZT01', 'VW001');
   expect(rec.status).toBe(200);
   expect(rec.body.data).toMatchObject({ moved_request_count: 1 });
   expect((await reqRow(FA.req.id)).store_id).toBe(sid.ZT01);
@@ -227,7 +224,7 @@ test('更正所屬門市也搬（事件標「更正」）；只搬維修類未�
 });
 
 test('沒有進行中的單：照常換店，搬走 0 張，明細為空；轉移前（未完成）明細不顯示任何搬走紀錄', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'G27-空');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'G27-空');
   const made = await post('tf_ga', 'transfers', { assetType: 'EQUIPMENT', assetId: eq.id, toStoreId: sid.VW001, reason: 'G27 空' });
   const id = made.body.data.id as string;
   expect((await get('tf_ga', `transfers/${id}`)).body.data.moved).toEqual([]);
@@ -237,7 +234,7 @@ test('沒有進行中的單：照常換店，搬走 0 張，明細為空；轉�
   expect((await db().from('ga_equipment').select('store_id').eq('id', eq.id).single()).data).toMatchObject({ store_id: sid.VW001 });
   expect((await get('tf_ga', `transfers/${id}`)).body.data.moved).toEqual([]);
   // 取消的轉移單不搬任何單
-  const eq2 = await seedEquipment('ZT01', eqCat.id, 'G27-取消');
+  const eq2 = await seedEquipment('ZT01', EQ_CAT, 'G27-取消');
   const R = await mkRequest('ZT01', { equipmentId: eq2.id }, 'IN_PROGRESS');
   const m2 = await post('tf_ga', 'transfers', { assetType: 'EQUIPMENT', assetId: eq2.id, toStoreId: sid.VW001, reason: 'G27 取消' });
   expect((await post('tf_ga', `transfers/${m2.body.data.id}/cancel`, { reason: '不轉了' })).status).toBe(200);
@@ -246,7 +243,7 @@ test('沒有進行中的單：照常換店，搬走 0 張，明細為空；轉�
 });
 
 test('權限矩陣、Origin、400、404：預覽、轉移單明細、搬單入口都不能繞過', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'G27-權限');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'G27-權限');
   const R = await mkRequest('ZT01', { equipmentId: eq.id }, 'IN_PROGRESS');
   // 預覽（open-orders）：設備查看或管理可看；沒有權限 403；未登入 401
   const anon = await pwRequest.newContext({ baseURL: TEST_ORIGIN });
@@ -297,7 +294,7 @@ test('權限矩陣、Origin、400、404：預覽、轉移單明細、搬單入�
 });
 
 test('併發與 STALE：搬走之後，持舊版本的人去改需求單會被 409 擋下；搬單鎖列，兩張單同時收到不重複搬', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'G27-併發');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'G27-併發');
   const A = await mkRequest('ZT01', { equipmentId: eq.id }, 'WAITING_STORE_CONFIRMATION', { workOrder: true });
   const oldVer = (await reqRow(A.req.id)).updated_at as string;
   const { rec } = await doTransfer('EQUIPMENT', eq.id, 'VW001', 'ZT01');
@@ -309,7 +306,7 @@ test('併發與 STALE：搬走之後，持舊版本的人去改需求單會被 4
   expect(stale.body.code).toBe('STALE');
   expect((await reqRow(A.req.id)).public_progress).not.toBe('舊版本寫入');
   // 兩個店長同時按「確認收到」同一張單：只有一個成功、只搬一次
-  const eq2 = await seedEquipment('ZT01', eqCat.id, 'G27-雙收');
+  const eq2 = await seedEquipment('ZT01', EQ_CAT, 'G27-雙收');
   const R = await mkRequest('ZT01', { equipmentId: eq2.id }, 'IN_PROGRESS', { workOrder: true });
   const made = await post('tf_ga', 'transfers', { assetType: 'EQUIPMENT', assetId: eq2.id, toStoreId: sid.VW001, reason: 'G27 併發' });
   const id = made.body.data.id as string;
@@ -321,7 +318,7 @@ test('併發與 STALE：搬走之後，持舊版本的人去改需求單會被 4
 });
 
 test('舊式工單清單的判斷：要同店、未完成、資源類型相符、標題提到資產編號或名稱；已連到需求單的不算', async () => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'G27-判斷');
+  const eq = await seedEquipment('ZT01', EQ_CAT, 'G27-判斷');
   const code = `G27${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
   await db().from('ga_equipment').update({ asset_code: code }).eq('id', eq.id);
   const hit1 = await mkLegacy('ZT01', `報修 ${code} 無法開機`);

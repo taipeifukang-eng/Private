@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { expect, test } from '@playwright/test';
-import { adminDb, callFn, cleanupM7M8, m7Name, seedCategory, seedEquipmentTemplate, seedLocation, seedPart, assertGaBaseline, stores } from '../support/m7m8-fixtures';
+import { adminDb, callFn, cleanupM7M8, m7Name, seedCategory, seedLocation, seedPart, seedPartWithCategory, assertGaBaseline, stores } from '../support/m7m8-fixtures';
 import { anonClient, PERM, setupPoUsers, seedRequest, seedReview, seedVendor, taipeiToday, type PoKey, type PoUser } from '../support/m7m8-po-fixtures';
 
 // M7/M8 第 4 批 G25（資料庫層）採購單 RPC 整合：ga_ws_po_create／update／from_review／action／get／list／price_history／vendor_options／settings／request_remaining。
@@ -24,7 +24,7 @@ let part: any;
 let part2: any;
 let loc: any;
 let vendor: any;
-let eqTemplate: any;
+let cardPart: any; // 整併第二批：入庫即建卡，要建卡的品號（品類 PRNT 印表機，管理分類 01 一律每件一卡）
 let originalSettings: any[] = [];
 let seq = 0;
 const key = () => crypto.randomUUID();
@@ -66,8 +66,7 @@ test.beforeAll(async () => {
   part2 = await seedPart(cat.id, 'PO-P2');
   loc = await seedLocation(null, 'PO-W');
   vendor = await seedVendor('A');
-  const eqCat = await seedCategory('equipment', 'POE');
-  eqTemplate = await seedEquipmentTemplate(eqCat.id, 'PO-T');
+  cardPart = await seedPartWithCategory('PRNT', 'PO-CARD', { base_unit: '台' });
   originalSettings = ((await db().from('ga_workflow_settings').select('*')).data || []) as any[];
 });
 test.afterAll(async () => {
@@ -231,11 +230,12 @@ test('建單驗證（400／404／409／422）：每個錯誤都是白話、而�
     ['單價負數', await create(header(), items(part.id, 1, -1)), 400, 'INVALID_PRICE'],
     ['單位不合', await create(header(), items(part.id, 1, 100, { unit: '桶' })), 422, 'INVALID_UNIT'],
     ['沒有料件也沒有品名', await create(header(), [{ quantity: 1, unit_price: 1 }]), 400, 'ITEM_NAME_REQUIRED'],
-    ['入庫沒有料件', await create(header(), [{ item_name: m7Name('x'), quantity: 1, unit_price: 1, fulfil_mode: 'STOCK' }]), 422, 'STOCK_NEEDS_PART'],
+    ['直接建設備沒有品號', await create(header(), [{ item_name: m7Name('運費x'), quantity: 1, unit_price: 1, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01 }]), 422, 'PART_REQUIRED'],
+    ['入庫沒有料件', await create(header(), [{ item_name: m7Name('x'), quantity: 1, unit_price: 1, fulfil_mode: 'STOCK' }]), 422, 'PART_REQUIRED'],
     ['處理方式錯誤', await create(header(), items(part.id, 1, 1, { fulfil_mode: 'MAGIC' })), 400, 'INVALID_FULFIL_MODE'],
     ['直接建設備沒有門市', await create(header(), items(part.id, 1, 1, { fulfil_mode: 'DIRECT_ASSET' })), 400, 'TARGET_STORE_REQUIRED'],
-    ['直接建設備數量不是整數', await create(header(), [{ item_name: m7Name('tv'), quantity: 1.5, unit_price: 1, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01 }]), 422, 'ASSET_QUANTITY_INTEGER'],
-    ['直接建設備型號不存在', await create(header(), [{ item_name: m7Name('tv'), quantity: 1, unit_price: 1, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: crypto.randomUUID() }]), 422, 'TEMPLATE_INVALID'],
+    ['直接建設備數量不是整數', await create(header(), [{ part_id: part2.id, item_name: m7Name('tv'), quantity: 1.5, unit_price: 1, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01 }]), 422, 'ASSET_QUANTITY_INTEGER'],
+    ['直接送門市但不是卡品項', await create(header(), [{ part_id: part2.id, item_name: m7Name('tv'), quantity: 1, unit_price: 1, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01 }]), 422, 'DIRECT_NOT_CARD'],
     ['料件不存在', await create(header(), items(crypto.randomUUID(), 1, 1)), 404, 'PART_NOT_FOUND'],
     ['供應商不存在', await create(header({ vendor_id: crypto.randomUUID() }), ok), 422, 'VENDOR_NOT_FOUND'],
     ['日期格式', await create(header({ expected_delivery_date: '12/01' }), ok), 400, 'INVALID_DATE'],
@@ -263,15 +263,15 @@ test('建單驗證（400／404／409／422）：每個錯誤都是白話、而�
   const off = await seedLocation(null, 'PO-OFF', { is_active: false });
   expect((await create(header({ receiving_location_id: off.id }), ok)).code).toBe('LOCATION_INACTIVE');
   expect(await baseCount()).toBe(c0);
-  // 直接建設備：型號與門市有效就能存；沒有型號對應（料件沒有設定）時，送核准或下訂前必須選型號
-  const direct = await fn('purchaser', 'ga_ws_po_create', { p_header: header(), p_items: [{ part_id: part.id, quantity: 2, unit_price: 100, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01 }], p_create_key: key() });
+  // 到貨直送門市（DIRECT_ASSET）：只許卡品項（品類 01、02、06、07，或 03、04、05 單價達門檻）；不再有設備型號（TEMPLATE_*）檢查，下訂不需要選型號
+  const direct = await fn('purchaser', 'ga_ws_po_create', { p_header: header(), p_items: [{ part_id: cardPart.id, quantity: 2, unit_price: 100, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01 }], p_create_key: key() });
   expect(direct.status).toBe(201);
-  expect((await dbItems(direct.data.id))[0]).toMatchObject({ fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: null });
-  const noTpl = await act('purchaser', direct.data, 'place_order');
-  expect([noTpl.status, noTpl.code]).toEqual([422, 'TEMPLATE_REQUIRED']);
-  const withTpl = await fn('purchaser', 'ga_ws_po_update', { p_id: direct.data.id, p_header: {}, p_items: [{ part_id: part.id, quantity: 2, unit_price: 100, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01, equipment_template_id: eqTemplate.id }], p_expected_updated_at: direct.data.updated_at });
-  expect(withTpl.status).toBe(200);
-  expect((await step('purchaser', withTpl.data, 'place_order')).status).toBe('ORDERED');
+  expect((await dbItems(direct.data.id))[0]).toMatchObject({ fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01 });
+  expect((await step('purchaser', direct.data, 'place_order')).status).toBe('ORDERED');
+  // 非卡品項（消耗品、單價未達門檻）選直送門市 -> DIRECT_NOT_CARD；編輯既有草稿也一樣
+  const notCard = await mk('purchaser', items(part.id, 1, 100));
+  const upd = await fn('purchaser', 'ga_ws_po_update', { p_id: notCard.id, p_header: {}, p_items: [{ part_id: part.id, quantity: 2, unit_price: 100, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01 }], p_expected_updated_at: notCard.updated_at });
+  expect([upd.status, upd.code]).toEqual([422, 'DIRECT_NOT_CARD']);
   // 草稿可以沒有供應商與到貨位置，但送核准或下訂前必須補齊
   const draft = await mk('purchaser', items(part.id, 1, 100), { vendor_id: null, receiving_location_id: null });
   expect(draft.vendor_id).toBeNull();
@@ -766,7 +766,7 @@ test('歷史價（D9）：只算已下訂以上、新到舊、筆數依設定；
   expect([pending.status, approved.status]).toEqual(['PENDING_APPROVAL', 'APPROVED']);
   const h = await fn('viewer', 'ga_ws_po_price_history', { p_part_id: hp.id });
   expect(h.status).toBe(200);
-  expect(h.limit).toBe(5);
+  expect(h.limit).toBe(3); // 第一期 B 組：預設 3 筆
   expect(h.data.map((x: any) => Number(x.unit_price))).toEqual([103, 102, 101]);
   expect(h.data[0]).toMatchObject({ po_no: o3.po_no, ordered_date: '2038-01-03', vendor_name: vendor.name, quantity: 2, status: 'CLOSED' });
   expect(h.data[1].vendor_name).toBe(vB.name);
@@ -843,7 +843,7 @@ test('清單：每頁最多 100、總數與統計精確（對 DB 核對）、篩
 // ----------------------------------------------------------------------------- 設定
 test('設定（核准門檻、稅率、歷史價筆數）：限核准人調整；版本衝突；驗證範圍；每次變更寫稽核；調整只影響之後送出的單', async () => {
   const get = await fn('viewer', 'ga_ws_po_settings_get', {});
-  expect(get.data).toMatchObject({ approval_enabled: true, approval_threshold: 5000, price_history_limit: 5, request_overdue_confirm_days: 7, can_edit: false });
+  expect(get.data).toMatchObject({ approval_enabled: true, approval_threshold: 5000, price_history_limit: 3, request_overdue_confirm_days: 7, can_edit: false });
   expect(Number(get.data.tax_rate)).toBe(0.05);
   expect((await fn('approver', 'ga_ws_po_settings_get', {})).data.can_edit).toBe(true);
   const set = (who: PoKey, values: Record<string, unknown>, expected: string | null) => fn(who, 'ga_ws_po_settings_set', { p_values: values, p_expected_updated_at: expected });
@@ -861,14 +861,14 @@ test('設定（核准門檻、稅率、歷史價筆數）：限核准人調整�
   // 先送一張 6000 未稅（含稅 6300）的單，快照門檻 5000
   const sub = await step('purchaser', await mk('purchaser', items(part.id, 1, 6000)), 'submit');
   try {
-    const up = await set('approver', { approval_threshold: 8000, tax_rate: 0.1, price_history_limit: 3, approval_enabled: true }, get.data.updated_at);
+    const up = await set('approver', { approval_threshold: 8000, tax_rate: 0.1, price_history_limit: 4, approval_enabled: true }, get.data.updated_at);
     expect(up.status).toBe(200);
-    expect(up.data).toMatchObject({ approval_threshold: 8000, price_history_limit: 3, can_edit: true });
+    expect(up.data).toMatchObject({ approval_threshold: 8000, price_history_limit: 4, can_edit: true });
     expect(Number(up.data.tax_rate)).toBe(0.1);
     // 稽核：每個有變動的鍵一筆（誰、舊值、新值）；沒變動的（啟用核准）不寫
     const events = (await db().from('ga_workflow_setting_events').select('*').eq('actor_id', users.approver.id).order('created_at')).data as any[];
     const changes = events.map((e) => [e.setting_key, Number(e.old_value_num), Number(e.new_value_num)]).sort();
-    expect(changes).toEqual([['po_approval_threshold', 5000, 8000], ['po_price_history_limit', 5, 3], ['po_tax_rate', 0.05, 0.1]].sort());
+    expect(changes).toEqual([['po_approval_threshold', 5000, 8000], ['po_price_history_limit', 3, 4], ['po_tax_rate', 0.05, 0.1]].sort());
     expect(up.data.history.length).toBe(3);
     expect(up.data.history[0]).toMatchObject({ actor_id: users.approver.id });
     expect((await db().from('ga_workflow_settings').select('updated_by').eq('key', 'po_approval_threshold').single()).data.updated_by).toBe(users.approver.id);
@@ -881,7 +881,7 @@ test('設定（核准門檻、稅率、歷史價筆數）：限核准人調整�
     expect((await step('purchaser', fresh, 'place_order')).status).toBe('ORDERED');
     // 歷史價筆數用新設定
     const hist = await fn('viewer', 'ga_ws_po_price_history', { p_part_id: part.id });
-    expect(hist.limit).toBe(3);
+    expect(hist.limit).toBe(4);
     // 關閉核准：再大的單也免核准
     const off = await set('approver', { approval_enabled: false }, up.data.updated_at);
     expect(off.data.approval_enabled).toBe(false);
@@ -976,10 +976,10 @@ test('權限碼與設定的資料庫現況：採購核准權限碼存在、不�
   expect(perm.data).toMatchObject({ module: 'general_affairs', feature: 'purchase_order', action: 'approve', is_active: true });
   const granted = await db().from('role_permissions').select('role_id, roles!inner(code)').eq('permission_id', perm.data.id);
   const codes = ((granted.data || []) as any[]).map((r) => r.roles.code as string);
-  // 只有測試用角色（m7m8_test_*、DEV 種子角色 vue_workspace_ga_po_approver、角色矩陣的測試管理員角色 vue_workspace_admin、2026-11-25 老闆確認保留核准的 admin 角色）掛了這個權限
-  expect(codes.every((c) => c.startsWith('m7m8_test_') || c === 'vue_workspace_ga_po_approver' || c === 'vue_workspace_admin' || c === 'admin'), JSON.stringify(codes)).toBe(true);
+  // 只有測試用角色（m7m8_test_*、DEV 種子角色 vue_workspace_ga_po_approver、角色矩陣的測試管理員角色 vue_workspace_admin、2026-11-25 老闆確認保留核准的 admin 角色、示範資料的示範總務主管角色 ga_demo_boss）掛了這個權限
+  expect(codes.every((c) => c.startsWith('m7m8_test_') || c === 'vue_workspace_ga_po_approver' || c === 'vue_workspace_admin' || c === 'admin' || c === 'ga_demo_boss'), JSON.stringify(codes)).toBe(true);
   const settings = Object.fromEntries(originalSettings.map((s: any) => [s.key, Number(s.value_num)]));
-  expect(settings).toMatchObject({ po_approval_enabled: 1, po_approval_threshold: 5000, po_tax_rate: 0.05, request_overdue_confirm_days: 7, po_price_history_limit: 5 });
+  expect(settings).toMatchObject({ po_approval_enabled: 1, po_approval_threshold: 5000, po_tax_rate: 0.05, request_overdue_confirm_days: 7, po_price_history_limit: 3 });
   // 登入者直接呼叫內部設定函式與清除函式被拒（只有 service_role）
   expect((await callFn(users.purchaser.client, 'ga_dev_cleanup_m7m8_purchasing', {})).ok).not.toBe(true);
 });

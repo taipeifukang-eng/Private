@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { adminDb, assertGaBaseline, cleanupM7M8, m7Code, m7Name, row, seedCategory, seedEquipment, seedFacility, stores } from '../support/m7m8-fixtures';
+import { adminDb, assertGaBaseline, cleanupM7M8, m7Code, m7Name, row, seedEquipment, seedFacilityCard, seedItemCategory, seedPartWithCategory, stores } from '../support/m7m8-fixtures';
 import { apiAs, TEST_ORIGIN } from '../support/auth';
 import { gaNavToIn, noPageOverflow, openGaCenter, pageFor, visibleHeading } from '../support/g01-ui';
 import { fillAndSubmitLogin } from '../support/w22-ui';
@@ -13,16 +13,12 @@ import { fillAndSubmitLogin } from '../support/w22-ui';
 //  - 舊永久網址 /general-affairs/assets/scan/{token}：測試站開啟轉址旗標後轉到新版掃描頁；已登入直接顯示；未登入先登入再回原頁；token 沿用不重發。
 const nodeRequire = createRequire(path.join(__dirname, 'G10.qr.e2e.spec.ts'));
 const { getAccount } = nodeRequire('../support/credentials.cjs') as { getAccount: (k: string) => { email: string; password: string } };
-let eqCat: { id: string; code: string; name: string };
-let facCat: { id: string; code: string; name: string };
 
 test.beforeAll(async () => {
   test.setTimeout(240_000);
   await assertGaBaseline();
   const left = await cleanupM7M8();
   if (left.length) throw new Error(`清除上次殘留失敗：${left.join('; ')}`);
-  eqCat = await seedCategory('equipment', 'QE');
-  facCat = await seedCategory('facility', 'QF');
 });
 test.afterAll(async () => {
   expect(await cleanupM7M8(), '清除總務測試資料').toEqual([]);
@@ -35,9 +31,10 @@ const scanBox = (page: Page) => page.getByTestId('asset-scan').locator('visible=
 const failBox = (page: Page) => page.getByTestId('scan-failure').locator('visible=true');
 
 test('G10 標籤列印頁（設備）：依搜尋篩選、浮水印說明、排除報廢並說明、無編號警告、列印視窗內容（60 x 25 mm、測試浮水印、QR、無編號紅字）', async ({ browser }, testInfo) => {
-  const a = await seedEquipment('ZT01', eqCat.id, 'LBL-甲', { asset_code: m7Code('LA') });
-  await seedEquipment('ZT01', eqCat.id, 'LBL-乙'); // 沒有編號
-  const dead = await seedEquipment('ZT01', eqCat.id, 'LBL-丙');
+  const a = await seedEquipment('ZT01', 'MONI', 'LBL-甲', { asset_code: m7Code('LA') });
+  const noCode = await seedEquipment('ZT01', 'MONI', 'LBL-乙'); // 入庫與建檔都會自動取卡號，這裡以後台身分清掉卡號，模擬沒有編號的舊資料
+  expect((await adminDb().from('ga_equipment').update({ asset_code: null }).eq('id', noCode.id)).error).toBeNull();
+  const dead = await seedEquipment('ZT01', 'MONI', 'LBL-丙');
   await adminDb().from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', dead.id);
   const { ctx, page, errors } = await pageFor(browser, 'ga_works', testInfo);
   try {
@@ -70,13 +67,13 @@ test('G10 標籤列印頁（設備）：依搜尋篩選、浮水印說明、排�
     await popup.waitForLoadState('domcontentloaded');
     await expect(popup.locator('[data-testid="print-label"]')).toHaveCount(2);
     const css = await popup.locator('style').first().textContent();
-    expect(css).toContain('size: 60mm 25mm');
+    expect(css).toContain('size: 100mm 40mm'); // 列印尺寸依品類的標籤規格（MONI 是大標籤 100 x 40 mm）；預覽卡固定 60 x 25 mm
     await expect(popup.locator('.wm').first()).toHaveText('測試');
     await expect(popup.locator('.qr svg')).toHaveCount(2);
     await expect(popup.locator('.code.missing')).toHaveText('尚未設定編號');
     const w = await popup.locator('.label').first().evaluate((el) => ({ w: el.getBoundingClientRect().width, h: el.getBoundingClientRect().height }));
-    expect(Math.abs(w.w - 226.8)).toBeLessThan(2);
-    expect(Math.abs(w.h - 94.5)).toBeLessThan(2);
+    expect(Math.abs(w.w - 377.95)).toBeLessThan(2); // 100mm
+    expect(Math.abs(w.h - 151.18)).toBeLessThan(2); // 40mm
     // 標籤上的網址由設定網域產生（QR 內容無法從 SVG 讀，改驗 API）
     const api = await apiAs('ga_works');
     const res = await (await api.get(`/api/workspace/general-affairs/qr/labels?type=equipment&ids=${a.id}`)).json();
@@ -89,13 +86,16 @@ test('G10 標籤列印頁（設備）：依搜尋篩選、浮水印說明、排�
   }
 });
 
-test('G10 標籤列印頁：超過 300 張只列前 300 並提示分批；設施標籤列印同規則（退役者排除）', async ({ browser }, testInfo) => {
+test('G10 標籤列印頁：超過 300 張只列前 300 並提示分批；設施卡（07）標籤併入設備標籤列印，已報廢者同樣排除', async ({ browser }, testInfo) => {
   const s = await stores();
-  const rows = Array.from({ length: 302 }, (_, i) => ({ store_id: s.ZT05.id, category_id: eqCat.id, name: m7Name(`BIG-${String(i).padStart(3, '0')}`), brand: 'BIG', model: 'BIG' }));
+  // 第二批整併：卡由品號建立；大量卡放在自建品類下（卡號流水以品類＋日期計，不和其他測試搶 MONI 的 999 上限）。
+  const bigCat = await seedItemCategory('QR-BIG', { mgmt_code: '01' });
+  const bigPart = await seedPartWithCategory(bigCat.id, 'QR-BIG-part');
+  const rows = Array.from({ length: 302 }, (_, i) => ({ store_id: s.ZT05.id, part_id: bigPart.id, name: m7Name(`BIG-${String(i).padStart(3, '0')}`), brand: 'BIG', model: 'BIG' }));
   for (let i = 0; i < rows.length; i += 100) expect((await adminDb().from('ga_equipment').insert(rows.slice(i, i + 100))).error).toBeNull();
-  const f1 = await seedFacility('ZT01', facCat.id, 'FL-甲', { facility_code: m7Code('FA') });
-  const f2 = await seedFacility('ZT01', facCat.id, 'FL-乙');
-  await adminDb().from('ga_facilities').update({ status: 'RETIRED' }).eq('id', f2.id);
+  const f1 = await seedFacilityCard('ZT01', 'FL-甲', { asset_code: m7Code('FA') });
+  const f2 = await seedFacilityCard('ZT01', 'FL-乙');
+  await adminDb().from('ga_equipment').update({ status: 'SCRAPPED' }).eq('id', f2.id);
   const { ctx, page, errors } = await pageFor(browser, 'ga_works', testInfo);
   try {
     await openGaCenter(page);
@@ -108,12 +108,11 @@ test('G10 標籤列印頁：超過 300 張只列前 300 並提示分批；設施
     await expect(labelCards(page)).toHaveCount(10);
     await expect(page.getByTestId('label-truncated')).toHaveCount(0);
 
-    await gaNavToIn(page, '設施管理', 'QR 標籤列印');
-    await expect(visibleHeading(page, '設施 QR 標籤列印')).toBeVisible();
+    // 設施卡：沒有獨立的「設施 QR 標籤列印」頁，同一頁搜尋即可；退役者排除並說明
     await searchBox(page).fill('FL-');
     await expect(labelCards(page)).toHaveCount(1);
-    await expect(labelCards(page).first()).toContainText(f1.facility_code);
-    await expect(page.getByTestId('label-excluded').locator('visible=true')).toContainText('已退役，QR 已作廢');
+    await expect(labelCards(page).first()).toContainText(f1.asset_code);
+    await expect(page.getByTestId('label-excluded').locator('visible=true')).toContainText('已報廢，QR 已作廢');
     expect(await noPageOverflow(page)).toBe(true);
     expect(errors).toEqual([]);
   } finally {
@@ -122,7 +121,7 @@ test('G10 標籤列印頁：超過 300 張只列前 300 並提示分批；設施
 });
 
 test('G10 掃描頁：總務完整資訊並能開報修（新版新增需求頁，帶入設備）；店長只看基本資訊（Q5）；設備查看者報修按鈕停用並說明；手機無水平溢出、按鈕夠大', async ({ browser }, testInfo) => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'SCN-1', {
+  const eq = await seedEquipment('ZT01', 'MONI', 'SCN-1', {
     asset_code: m7Code('S1'), serial_number: 'SN-E2E-SECRET', purchase_amount: 55555, notes: '備註-不外露', area: '前場營業區', location_detail: '冷藏櫃旁', has_warranty: true, warranty_end_date: '2099-06-30',
   });
   const mobile = testInfo.project.name === 'mobile-390';
@@ -184,7 +183,7 @@ test('G10 掃描頁：總務完整資訊並能開報修（新版新增需求頁�
 });
 
 test('G10 Q5 掃描頁無權限：他店店長與無權限者看到白話說明與該門市店長姓名，看不到資產內容', async ({ browser }, testInfo) => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'NOA-1', { asset_code: m7Code('N1') });
+  const eq = await seedEquipment('ZT01', 'MONI', 'NOA-1', { asset_code: m7Code('N1') });
   const db = adminDb();
   const links = (await db.from('store_managers').select('user_id').eq('store_id', (await stores()).ZT01.id).eq('role_type', 'store_manager')).data || [];
   const names = ((await db.from('profiles').select('full_name').in('id', links.map((l: any) => l.user_id))).data || []).map((n: any) => String(n.full_name).trim()).filter(Boolean);
@@ -196,7 +195,7 @@ test('G10 Q5 掃描頁無權限：他店店長與無權限者看到白話說明�
       const fail = failBox(page);
       await expect(fail).toHaveAttribute('data-code', 'NO_ACCESS');
       await expect(fail).toContainText('沒有查看權限');
-      await expect(fail).toContainText('您沒有查看這個設備／設施的權限');
+      await expect(fail).toContainText('您沒有查看這個設備的權限');
       for (const n of names) await expect(page.getByTestId('scan-contacts').locator('visible=true')).toContainText(n);
       for (const leak of [eq.name, eq.asset_code]) await expect(page.locator('body')).not.toContainText(leak);
       expect(await noPageOverflow(page)).toBe(true);
@@ -208,7 +207,7 @@ test('G10 Q5 掃描頁無權限：他店店長與無權限者看到白話說明�
 });
 
 test('G10 Q8 作廢說明與恢復：報廢後掃描顯示作廢說明（總務有恢復入口、店長沒有）；恢復後同一個舊網址又可掃', async ({ browser }, testInfo) => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'REV-1', { asset_code: m7Code('R1') });
+  const eq = await seedEquipment('ZT01', 'MONI', 'REV-1', { asset_code: m7Code('R1') });
   const token = eq.qr_token;
   const api = await apiAs('ga_works');
   let cur = await row('ga_equipment', eq.id);
@@ -247,7 +246,7 @@ test('G10 Q8 作廢說明與恢復：報廢後掃描顯示作廢說明（總務�
 });
 
 test('G10 舊永久網址 /general-affairs/assets/scan/{token}：已登入直接轉到新版掃描頁；未登入先登入再回到同一台設備；轉移後 token 不變', async ({ browser }, testInfo) => {
-  const eq = await seedEquipment('ZT01', eqCat.id, 'PERM-1', { asset_code: m7Code('P1') });
+  const eq = await seedEquipment('ZT01', 'MONI', 'PERM-1', { asset_code: m7Code('P1') });
   const token = eq.qr_token;
   const legacy = `/general-affairs/assets/scan/${token}`;
   // 已登入

@@ -5,13 +5,15 @@ import GaShell from "../../components/ga/GaShell.vue";
 import PoPicker from "../../components/ga/PoPicker.vue";
 import { openGaPage, useGaGuard } from "../../lib/ga";
 import { FULFIL_TEXT, dateText, money, newKey, num, type PoDetail } from "../../lib/ga-purchase";
-import { ADJ_KIND_LABELS, ADJ_KINDS, EQUIPMENT_PURCHASE_HINT, MAX_ADJUSTMENTS, PRICE_MODE_LABELS, computeTotalsV2, needsApproval, validateHeader, validateItems, type AdjKind, type PriceMode } from "../../../../lib/workspace/general-affairs/purchase-order-rules";
-import { directAssetNeedsCategoryMessage, grossBaseFromInput, noStockBlockMessage, previewCardForItem, type CardCategory, type CardPreview } from "../../../../lib/workspace/general-affairs/po-card-rules";
+// 歷史價要比單價，保留 2 位小數（共用的 money() 會四捨五入成整數）
+const money2 = (v: number | string | null | undefined) => "$" + Number(v ?? 0).toLocaleString("zh-TW", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+import { ADJ_KIND_LABELS, ADJ_KINDS, EQUIPMENT_PURCHASE_HINT, MAX_ADJUSTMENTS, PRICE_MODE_LABELS, computeTotalsV2, historyPrices, needsApproval, validateHeader, validateItems, type AdjKind, type PriceMode } from "../../../../lib/workspace/general-affairs/purchase-order-rules";
+import { directAssetNotCardMessage, grossBaseFromInput, noStockBlockMessage, previewCardForItem, type CardCategory, type CardPreview } from "../../../../lib/workspace/general-affairs/po-card-rules";
 import { DEFAULT_PROPERTY_THRESHOLDS, type PropertyThresholds } from "../../../../lib/workspace/general-affairs/property-rules";
 import { selectableCompanies, type BuyerCompany } from "../../../../lib/workspace/general-affairs/buyer-company-rules";
 import { useSession, useWorkspace, type WorkTab } from "../../stores";
 
-// G25 新增與編輯採購單草稿。供應商只能選已建好且合作中的（不可臨時輸入名稱）；品項可選料件或填自由品名；每個品項選「入總部庫存」或「到貨直接建設備送門市」；
+// G25 新增與編輯採購單草稿。供應商只能選已建好且合作中的（不可臨時輸入名稱）；品項可選料件或填自由品名；每個品項選「入總部庫存」或「到貨直送門市」（只給要建設備卡的品項）；
 // 選了料件會顯示同料件最近幾筆「已下訂以上」的歷史價；連到需求單的品項超過需求量要填原因。已下訂的採購單只能改備註與預計到貨日。
 const props = defineProps<{ tab: WorkTab }>();
 const allowed = useGaGuard(props.tab);
@@ -19,7 +21,7 @@ const session = useSession();
 const work = useWorkspace();
 type Item = {
   key: string; mode: "part" | "free"; part: any | null; part_id: string; item_name: string; spec: string; unit: string; quantity: string; unit_price: string;
-  fulfil_mode: "STOCK" | "DIRECT_ASSET" | "NO_STOCK"; target_store_id: string; store: any | null; equipment_template_id: string; template: any | null;
+  fulfil_mode: "STOCK" | "DIRECT_ASSET" | "NO_STOCK"; target_store_id: string; store: any | null;
   over_request_reason: string; notes: string; request_id: string; request_no: string; history: any[] | null;
   /** 商品主檔：料件的單位與品類資訊（預計建卡提示用；自由品名或沒指定品類為 null）。 */
   info: PartInfoLite | null;
@@ -31,10 +33,10 @@ const blankAdj = (kind: AdjKind = "FREIGHT"): Adj => ({ key: newKey(), kind, lab
 const NEGATIVE_KINDS: readonly AdjKind[] = ["DISCOUNT", "COUPON", "POINTS"];
 const blank = (): Item => ({
   key: newKey(), mode: "part", part: null, part_id: "", item_name: "", spec: "", unit: "", quantity: "1", unit_price: "", fulfil_mode: "STOCK", target_store_id: "", store: null,
-  equipment_template_id: "", template: null, over_request_reason: "", notes: "", request_id: "", request_no: "", history: null, info: null,
+  over_request_reason: "", notes: "", request_id: "", request_no: "", history: null, info: null,
 });
 const poId = computed(() => props.tab.recordId || "");
-// F2：品項入庫方式為「不入庫」且採購單連結了需求單（採購單或品項任一）時提醒可能要改成到貨直接建立設備；只提醒，不擋儲存。
+// F2：品項入庫方式為「不入庫」且採購單連結了需求單（採購單或品項任一）時提醒可能要改成「入總部庫存」讓到貨驗收建設備卡；只提醒，不擋儲存。
 const equipmentHint = EQUIPMENT_PURCHASE_HINT;
 const showEquipmentHint = (it: Item) => it.fulfil_mode === "NO_STOCK" && (!!it.request_id || !!detail.value?.source_request_id);
 const detail = ref<PoDetail | null>(null);
@@ -103,10 +105,9 @@ function fill(d: PoDetail) {
   }));
   items.value = d.items.length
     ? d.items.map((i) => ({
-        key: i.id, mode: i.part_id ? "part" : "free", part: i.part_id ? { id: i.part_id, name: i.part_name || i.item_name, part_code: null } : null, part_id: i.part_id || "", item_name: i.item_name, spec: i.spec || "", unit: i.unit || "",
+        key: i.id, mode: i.part_id ? "part" : "free", part: i.part_id ? { id: i.part_id, name: i.part_name || i.item_name, part_code: i.part_code ?? null, dpos_code: i.dpos_code ?? null } : null, part_id: i.part_id || "", item_name: i.item_name, spec: i.spec || "", unit: i.unit || "",
         quantity: String(i.quantity), unit_price: String(d.price_mode === "INCL" && i.unit_price_gross != null ? i.unit_price_gross : i.unit_price), fulfil_mode: i.fulfil_mode, target_store_id: i.target_store_id || "",
-        store: i.target_store_id ? { id: i.target_store_id, store_name: i.target_store_name || "（門市）", store_code: "" } : null, equipment_template_id: i.equipment_template_id || "",
-        template: i.equipment_template_id ? { id: i.equipment_template_id, name: "（已選型號）" } : null, over_request_reason: i.over_request_reason || "", notes: i.notes || "",
+        store: i.target_store_id ? { id: i.target_store_id, store_name: i.target_store_name || "（門市）", store_code: "" } : null, over_request_reason: i.over_request_reason || "", notes: i.notes || "",
         request_id: i.request_id || "", request_no: i.request_no || "", history: null, info: i.part_id ? cardParts.value[i.part_id] ?? null : null,
       }))
     : [blank()];
@@ -150,20 +151,15 @@ function blockMsg(it: Item, idx: number): string {
   const h = hint(it);
   return h ? noStockBlockMessage(idx + 1, it.item_name || it.part?.name || "", it.fulfil_mode, h) || "" : "";
 }
-/** 到貨直接建設備、單價達列管門檻，但沒有料件或料件沒有品類：到貨會因拿不到資產分類碼而失敗（送核准、下訂也會被擋）。 */
+/** 到貨直送門市只給要建設備卡的品項：數量管理品項、或料件還沒指定品類，都不能選（與資料庫 DIRECT_NOT_CARD 相同）。 */
 function classBlockMsg(it: Item, idx: number): string {
   if (it.fulfil_mode !== "DIRECT_ASSET") return "";
-  if (it.mode === "part" && (!it.part_id || !it.info)) return "";
-  const price = Number(String(it.unit_price || "0").replace(/,/g, ""));
-  if (!Number.isFinite(price)) return "";
-  const info = it.mode === "part" ? it.info : null;
-  const unit = it.unit.trim() || info?.base_unit || "";
-  const gross = grossBaseFromInput(price, priceMode.value, settings.tax_rate, !!info && !!unit && unit !== info.base_unit, info?.purchase_to_base_rate ?? null);
-  return directAssetNeedsCategoryMessage(idx + 1, it.item_name || it.part?.name || "", it.fulfil_mode, it.mode === "part", info?.category ?? null, gross, thresholds.value) || "";
+  const h = hint(it);
+  return h ? directAssetNotCardMessage(idx + 1, it.item_name || it.part?.name || "", it.fulfil_mode, h) || "" : "";
 }
 function setMode(it: Item, mode: "part" | "free") {
   it.mode = mode;
-  if (mode === "free") { it.part = null; it.part_id = ""; it.history = null; if (it.fulfil_mode === "STOCK") it.fulfil_mode = "NO_STOCK"; }
+  if (mode === "free") { it.part = null; it.part_id = ""; it.history = null; it.fulfil_mode = "NO_STOCK"; }
   else if (it.fulfil_mode === "NO_STOCK") it.fulfil_mode = "STOCK";
 }
 function addItem() { items.value.push(blank()); props.tab.dirty = true; }
@@ -173,7 +169,7 @@ function itemsPayload() {
   return items.value.map((i) => ({
     part_id: i.mode === "part" ? opt(i.part_id) : undefined, item_name: opt(i.item_name), spec: opt(i.spec), unit: opt(i.unit), quantity: i.quantity, unit_price: i.unit_price === "" ? 0 : i.unit_price,
     request_id: opt(i.request_id), fulfil_mode: i.fulfil_mode, target_store_id: i.fulfil_mode === "DIRECT_ASSET" ? opt(i.target_store_id) : undefined,
-    equipment_template_id: i.fulfil_mode === "DIRECT_ASSET" ? opt(i.equipment_template_id) : undefined, over_request_reason: opt(i.over_request_reason), notes: opt(i.notes),
+    over_request_reason: opt(i.over_request_reason), notes: opt(i.notes),
   }));
 }
 function addAdj(kind: AdjKind) { adjustments.value.push(blankAdj(kind)); props.tab.dirty = true; }
@@ -313,7 +309,8 @@ const overRequired = (i: Item) => !!i.request_id;
               <button v-if="!readOnlyBody && items.length > 1" type="button" class="link" :data-testid="'pe-remove-' + idx" @click="removeItem(idx)">移除此項</button>
             </div>
             <PoPicker v-if="it.mode === 'part'" v-model="it.part_id" kind="part" label="料件" required :testid="'pe-part-' + idx" :disabled="readOnlyBody" :initial="it.part" @pick="(p: any) => onPart(it, p)" />
-            <p v-if="it.part?.equipment_template" class="muted" :data-testid="'pe-part-template-' + idx">這個料件可轉成設備型號：{{ it.part.equipment_template.name }}</p>
+            <p v-if="it.mode === 'part' && it.part?.dpos_code" class="muted" :data-testid="'pe-dpos-' + idx">DPOS 貨號 {{ it.part.dpos_code }}</p>
+            <p v-if="it.mode === 'free'" class="muted" :data-testid="'pe-free-note-' + idx">自由品名只能用在「只登錄到貨」（例如運費、安裝費、服務費）；要入庫或建設備卡請改選「選料件」，從商品主檔選品號。</p>
             <div class="pe-grid">
               <label>品名<input v-model="it.item_name" maxlength="200" :disabled="readOnlyBody" :data-testid="'pe-name-' + idx" @input="dirty" /></label>
               <label>規格<input v-model="it.spec" maxlength="200" :disabled="readOnlyBody" :data-testid="'pe-spec-' + idx" @input="dirty" /></label>
@@ -323,23 +320,23 @@ const overRequired = (i: Item) => !!i.request_id;
             </div>
             <div v-if="it.history" class="pe-history" :data-testid="'pe-history-' + idx">
               <strong>歷史價（最近已下訂的採購）</strong>
-              <ul v-if="it.history.length"><li v-for="h in it.history" :key="h.po_id" data-testid="pe-history-row">{{ h.ordered_date }}<span v-if="h.backfilled" class="muted" data-testid="pe-history-backfill">（補登）</span>　{{ h.vendor_name }}　{{ money(h.unit_price) }} × {{ num(h.quantity) }} {{ h.unit }}（{{ h.po_no }}）</li></ul>
+              <ul v-if="it.history.length"><li v-for="h in it.history" :key="h.po_id" data-testid="pe-history-row">{{ h.ordered_date }}<span v-if="h.backfilled" class="muted" data-testid="pe-history-backfill">（補登）</span>　{{ h.vendor_name }}　<span data-testid="pe-history-untaxed">未稅 {{ money2(historyPrices(h).untaxed) }}</span> ／ <span data-testid="pe-history-gross">含稅 {{ money2(historyPrices(h).gross) }}</span> × {{ num(h.quantity) }} {{ h.unit }}（{{ h.po_no }}；{{ historyPrices(h).mode === "INCL" ? "含稅計價" : "未稅計價" }}，稅率 {{ Math.round(historyPrices(h).rate * 10000) / 100 }}%）</li></ul>
               <p v-else class="muted" data-testid="pe-history-empty">這個料件還沒有已下訂的採購紀錄。</p>
             </div>
             <label>到貨後怎麼處理
               <select v-model="it.fulfil_mode" :disabled="readOnlyBody" :data-testid="'pe-mode-' + idx" @change="dirty">
-                <option v-if="it.mode === 'part'" value="STOCK">{{ FULFIL_TEXT.STOCK }}（預設）</option>
-                <option value="DIRECT_ASSET">{{ FULFIL_TEXT.DIRECT_ASSET }}</option>
+                <option v-if="it.mode === 'part' || it.fulfil_mode === 'STOCK'" value="STOCK">{{ FULFIL_TEXT.STOCK }}（預設）</option>
+                <option v-if="it.mode === 'part' || it.fulfil_mode === 'DIRECT_ASSET'" value="DIRECT_ASSET">{{ FULFIL_TEXT.DIRECT_ASSET }}</option>
                 <option value="NO_STOCK">{{ FULFIL_TEXT.NO_STOCK }}（不入庫、不建設備）</option>
               </select>
             </label>
+            <p v-if="it.mode === 'free' && (it.fulfil_mode === 'DIRECT_ASSET' || it.fulfil_mode === 'STOCK')" class="notice error" role="alert" :data-testid="'pe-free-legacy-' + idx">第 {{ idx + 1 }} 項是舊的自由品名，但到貨要「{{ FULFIL_TEXT[it.fulfil_mode] }}」；現在這種品項必須先選料件（品號），請按上面的「選料件」改選，否則無法儲存。</p>
             <p v-if="hint(it)" class="pe-card-hint" :class="{ unknown: !hint(it)!.known && !classBlockMsg(it, idx) }" role="note" :data-testid="'pe-card-hint-' + idx">{{ hint(it)!.text }}</p>
             <p v-if="classBlockMsg(it, idx)" class="notice error" role="alert" :data-testid="'pe-class-block-' + idx">{{ classBlockMsg(it, idx) }}</p>
             <p v-if="blockMsg(it, idx)" class="notice error" role="alert" :data-testid="'pe-card-block-' + idx">{{ blockMsg(it, idx) }}</p>
             <p v-if="showEquipmentHint(it)" class="notice warn" role="note" :data-testid="'pe-equipment-hint-' + idx">{{ equipmentHint }}</p>
             <template v-if="it.fulfil_mode === 'DIRECT_ASSET'">
               <PoPicker v-model="it.target_store_id" kind="store" label="送往門市" required :testid="'pe-store-' + idx" :disabled="readOnlyBody" :initial="it.store" @pick="dirty" />
-              <PoPicker v-model="it.equipment_template_id" kind="template" :label="it.part?.equipment_template ? '設備型號（不選就沿用料件對應）' : '設備型號'" clearable :testid="'pe-template-' + idx" :disabled="readOnlyBody" :initial="it.template" @pick="dirty" />
             </template>
             <label v-if="overRequired(it)">超過需求量的原因（需求單 {{ it.request_no }}，超過才必填）<input v-model="it.over_request_reason" maxlength="200" :disabled="readOnlyBody" :data-testid="'pe-over-' + idx" @input="dirty" /></label>
             <label>品項備註<input v-model="it.notes" maxlength="500" :disabled="readOnlyBody" :data-testid="'pe-item-notes-' + idx" @input="dirty" /></label>

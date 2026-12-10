@@ -9,7 +9,8 @@ import { isUuid } from "./rules";
 import { GaError, respond, rpc, type Context } from "./server";
 import { hasGaCenterSwitch } from "./members";
 
-const TYPES: Record<string, "EQUIPMENT" | "FACILITY"> = { equipment: "EQUIPMENT", facility: "FACILITY", facilities: "FACILITY", EQUIPMENT: "EQUIPMENT", FACILITY: "FACILITY" };
+// 整併第二批：設施併入設備卡，舊參數 facility／FACILITY 一律當設備（維修紀錄不再分設備與設施）。
+const TYPES: Record<string, "EQUIPMENT"> = { equipment: "EQUIPMENT", facility: "EQUIPMENT", facilities: "EQUIPMENT", EQUIPMENT: "EQUIPMENT", FACILITY: "EQUIPMENT" };
 const MAIN_STATUSES = ["OPEN", "CLOSED", "PENDING_INTAKE", "WAITING_STORE_SUPPLEMENT", "WAITING_GA_REVIEW", "ACCEPTED", "IN_PROGRESS", "WAITING_STORE_CONFIRMATION", "COMPLETED", "REJECTED", "CANCELED"];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -41,11 +42,12 @@ const meta = (page: number, pageSize: number, total: number) => ({ page, pageSiz
 
 // 與資料庫函式 ga_ws_history_scope 同一組「看全部」權限；再多一層：只持有另一類資產權限的人，不能改用 type 參數看這一類的全部紀錄。
 const WIDE = ["general_affairs.request.view_all", "general_affairs.request.manage", "general_affairs.maintenance_request.view_all", "general_affairs.work_order.view_all"];
-const TYPE_PERMS = { EQUIPMENT: [GA.equipmentView, GA.equipmentManage], FACILITY: [GA.facilityView, GA.facilityManage] };
+// D11 審查修正：設施權限（facility.*）只能看／管 07 設施卡，不能當成「看全部設備維修紀錄」；資料庫的 ga_ws_history_scope 也不認設施權限。
+const TYPE_PERMS = { EQUIPMENT: [GA.equipmentView, GA.equipmentManage] };
 
 /** 回傳是否看全部（含處理人姓名）；沒有任何範圍就 403。 */
-async function scopeOf(ctx: Context, type: "EQUIPMENT" | "FACILITY" | null) {
-  const typed = type ? dbCan(ctx.permissions, ...TYPE_PERMS[type], ...WIDE) : dbCan(ctx.permissions, ...TYPE_PERMS.EQUIPMENT, ...TYPE_PERMS.FACILITY, ...WIDE);
+async function scopeOf(ctx: Context, type: "EQUIPMENT" | null) {
+  const typed = type ? dbCan(ctx.permissions, ...TYPE_PERMS[type], ...WIDE) : dbCan(ctx.permissions, ...TYPE_PERMS.EQUIPMENT, ...WIDE);
   if (typed) return true;
   if (!hasGaCenterSwitch(ctx)) throw new GaError(403, "沒有查看維修紀錄的權限");
   const { data, error } = await (adminClient() as any).from("store_managers").select("id").eq("user_id", ctx.user.id).limit(1);

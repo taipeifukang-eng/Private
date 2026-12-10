@@ -314,39 +314,20 @@ async function getId(admin, table, column, value) {
   return data.id;
 }
 
-async function ensurePartCategory(admin, actorId) {
-  const { data: existing, error: loadError } = await admin
-    .from('ga_part_categories')
-    .select('id')
-    .eq('code', 'DEV-1B-3-PART')
-    .is('deleted_at', null)
-    .limit(1)
-    .maybeSingle();
-  if (loadError) throw new Error(`part category load failed: ${loadError.message}`);
-  if (existing?.id) return existing.id;
-
-  const { data, error } = await admin
-    .from('ga_part_categories')
-    .insert({
-      name: 'DEV 1B-3 料件分類',
-      code: 'DEV-1B-3-PART',
-      default_base_unit: '個',
-      created_by: actorId,
-      updated_by: actorId,
-    })
-    .select('id')
-    .single();
-  if (error) throw new Error(`part category fixture failed: ${error.message}`);
+// 第二批整併後只剩「品類」（ga_item_categories）；料件固定掛既有的 PAPR（03 紙）品類，不再自建分類。
+async function ensurePartCategory(admin) {
+  const { data, error } = await admin.from('ga_item_categories').select('id').eq('code', 'PAPR').limit(1).single();
+  if (error) throw new Error(`item category PAPR load failed: ${error.message}`);
   return data.id;
 }
 
 async function createFixture(admin, run, actorId) {
   const storeAId = await getId(admin, 'stores', 'store_code', 'DEV001');
   const storeBId = await getId(admin, 'stores', 'store_code', 'DEV002');
-  const categoryId = await ensurePartCategory(admin, actorId);
+  const categoryId = await ensurePartCategory(admin);
 
   const { data: part, error: partError } = await admin.from('ga_parts').insert({
-    category_id: categoryId,
+    item_category_id: categoryId,
     name: `DEV 1C-2C ${run} API part`,
     part_code: code(run, 'PART'),
     base_unit: '個',

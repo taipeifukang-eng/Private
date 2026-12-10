@@ -3,10 +3,10 @@ import { computed, ref, watch } from "vue";
 import { api } from "../../api";
 import { useDebounced, useLatest } from "../../lib/ga";
 
-// 採購單選擇器：供應商（只列已建好且合作中的）、料件、位置、設備型號、門市。搜尋＋分頁（每次 20 筆，「顯示更多」），不一次載入全部。
+// 採購單選擇器：供應商（只列已建好且合作中的）、料件、位置、門市。搜尋＋分頁（每次 20 筆，「顯示更多」），不一次載入全部。
 const props = defineProps<{
   modelValue: string;
-  kind: "vendor" | "part" | "location" | "template" | "store";
+  kind: "vendor" | "part" | "location" | "store";
   label: string;
   testid?: string;
   required?: boolean;
@@ -31,12 +31,11 @@ const textOf = (it: any) => {
   if (props.kind === "vendor") return it.alias ? `${it.name}（${it.alias}）` : it.name;
   if (props.kind === "part") return `${it.name}${it.part_code ? "（" + it.part_code + "）" : ""}`;
   if (props.kind === "location") return `${it.name}${it.code ? "（" + it.code + "）" : ""}`;
-  if (props.kind === "template") return [it.name, it.brand, it.model].filter(Boolean).join(" / ");
   return `${it.short_name || it.store_name}（${it.store_code}）`;
 };
 const sub = (it: any) => {
   if (props.kind === "vendor") return [it.tax_id ? "統編 " + it.tax_id : "", it.payment_terms || ""].filter(Boolean).join("　");
-  if (props.kind === "part") return [it.brand, it.model, it.specification, it.equipment_template ? "可轉設備型號：" + it.equipment_template.name : ""].filter(Boolean).join(" / ");
+  if (props.kind === "part") return [it.dpos_code ? "DPOS " + it.dpos_code : "", it.brand, it.model, it.specification, it.item_category?.name ? "品類：" + it.item_category.name : ""].filter(Boolean).join(" / ");
   if (props.kind === "location") return it.is_default ? "預設位置" : "";
   return "";
 };

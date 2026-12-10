@@ -12,9 +12,9 @@ const allowed = useGaGuard(props.tab);
 const session = useSession();
 type Bucket = { total: number; needs_photo: number; needs_label: number; pending_review: number; completed: number };
 type StoreRow = {
-  store_id: string; store_code: string; store_name: string; equipment: Bucket; facility: Bucket; total: number; completed: number; completion_rate: number | null; oldest_open_at: string | null;
+  store_id: string; store_code: string; store_name: string; equipment: Bucket; total: number; completed: number; completion_rate: number | null; oldest_open_at: string | null;
 };
-type Stuck = { asset_type: "EQUIPMENT" | "FACILITY"; id: string; name: string; code: string | null; onboarding_status: string; area: string | null; location_detail: string | null; review_note: string | null };
+type Stuck = { asset_type: "EQUIPMENT"; id: string; name: string; code: string | null; onboarding_status: string; area: string | null; location_detail: string | null; review_note: string | null };
 
 const rows = ref<StoreRow[]>([]);
 const loading = ref(false);
@@ -52,7 +52,8 @@ const totals = computed(() => {
   return { stores: rows.value.length, total, completed, rate: total ? Math.round((1000 * completed) / total) / 10 : null, doneStores: rows.value.filter((r) => r.completion_rate === 100).length };
 });
 const pct = (v: number | null) => (v === null ? "尚無資產" : `${Number.isInteger(v) ? v : v.toFixed(1)}%`);
-const stage = (r: StoreRow, key: keyof Bucket) => r.equipment[key] + r.facility[key];
+// 設施（07）也是設備卡，已經算在設備裡；資料庫過渡期還回 facility 區塊（固定 0），這裡不再使用。
+const stage = (r: StoreRow, key: keyof Bucket) => r.equipment[key];
 
 const STAGES = [
   { status: "NEEDS_EQUIPMENT_PHOTO", key: "needs_photo", label: "待拍照片" },
@@ -92,8 +93,8 @@ async function toggle(r: StoreRow) {
   }
 }
 const byStage = (status: string) => stuck.value.filter((s) => s.onboarding_status === status);
-const noun = (t: string) => (t === "FACILITY" ? "設施" : "設備");
-const printLabels = (r: StoreRow, kind: "ga-equipment-labels" | "ga-facility-labels") => openGaPage(kind, undefined, { storeId: r.store_id, storeLabel: `${r.store_code} ${r.store_name}` });
+const noun = (_t: string) => "設備";
+const printLabels = (r: StoreRow, kind: "ga-equipment-labels") => openGaPage(kind, undefined, { storeId: r.store_id, storeLabel: `${r.store_code} ${r.store_name}` });
 const openTasks = () => openGaPage("ga-onboarding-tasks");
 const openReview = () => openGaPage("ga-onboarding-review");
 </script>
@@ -131,7 +132,7 @@ const openReview = () => openGaPage("ga-onboarding-review");
         </div>
         <div class="track" role="progressbar" :aria-valuenow="r.completion_rate ?? 0" aria-valuemin="0" aria-valuemax="100" :aria-label="`${r.store_name} 完成率`"><div class="fill" :style="{ width: (r.completion_rate ?? 0) + '%' }" /></div>
         <p class="muted counts">
-          設備 {{ r.equipment.completed }} / {{ r.equipment.total }}　設施 {{ r.facility.completed }} / {{ r.facility.total }}　共完成 {{ r.completed }} / {{ r.total }}
+          設備（含設施）{{ r.equipment.completed }} / {{ r.equipment.total }}　共完成 {{ r.completed }} / {{ r.total }}
         </p>
         <ul class="stages" aria-label="各階段數量">
           <li v-for="s in STAGES" :key="s.status" :class="{ hot: stage(r, s.key) > 0 }"><span>{{ s.label }}</span><strong :data-testid="'stage-' + s.status">{{ stage(r, s.key) }}</strong></li>
@@ -140,7 +141,6 @@ const openReview = () => openGaPage("ga-onboarding-review");
         <div class="buttons">
           <button type="button" class="big" :aria-expanded="openStore === r.store_id" @click="toggle(r)">{{ openStore === r.store_id ? "收合" : "看卡在哪一台" }}</button>
           <button v-if="caps?.gaEquipmentLabels && r.equipment.total" type="button" class="big" @click="printLabels(r, 'ga-equipment-labels')">印設備標籤</button>
-          <button v-if="caps?.gaFacilityLabels && r.facility.total" type="button" class="big" @click="printLabels(r, 'ga-facility-labels')">印設施標籤</button>
         </div>
         <section v-if="openStore === r.store_id" class="stuck" :aria-label="`${r.store_name} 還沒完成的項目`" data-testid="progress-detail">
           <p v-if="stuckBusy" class="muted" role="status">載入中…</p>

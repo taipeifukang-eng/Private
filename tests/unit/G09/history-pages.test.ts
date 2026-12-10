@@ -11,11 +11,11 @@ const access = (codes: string[]) =>
 describe('保固頁入口只給設備／設施查看或管理', () => {
   it('店長身分沒有保固頁，維修紀錄有', () => {
     const f = gaFlags(access([SC]).has, true);
-    expect([f.gaEquipmentWarranties, f.gaFacilityWarranties, f.gaEquipmentHistory, f.gaFacilityHistory]).toEqual([false, false, true, true]);
+    expect([f.gaEquipmentWarranties, f.gaEquipmentHistory]).toEqual([false, true]);
   });
   it('入口總開關：店長身分沒有 service_center.access，保固頁與維修紀錄都沒有', () => {
     const f = gaFlags(access([]).has, true, true, true);
-    expect([f.gaEquipmentWarranties, f.gaFacilityWarranties, f.gaEquipmentHistory, f.gaFacilityHistory]).toEqual([false, false, false, false]);
+    expect([f.gaEquipmentWarranties, f.gaEquipmentHistory]).toEqual([false, false]);
   });
   it('需求單管理但沒有設備權限：看不到設備保固與維修紀錄入口', () => {
     const f = gaFlags(access(['general_affairs.request.manage']).has, false);

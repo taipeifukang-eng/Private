@@ -270,7 +270,11 @@ test('總務一人完整劇本', async ({ browser }, testInfo) => {
       await vis(page, 'pu-submit').click();
       const autoNote = await vis(page, 'act-auto-note').innerText().catch(() => '');
       await vis(page, 'act-confirm').click();
-      await expect(vis(page, 'pu-status')).toHaveText('已送出', { timeout: 15_000 });
+      await expect(vis(page, 'pu-status')).toHaveText('待送簽', { timeout: 15_000 });
+      // 第一期 C 組：紙本送到財會後按「送財會」，自動付款只處理已送財會的請款單
+      await vis(page, 'pu-send-finance').click();
+      await vis(page, 'act-confirm').click();
+      await expect(vis(page, 'pu-status')).toHaveText('已送財會', { timeout: 15_000 });
       const hint = await page.getByTestId('pu-auto-hint').locator('visible=true').innerText().catch(() => '（沒有顯示自動付款提示）');
       return `送出對話框提示：${autoNote}；詳情提示：${hint}`;
     });

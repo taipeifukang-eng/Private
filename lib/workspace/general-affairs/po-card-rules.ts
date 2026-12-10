@@ -39,28 +39,25 @@ export function previewCardForItem(category: CardCategory | null, priceGrossBase
   const missing = needsCard && assetClassRequired(property, category.default_asset_class_code);
   const text = !needsCard
     ? `預計：只做數量管理，不建設備卡（含稅單價 ${money(price)}，未達 ${money(t.controlThreshold)}）`
-    : `預計：每件建設備卡，${property === "NONE" ? "不編財產編號" : `財產類別「${PROPERTY_TYPE_LABELS[property]}」`}（含稅單價 ${money(price)}）${missing ? "；但品類沒有預設資產分類碼，到貨建卡時會被擋下" : ""}`;
+    : `預計：到貨即每件建設備卡（入庫的掛收貨倉庫、狀態「庫存中」，之後由需求單選卡出庫到門市），${property === "NONE" ? "不編財產編號" : `財產類別「${PROPERTY_TYPE_LABELS[property]}」`}（含稅單價 ${money(price)}）${missing ? "；但品類沒有預設資產分類碼，到貨建卡時會被擋下" : ""}`;
   return { known: true, needs_card: needsCard, property_type: property, property_label: needsCard ? PROPERTY_TYPE_LABELS[property] : "不建卡", asset_class_missing: missing, category_name: category.name, gross_unit_price_base: price, text };
 }
 
 /** 規格第 1 節：要求建卡的品項不可選「只登錄到貨」（NO_STOCK，不入庫也不建設備）。回傳白話訊息；可以就回 null。 */
 export function noStockBlockMessage(lineNo: number, itemName: string, fulfilMode: string, preview: CardPreview): string | null {
   if (fulfilMode !== "NO_STOCK" || !preview.known || !preview.needs_card) return null;
-  return `第 ${lineNo} 項「${itemName}」需要建設備卡（${preview.text.replace(/^預計：/, "")}），不能選「只登錄到貨」，請改成「入總部庫存」或「到貨直接建設備」`;
+  return `第 ${lineNo} 項「${itemName}」需要建設備卡（${preview.text.replace(/^預計：/, "")}），不能選「只登錄到貨」，請改成「入總部庫存」（到貨即建卡）或「到貨直送門市」`;
 }
 
 /**
- * 「到貨直接建設備」的品項沒有料件、或料件還沒指定品類時，建卡拿不到預設資產分類碼：
- * 含稅單價達列管門檻（會被判列管或列帳、需要財產編號）就一定會在到貨當下被擋（ASSET_CLASS_REQUIRED），所以送核准、下訂前先擋。
- * 有品類的品項不在這裡處理（缺預設分類碼由預計提示顯示）。回傳白話訊息；可以就回 null。
+ * 「到貨直送門市」（DIRECT_ASSET）只給要建設備卡的品項（與資料庫 DIRECT_NOT_CARD 相同）：
+ * 料件還沒指定品類、或判斷不需建卡（數量管理品項）都不能選，請改成「入總部庫存」。回傳白話訊息；可以就回 null。
  */
-export function directAssetNeedsCategoryMessage(lineNo: number, itemName: string, fulfilMode: string, hasPart: boolean, category: CardCategory | null, priceGrossBase: number | null, t: PropertyThresholds = DEFAULT_PROPERTY_THRESHOLDS): string | null {
-  if (fulfilMode !== "DIRECT_ASSET" || category) return null;
-  const type = judgeProperty({ priceGross: priceGrossBase ?? 0, usefulLifeYears: null, isInfoStorage: false }, t);
-  if (type === "NONE") return null;
-  return hasPart
-    ? `第 ${lineNo} 項「${itemName}」含稅單價 ${money(priceGrossBase ?? 0)} 已達列管門檻，到貨要建設備卡並編財產編號，但這個料件還沒有指定品類（拿不到資產分類碼）。請先到料件指定品類，或改選已指定品類的料件`
-    : `第 ${lineNo} 項「${itemName}」含稅單價 ${money(priceGrossBase ?? 0)} 已達列管門檻，到貨要建設備卡並編財產編號，但自由品名的品項沒有品類（拿不到資產分類碼）。請第 ${lineNo} 項改選已指定品類的料件`;
+export function directAssetNotCardMessage(lineNo: number, itemName: string, fulfilMode: string, preview: CardPreview): string | null {
+  if (fulfilMode !== "DIRECT_ASSET") return null;
+  if (!preview.known) return `第 ${lineNo} 項「${itemName}」要選「到貨直送門市」，但這個料件還沒有指定品類，無法確定要建設備卡。請先到料件指定品類，或改成「入總部庫存」`;
+  if (!preview.needs_card) return `第 ${lineNo} 項「${itemName}」不需要建設備卡（${preview.text.replace(/^預計：/, "")}），不能選「到貨直送門市」，請改成「入總部庫存」`;
+  return null;
 }
 
 /** 輸入單價 → 每基本單位含稅單價。priceMode INCL：輸入就是含稅單價；EXCL：未稅單價 x (1 + 稅率)。單位若為採購單位，除以換算率。 */

@@ -84,8 +84,13 @@ export function payMethodBoxes(method: string | null | undefined, platform?: str
 type BillLineIn = {
   id?: string; line_no?: number; store_id?: string | null; location_name?: string | null; expense_type?: string | null; billing_month?: string | null;
   due_date?: string | null; claim_total?: number | string | null; active?: boolean | null; service_period_start?: string | null; service_period_end?: string | null;
+  // 第一期 C 組：結構化的使用單位（送簽時快照的名稱）與費用類別；print_units 覆寫優先，沒有覆寫才用這裡，再沒有就用舊的預設。
+  usage_unit_label?: string | null; usage_note?: string | null; expense_category_name?: string | null;
 };
-type PurchaseLineIn = { line_no?: number; po_no?: string | null; claim_untaxed?: number | string | null; items?: Array<{ item_name?: string | null }> | null };
+type PurchaseLineIn = {
+  line_no?: number; po_no?: string | null; claim_untaxed?: number | string | null; items?: Array<{ item_name?: string | null }> | null;
+  usage_unit_label?: string | null; usage_note?: string | null; expense_category_name?: string | null;
+};
 type ExtraIn = {
   creator?: { name?: string | null; department?: string | null } | null;
   bill_lines?: Array<{ line_id: string; store_short_name?: string | null; store_name?: string | null; notes?: string | null }> | null;
@@ -125,6 +130,19 @@ export const payeeLabel = (pr: Pick<PrintPr, "payee_type" | "payee_name" | "paye
 const identifierWord = (t: string) => (t === "ELECTRICITY" ? "電號" : t === "WATER" ? "水號" : "用戶號碼");
 const expenseLabel = (t: string) => EXPENSE_TYPE_LABELS[t as ExpenseType] ?? t;
 const uniq = <T,>(xs: T[]) => Array.from(new Set(xs));
+/** 結構化使用單位的列印文字：同一組明細只有一個使用單位才用（含備註）；有多個不同單位時不猜，回空字串交給舊的預設。 */
+function structuredUnit(g: Array<{ usage_unit_label?: string | null; usage_note?: string | null }>): string {
+  const labels = uniq(g.map((l) => clean(l.usage_unit_label)).filter(Boolean));
+  if (labels.length !== 1 || g.some((l) => !clean(l.usage_unit_label))) return "";
+  const notes = uniq(g.map((l) => clean(l.usage_note)).filter(Boolean));
+  return notes.length ? `${labels[0]}（${notes.join("、")}）` : labels[0];
+}
+/** 申請事由後面接費用類別（預設事由才接；人工覆寫的事由不動；已經含類別名稱就不重複）。 */
+function withCategory(reason: string, g: Array<{ expense_category_name?: string | null }>): string {
+  const names = uniq(g.map((l) => clean(l.expense_category_name)).filter(Boolean));
+  if (!reason || !names.length || names.every((n) => reason.includes(n))) return reason;
+  return `${reason}（${names.join("、")}）`;
+}
 
 function utilityRows(pr: PrintPr, extra: ExtraIn, override: string): PaperRow[] {
   const lines = (pr.bill_lines || []).filter((l) => l.active !== false).slice().sort((a, b) => (a.line_no ?? 0) - (b.line_no ?? 0));
@@ -151,7 +169,10 @@ function utilityRows(pr: PrintPr, extra: ExtraIn, override: string): PaperRow[] 
       const period = paperPeriodsByType(g);
       if (period) reason += ` ${period}`;
     }
-    const def = notes.length ? `${unitName}（${notes.join("、")}）` : unitName;
+    // 帳單備註一律接在使用單位後面（舊行為）：結構化使用單位有值時用它的名稱當底，沒有就用舊的門市簡稱／據點名稱
+    const baseUnit = structuredUnit(g) || unitName;
+    const def = notes.length ? `${baseUnit}（${notes.join("、")}）` : baseUnit;
+    if (!override) reason = withCategory(reason, g);
     rows.push({ no: null, key: rowKey, unit: def, defaultUnit: def, reason, amount: g.reduce((s, l) => s + num(l.claim_total), 0), order: "" });
   }
   return rows;
@@ -171,7 +192,8 @@ function purchaseRows(pr: PrintPr, override: string): PaperRow[] {
   for (const [po, g] of Array.from(groups.entries())) {
     const names = uniq(g.flatMap((l) => (l.items || []).map((i) => clean(i.item_name))).filter(Boolean));
     const summary = names.length ? (names.length > 2 ? `${names.slice(0, 2).join("、")}等 ${names.length} 項` : names.join("、")) : "";
-    rows.push({ no: null, key: po || "_", unit: "", defaultUnit: "", reason: override || [po, summary].filter(Boolean).join(" "), amount: g.reduce((s, l) => s + num(l.claim_untaxed), 0), order: po });
+    const def = structuredUnit(g);
+    rows.push({ no: null, key: po || "_", unit: def, defaultUnit: def, reason: override || withCategory([po, summary].filter(Boolean).join(" "), g), amount: g.reduce((s, l) => s + num(l.claim_untaxed), 0), order: po });
   }
   return rows;
 }

@@ -70,29 +70,19 @@ export type Session = {
     editCampaigns: boolean;
     /** M7/M8 總務：服務中心入口、三種分類、料件、型號與架型、適用料件設定（規則見 lib/workspace/general-affairs/access.ts）。 */
     gaCenter: boolean;
-    gaEquipmentCategories: boolean;
-    gaFacilityCategories: boolean;
-    gaPartCategories: boolean;
     gaParts: boolean;
     gaPartCreate: boolean;
-    gaPartCompat: boolean;
-    gaEquipmentTemplates: boolean;
-    gaFacilityTemplates: boolean;
     /** 第 2 批：設備清冊、新增設備、貼標待辦、貼標複核。 */
     gaEquipment: boolean;
     gaEquipmentCreate: boolean;
     /** G08／G09：設施清冊、新增設施、保固頁、維修紀錄。 */
     gaFacilities: boolean;
-    gaFacilityCreate: boolean;
     gaEquipmentWarranties: boolean;
-    gaFacilityWarranties: boolean;
     gaEquipmentHistory: boolean;
-    gaFacilityHistory: boolean;
     gaOnboardingTasks: boolean;
     gaOnboardingReview: boolean;
     /** G10：QR 標籤列印。 */
     gaEquipmentLabels: boolean;
-    gaFacilityLabels: boolean;
     gaTransfers: boolean;
     gaOnboardingProgress: boolean;
     gaAssetImport: boolean;

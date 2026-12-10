@@ -65,7 +65,7 @@ export async function GET(_request: NextRequest) {
           maximum_stock_qty,
           part:ga_parts(
             id,
-            category_id,
+            item_category_id,
             name,
             part_code,
             brand,

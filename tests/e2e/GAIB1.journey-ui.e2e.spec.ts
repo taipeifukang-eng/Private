@@ -185,7 +185,9 @@ test('1. 預付款接力：含稅採購單（運費＋折價券）→ 下訂 →
     expect([Number(pre.amount_untaxed), Number(pre.tax_amount)]).toEqual([476, 24]); // round(500÷1.05)＝476
     await expectNoOverflow(clerk.page, '1.2 預付請款單（草稿）');
     await confirmAction(clerk.page, 'pe-submit');
-    await expect(vis(clerk.page, 'pe-status')).toHaveText('已送出');
+    await expect(vis(clerk.page, 'pe-status')).toHaveText('待送簽');
+    await confirmAction(clerk.page, 'pe-send-finance'); // 第一期 C 組：紙本送到財會後才能標已付款
+    await expect(vis(clerk.page, 'pe-status')).toHaveText('已送財會');
     expect(real(clerk.errors)).toEqual([]);
   } finally {
     await clerk.ctx.close();
@@ -252,6 +254,7 @@ test('1. 預付款接力：含稅採購單（運費＋折價券）→ 下訂 →
     await vis(clerk2.page, 'pe-search').fill(poNo);
     await expect(vis(clerk2.page, 'pe-cand-offset')).toContainText('$500');
     await vis(clerk2.page, 'pe-add-' + receiptNo).click();
+    await vis(clerk2.page, 'pe-line-unit').selectOption('STORE:' + (await stores()).VW001.id); // 第一期：每列選使用單位（費用類別預設設備採購）
     await expect(vis(clerk2.page, 'pe-line-offset')).toContainText('$500');
     await expect(vis(clerk2.page, 'pe-grand')).toContainText('600');
     await vis(clerk2.page, 'pe-notes').fill(tag('J1-差額'));
@@ -265,7 +268,9 @@ test('1. 預付款接力：含稅採購單（運費＋折價券）→ 下訂 →
     expect(Number(lines[0].prepay_offset)).toBe(500);
     await expectNoOverflow(clerk2.page, '1.5 一般請款單（扣預付核銷）');
     await confirmAction(clerk2.page, 'pe-submit');
-    await expect(vis(clerk2.page, 'pe-status')).toHaveText('已送出');
+    await expect(vis(clerk2.page, 'pe-status')).toHaveText('待送簽');
+    await confirmAction(clerk2.page, 'pe-send-finance'); // 第一期 C 組：紙本送到財會後才能標已付款
+    await expect(vis(clerk2.page, 'pe-status')).toHaveText('已送財會');
     expect(real(clerk2.errors)).toEqual([]);
   } finally {
     await clerk2.ctx.close();
@@ -304,14 +309,16 @@ test('2. 預付回復：已付款預付單作廢 → 核銷回復；登記退款
   const poC = await apiPo({}, [item(10, 100)]);
   const preC = (await post('ga45_clerk', '/payment-requests/prepay', { po_id: poC.id, amount: 600, notes: tag('J2-C'), idempotency_key: key() })).body.data;
   const subC = (await post('ga45_clerk', `/payment-requests/${preC.id}/actions`, { action: 'submit', expected_updated_at: preC.updated_at, idempotency_key: key() })).body.data;
-  await post('ga45_accountant', `/payment-requests/${preC.id}/actions`, { action: 'mark_paid', pay_method: 'TRANSFER', expected_updated_at: subC.updated_at, idempotency_key: key() });
+  const finC = (await post('ga45_accountant', `/payment-requests/${preC.id}/actions`, { action: 'send_finance', expected_updated_at: subC.updated_at, idempotency_key: key() })).body.data; // 第一期 C 組：先送財會才能標已付款
+  await post('ga45_accountant', `/payment-requests/${preC.id}/actions`, { action: 'mark_paid', pay_method: 'TRANSFER', expected_updated_at: finC.updated_at, idempotency_key: key() });
   await apiReceive(poC, 5);
   expect((await dbLedger(preC.id)).filter((g) => !g.reversed_at).map((g) => Number(g.amount))).toEqual([525]);
   // 採購單 D：預付 400（已付款），沒有到貨
   const poD = await apiPo({}, [item(10, 100)]);
   const preD = (await post('ga45_clerk', '/payment-requests/prepay', { po_id: poD.id, amount: 400, notes: tag('J2-D'), idempotency_key: key() })).body.data;
   const subD = (await post('ga45_clerk', `/payment-requests/${preD.id}/actions`, { action: 'submit', expected_updated_at: preD.updated_at, idempotency_key: key() })).body.data;
-  await post('ga45_accountant', `/payment-requests/${preD.id}/actions`, { action: 'mark_paid', pay_method: 'TRANSFER', expected_updated_at: subD.updated_at, idempotency_key: key() });
+  const finD = (await post('ga45_accountant', `/payment-requests/${preD.id}/actions`, { action: 'send_finance', expected_updated_at: subD.updated_at, idempotency_key: key() })).body.data; // 第一期 C 組：先送財會才能標已付款
+  await post('ga45_accountant', `/payment-requests/${preD.id}/actions`, { action: 'mark_paid', pay_method: 'TRANSFER', expected_updated_at: finD.updated_at, idempotency_key: key() });
   const clerk = await open(browser, 'ga45_clerk');
   try {
     await openGaCenter(clerk.page);
@@ -370,6 +377,7 @@ test('3. 同仁代墊採購：選同仁 → 同仁尚未登錄帳戶送出被擋
     await vis(clerk.page, 'new-pr').click();
     await vis(clerk.page, 'pe-search').fill(po.po_no);
     await vis(clerk.page, 'pe-add-' + rc.receipt.receipt_no).click();
+    await vis(clerk.page, 'pe-line-unit').selectOption('STORE:' + (await stores()).VW001.id); // 第一期：每列選使用單位（費用類別預設設備採購）
     await vis(clerk.page, 'pe-notes').fill(tag('J3-代墊'));
     await vis(clerk.page, 'pe-payee-employee').check();
     await vis(clerk.page, 'pe-payee-search').fill('GAUP nobody');
@@ -427,7 +435,9 @@ test('3. 同仁代墊採購：選同仁 → 同仁尚未登錄帳戶送出被擋
     await vis(clerk2.page, 'pe-refresh-bank').click();
     await expect(vis(clerk2.page, 'pe-payee-masked').or(vis(clerk2.page, 'pe-payee-account'))).toBeVisible();
     await confirmAction(clerk2.page, 'pe-submit');
-    await expect(vis(clerk2.page, 'pe-status')).toHaveText('已送出');
+    await expect(vis(clerk2.page, 'pe-status')).toHaveText('待送簽');
+    await confirmAction(clerk2.page, 'pe-send-finance'); // 第一期 C 組：紙本送到財會後才能標已付款
+    await expect(vis(clerk2.page, 'pe-status')).toHaveText('已送財會');
     expect(real(clerk2.errors)).toEqual([]);
   } finally {
     await clerk2.ctx.close();
@@ -465,7 +475,8 @@ test('3. 同仁代墊採購：選同仁 → 同仁尚未登錄帳戶送出被擋
   const po2 = await apiPo({}, [item(2, 100)]);
   const rc2 = await apiReceive(po2, 2);
   const self = (await post('ga45_clerk', '/payment-requests', { vendor_id: vendor.id, lines: [{ receipt_id: rc2.receipt.id }], payee_type: 'EMPLOYEE', payee_profile_id: users.ga45_accountant.id, notes: tag('J3-自己'), idempotency_key: key() })).body.data;
-  await post('ga45_clerk', `/payment-requests/${self.id}/actions`, { action: 'submit', expected_updated_at: self.updated_at, idempotency_key: key() });
+  const selfSub = await post('ga45_clerk', `/payment-requests/${self.id}/actions`, { action: 'submit', expected_updated_at: self.updated_at, idempotency_key: key() });
+  await post('ga45_clerk', `/payment-requests/${self.id}/actions`, { action: 'send_finance', expected_updated_at: selfSub.body.data.updated_at, idempotency_key: key() });
   const acc3 = await open(browser, 'ga45_accountant');
   try {
     await openGaCenter(acc3.page);
@@ -473,7 +484,7 @@ test('3. 同仁代墊採購：選同仁 → 同仁尚未登錄帳戶送出被擋
     await vis(acc3.page, 'pe-paid').click();
     await vis(acc3.page, 'act-confirm').click();
     await expect(vis(acc3.page, 'act-error')).toContainText('自己核付自己');
-    expect((await dbPr(tag('J3-自己'))).status).toBe('SUBMITTED');
+    expect((await dbPr(tag('J3-自己'))).status).toBe('SENT_TO_FINANCE');
     expect(real(acc3.errors)).toEqual([]);
   } finally {
     await acc3.ctx.close();
@@ -514,7 +525,7 @@ test('4. 同仁代墊水電：總務選同仁 → 送出（帳單自動標已繳
     await vis(clerk.page, 'pu-refresh-bank').click(); // 抓取同仁已登錄的匯款帳戶快照
     await expect(vis(clerk.page, 'pu-payee-account').or(vis(clerk.page, 'pu-payee-masked'))).toBeVisible();
     await confirmAction(clerk.page, 'pu-submit');
-    await expect(vis(clerk.page, 'pu-status')).toHaveText('已送出');
+    await expect(vis(clerk.page, 'pu-status')).toHaveText('待送簽');
     expect((await dbBill()).paid_at).not.toBeNull(); // 帳單自動標已繳
     expect(real(clerk.errors)).toEqual([]);
   } finally {
@@ -528,7 +539,7 @@ test('4. 同仁代墊水電：總務選同仁 → 送出（帳單自動標已繳
     await expect(vis(acc.page, 'pu-payee-account')).toContainText('555-444-333222');
     await expectNoOverflow(acc.page, '4.2 會計看水電代墊請款單');
     await confirmAction(acc.page, 'pu-return', { reason: 'J4 金額要再確認' });
-    await expect(vis(acc.page, 'pu-status')).toHaveText('草稿');
+    await expect(vis(acc.page, 'pu-status')).toHaveText('退回補件');
     expect((await dbBill()).paid_at).toBeNull(); // 退回：自動標記的帳單回待繳
   } finally {
     await acc.ctx.close();
@@ -539,8 +550,8 @@ test('4. 同仁代墊水電：總務選同仁 → 送出（帳單自動標已繳
     await openPr(clerk2.page, prNo);
     await expect(vis(clerk2.page, 'pu-returned')).toContainText('金額要再確認');
     await expect(vis(clerk2.page, 'pu-payee-employee')).toBeChecked();
-    await confirmAction(clerk2.page, 'pu-submit');
-    await expect(vis(clerk2.page, 'pu-status')).toHaveText('已送出');
+    await confirmAction(clerk2.page, 'pu-resubmit');
+    await expect(vis(clerk2.page, 'pu-status')).toHaveText('待送簽');
     expect((await dbBill()).paid_at).not.toBeNull();
   } finally {
     await clerk2.ctx.close();
@@ -549,6 +560,8 @@ test('4. 同仁代墊水電：總務選同仁 → 送出（帳單自動標已繳
   try {
     await openGaCenter(acc2.page);
     await openPr(acc2.page, prNo);
+    await confirmAction(acc2.page, 'pu-send-finance'); // 第一期 C 組：先送財會才能標已付款
+    await expect(vis(acc2.page, 'pu-status')).toHaveText('已送財會');
     await vis(acc2.page, 'pu-paid').click();
     expect(await dlg(acc2.page).getByTestId('act-method').locator('option').allTextContents()).toEqual(['轉帳', '現金', '支票']);
     await vis(acc2.page, 'act-confirm').click();
@@ -622,6 +635,7 @@ test('5. 多家抬頭與付款方式：請款設定新增兩家假公司並換�
     await vis(clerk2.page, 'new-pr').click();
     await vis(clerk2.page, 'pe-search').fill(po.po_no);
     await vis(clerk2.page, 'pe-add-' + rc.receipt.receipt_no).click();
+    await vis(clerk2.page, 'pe-line-unit').selectOption('STORE:' + (await stores()).VW001.id); // 第一期：每列選使用單位（費用類別預設設備採購）
     await vis(clerk2.page, 'pe-notes').fill(tag('J5-卡'));
     await vis(clerk2.page, 'pe-buyer').selectOption(rowY.id);
     await vis(clerk2.page, 'pe-save').click();
@@ -629,7 +643,9 @@ test('5. 多家抬頭與付款方式：請款設定新增兩家假公司並換�
     prNo = await prNoOnPage(clerk2.page);
     expect((await dbPr(tag('J5-卡'))).buyer_company_id).toBe(rowY.id);
     await confirmAction(clerk2.page, 'pe-submit');
-    await expect(vis(clerk2.page, 'pe-status')).toHaveText('已送出');
+    await expect(vis(clerk2.page, 'pe-status')).toHaveText('待送簽');
+    await confirmAction(clerk2.page, 'pe-send-finance'); // 第一期 C 組：紙本送到財會後才能標已付款
+    await expect(vis(clerk2.page, 'pe-status')).toHaveText('已送財會');
     const sent = await dbPr(tag('J5-卡'));
     expect([sent.buyer_title_snapshot, sent.buyer_tax_id_snapshot]).toEqual([cy.name, cy.tax_id]); // 送出時凍結抬頭快照
     expect(real(clerk2.errors)).toEqual([]);

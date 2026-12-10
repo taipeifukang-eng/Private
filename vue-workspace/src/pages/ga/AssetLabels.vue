@@ -10,14 +10,14 @@ import { countLabelGroups, labelGroupOf, LABEL_GROUP_LABELS, type LabelGroup } f
 import { useDebounced, useGaGuard, useLatest } from "../../lib/ga";
 import type { WorkTab } from "../../stores";
 
-// G10 QR 標籤列印（設備與設施共用，依頁籤 kind 區分）。版型沿用舊版 60 x 25 mm、一張一頁。
+// G10 QR 標籤列印（設備卡，含設施＝管理分類 07）。版型沿用舊版 60 x 25 mm、一張一頁。
 // Q9：QR 網址的網域由伺服端環境設定決定（不取瀏覽器網址）；非正式環境標籤加「測試」浮水印；已報廢／退役／刪除者排除並說明；
 //     沒有編號仍可印但警告；單次上限 300 張，超過請依門市或分類分批。
 const props = defineProps<{ tab: WorkTab }>();
 const allowed = useGaGuard(props.tab);
-const isFacility = computed(() => props.tab.kind === "ga-facility-labels");
-const noun = computed(() => (isFacility.value ? "設施" : "設備"));
-const type = computed(() => (isFacility.value ? "facility" : "equipment"));
+// 設施（07）併入設備卡：設施標籤入口已併進設備標籤列印，這裡只剩設備（含設施卡；可用管理分類篩選）。
+const noun = computed(() => "設備");
+const type = computed(() => "equipment");
 type Excluded = { id: string; name: string; reason: string; message: string };
 type Res = { items: LabelItem[]; excluded: Excluded[]; excludedTotal: number; watermark: boolean; baseUrl: string; limit: number; truncated: boolean; matched: number; noCodeCount: number };
 
@@ -32,9 +32,7 @@ const loading = ref(false);
 const error = ref("");
 const notice = ref("");
 const latest = useLatest();
-const statuses = computed(() => (isFacility.value
-  ? [["ACTIVE", "使用中"], ["PARTIALLY_DAMAGED", "部分損壞"], ["OUT_OF_SERVICE", "停用中"], ["UNDER_RENOVATION", "整修中"]]
-  : [["ACTIVE", "使用中"], ["SPARE", "備品"], ["TEMPORARILY_STOPPED", "暫停使用"], ["RETIRED", "退役"]]) as [string, string][]);
+const statuses = computed(() => [["ACTIVE", "使用中"], ["IN_STOCK", "庫存中"], ["SPARE", "備品"], ["TEMPORARILY_STOPPED", "暫停使用"], ["RETIRED", "退役"]] as [string, string][]);
 
 async function load() {
   if (!allowed.value) return;
@@ -70,7 +68,7 @@ onMounted(load);
 
 // 品類標籤規格（大標／小標／存放處標籤／舊式）：不同尺寸不能在同一次列印，先挑一種再列印；只有一種時自動就是那一種。
 const group = ref<"" | LabelGroup>("");
-const groups = computed(() => (isFacility.value ? [] : countLabelGroups(data.value?.items || [])));
+const groups = computed(() => countLabelGroups(data.value?.items || []));
 const shownItems = computed(() => (group.value ? (data.value?.items || []).filter((i) => labelGroupOf(i.labelSpec) === group.value) : data.value?.items || []));
 const mixed = computed(() => !group.value && groups.value.length > 1);
 const printItems = computed(() => (mixed.value ? [] : shownItems.value));
@@ -87,7 +85,7 @@ function print() {
   }
   w.document.open();
   const g = printGroup.value;
-  w.document.write(g === "LEGACY" || isFacility.value ? buildPrintDocument(printItems.value, { watermark: data.value!.watermark, noun: noun.value }) : buildSpecPrintDocument(printItems.value, g, { watermark: data.value!.watermark }));
+  w.document.write(g === "LEGACY" ? buildPrintDocument(printItems.value, { watermark: data.value!.watermark, noun: noun.value }) : buildSpecPrintDocument(printItems.value, g, { watermark: data.value!.watermark }));
   w.document.close();
   w.focus();
   // 等 QR 圖載入完成再開列印視窗。

@@ -7,13 +7,13 @@ import { formatDate } from "../../lib/ga-assets";
 import { useDebounced, useGaGuard, useLatest } from "../../lib/ga";
 import type { WorkTab } from "../../stores";
 
-// G09 設備／設施維修紀錄（Q11）：改讀新版「報修類」需求單與其工單，伺服端分頁與精確筆數（舊版只載入前 100 筆再在瀏覽器過濾）。
+// G09 設備維修紀錄（Q11；含設施卡）：改讀新版「報修類」需求單與其工單，伺服端分頁與精確筆數（舊版只載入前 100 筆再在瀏覽器過濾）。
 // 兩個分頁：逐筆紀錄、每台修過幾次。總務看全部；店長只看自己門市，且看不到處理人姓名（由資料庫函式判斷）。
 const props = defineProps<{ tab: WorkTab }>();
 const allowed = useGaGuard(props.tab);
-const isFacility = computed(() => props.tab.kind === "ga-facility-history");
-const noun = computed(() => (isFacility.value ? "設施" : "設備"));
-const type = computed(() => (isFacility.value ? "facility" : "equipment"));
+// 整併第二批：設施（管理分類 07）併入設備卡，設施維修紀錄入口（ga-facility-history）與設備維修紀錄開同一份資料。
+const noun = computed(() => "設備");
+const type = computed(() => "equipment");
 
 const MAIN_STATUS: Record<string, string> = {
   PENDING_INTAKE: "待受理", WAITING_STORE_SUPPLEMENT: "待門市補充", WAITING_GA_REVIEW: "待總務審核", ACCEPTED: "已受理", IN_PROGRESS: "處理中",

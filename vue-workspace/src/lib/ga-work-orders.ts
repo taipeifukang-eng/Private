@@ -8,7 +8,7 @@ export type WoRow = {
   reported_by: string | null; reporter_name: string | null; reported_at: string; contact_name: string | null; contact_phone: string | null;
   issue_type: string | null; resource_type: string | null; category_id: string | null; category_name: string | null;
   source: "REQUEST" | "LEGACY"; ga_service_request_id: string | null; request_no: string | null; request_status: string | null; request_public_progress: string | null;
-  equipment_name?: string | null; facility_name?: string | null; focus: WoFocus;
+  equipment_name?: string | null; focus: WoFocus;
   accepted_at: string | null; completed_at: string | null; completion_requested_at: string | null; unresolved_reason: string | null;
   completion_method: string | null; completion_method_label: string | null; created_at: string; updated_at: string;
   assignee_name?: string | null; handling_method?: string | null; vendor_id?: string | null;

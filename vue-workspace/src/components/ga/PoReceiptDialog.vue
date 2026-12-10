@@ -5,19 +5,19 @@ import Modal from "../Modal.vue";
 import PoPicker from "./PoPicker.vue";
 import { FULFIL_TEXT, newKey, num, orderedDay, taipeiToday, type PoDetail, type Receiving } from "../../lib/ga-purchase";
 import type { CardPreview } from "../../../../lib/workspace/general-affairs/po-card-rules";
-import { receiptLineProblem } from "../../../../lib/workspace/general-affairs/purchase-receipt-rules";
+import { duplicateSerials, MAX_CARDS_PER_RECEIPT, receiptLineProblem } from "../../../../lib/workspace/general-affairs/purchase-receipt-rules";
 
-// 登錄到貨（D12 到貨與驗入合併一步）：登錄的同時驗入，入庫存的品項立刻增加總部倉庫存，直接建設備的品項直接建立設備送門市。
+// 登錄到貨（D12 到貨與驗入合併一步）：登錄的同時驗入。整併第二批：要建設備卡的品項（依品號品類與單價判斷）驗入即建卡——入庫的卡掛收貨倉庫（庫存中），到貨直送門市的卡掛門市（使用中）；不建卡的入庫品項照舊增加總部倉庫存。
 // 到貨量不得超過剩餘可收量（D13）；破損或拒收要填原因（分批到貨不用）；改收貨位置或改收替代料要填變更原因（D3）。送出時帶固定識別，重送不會重複入帳。
 const props = defineProps<{ order: PoDetail; receiving: Receiving; cardPreview?: Record<string, CardPreview> }>();
-const emit = defineEmits<{ close: []; done: [{ order: PoDetail; receiving: Receiving; replay: boolean }] }>();
-type Line = { po_item_id: string; on: boolean; delivered: string; accepted: string; reason: string; change: boolean; location_id: string; part_id: string; change_reason: string };
+const emit = defineEmits<{ close: []; done: [{ order: PoDetail; receiving: Receiving; replay: boolean; data: any; cards_created: number }] }>();
+type Line = { po_item_id: string; on: boolean; delivered: string; accepted: string; reason: string; change: boolean; location_id: string; part_id: string; change_reason: string; serials: string };
 const rowsInfo = computed(() => props.receiving.items.filter((i) => i.remaining_qty > 0));
 // ga-improve-b1 G3：還沒併入任何進貨單的調整列（運費、折扣等）會由第一張「品項金額加調整列大於 0」的進貨單承接；G1：已預付的採購單，驗入時自動核銷預付款。
 const pendingAdj = computed(() => (props.order.adjustments || []).filter((a) => !a.receipt_no));
 const adjText = computed(() => pendingAdj.value.map((a) => `${a.label} ${a.amount > 0 ? "+" : "−"}${Math.abs(a.amount).toLocaleString("en-US")}`).join("、"));
 const prepayBalance = computed(() => Number(props.order.prepay?.balance || 0));
-const lines = reactive<Line[]>(rowsInfo.value.map((i) => ({ po_item_id: i.po_item_id, on: true, delivered: String(i.remaining_qty), accepted: String(i.remaining_qty), reason: "", change: false, location_id: "", part_id: "", change_reason: "" })));
+const lines = reactive<Line[]>(rowsInfo.value.map((i) => ({ po_item_id: i.po_item_id, on: true, delivered: String(i.remaining_qty), accepted: String(i.remaining_qty), reason: "", change: false, location_id: "", part_id: "", change_reason: "", serials: "" })));
 const header = reactive({ received_date: taipeiToday(), delivery_note_no: "", notes: "" });
 // F1：到貨日不可早於「實際下訂日」（補登的下訂日可早於採購單建立日；舊單退回下訂事件日期）。伺服端與資料庫是最終把關。
 const orderDay = computed(() => orderedDay(props.order));
@@ -27,6 +27,17 @@ const error = ref("");
 const info = (id: string) => props.receiving.items.find((i) => i.po_item_id === id)!;
 const poItem = (id: string) => props.order.items.find((i) => i.id === id)!;
 function onDelivered(l: Line) { l.accepted = l.delivered; }
+const needsCard = (id: string) => !!cardPreview_(id)?.needs_card;
+function cardPreview_(id: string) { return props.cardPreview?.[id]; }
+/** 這一列驗入後預計建幾張卡（驗入量換算基本單位後的整數；與資料庫相同每個基本單位一張）。 */
+function cardCount(l: Line): number {
+  if (!needsCard(l.po_item_id)) return 0;
+  const it = poItem(l.po_item_id);
+  const accepted = l.accepted === "" ? Number(l.delivered) : Number(l.accepted);
+  if (!Number.isFinite(accepted) || !(it.quantity > 0)) return 0;
+  return Math.floor((accepted * (it.quantity_base / it.quantity)) + 1e-9);
+}
+const serialList = (l: Line) => l.serials.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
 function problem(l: Line): string {
   if (!l.on) return "";
   const i = info(l.po_item_id);
@@ -38,7 +49,15 @@ function problem(l: Line): string {
     { po_item_id: l.po_item_id, delivered_qty: delivered, accepted_qty: accepted, reason: l.reason.trim() || null, location_id: l.change && l.location_id ? l.location_id : null, received_part_id: l.change && l.part_id ? l.part_id : null, change_reason: l.change_reason.trim() || null },
     { item_name: i.item_name, ordered_qty: i.quantity, received_qty: i.received_qty, fulfil_mode: i.fulfil_mode as any, po_location_id: props.order.receiving_location_id, po_part_id: it.part_id },
   );
-  return p ? p.message : "";
+  if (p) return p.message;
+  const n = cardCount(l);
+  if (n > MAX_CARDS_PER_RECEIPT) return `「${i.item_name}」一次最多建 ${MAX_CARDS_PER_RECEIPT} 張設備卡，請分批到貨`;
+  if (n > 0 && !Number.isInteger(Number(l.accepted === "" ? l.delivered : l.accepted) * (it.quantity_base / it.quantity))) return `「${i.item_name}」要建設備卡，驗入量必須是整數（每張卡一個）`;
+  const sl = serialList(l);
+  if (sl.length > n) return `「${i.item_name}」序號有 ${sl.length} 個，超過要建的卡數 ${n}`;
+  const dup = duplicateSerials(sl);
+  if (dup.length) return `「${i.item_name}」序號重複：${dup.join("、")}`;
+  return "";
 }
 const picked = computed(() => lines.filter((l) => l.on));
 async function submit() {
@@ -59,11 +78,12 @@ async function submit() {
         lines: picked.value.map((l) => ({
           po_item_id: l.po_item_id, delivered_qty: Number(l.delivered), accepted_qty: l.accepted === "" ? Number(l.delivered) : Number(l.accepted), reason: l.reason.trim() || undefined,
           location_id: l.change && l.location_id ? l.location_id : undefined, received_part_id: l.change && l.part_id ? l.part_id : undefined, change_reason: l.change && l.change_reason.trim() ? l.change_reason.trim() : undefined,
+          serials: needsCard(l.po_item_id) && serialList(l).length ? serialList(l) : undefined,
         })),
         idempotency_key: key.value,
       }),
     });
-    emit("done", { order: res.order, receiving: res.receiving, replay: !!res.replay });
+    emit("done", { order: res.order, receiving: res.receiving, replay: !!res.replay, data: res.data, cards_created: Number(res.cards_created ?? 0) });
   } catch (e) {
     if ((e as any)?.data?.code === "IDEMPOTENCY_CONFLICT") key.value = newKey();
     error.value = (e as Error).message;
@@ -76,7 +96,7 @@ async function submit() {
 <template>
   <Modal :title="`登錄到貨　${order.po_no}`" :busy="busy" wide @cancel="emit('close')">
     <form class="rc" data-testid="receipt-form" @submit.prevent="submit">
-      <p class="muted">登錄到貨的同時就是驗入：入庫存的品項會立刻增加總部倉庫存。到貨量不能超過剩餘可收量；有破損或拒收要填原因，分批到貨不用填。</p>
+      <p class="muted">登錄到貨的同時就是驗入：不建卡的入庫品項會立刻增加總部倉庫存；要建設備卡的品項（例如印表機、電腦）驗入即建卡，每個一張，入庫的卡掛在收貨倉庫、狀態「庫存中」。到貨量不能超過剩餘可收量；有破損或拒收要填原因，分批到貨不用填。</p>
       <p v-if="pendingAdj.length" class="notice" role="status" data-testid="rc-adj-note">本次進貨單會併入調整列：{{ adjText }}（若本次品項金額加調整列合計不大於 0，會延後到下一張進貨單）。</p>
       <p v-if="prepayBalance > 0" class="notice" role="status" data-testid="rc-prepay-note">這張採購單還有預付款餘額 NT$ {{ prepayBalance.toLocaleString("en-US") }}，驗入後系統會自動核銷在這張進貨單上，之後一般請款只請差額。</p>
       <div class="rc-head">
@@ -90,6 +110,7 @@ async function submit() {
           <p class="muted">{{ FULFIL_TEXT[info(l.po_item_id).fulfil_mode] }}；訂購 {{ num(info(l.po_item_id).quantity) }} {{ info(l.po_item_id).unit }}，已驗入 {{ num(info(l.po_item_id).received_qty) }}，剩餘可收 <strong data-testid="rc-remaining">{{ num(info(l.po_item_id).remaining_qty) }}</strong></p>
           <p v-if="cardPreview?.[l.po_item_id] && info(l.po_item_id).fulfil_mode !== 'NO_STOCK'" class="muted" :data-testid="'rc-card-hint-' + idx">{{ cardPreview[l.po_item_id].text }}</p>
           <template v-if="l.on">
+            <p v-if="needsCard(l.po_item_id)" class="muted" :data-testid="'rc-card-count-' + idx">驗入後預計建立 <strong>{{ cardCount(l) }}</strong> 張設備卡{{ info(l.po_item_id).fulfil_mode === 'DIRECT_ASSET' ? '（直接掛送往的門市，狀態使用中）' : '（掛收貨倉庫，狀態庫存中，貼標後再由需求單選卡出庫）' }}。</p>
             <div class="rc-nums">
               <label>到貨量<input v-model="l.delivered" inputmode="decimal" :data-testid="'rc-delivered-' + idx" @input="onDelivered(l)" /></label>
               <label>驗入量（破損拒收的不算）<input v-model="l.accepted" inputmode="decimal" :data-testid="'rc-accepted-' + idx" /></label>
@@ -103,6 +124,9 @@ async function submit() {
                 <label>變更原因（必填）<input v-model="l.change_reason" maxlength="200" :data-testid="'rc-change-reason-' + idx" /></label>
               </div>
             </template>
+            <label v-if="needsCard(l.po_item_id)" class="rc-serials">序號（選填，一行一個，依序給各張卡；庫存中的卡可以先不填，直送門市而且品類要序號的必填）
+              <textarea v-model="l.serials" rows="3" :data-testid="'rc-serials-' + idx" />
+            </label>
             <p v-if="problem(l)" class="field-error" role="alert" :data-testid="'rc-problem-' + idx">{{ problem(l) }}</p>
           </template>
         </li>
@@ -129,6 +153,8 @@ async function submit() {
 .rc-nums { display: flex; flex-wrap: wrap; gap: 10px; }
 .rc-nums input { max-width: 140px; }
 .rc-nums .grow input { max-width: none; }
+.rc-serials { display: grid; gap: 4px; min-width: 0; }
+.rc-serials textarea { width: 100%; box-sizing: border-box; }
 .rc-pick, .rc-check { display: flex; gap: 8px; align-items: center; }
 .rc-change { display: grid; gap: 8px; border-left: 3px solid var(--line); padding-left: 10px; }
 @media (max-width: 700px) { .rc-nums input { max-width: none; } .dialog-actions button { min-height: 44px; } }

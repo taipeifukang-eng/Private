@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { expandGroup, openGaSide, shell } from './g01-ui';
 
 // G12 頁面測試共用：從總務側欄進入庫存頁（有權限的人在「庫存管理」群組底下；只有門市名單身分的人舊側欄不列，入口補在最上層，所以先看群組在不在）。
-export async function invNavTo(page: Page, label: '庫存總覽' | '庫存流水' | '庫存位置' | '調撥與收貨') {
+export async function invNavTo(page: Page, label: '庫存總覽' | '庫存流水' | '庫存位置' | '庫存調撥與收貨') {
   await openGaSide(page);
   const side = shell(page).locator('aside');
   if (await side.getByRole('button', { name: '庫存管理', exact: true }).count()) await expandGroup(page, '庫存管理');

@@ -2,21 +2,23 @@
 import { computed, onMounted, ref } from "vue";
 import { api, ApiError } from "../../api";
 import Modal from "../Modal.vue";
-import PoDispatchDialog from "./PoDispatchDialog.vue";
+import PayLightBadge from "./PayLightBadge.vue";
 import PoPaymentPanel from "./PoPaymentPanel.vue";
 import PoReceiptDialog from "./PoReceiptDialog.vue";
 import PrepayCreateDialog from "./PrepayCreateDialog.vue";
 import { useSession } from "../../stores";
 import { openGaPage } from "../../lib/ga";
 import { fmtTime } from "../../lib/ga-inventory-stock";
-import { FULFIL_TEXT, PO_STATUS_LABEL, dateText, eventText, money, newKey, num, orderBackfilled, orderedDay, visibleActions, type DispatchView, type PoDetail, type Receiving } from "../../lib/ga-purchase";
+import { FULFIL_TEXT, PO_STATUS_LABEL, dateText, eventText, money, newKey, num, orderBackfilled, orderedDay, visibleActions, CARD_STATUS_TEXT, type DispatchView, type PoDetail, type ReceiptCard, type Receiving } from "../../lib/ga-purchase";
 import { backdateRange, isBackfilled, validateOrderedOn } from "../../../../lib/workspace/general-affairs/backdate-rules";
 import type { CardPreview } from "../../../../lib/workspace/general-affairs/po-card-rules";
 import { receiptVoidBlock } from "../../../../lib/workspace/general-affairs/purchase-receipt-rules";
 import { ADJ_KIND_LABELS, PLACE_ORDER_NO_STOCK_HINT, PO_ACTION_LABEL, PRICE_MODE_LABELS, reasonRequired, type PoAction } from "../../../../lib/workspace/general-affairs/purchase-order-rules";
+// 請款單狀態文字一律用請款規則檔匯出的常數（六狀態由 C 組維護），這裡不寫狀態字串
+import { PR_STATUS_LABELS } from "../../../../lib/workspace/general-affairs/payment-request-rules";
 
 // 採購單詳情與處理（清單頁與待簽核頁共用）：品項、金額、核准資訊、時間軸（每步操作人與時間，D11）、進貨紀錄、配發紀錄，
-// 以及送核准、撤回、核准、駁回（須原因）、撤回核准、下訂、取消、短收結案、結案、登錄到貨、配發。按鈕依伺服端算好的 abilities 顯示；缺權限會說清楚缺哪個。
+// 以及送核准、撤回、核准、駁回（須原因）、撤回核准、下訂、取消、短收結案、結案、登錄到貨（驗入即建設備卡）。舊單的配發紀錄只供唯讀檢視，配發功能已停用。按鈕依伺服端算好的 abilities 顯示；缺權限會說清楚缺哪個。
 const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ close: []; changed: [] }>();
 // 第 4.5 批：「發票與請款」分頁（金額與入口只給有請款檢視／管理權限者，與資料庫語意相同；管理員沒掛權限不顯示）。
@@ -44,7 +46,7 @@ const stale = ref(false);
 // F2：下訂前若有「不入庫」品項且採購單連結需求單，確認面板內提醒一次（不擋下訂）。
 const placeOrderHint = PLACE_ORDER_NO_STOCK_HINT;
 const showNoStockHint = computed(() => !!po.value && action.value === "place_order" && po.value.items.some((i) => i.fulfil_mode === "NO_STOCK") && (!!po.value.source_request_id || po.value.items.some((i) => !!i.request_id)));
-const panel = ref<"" | "action" | "receipt" | "dispatch" | "voidReceipt" | "prepay">("");
+const panel = ref<"" | "action" | "receipt" | "voidReceipt" | "prepay">("");
 // ga-improve-b1：登錄憑證連結只給「還沒連發票、還沒被已付款請款（含預付核銷）使用」的進貨單，口徑與「發票與請款」分頁一致。
 const voucherOpen = (r: Receiving["receipts"][number]) => !!canPayManage.value && showPay.value && !r.voided_at && r.voucher_status !== "LINKED" && !r.has_paid_claim;
 // G1：已下訂（已下訂或部分到貨）且有請款管理權限者可新增預付請款。
@@ -57,9 +59,9 @@ const voidReason = ref("");
 const voidError = ref("");
 const voidKey = ref(newKey());
 const canVoidReceipt = computed(() => !!po.value && a.value?.problem === "" && ["ORDERED", "PARTIALLY_RECEIVED", "RECEIVED"].includes(po.value.status));
-// 前端預判：已配發成設備、驗入時直接建立設備的進貨不顯示作廢按鈕（其餘條件由伺服端判斷並說明）。
+// 前端預判：已建設備卡、已配發成設備（舊單）的進貨不顯示作廢按鈕（本批已建卡的進貨不能作廢；其餘條件由伺服端判斷並說明）。
 const voidable = (r: Receiving["receipts"][number]) =>
-  canVoidReceipt.value && !receiptVoidBlock({ poStatus: po.value?.status || "", voided: !!r.voided_at, dispatchedQty: r.items.reduce((s, i) => s + Number(i.dispatched_qty || 0), 0), directAssetAccepted: r.items.some((i) => i.fulfil_mode === "DIRECT_ASSET" && Number(i.accepted_qty) > 0) });
+  canVoidReceipt.value && !receiptVoidBlock({ poStatus: po.value?.status || "", voided: !!r.voided_at, dispatchedQty: r.items.reduce((s, i) => s + Number(i.dispatched_qty || 0), 0), directAssetAccepted: r.items.some((i) => i.fulfil_mode === "DIRECT_ASSET" && Number(i.accepted_qty) > 0), cardCount: r.items.reduce((s, i) => s + (i.equipment?.length || 0), 0) });
 function startVoid(r: Receiving["receipts"][number]) { voidTarget.value = r; voidReason.value = ""; voidError.value = ""; voidKey.value = newKey(); panel.value = "voidReceipt"; }
 async function submitVoid() {
   if (busy.value || !po.value || !voidTarget.value) return;
@@ -90,12 +92,17 @@ const orderedOn = ref("");
 const orderedRange = backdateRange();
 const formError = ref("");
 
+// 第一期 B 組：請款燈號（有請款檢視／管理權限才有）
+const payLight = ref<{ pay_light: string; has_returned_request: boolean; received_total: number; claimed_total: number } | null>(null);
+const payLightHint = computed(() => payLight.value ? `驗入含稅 ${money(payLight.value.received_total)}，有效請款累計 ${money(payLight.value.claimed_total)}` : "");
+
 async function load() {
   loading.value = true;
   error.value = "";
   try {
-    const res = await api<{ data: PoDetail; receiving: Receiving; card_preview?: Record<string, CardPreview> }>(`general-affairs/purchase-orders/${props.id}`);
+    const res = await api<{ data: PoDetail; receiving: Receiving; card_preview?: Record<string, CardPreview>; pay_light?: { pay_light: string; has_returned_request: boolean; received_total: number; claimed_total: number } }>(`general-affairs/purchase-orders/${props.id}`);
     po.value = res.data;
+    payLight.value = res.pay_light ?? null;
     cardPreview.value = res.card_preview || {};
     receiving.value = res.receiving;
     stale.value = false;
@@ -109,7 +116,6 @@ onMounted(load);
 
 const a = computed(() => po.value?.abilities);
 const canReceive = computed(() => !!po.value && a.value?.problem === "" && ["ORDERED", "PARTIALLY_RECEIVED"].includes(po.value.status) && !!receiving.value?.items.some((i) => i.remaining_qty > 0));
-const canDispatch = computed(() => !!po.value && a.value?.problem === "" && !["DRAFT", "PENDING_APPROVAL", "APPROVED", "CANCELED"].includes(po.value.status) && !!receiving.value?.items.some((i) => i.fulfil_mode === "STOCK" && i.dispatchable_base > 0));
 const available = computed(() => (po.value ? (visibleActions(po.value) as PoAction[]) : []));
 const needReason = computed(() => !!po.value && reasonRequired(action.value, po.value.status));
 const NOTE_LABEL: Record<string, string> = { reject: "駁回原因（必填）", revoke_approval: "撤回核准的原因（必填）", short_close: "短收結案的原因（必填）", cancel: "取消原因", approve: "核准備註（選填）" };
@@ -137,19 +143,17 @@ async function submitAction() {
     busy.value = false;
   }
 }
-async function onReceipt(r: { order: PoDetail; receiving: Receiving; replay: boolean }) {
+// 驗收完成：顯示這次建了幾張設備卡與財產編號（卡由資料庫依品號建立；入庫的卡掛倉庫、直送門市的卡掛門市）。
+const createdCards = ref<ReceiptCard[]>([]);
+async function onReceipt(r: { order: PoDetail; receiving: Receiving; replay: boolean; data: any; cards_created?: number }) {
   po.value = r.order;
   receiving.value = r.receiving;
   panel.value = "";
-  notice.value = r.replay ? "這次到貨先前已登錄，沒有重複入帳。" : "到貨已登錄並驗入，庫存已更新。";
-  emit("changed");
-}
-async function onDispatch(r: { order: PoDetail; receiving: Receiving; replay: boolean; data: any }) {
-  po.value = r.order;
-  receiving.value = r.receiving;
-  panel.value = "";
-  const n = r.data?.equipment?.length ?? 0;
-  notice.value = r.replay ? "這次配發先前已完成，沒有重複建立設備。" : `已配發並建立 ${n} 筆設備，門市店長的貼標待辦已出現。`;
+  const rid = r.data?.id;
+  const rec = r.receiving.receipts.find((x) => x.id === rid) || r.receiving.receipts[0];
+  createdCards.value = (rec?.items || []).flatMap((i) => i.equipment || []);
+  const n = r.cards_created ?? createdCards.value.length;
+  notice.value = r.replay ? "這次到貨先前已登錄，沒有重複入帳。" : n > 0 ? `到貨已登錄並驗入，已建 ${n} 張設備卡。` : "到貨已登錄並驗入，庫存已更新。";
   emit("changed");
 }
 function edit() { if (po.value) { openGaPage("ga-purchase-order-edit", po.value.id); emit("close"); } }
@@ -163,8 +167,13 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
       <p v-if="loading && !po" role="status">載入中…</p>
       <p v-if="error" class="notice error" role="alert" data-testid="pd-error">{{ error }}</p>
       <p v-if="notice" class="notice success" role="status" data-testid="pd-notice">{{ notice }}</p>
+      <div v-if="createdCards.length" class="notice success" role="status" data-testid="pd-created-cards">
+        <strong>這次建立的設備卡（{{ createdCards.length }} 張）</strong>
+        <ul class="pd-list"><li v-for="c in createdCards" :key="c.id" data-testid="pd-created-card">{{ c.asset_code || "（尚無卡號）" }}　{{ c.name }}　財產編號：{{ c.property_no || "不編" }}　{{ CARD_STATUS_TEXT[c.status || ""] || c.status || "" }}<template v-if="c.serial_number">　序號：{{ c.serial_number }}</template></li></ul>
+      </div>
       <template v-if="po && a">
         <p class="pd-status"><span class="st" :data-status="po.status" data-testid="pd-status">{{ PO_STATUS_LABEL[po.status] || po.status_label }}</span>
+          <PayLightBadge v-if="payLight" :light="payLight.pay_light" :returned="payLight.has_returned_request" :hint="payLightHint" in-detail />
           <strong data-testid="pd-vendor">{{ po.vendor_name || "（尚未選供應商）" }}</strong>
           <span v-if="po.vendor_current_status && po.vendor_current_status !== 'active'" class="muted" data-testid="pd-vendor-status" :title="'廠商目前狀態：' + po.vendor_current_status">{{ po.vendor_current_status === "paused" ? "（暫停）" : "（已停用）" }}</span></p>
         <dl class="pd-meta">
@@ -192,7 +201,6 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
           <button v-for="x in available" :key="x" type="button" :class="{ primary: x === 'approve' || x === 'place_order' || x === 'submit' }" :data-testid="'act-' + x" :disabled="busy" @click="startAction(x)">{{ PO_ACTION_LABEL[x] }}</button>
           <button v-if="a.edit || a.editNotesOnly" type="button" data-testid="act-edit" @click="edit">{{ a.edit ? "編輯草稿" : "改備註與預計到貨日" }}</button>
           <button v-if="canReceive" type="button" class="primary" data-testid="act-receipt" @click="panel = 'receipt'">登錄到貨</button>
-          <button v-if="canDispatch" type="button" data-testid="act-dispatch" @click="panel = 'dispatch'">配發為設備</button>
         </div>
         <p v-if="stale" class="notice" role="alert"><button type="button" data-testid="reload-stale" @click="load">已有人修改過，重新載入最新內容</button></p>
 
@@ -225,7 +233,7 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
             <p v-if="po.prepay.overdue" class="notice error" role="alert" data-testid="pd-prepay-overdue">已預付 {{ money(po.prepay.balance) }}，超過預計到貨日 {{ po.prepay.overdue_days }} 天仍未到貨，請向廠商催貨或登記退款。</p>
             <p v-if="po.prepay.unsettled" class="notice error" role="alert" data-testid="pd-prepay-unsettled">這張採購單已全部到貨，但預付款還有餘額 {{ money(po.prepay.balance) }} 沒有核銷，請向廠商要求退款，並在預付請款單登記退款或轉抵。</p>
             <ul class="pd-list" data-testid="pd-prepay-requests">
-              <li v-for="q in po.prepay.requests" :key="q.id" data-testid="pd-prepay-req"><button type="button" class="link" @click="openGaPage('ga-payment-request-edit', q.id)">{{ q.pr_no }}</button>　{{ money(q.amount_total) }}　<span class="muted">{{ ({ DRAFT: "草稿", SUBMITTED: "已送出", PAID: "已付款" } as Record<string, string>)[q.status] || q.status }}，餘額 {{ money(q.balance) }}</span></li>
+              <li v-for="q in po.prepay.requests" :key="q.id" data-testid="pd-prepay-req"><button type="button" class="link" @click="openGaPage('ga-payment-request-edit', q.id)">{{ q.pr_no }}</button>　{{ money(q.amount_total) }}　<span class="muted">{{ (PR_STATUS_LABELS as Record<string, string>)[q.status] || q.status }}，餘額 {{ money(q.balance) }}</span></li>
             </ul>
           </template>
           <p v-else class="muted">還沒有預付款。下訂後可以先付訂金或貨款，不必等到貨。</p>
@@ -239,14 +247,14 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
         <div v-show="tab === 'detail'" class="pd-detail">
         <h3>品項</h3>
         <div class="table-scroll"><table data-testid="pd-items">
-          <thead><tr><th>#</th><th>品名</th><th>數量</th><th>{{ po.price_mode === "INCL" ? "單價（含稅）" : "單價（未稅）" }}</th><th>小計</th><th>處理方式</th><th>已驗入</th><th>已配發</th></tr></thead>
+          <thead><tr><th>#</th><th>品名</th><th>數量</th><th>{{ po.price_mode === "INCL" ? "單價（含稅）" : "單價（未稅）" }}</th><th>小計</th><th>處理方式</th><th>已驗入</th></tr></thead>
           <tbody>
             <tr v-for="i in po.items" :key="i.id" data-testid="pd-item">
               <td>{{ i.line_no }}</td>
-              <td>{{ i.item_name }}<small v-if="i.spec" class="muted"> {{ i.spec }}</small><small v-if="i.request_no" class="muted">　需求單 {{ i.request_no }}</small><small v-if="i.over_request_reason" class="muted">　超量原因：{{ i.over_request_reason }}</small></td>
+              <td>{{ i.item_name }}<small v-if="i.part_code || i.dpos_code" class="muted dpos-line" data-testid="pd-item-codes">　{{ i.part_code }}<template v-if="i.dpos_code"> · DPOS {{ i.dpos_code }}</template></small><small v-if="i.spec" class="muted"> {{ i.spec }}</small><small v-if="i.request_no" class="muted">　需求單 {{ i.request_no }}</small><small v-if="i.over_request_reason" class="muted">　超量原因：{{ i.over_request_reason }}</small></td>
               <td>{{ num(i.quantity) }} {{ i.unit }}</td><td>{{ po.price_mode === "INCL" && i.unit_price_gross != null ? money(i.unit_price_gross) : money(i.unit_price) }}<small v-if="po.price_mode === 'INCL'" class="muted" data-testid="pd-excl-price">　推算未稅 {{ money(i.unit_price) }}</small></td><td>{{ money(po.price_mode === "INCL" && i.line_gross != null ? i.line_gross : i.line_amount) }}</td>
               <td>{{ FULFIL_TEXT[i.fulfil_mode] }}<small v-if="i.target_store_name" class="muted">　送 {{ i.target_store_name }}</small><small v-if="cardPreview[i.id]" class="muted card-hint" :data-testid="'pd-card-hint-' + i.line_no" :title="cardPreview[i.id].text">{{ cardPreview[i.id].known ? (cardPreview[i.id].needs_card ? '預計建卡：' + cardPreview[i.id].property_label : '不建卡（數量管理）') : '建卡：尚未指定品類' }}</small></td>
-              <td data-testid="pd-received">{{ num(i.received_qty) }}</td><td>{{ i.fulfil_mode === "STOCK" ? num(i.dispatched_qty) : "-" }}</td>
+              <td data-testid="pd-received">{{ num(i.received_qty) }}</td>
             </tr>
           </tbody>
         </table></div>
@@ -267,18 +275,17 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
           <li v-for="r in receiving?.receipts || []" :key="r.id" data-testid="pd-receipt">
             <strong :class="{ voided: r.voided_at }">{{ r.receipt_no }}</strong><span v-if="r.voided_at" class="st voided-tag" data-testid="receipt-voided">已作廢</span>　到貨日 {{ dateText(r.received_date) }}<span v-if="r.delivery_note_no">　送貨單 {{ r.delivery_note_no }}</span><span v-if="showPay && r.amount_total != null" class="muted" data-testid="pd-receipt-total">　含稅 {{ money(r.amount_total) }}</span><span v-if="r.adjustments?.length" class="muted" data-testid="pd-receipt-adj">（含調整列：{{ r.adjustments.map((a) => `${a.label} ${signed(a.amount)}`).join("、") }}）</span><span v-if="Number(r.prepay_offset) > 0" class="muted" data-testid="pd-receipt-offset">（已由預付款核銷 {{ money(r.prepay_offset) }}）</span><button v-if="voucherOpen(r)" type="button" class="link" :data-testid="'reg-voucher-' + r.receipt_no" @click="registerVoucher(r.id)">登錄憑證</button><button v-if="voidable(r)" type="button" class="link" :data-testid="'void-receipt-' + r.receipt_no" @click="startVoid(r)">作廢進貨</button><span class="muted">　{{ r.created_by_name }} {{ fmtTime(r.created_at) }}</span>
             <p v-if="r.voided_at" class="muted" data-testid="receipt-void-reason">作廢原因：{{ r.void_reason }}（{{ fmtTime(r.voided_at) }}；已不計入累計驗入與請款額度）</p>
-            <ul><li v-for="it in r.items" :key="it.id">{{ nameOf(it.po_item_id) || it.item_name }}：到貨 {{ num(it.delivered_qty) }}、驗入 {{ num(it.accepted_qty) }}<template v-if="Number(it.rejected_qty) > 0">、拒收 {{ num(it.rejected_qty) }}</template><template v-if="it.reason">（{{ it.reason }}）</template><template v-if="it.change_reason">　變更：{{ it.change_reason }}</template><template v-if="it.equipment?.length">　建立設備 {{ it.equipment.length }} 台</template></li></ul>
+            <ul><li v-for="it in r.items" :key="it.id">{{ nameOf(it.po_item_id) || it.item_name }}：到貨 {{ num(it.delivered_qty) }}、驗入 {{ num(it.accepted_qty) }}<template v-if="Number(it.rejected_qty) > 0">、拒收 {{ num(it.rejected_qty) }}</template><template v-if="it.reason">（{{ it.reason }}）</template><template v-if="it.change_reason">　變更：{{ it.change_reason }}</template><template v-if="it.equipment?.length">　建立設備卡 {{ it.equipment.length }} 張（{{ it.equipment.map((e) => e.asset_code).filter(Boolean).join("、") }}）</template></li></ul>
           </li>
           <li v-if="!(receiving?.receipts || []).length" class="muted">還沒有到貨紀錄</li>
         </ul>
 
-        <h3>配發紀錄</h3>
-        <ul class="pd-list" data-testid="pd-dispatches">
+        <h3 v-if="dispatchesOf.length">配發紀錄（舊單，配發功能已停用）</h3>
+        <ul v-if="dispatchesOf.length" class="pd-list" data-testid="pd-dispatches">
           <li v-for="d in dispatchesOf" :key="d.id" data-testid="pd-dispatch">
             <strong>{{ d.dispatch_no }}</strong>　{{ nameOf(d.po_item_id) }} × {{ num(d.quantity) }}　送 {{ d.store_name }}<span class="muted">　{{ fmtTime(d.created_at) }}</span>
             <ul><li v-for="e in d.equipment || []" :key="e.id">{{ e.asset_code || "（尚無編號）" }}　{{ e.name }}　序號：{{ e.serial_number || "未填（待店長貼標時補）" }}</li></ul>
           </li>
-          <li v-if="!dispatchesOf.length" class="muted">還沒有配發紀錄</li>
         </ul>
 
         <h3>處理紀錄</h3>
@@ -292,7 +299,7 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
     <PoReceiptDialog v-if="panel === 'receipt' && po && receiving" :order="po" :receiving="receiving" :card-preview="cardPreview" @close="panel = ''" @done="onReceipt" />
     <Modal v-if="panel === 'voidReceipt' && voidTarget" :title="'作廢進貨 ' + voidTarget.receipt_no" :busy="busy" @cancel="panel = ''">
       <div class="pd-form" data-testid="void-receipt-form">
-        <p class="muted">作廢後會把這張進貨單入的庫存沖回（留下反向庫存交易）、扣回採購單的已驗入數量並重算採購單狀態；原進貨紀錄保留不刪除。已被請款單使用、已配發成設備、連結有效發票、採購單已結案的進貨不能作廢。</p>
+        <p class="muted">作廢後會把這張進貨單入的庫存沖回（留下反向庫存交易）、扣回採購單的已驗入數量並重算採購單狀態；原進貨紀錄保留不刪除。已被請款單使用、已建立設備卡、連結有效發票、採購單已結案的進貨不能作廢。</p>
         <label>作廢原因（必填）<textarea v-model="voidReason" rows="3" maxlength="200" data-testid="f-void-reason" /></label>
         <p v-if="voidError" class="field-error" role="alert" data-testid="void-receipt-error">{{ voidError }}</p>
         <div class="dialog-actions">
@@ -302,7 +309,6 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
       </div>
     </Modal>
     <PrepayCreateDialog v-if="panel === 'prepay' && po" :po-id="po.id" :po-no="po.po_no" :total="Number(po.total_amount)" :tax-rate="Number(po.tax_rate)" :buyer-company-id="po.buyer_company_id" :expected-delivery-date="po.expected_delivery_date" @close="panel = ''" @created="onPrepayCreated" />
-    <PoDispatchDialog v-if="panel === 'dispatch' && po && receiving" :order="po" :receiving="receiving" @close="panel = ''" @done="onDispatch" />
   </Modal>
 </template>
 

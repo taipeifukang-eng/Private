@@ -56,3 +56,156 @@ UNION ALL
 SELECT 'count', '採購品項 DIRECT_ASSET 筆數', (SELECT count(*)::text FROM ga_purchase_order_items WHERE fulfil_mode = 'DIRECT_ASSET'), '-', true
 UNION ALL
 SELECT 'count', '總部組織單位 FK-HQ', (SELECT count(*)::text FROM organization_units WHERE code = 'FK-HQ'), '1', true;
+
+-- 【順序註記】正式區順序 109→118→128→119→…→125：120 套用前 128 已套用，ga_ws_property_opening_import 的現行 md5 會是「115 版套 128 後」d135c2bf…（本核對的 ok 兩者都接受）；120 的 md5 守衛同樣接受 b7260399…（115 版）與 d135c2bf…（115 版套 128 後）。
+-- ==== 120（第一期 B 組：DPOS 貨號、歷史價含稅別與 3 筆、採購列表請款燈號）套用前唯讀核對（只有 SELECT；與上面的核對分開執行，同樣用 BEGIN READ ONLY … ROLLBACK 包起來）====
+-- 預期值是 DEV 在第二批 112～117b 之後這 6 個函式的本文 md5（2026-12-08 於 DEV 取得，忽略 CR）。正式區套用 120 前必須實測：
+--   任何一列 ok 為 false，就先查原因，不要硬套（補丁的 md5 守衛也會整支中止）。120 套用後重跑，這些列會顯示 ok=false（已是新版，請改看 120_ga_p1b_dpos_price_light.verify.sql）。
+--   前置：112～117b 已套用（ga_parts.label_position_note 存在）；採購單有 price_mode（ga_improve_b1）；ga_pay_po_claimed／ga_pay_unclaimed_po_ids 存在。
+WITH fn(label, sig, expect) AS (VALUES
+ ('120 ga_ws_po_list', 'public.ga_ws_po_list(jsonb,integer,integer)', '7bb08ddbb6f4a50d43d7537bceeb36a4'),
+ ('120 ga_ws_po_price_history', 'public.ga_ws_po_price_history(uuid,integer)', '03cfa7591eccc6b2be0f950757ecc87f'),
+ ('120 ga_ws_po_settings_get', 'public.ga_ws_po_settings_get()', '4d5e02a33778e964f969ab79282ee63f'),
+ ('120 ga_po_data', 'public.ga_po_data(uuid)', '6e9fb2b032cd3ba78ba0a15c4766d7e2'),
+ ('120 ga_ws_update_part_guarded', 'public.ga_ws_update_part_guarded(uuid,jsonb,timestamp with time zone)', '1a5e1a314b9aa0a742d919a25d155fbd'),
+ ('120 ga_ws_property_opening_import', 'public.ga_ws_property_opening_import(jsonb,text,text,boolean)', 'b7260399c35c43530ef6f19c9c25e8f2')
+)
+SELECT 'md5' AS kind, fn.label AS item, COALESCE(md5(replace(p.prosrc, E'\r', '')), '(函式不存在)') AS got, fn.expect AS expect, COALESCE(md5(replace(p.prosrc, E'\r', '')) = fn.expect OR (fn.label = '120 ga_ws_property_opening_import' AND md5(replace(p.prosrc, E'\r', '')) = 'd135c2bfa5465be0ec80e284978407b4'), false) AS ok
+  FROM fn LEFT JOIN pg_proc p ON p.oid = to_regprocedure(fn.sig)
+UNION ALL SELECT 'prereq', '120 前置：ga_parts.label_position_note 存在（112～117b 已套用）', (SELECT count(*)::text FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ga_parts' AND column_name = 'label_position_note'), '1', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ga_parts' AND column_name = 'label_position_note')
+UNION ALL SELECT 'prereq', '120 前置：採購單有 price_mode、稅率欄位', (SELECT count(*)::text FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ga_purchase_orders' AND column_name IN ('price_mode', 'tax_rate')), '2', (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ga_purchase_orders' AND column_name IN ('price_mode', 'tax_rate')) = 2
+UNION ALL SELECT 'prereq', '120 前置：請款累計與驗入函式存在', (to_regprocedure('public.ga_pay_po_claimed(uuid,uuid,text)') IS NOT NULL AND to_regprocedure('public.ga_pay_unclaimed_po_ids(numeric)') IS NOT NULL AND to_regprocedure('public.ga_ib1_receipt_calc(uuid)') IS NOT NULL)::text, 'true', to_regprocedure('public.ga_pay_po_claimed(uuid,uuid,text)') IS NOT NULL AND to_regprocedure('public.ga_pay_unclaimed_po_ids(numeric)') IS NOT NULL AND to_regprocedure('public.ga_ib1_receipt_calc(uuid)') IS NOT NULL
+UNION ALL SELECT 'notyet', '120 尚未存在：ga_parts.dpos_code', (SELECT count(*)::text FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ga_parts' AND column_name = 'dpos_code'), '0', NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ga_parts' AND column_name = 'dpos_code')
+UNION ALL SELECT 'notyet', '120 尚未存在：三個新函式', (SELECT count(*)::text FROM unnest(ARRAY['public.ga_ws_part_dpos_dup(text,uuid)', 'public.ga_pay_po_light_map(uuid[],numeric)', 'public.ga_ws_po_pay_light(uuid)']) s WHERE to_regprocedure(s) IS NOT NULL), '0', NOT EXISTS (SELECT 1 FROM unnest(ARRAY['public.ga_ws_part_dpos_dup(text,uuid)', 'public.ga_pay_po_light_map(uuid[],numeric)', 'public.ga_ws_po_pay_light(uuid)']) s WHERE to_regprocedure(s) IS NOT NULL)
+UNION ALL SELECT 'info', '120 歷史價筆數設定 po_price_history_limit（值｜修改人｜修改紀錄筆數；值 5 且沒有修改人與紀錄的，套用 120 會改成 3；被改過的保留）', (SELECT COALESCE(string_agg(s.value_num::text || '｜' || COALESCE(s.updated_by::text, '無') || '｜' || (SELECT count(*)::text FROM ga_workflow_setting_events e WHERE e.setting_key = s.key), ', '), '（沒有這筆設定）') FROM ga_workflow_settings s WHERE s.key = 'po_price_history_limit'), '-', true
+UNION ALL SELECT 'count', '採購單筆數（含已下訂以上）', (SELECT count(*)::text FROM ga_purchase_orders) || ' / ' || (SELECT count(*)::text FROM ga_purchase_orders WHERE status IN ('ORDERED', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CLOSED')), '-', true
+UNION ALL SELECT 'count', '請款單筆數（含退回補件者；退回補件狀態由 121 才有，120 時應為 0）', (SELECT count(*)::text FROM ga_payment_requests) || ' / ' || (SELECT count(*)::text FROM ga_payment_requests WHERE status = 'RETURNED'), '-', true;
+
+-- ==== 119（A 組）==== 總務第一期 A 組 設備與財產金額遮罩：套用前唯讀核對（只有 SELECT；本區塊是獨立的一句查詢，可單獨執行）。
+-- 預期：「前置」列 ok 全 true；「尚未套用」列 ok 全 true（套用後會變 false，那是「已套用」不是錯誤，改看 119 verify）；
+--       「會被勾到」「不會被勾到」兩類列只是名單，ok 恆為 true，請使用者逐一確認；特別留意「不會被勾到」裡有沒有該看金額的會計／總務角色。
+-- 兩個被替換函式只用「預期字串」守衛（不比整函式 md5，避免與其他組同時替換同一函式互相覆蓋）：「含預期字串」兩列必須 ok=true 才能套用；套用後這兩列會變 false（已改成權限控制），那是「已套用」不是錯誤，改看 119 verify。
+-- 前兩列只列出函式現行 md5 供留存（expect 為 '-'）。
+WITH fn(label, sig, expect) AS (VALUES
+ ('119 ga_ws_req_issuable_cards（114 版）', 'public.ga_ws_req_issuable_cards(uuid,uuid,uuid,integer)', '-'),
+ ('119 ga_po_dispatch_data（113 版）', 'public.ga_po_dispatch_data(uuid)', '-')
+)
+SELECT 'prereq' AS kind, '前置：' || label AS item,
+       COALESCE((SELECT md5(replace(prosrc, E'\r', '')) FROM pg_proc WHERE oid = to_regprocedure(sig)), 'MISSING') AS actual,
+       '存在' AS expect,
+       to_regprocedure(sig) IS NOT NULL AS ok
+  FROM fn
+UNION ALL SELECT 'prereq', '前置：ga_ws_req_issuable_cards 含預期字串（price_gross 在卡片內）',
+       (SELECT count(*)::text FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'ga_ws_req_issuable_cards' AND position('''price_gross'', o.acquisition_amount_gross, ''location_id''' IN p.prosrc) > 0 AND position('''blocked_reason'', o.blocked_reason) ORDER BY o.rn)' IN p.prosrc) > 0), '1', EXISTS (SELECT 1 FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'ga_ws_req_issuable_cards' AND position('''price_gross'', o.acquisition_amount_gross, ''location_id''' IN p.prosrc) > 0 AND position('''blocked_reason'', o.blocked_reason) ORDER BY o.rn)' IN p.prosrc) > 0)
+UNION ALL SELECT 'prereq', '前置：ga_po_dispatch_data 含預期字串（purchase_amount 在卡片內）',
+       (SELECT count(*)::text FROM pg_proc p WHERE p.oid = to_regprocedure('public.ga_po_dispatch_data(uuid)') AND position('''purchase_amount'', e.purchase_amount) ORDER BY e.asset_code NULLS LAST' IN p.prosrc) > 0), '1', EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure('public.ga_po_dispatch_data(uuid)') AND position('''purchase_amount'', e.purchase_amount) ORDER BY e.asset_code NULLS LAST' IN p.prosrc) > 0)
+UNION ALL SELECT 'prereq', '前置：ga_equipment 三個金額欄存在（purchase_amount、acquisition_amount_gross、acquisition_amount_net）',
+       (SELECT count(*)::text FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ga_equipment' AND column_name IN ('purchase_amount', 'acquisition_amount_gross', 'acquisition_amount_net')), '3',
+       (SELECT count(*) = 3 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ga_equipment' AND column_name IN ('purchase_amount', 'acquisition_amount_gross', 'acquisition_amount_net'))
+UNION ALL SELECT 'prereq', '前置：ga_equipment_facility_rls、store_managers 存在', '-', '存在', to_regprocedure('public.ga_equipment_facility_rls(uuid,boolean)') IS NOT NULL AND to_regclass('public.store_managers') IS NOT NULL
+UNION ALL SELECT 'notyet', '尚未套用：權限碼 general_affairs.asset_cost.view 還不存在', (SELECT count(*)::text FROM public.permissions WHERE code = 'general_affairs.asset_cost.view'), '0', NOT EXISTS (SELECT 1 FROM public.permissions WHERE code = 'general_affairs.asset_cost.view')
+UNION ALL SELECT 'notyet', '尚未套用：authenticated 目前可讀金額欄（還沒鎖）', has_column_privilege('authenticated', 'public.ga_equipment', 'purchase_amount', 'SELECT')::text, 'true', has_column_privilege('authenticated', 'public.ga_equipment', 'purchase_amount', 'SELECT')
+UNION ALL SELECT 'notyet', '尚未套用：新函式還不存在（ga_ws_equipment_cost／ga_can_see_asset_cost／ga_equipment_sync_select_grants）',
+       (SELECT count(*)::text FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN ('ga_ws_equipment_cost', 'ga_can_see_asset_cost', 'ga_equipment_sync_select_grants')), '0',
+       NOT EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN ('ga_ws_equipment_cost', 'ga_can_see_asset_cost', 'ga_equipment_sync_select_grants'))
+UNION ALL SELECT 'grant', '會被勾到：admin 角色（' || (SELECT count(*)::text FROM public.roles WHERE code = 'admin') || ' 個）', (SELECT COALESCE(string_agg(code::text, ','), '') FROM public.roles WHERE code = 'admin'), '-', true
+UNION ALL SELECT 'grant', '會被勾到：持有 equipment.manage 或 property.manage 的角色（建議名單）',
+       (SELECT COALESCE(string_agg(DISTINCT r.code::text, ',' ORDER BY r.code::text), '') FROM public.roles r JOIN public.role_permissions rp ON rp.role_id = r.id AND rp.is_allowed JOIN public.permissions p ON p.id = rp.permission_id AND p.code IN ('general_affairs.equipment.manage', 'general_affairs.property.manage') WHERE r.code <> 'admin'), '請使用者確認', true
+UNION ALL SELECT 'nogrant', '不會被勾到：持有 equipment.view／facility.view／facility.manage／property.view 但沒有 manage 的角色（要看金額的請自行補勾，例如會計）',
+       (SELECT COALESCE(string_agg(DISTINCT r.code::text, ',' ORDER BY r.code::text), '') FROM public.roles r JOIN public.role_permissions rp ON rp.role_id = r.id AND rp.is_allowed JOIN public.permissions p ON p.id = rp.permission_id AND p.code IN ('general_affairs.equipment.view', 'general_affairs.facility.view', 'general_affairs.facility.manage', 'general_affairs.property.view')
+         WHERE r.code <> 'admin' AND NOT EXISTS (SELECT 1 FROM public.role_permissions rp2 JOIN public.permissions p2 ON p2.id = rp2.permission_id WHERE rp2.role_id = r.id AND rp2.is_allowed AND p2.code IN ('general_affairs.equipment.manage', 'general_affairs.property.manage'))), '請使用者確認', true
+UNION ALL SELECT 'risk', '風險：非 SECURITY DEFINER 且原始碼引用金額欄的函式（鎖欄位後會 permission denied；預期 0 個，有就先改再套用）', (SELECT COALESCE(string_agg(p.proname::text, ','), '') FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef = false AND p.prokind = 'f' AND (p.prosrc LIKE '%purchase_amount%' OR p.prosrc LIKE '%acquisition_amount%')), '空白（0 個）', NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef = false AND p.prokind = 'f' AND (p.prosrc LIKE '%purchase_amount%' OR p.prosrc LIKE '%acquisition_amount%'))
+UNION ALL SELECT 'risk', '風險：引用 ga_equipment 的檢視表（列出全部供留存，DEV 只有 ga_equipment_custody_v 且不含金額欄；ok 只看「有沒有檢視表引用金額欄」，預期沒有）', (SELECT COALESCE(string_agg(DISTINCT c.relname::text, ','), '') FROM pg_depend d JOIN pg_rewrite rw ON rw.oid = d.objid JOIN pg_class c ON c.oid = rw.ev_class WHERE d.refobjid = 'public.ga_equipment'::regclass AND c.oid <> 'public.ga_equipment'::regclass AND c.relkind IN ('v', 'm')), '沒有引用金額欄的檢視表', NOT EXISTS (SELECT 1 FROM pg_depend d JOIN pg_rewrite rw ON rw.oid = d.objid JOIN pg_class c ON c.oid = rw.ev_class WHERE d.refobjid = 'public.ga_equipment'::regclass AND c.oid <> 'public.ga_equipment'::regclass AND c.relkind IN ('v', 'm') AND (pg_get_viewdef(c.oid) LIKE '%purchase_amount%' OR pg_get_viewdef(c.oid) LIKE '%acquisition_amount%'))
+UNION ALL SELECT 'nogrant', '不會被勾到（管理員後備）：持有管理員類角色代碼（system_admin、admin_role、full_admin、full_admin_role、dev_full_admin、owner、owner_role）但不是 admin 的角色（資料庫語意沒有管理員後備，套用後會看不到金額，請決定是否補勾）', (SELECT COALESCE(string_agg(r.code::text, ',' ORDER BY r.code::text), '') FROM public.roles r WHERE r.code IN ('system_admin', 'admin_role', 'full_admin', 'full_admin_role', 'dev_full_admin', 'owner', 'owner_role') AND NOT EXISTS (SELECT 1 FROM public.role_permissions rp2 JOIN public.permissions p2 ON p2.id = rp2.permission_id WHERE rp2.role_id = r.id AND rp2.is_allowed AND p2.code IN ('general_affairs.equipment.manage', 'general_affairs.property.manage'))), '請使用者確認', true
+UNION ALL SELECT 'nogrant', '不會被勾到（只靠 profiles.role）：profiles.role = admin 但沒有任何 admin 角色指派的人數（套用後金額消失，請決定是否指派角色）', (SELECT count(*)::text FROM public.profiles pr WHERE pr.role::text = 'admin' AND NOT EXISTS (SELECT 1 FROM public.user_roles ur JOIN public.roles r ON r.id = ur.role_id WHERE ur.user_id = pr.id AND r.code = 'admin')), '請使用者確認', true
+UNION ALL SELECT 'count', '設備未刪除筆數（鎖欄位前後不變）', (SELECT count(*)::text FROM public.ga_equipment WHERE deleted_at IS NULL), '-', true;
+
+-- ==== 122（第一期 D 組：閉店門市帳單不擋、門市統編歷史、歇業提醒）套用前唯讀核對（只有 SELECT；與上面的核對分開執行，同樣用 BEGIN READ ONLY … ROLLBACK 包起來）====
+-- 預期值是 DEV 在第二批 112～117b 之後這 4 個函式的前一版本文 md5（2026-12-08 於 DEV 取得，忽略 CR）。正式區套用 122 前必須實測：
+--   任何一列 ok 為 false，就先查原因，不要硬套（補丁的 md5 守衛也會整支中止）。122 套用後重跑，這些列會顯示 ok=false（已是新版，請改看 122_ga_p1d_store_tax_history.verify.sql）。
+--   前置：ga_buyer_company_stores／ga_buyer_company_store_events／ga_utility_bills／store_relocation_history／workspace_store_requests 存在；統編檢查碼函式存在。
+WITH fn(label, sig, expect) AS (VALUES
+ ('122 ga_ws_ub_save', 'public.ga_ws_ub_save(uuid,jsonb,timestamp with time zone,boolean)', 'bc9961eb413574da453617c0b7bb7483'),
+ ('122 ga_ws_ub_stores', 'public.ga_ws_ub_stores()', 'cc6b39ac21e7477d21de51a2e2238114'),
+ ('122 ga_ub_json', 'public.ga_ub_json(uuid)', 'ee4a2584d8dfdde77998dd4f662d262f'),
+ ('122 workspace_store_mutate', 'public.workspace_store_mutate(uuid,uuid,text,jsonb,text)', '8c969f2df7e1c95e6cb74cde41eebc26')
+)
+SELECT 'md5' AS kind, fn.label AS item, COALESCE(md5(replace(p.prosrc, E'\r', '')), '(函式不存在)') AS got, fn.expect AS expect, COALESCE(md5(replace(p.prosrc, E'\r', '')) = fn.expect, false) AS ok
+  FROM fn LEFT JOIN pg_proc p ON p.oid = to_regprocedure(fn.sig)
+UNION ALL SELECT 'prereq', '122 前置：五個資料表都存在', (SELECT count(*)::text FROM unnest(ARRAY['public.ga_buyer_company_stores', 'public.ga_buyer_company_store_events', 'public.ga_utility_bills', 'public.store_relocation_history', 'public.workspace_store_requests']) s WHERE to_regclass(s) IS NOT NULL), '5', (SELECT count(*) FROM unnest(ARRAY['public.ga_buyer_company_stores', 'public.ga_buyer_company_store_events', 'public.ga_utility_bills', 'public.store_relocation_history', 'public.workspace_store_requests']) s WHERE to_regclass(s) IS NOT NULL) = 5
+UNION ALL SELECT 'prereq', '122 前置：統編檢查碼、買受人解析、台北今天函式存在', (to_regprocedure('public.ga_vd_tax_checksum_ok(text)') IS NOT NULL AND to_regprocedure('public.ga_ub_effective_buyer(uuid)') IS NOT NULL AND to_regprocedure('public.ga_ub_resolve_buyer(uuid,text,text,text,uuid)') IS NOT NULL AND to_regprocedure('public.ga_po_today()') IS NOT NULL)::text, 'true', (to_regprocedure('public.ga_vd_tax_checksum_ok(text)') IS NOT NULL AND to_regprocedure('public.ga_ub_effective_buyer(uuid)') IS NOT NULL AND to_regprocedure('public.ga_ub_resolve_buyer(uuid,text,text,text,uuid)') IS NOT NULL AND to_regprocedure('public.ga_po_today()') IS NOT NULL)
+UNION ALL SELECT 'notyet', '122 尚未存在：ga_store_tax_ids 表', COALESCE(to_regclass('public.ga_store_tax_ids')::text, '(不存在)'), '(不存在)', to_regclass('public.ga_store_tax_ids') IS NULL
+UNION ALL SELECT 'notyet', '122 尚未存在：搬遷紀錄統編欄、帳單歇業評估欄', (SELECT count(*)::text FROM information_schema.columns WHERE table_schema = 'public' AND ((table_name = 'store_relocation_history' AND column_name IN ('old_tax_id', 'new_tax_id')) OR (table_name = 'ga_utility_bills' AND column_name LIKE 'dissolved\_%'))), '0', NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND ((table_name = 'store_relocation_history' AND column_name IN ('old_tax_id', 'new_tax_id')) OR (table_name = 'ga_utility_bills' AND column_name LIKE 'dissolved\_%')))
+UNION ALL SELECT 'count', '門市數（全部｜已閉店）', (SELECT count(*)::text || '｜' || count(*) FILTER (WHERE is_active IS NOT TRUE) FROM public.stores), '資訊', true
+UNION ALL SELECT 'count', '買受人對照筆數／對照變更事件筆數（回填來源）', (SELECT count(*) FROM public.ga_buyer_company_stores) || '／' || (SELECT count(*) FROM public.ga_buyer_company_store_events), '資訊', true
+UNION ALL SELECT 'count', '已閉店門市掛的未刪除水電帳單筆數（套用後這些門市要有統編歷史才能再新增帳單）', (SELECT count(*)::text FROM public.ga_utility_bills b JOIN public.stores s ON s.id = b.store_id WHERE b.deleted_at IS NULL AND s.is_active IS NOT TRUE), '資訊', true
+UNION ALL SELECT 'count', '搬遷紀錄筆數（目前都沒有統編欄；舊統編要靠補登）', (SELECT count(*)::text FROM public.store_relocation_history), '資訊', true;
+
+-- ==== 121（第一期 C 組：請款六狀態、使用單位與費用類別）套用前唯讀核對（只有 SELECT；與上面的核對分開執行，同樣用 BEGIN READ ONLY … ROLLBACK 包起來）====
+-- 預期值是 DEV 在第二批 112～117b 之後、121 之前這 40 個函式的前一版本文 md5（2026-12-08 於 DEV 取得，忽略 CR）。正式區套用 121 前必須實測：
+--   任何一列 ok 為 false，就先查原因，不要硬套（補丁的 md5 守衛也會整支中止，並指出哪支函式不同）。121 套用後重跑，這些 md5 列會顯示 ok=false（已是新版，請改看 121_ga_p1c_payment_six_status.verify.sql）。
+--   前置：請款單、兩張請款明細表、事件表存在；門市與組織單位表存在；ga_rq_raise、ga_pay_uuid、ga_pay_txt 存在；尚未套用：沒有 PENDING_SIGN 狀態與費用類別表。
+--   「現況筆數」讓你看清楚轉換影響：現有 SUBMITTED 筆數＝套用後 PENDING_SIGN 的筆數（上線後再由人手動推進到已送財會），水電已標已繳帳單數轉換前後不變。
+WITH fn(label, sig, expect) AS (VALUES
+ ('121 ga_apply_due_payment_requests', 'public.ga_apply_due_payment_requests(date,uuid[])', '47ceabf3ad6894f0195dc5381ce06d09'),
+ ('121 ga_hm_counts', 'public.ga_hm_counts()', '2672e7e9d186cb106e7dafe19aa277ec'),
+ ('121 ga_ws_home_summary', 'public.ga_ws_home_summary()', '1cd3887a5e453bdee25a7d45ba57d5e5'),
+ ('121 ga_ib1_pay_buyer_freeze', 'public.ga_ib1_pay_buyer_freeze()', '9763e887b1eb9417886e24adedf0a35c'),
+ ('121 ga_ib1_payee_guard', 'public.ga_ib1_payee_guard()', '00f99b9381d3b57e4f002926df8b531d'),
+ ('121 ga_ib1_prepay_close_guard', 'public.ga_ib1_prepay_close_guard(uuid)', 'bb6a4c832b7911104f25c21fad0171e3'),
+ ('121 ga_ib1_prepay_overview', 'public.ga_ib1_prepay_overview(uuid)', '63224562b419ff8fb8e3f6e3b8c02574'),
+ ('121 ga_pay_po_prepay_balance', 'public.ga_pay_po_prepay_balance(uuid)', '5715072c2fef5e17d7ef84cf0d31a786'),
+ ('121 ga_pay_prepay_apply', 'public.ga_pay_prepay_apply(uuid)', '0bc70c57764c48c46ffe3ec47d006776'),
+ ('121 ga_pay_prepay_balance', 'public.ga_pay_prepay_balance(uuid)', '7fc1da9cdc4b578a794313b55311a761'),
+ ('121 ga_ib1_prepay_guard', 'public.ga_ib1_prepay_guard()', '2839b7149edbd9da13dc6c1427520b7d'),
+ ('121 ga_ib1_prepay_sync', 'public.ga_ib1_prepay_sync()', '8d4a0a1584104ee7009e7ccbc0c337ac'),
+ ('121 ga_ib1_pay_set_buyer', 'public.ga_ib1_pay_set_buyer(uuid,jsonb)', '5edf0fa20166a87f0fc3b2332568caa0'),
+ ('121 ga_ib1_pay_set_payee', 'public.ga_ib1_pay_set_payee(uuid,jsonb)', 'ce32dcb5888dea93897f65a86e729ae9'),
+ ('121 ga_ib1_prepay_set_amount', 'public.ga_ib1_prepay_set_amount(uuid,jsonb)', '50f16c613b863c150c212fce36e38407'),
+ ('121 ga_pay_ub_attachment_last_guard', 'public.ga_pay_ub_attachment_last_guard()', '2eb2f81eec03cf43a0fd3fdce69ffbde'),
+ ('121 ga_pay_ub_bill_lock_check', 'public.ga_pay_ub_bill_lock_check(ga_utility_bills,ga_utility_bills)', '9c607b547c7a919e26e1bea7458bec76'),
+ ('121 ga_ub_json_ext', 'public.ga_ub_json_ext(uuid)', '6eb490007f74ffade66d9b861c525d07'),
+ ('121 ga_ub_scan_bill_state', 'public.ga_ub_scan_bill_state(uuid)', '6778e45aa81537aa5285404bbf50fe45'),
+ ('121 ga_ws_buyer_store_reapply', 'public.ga_ws_buyer_store_reapply(uuid,uuid[],date,boolean)', '833ea803b3eb39e0d74dcd5b88bbeb6a'),
+ ('121 ga_ub_draft_buyer_check', 'public.ga_ub_draft_buyer_check(uuid,uuid)', '2a3172a3b0f2f9c2fe9a4d555f56f769'),
+ ('121 ga_pay_stale_draft_ids', 'public.ga_pay_stale_draft_ids()', 'ca4b72561d69a413ee034b6d9f2cf79d'),
+ ('121 ga_ws_pay_request_cancel_auto_pay', 'public.ga_ws_pay_request_cancel_auto_pay(uuid,text,text,timestamp with time zone)', '88daa48b65fce248fcc90d36f53c7d9e'),
+ ('121 ga_ws_pay_prepay_settle', 'public.ga_ws_pay_prepay_settle(uuid,numeric,text,text,timestamp with time zone)', '29fa600d44b405614c7a2fc5c9b7dab7'),
+ ('121 ga_ws_pay_request_update', 'public.ga_ws_pay_request_update(uuid,jsonb,timestamp with time zone)', '053c3387e4a95ab2a982f336db35f438'),
+ ('121 ga_ws_pay_ub_update', 'public.ga_ws_pay_ub_update(uuid,jsonb,timestamp with time zone)', '5b8172873b6a078428ddb261972ddf12'),
+ ('121 ga_ws_pay_export_ub', 'public.ga_ws_pay_export_ub(jsonb)', '50d8325059fcabf8e64d2af80f53eb12'),
+ ('121 ga_ws_pay_export', 'public.ga_ws_pay_export(jsonb)', 'e358c11d61bf98af6709247f55731d4c'),
+ ('121 ga_ws_pay_request_list', 'public.ga_ws_pay_request_list(jsonb,integer,integer)', 'a0c5562ef2ac8dc66dbf1f3a251892e4'),
+ ('121 ga_pay_request_json', 'public.ga_pay_request_json(uuid,boolean,boolean,boolean)', '5969e0ff45ca53d2b9f2af2b9f31896e'),
+ ('121 ga_pay_ub_json_ext', 'public.ga_pay_ub_json_ext(uuid,boolean)', 'd03e2f20c7335d566f32f5522ce7fdfd'),
+ ('121 ga_pay_ub_apply_bills', 'public.ga_pay_ub_apply_bills(uuid,uuid,date,uuid[])', 'cbc291dcbe9babb418868fd0e070bdd9'),
+ ('121 ga_pay_apply_lines', 'public.ga_pay_apply_lines(uuid,uuid,jsonb)', '059fb58220e63d52037c15c2c7eca7bb'),
+ ('121 ga_pay_ub_lines_guard', 'public.ga_pay_ub_lines_guard()', '76bd6eadc90f3fa82c530ed05c586c2f'),
+ ('121 ga_pay_ub_guard', 'public.ga_pay_ub_guard()', '3addb1e2160faa0e149a746755611f9c'),
+ ('121 ga_pay_request_guard', 'public.ga_pay_request_guard()', 'e1b0aeea23b5b1bc0476baf900e769c7'),
+ ('121 ga_pay_request_lines_guard', 'public.ga_pay_request_lines_guard()', 'd95f3e98ff0aa1f8de1753fc6b281e6f'),
+ ('121 ga_pay_ub_sync', 'public.ga_pay_ub_sync()', '69e0839314965c8741a349509b73018d'),
+ ('121 ga_ws_pay_request_action', 'public.ga_ws_pay_request_action(uuid,text,jsonb,text,timestamp with time zone)', '5a5d6cc23e2fbd62f89b3b65d7ab22b2'),
+ ('121 ga_ws_pay_my_reimbursements', 'public.ga_ws_pay_my_reimbursements(integer,integer)', 'c8fb39e3d9315a38d7e6099d7b67a23f'),
+ ('121 ga_pay_po_claimed（不替換，額度占用函式；md5 不同要先人工確認仍只排除 VOID）', 'public.ga_pay_po_claimed(uuid,uuid,text)', '0c676e5d25f9cfe94b1901442e0d3b03')
+)
+SELECT 'md5' AS kind, fn.label AS item, COALESCE(md5(replace(p.prosrc, E'\r', '')), '(函式不存在)') AS got, fn.expect AS expect, COALESCE(md5(replace(p.prosrc, E'\r', '')) = fn.expect, false) AS ok
+  FROM fn LEFT JOIN pg_proc p ON p.oid = to_regprocedure(fn.sig)
+UNION ALL SELECT 'scan', '121 盲點掃描：public 內其他函式含舊的 SUBMITTED 字面值並碰請款單者（預期 0 個；有就要人工評估是否也要改）', (SELECT count(*)::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND position($$'SUBMITTED'$$ IN p.prosrc) > 0 AND position('ga_payment_request' IN p.prosrc) > 0 AND position('GAP1C' IN p.prosrc) = 0), '0',
+       NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND position($$'SUBMITTED'$$ IN p.prosrc) > 0 AND position('ga_payment_request' IN p.prosrc) > 0 AND position('GAP1C' IN p.prosrc) = 0)
+UNION ALL SELECT 'prereq', '121 前置：請款單、請款明細、水電請款明細、事件表都存在', (SELECT count(*)::text FROM unnest(ARRAY['public.ga_payment_requests', 'public.ga_payment_request_lines', 'public.ga_payment_request_bill_lines', 'public.ga_payment_request_events']) t WHERE to_regclass(t) IS NOT NULL), '4',
+       (SELECT count(*) = 4 FROM unnest(ARRAY['public.ga_payment_requests', 'public.ga_payment_request_lines', 'public.ga_payment_request_bill_lines', 'public.ga_payment_request_events']) t WHERE to_regclass(t) IS NOT NULL)
+UNION ALL SELECT 'prereq', '121 前置：門市、組織單位、採購明細表存在；ga_rq_raise、ga_pay_uuid、ga_pay_txt 存在', '-', '存在',
+       to_regclass('public.stores') IS NOT NULL AND to_regclass('public.organization_units') IS NOT NULL AND to_regclass('public.ga_purchase_order_items') IS NOT NULL AND to_regprocedure('public.ga_rq_raise(integer,text,text,jsonb)') IS NOT NULL
+       AND to_regprocedure('public.ga_pay_uuid(text,text,boolean)') IS NOT NULL AND to_regprocedure('public.ga_pay_txt(jsonb,text,integer,text)') IS NOT NULL
+UNION ALL SELECT 'prereq', '121 前置：請款單狀態都在舊四種之內（沒有無法辨識的狀態）', (SELECT count(*)::text FROM public.ga_payment_requests WHERE status NOT IN ('DRAFT', 'SUBMITTED', 'PAID', 'VOID')), '0',
+       NOT EXISTS (SELECT 1 FROM public.ga_payment_requests WHERE status NOT IN ('DRAFT', 'SUBMITTED', 'PAID', 'VOID'))
+UNION ALL SELECT 'notyet', '121 尚未套用：狀態檢查還是舊四種', (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ga_payment_requests_status_check' AND conrelid = 'public.ga_payment_requests'::regclass), '含 SUBMITTED、不含 PENDING_SIGN',
+       COALESCE((SELECT pg_get_constraintdef(oid) LIKE '%SUBMITTED%' AND pg_get_constraintdef(oid) NOT LIKE '%PENDING_SIGN%' FROM pg_constraint WHERE conname = 'ga_payment_requests_status_check' AND conrelid = 'public.ga_payment_requests'::regclass), false)
+UNION ALL SELECT 'notyet', '121 尚未存在：費用類別表與請款明細的使用單位欄位', COALESCE(to_regclass('public.ga_expense_categories')::text, '(不存在)'), '(不存在)',
+       to_regclass('public.ga_expense_categories') IS NULL AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ga_payment_request_lines' AND column_name = 'usage_unit_id')
+UNION ALL SELECT 'count', '請款單各狀態筆數（SUBMITTED 會在套用時轉成 PENDING_SIGN）', COALESCE((SELECT string_agg(status || '=' || n, '、' ORDER BY status) FROM (SELECT status, count(*) AS n FROM public.ga_payment_requests GROUP BY status) x), '（沒有請款單）'), '資訊', true
+UNION ALL SELECT 'count', '請款單總筆數｜金額合計（轉換前後必須相等）', (SELECT count(*) || '｜' || COALESCE(sum(amount_total), 0) FROM public.ga_payment_requests), '資訊', true
+UNION ALL SELECT 'count', '水電帳單被請款單自動標已繳的筆數 paid_by_pr_id（轉換前後必須相等）', (SELECT count(*)::text FROM public.ga_utility_bills WHERE paid_by_pr_id IS NOT NULL), '資訊', true
+UNION ALL SELECT 'count', '預付款請款單筆數（送出後的預付款餘額範圍改為待送簽、已送財會、已付款）', (SELECT count(*)::text FROM public.ga_payment_requests WHERE pay_kind = 'PREPAY'), '資訊', true
+UNION ALL SELECT 'count', '已設定付款日、待自動付款的 SUBMITTED 單（套用後要先推進到已送財會才會自動付款）', (SELECT count(*)::text FROM public.ga_payment_requests WHERE status = 'SUBMITTED' AND NOT auto_pay_off), '資訊', true;

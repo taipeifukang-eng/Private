@@ -73,7 +73,8 @@ test.beforeAll(async () => {
   po1No = po1.po_no;
   const pre = (await post('clerk', '/payment-requests/prepay', { po_id: po1.id, amount: 500, notes: '冒煙預付', idempotency_key: key() })).data;
   const sub = (await post('clerk', `/payment-requests/${pre.id}/actions`, { action: 'submit', expected_updated_at: pre.updated_at, idempotency_key: key() })).data;
-  prepay = (await post('accountant', `/payment-requests/${pre.id}/actions`, { action: 'mark_paid', pay_method: 'CREDIT_CARD', card_last4: '1234', paid_ref: 'CC-SM', expected_updated_at: sub.updated_at, idempotency_key: key() })).data;
+  const fin = (await post('accountant', `/payment-requests/${pre.id}/actions`, { action: 'send_finance', expected_updated_at: sub.updated_at, idempotency_key: key() })).data; // 第一期 C 組：先送財會才能標已付款
+  prepay = (await post('accountant', `/payment-requests/${pre.id}/actions`, { action: 'mark_paid', pay_method: 'CREDIT_CARD', card_last4: '1234', paid_ref: 'CC-SM', expected_updated_at: fin.updated_at, idempotency_key: key() })).data;
   draftPo = await mkPo({ price_mode: 'INCL', adjustments: [{ kind: 'DISCOUNT', amount: -20 }] }, [item(2, 105)], false);
   // 同仁（nobody）登錄匯款帳戶；PO2 收貨後開一般請款單，付款對象選同仁並送出
   const own = await apis.nobody.put(`${P}/payee-accounts/own`, { data: { bank_name: '測試銀行', bank_branch: '測試分行', bank_account: '123-456-789012', bank_account_name: '測試同仁' } });
@@ -358,7 +359,7 @@ test('我的代墊款（頂端工具列，任何登入者）：匯款帳戶只�
     await expect(d.getByTestId('mr-account')).toContainText('9012');
     await expect(d.getByTestId('mr-row')).toHaveCount(1);
     await expect(d.getByTestId('mr-row')).toContainText(req.pr_no);
-    await expect(d.getByTestId('mr-row')).toContainText('已送出');
+    await expect(d.getByTestId('mr-row')).toContainText('待送簽');
     await expect(d.getByText('123-456-789012')).toHaveCount(0);
     await expectNoOverflow(page, '我的代墊款');
     await d.getByTestId('mr-edit-account').click();

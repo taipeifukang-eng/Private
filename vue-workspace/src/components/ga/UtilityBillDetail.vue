@@ -3,7 +3,9 @@ import { computed, onMounted, ref } from "vue";
 import { api } from "../../api";
 import Modal from "../Modal.vue";
 import ResourceAttachmentPanel from "./ResourceAttachmentPanel.vue";
+import { TAX_CHECK_LABELS } from "../../../../lib/workspace/general-affairs/store-tax-rules";
 import { openGaPage } from "../../lib/ga";
+import { PR_STATUS_LABELS, type PrStatus } from "../../lib/ga-payments";
 import {
   BILL_STATUS_LABELS, EXPENSE_TYPE_LABELS, errorCodeOf, errorDataOf, errorText, identifierLabel, money, monthText, dateText, isPeriodRequired, paidDateRange, periodText, siteOf, taipeiToday, timeText,
   type Bill,
@@ -25,12 +27,12 @@ const confirmPaid = ref(false);
 const live = computed(() => !!bill.value && !bill.value.deleted_at);
 const manageable = computed(() => props.canManage && live.value);
 const range = computed(() => (bill.value ? paidDateRange(bill.value.billing_month) : { min: "", max: "" }));
-// G46：這筆帳單在已送出或已付款的請款單內時，繳費狀態（勾自動標記者）、刪除由請款單管理。
+// G46：這筆帳單在待送簽、已送財會或已付款的請款單內時，繳費狀態（勾自動標記者）、刪除由請款單管理。
 const req = computed(() => bill.value?.payment_request || null);
 const locked = computed(() => bill.value?.locked ?? []);
 const payLocked = computed(() => locked.value.includes("paid_at"));
 const deleteLocked = computed(() => locked.value.includes("delete"));
-const reqStatusText = computed(() => (req.value?.status === "PAID" ? "已付款" : req.value?.status === "SUBMITTED" ? "已送出" : req.value?.status === "DRAFT" ? "草稿" : ""));
+const reqStatusText = computed(() => (req.value?.status ? PR_STATUS_LABELS[req.value.status as PrStatus] ?? "" : ""));
 const autoMarked = computed(() => !!bill.value?.paid_by_pr_id);
 function openRequest() { if (req.value?.id) openGaPage("ga-payment-request-edit", req.value.id); }
 
@@ -99,6 +101,8 @@ function del() {
           <div><dt>帳單月份</dt><dd>{{ monthText(bill.billing_month) }}</dd></div>
           <div><dt>供應商</dt><dd>{{ bill.provider_name || "—" }}</dd></div>
           <div><dt>繳費單位</dt><dd data-testid="bd-payee"><template v-if="bill.payee_vendor_name">{{ bill.payee_vendor_name }}</template><span v-else class="warn">未指定（請款前要補填）</span></dd></div>
+          <div v-if="bill.store && bill.store.is_active === false"><dt>門市狀態</dt><dd data-testid="bd-closed">已閉店（停用）</dd></div>
+          <div v-if="bill.dissolved_check_status" class="wide"><dt>統編歇業查核</dt><dd data-testid="bd-dissolved"><template v-if="bill.dissolved_check_status === 'DISSOLVED'">查核結果：已歇業。<strong data-testid="bd-dissolved-ack">已評估歇業提醒：{{ bill.dissolved_ack_by_name || "（未知）" }} 於 {{ timeText(bill.dissolved_ack_at) }}（統一編號 {{ bill.dissolved_ack_tax_id || "—" }}）</strong></template><template v-else>查核結果：{{ TAX_CHECK_LABELS[bill.dissolved_check_status] }}<template v-if="bill.dissolved_check_status !== 'ACTIVE'">（不影響儲存）</template></template><template v-if="bill.dissolved_check_summary">　{{ bill.dissolved_check_summary }}</template></dd></div>
           <div><dt>買受人</dt><dd data-testid="bd-buyer"><template v-if="bill.buyer_name">{{ bill.buyer_name }}<template v-if="bill.buyer_tax_id">（{{ bill.buyer_tax_id }}）</template></template><template v-else>—</template></dd></div>
           <div><dt>請款單</dt><dd data-testid="bd-request"><template v-if="req"><button v-if="req.pr_no" type="button" class="link" data-testid="bd-open-request" @click="openRequest">{{ req.pr_no }}</button><template v-else>已在請款單內</template><template v-if="reqStatusText">（{{ reqStatusText }}）</template></template><template v-else>—</template></dd></div>
           <div><dt>{{ identifierLabel(bill.expense_type) }}</dt><dd>{{ bill.service_identifier || "—" }}</dd></div>

@@ -142,7 +142,7 @@ test('同仁代墊：草稿指定付款對象、送出要有帳戶、帳戶遮�
   const refreshed = okData(await prAct(clerk(), pr, 'refresh_bank'));
   expect(refreshed.payee_account_snapshot).toMatchObject({ bank_account: ACCT.bank_account });
   const sub = okData(await prAct(clerk(), refreshed, 'submit'));
-  expect(sub.status).toBe('SUBMITTED');
+  expect(sub.status).toBe('PENDING_SIGN');
   // 遮蔽：請款管理但沒有廠商帳務檢視者看不到同仁帳戶本文，只露末四碼
   const masked = await prGet(users.novendor, pr.id);
   expect(masked.payee_account_masked).toBe(true);
