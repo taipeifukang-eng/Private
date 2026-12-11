@@ -101,6 +101,14 @@ MARKER_TARGETS.push(
   { table: 'inventory_result_batches', column: 'source_file_name', pattern: 'm6w25perm-%', action: 'delete' },
 );
 
+// 全門市一鍵初始化（2026-12-11）：測試用 2099-xx 月份的執行紀錄（只有測試呼叫 p_now 注入才會產生），命中即刪。
+// 劇本用的真實月份紀錄由測試自己整月清除（tests/support/w06-bulk-init-fixtures.ts 的 purgeWholeMonths）。
+MARKER_TARGETS.push(
+  { table: 'monthly_init_runs', column: 'year_month', pattern: '2099-%', action: 'delete' },
+  { table: 'profiles', column: 'email', pattern: 'mbi-test-%', action: 'report' },
+  { table: 'roles', column: 'code', pattern: 'mbi_test_%', action: 'report' },
+);
+
 /** 保留月份 2099-xx：測試門市的列屬單次 fixture，會被自動清除；非測試門市的列一律不動並中止（2026-11-02 裁定）。*/
 const RESERVED_MONTH_TABLES = [
   'monthly_store_summary',

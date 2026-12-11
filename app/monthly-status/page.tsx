@@ -1150,7 +1150,7 @@ function StoreStatusDetail({
       
       if (result.success) {
         if (result.initialized) {
-          alert(`✅ 成功初始化 ${result.count} 位員工的狀態資料`);
+          alert(`✅ 成功初始化員工的狀態資料`);
         }
         loadStaffStatus();
         onRefresh();

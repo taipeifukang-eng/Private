@@ -29,6 +29,16 @@ export const moduleCodes = {
     "supervisor.management_log.manage",
   ],
 };
+// 全門市初始化（總部）：權限碼、權限勾選頁顯示名稱與說明。預設不授予任何角色，由使用者在權限勾選頁指派（DEV 只給 admin 測試）。
+export const MONTHLY_INIT_ALL = {
+  code: "monthly.status.init_all",
+  module: "monthly",
+  feature: "status",
+  action: "init_all",
+  plain: "全門市初始化每月人員名單",
+  description:
+    "總部可預覽並一次建立所有門市當月的人員名單（次月 1 號台北時間之後才能建立）、補漏掉的人，並可全門市依異動重算（只動草稿）。店長不再自行初始化。",
+} as const;
 type StorePrefetch = {
   stores: { data: any[] | null; error: unknown };
   assigned: { data: { store_id: string }[] | null; error: unknown };

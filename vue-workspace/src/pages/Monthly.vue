@@ -88,7 +88,6 @@ function summaryOf(id: string) {
 }
 const colCount = computed(() => (canPerf.value ? 14 : 8));
 const actions: Record<string, string> = {
-  initialize: "初始化本月人員",
   submit: "送出審核",
   confirm: "確認本月狀態",
   revert: "退回草稿",
@@ -272,6 +271,110 @@ async function execute() {
     props.tab.busy = false;
   }
 }
+// ---- 全門市初始化（總部；需 monthly.status.init_all）----
+const taipeiPrevMonth = () => {
+  const d = new Date(Date.now() + 8 * 3600000);
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() - 1);
+  return d.toISOString().slice(0, 7);
+};
+type InitAction = "init_all_preview" | "init_all_run" | "recompute_all_preview" | "recompute_all_run";
+const canInitAll = computed(() => !!permissions.value.canInitAll);
+const initMonth = ref(taipeiPrevMonth());
+const initBusy = ref<string>("");
+const initError = ref("");
+const initResult = ref<any>(null);
+const initConfirm = ref<"" | "init_all_run" | "recompute_all_run">("");
+const initRuns = ref<any[]>([]);
+const initRunsError = ref("");
+const initRunDetail = ref<any>(null);
+const classLabels: Record<string, string> = {
+  create: "新建名單",
+  fill: "補漏掉的人",
+  skip_locked: "已送審或已確認，跳過",
+  manual: "需人工處理",
+  error: "失敗",
+  recomputed: "已重算",
+  recomputed_locked: "已重算（已送審的月份沒有動）",
+  no_roster: "本月沒有名單",
+};
+const sourceLabels: Record<string, string> = { prev_month: "上月名單", source_store: "原店上月名單（搬遷）" };
+const reminderLabels: Record<string, string> = {
+  pending_transfers: "待處理調店",
+  dual_conflict: "雙店長或卡班",
+  acting_and_manager: "同店同時有店長與代理店長",
+  pharmacist_mismatch: "藥師職位不一致",
+  manually_added: "手動加入的人",
+  on_leave: "留停中的人",
+};
+const initResultIsInit = computed(() => initResult.value?.mode === "init");
+function reminderGroups(store: any) {
+  return Object.entries(reminderLabels)
+    .map(([key, label]) => ({ key, label, items: (store.reminders?.[key] || []) as any[] }))
+    .filter((g) => g.items.length);
+}
+function reminderCount(store: any) {
+  return reminderGroups(store).reduce((n, g) => n + g.items.length, 0);
+}
+function reminderText(key: string, x: any) {
+  const who = `${x.code || ""} ${x.name || ""}`.trim();
+  if (key === "pending_transfers") return `${who}（${x.direction === "out" ? "調出" : "調入"}，${x.effective_date || "日期未定"}）`;
+  return x.note ? `${who}：${x.note}` : who;
+}
+function skipText(st: any) {
+  if (st.class === "error") return st.error || "";
+  if (st.class === "skip_locked") return `本月名單已送審或已確認${st.missing?.length ? `，有 ${st.missing.length} 人沒補上` : "，沒有漏掉的人"}`;
+  if (st.class === "manual") return `上月沒有名單，請人工確認 ${st.manual?.length || 0} 人`;
+  return st.skip_reason || "";
+}
+function runKindLabel(r: any) {
+  return `${r.mode === "recompute" ? "全門市依異動重算" : "全門市初始化"}`;
+}
+function runSummaryText(r: any) {
+  const m = r.summary || {};
+  if (r.mode === "recompute")
+    return `重算 ${m.recomputed ?? 0} 間，更新 ${m.updated ?? 0}、新增 ${m.created ?? 0}、移除 ${m.removed ?? 0}，失敗 ${m.errors ?? 0}`;
+  return `新建 ${m.create ?? 0} 間、補人 ${m.fill ?? 0} 間、跳過 ${m.skip_locked ?? 0} 間、需人工 ${m.manual ?? 0} 間，失敗 ${m.errors ?? 0}`;
+}
+async function loadRuns() {
+  initRunsError.value = "";
+  try {
+    initRuns.value = (await api("monthly", { method: "POST", body: JSON.stringify({ action: "init_runs" }) })).runs || [];
+  } catch (e) {
+    initRunsError.value = (e as Error).message;
+  }
+}
+async function openRun(run: any) {
+  initRunsError.value = "";
+  try {
+    const r = await api("monthly", { method: "POST", body: JSON.stringify({ action: "init_runs", id: run.id }) });
+    initRunDetail.value = r.runs?.[0] || null;
+  } catch (e) {
+    initRunsError.value = (e as Error).message;
+  }
+}
+async function runInitAll(action: InitAction) {
+  initConfirm.value = "";
+  initBusy.value = action;
+  initError.value = "";
+  try {
+    const r = await api("monthly", {
+      method: "POST",
+      body: JSON.stringify({ action, month: initMonth.value }),
+      signal: AbortSignal.timeout(120000),
+    });
+    initResult.value = r.result;
+    if (!action.endsWith("_preview")) {
+      await loadRuns();
+      if (!loading.value && props.tab.store) await load();
+    }
+  } catch (e) {
+    initError.value = (e as Error).message;
+  } finally {
+    initBusy.value = "";
+  }
+}
+watch(canInitAll, (v) => { if (v && !initRuns.value.length) void loadRuns(); });
 onMounted(load);
 // 單人編輯儲存後回到本分頁：重新讀取名冊（有未完成操作時不打斷）。
 watch(
@@ -295,6 +398,85 @@ watch(
     <div class="stat-card"><span>已確認</span><strong data-stat="confirmed">{{ stats.confirmed }}</strong></div>
     <div class="stat-card"><span>已提交</span><strong data-stat="submitted">{{ stats.submitted }}</strong></div>
     <div class="stat-card"><span>待填寫</span><strong data-stat="pending">{{ stats.pending }}</strong></div>
+  </section>
+  <section v-if="canInitAll" class="roster-panel init-all" data-testid="monthly-init-all" aria-label="全門市初始化">
+    <h2>全門市初始化</h2>
+    <p class="muted">一次建立所有門市當月的人員名單：上月有名單的門市會複製過來，再套用當月的入職、離職、調店、升遷、留停與復職異動。名單要到「次月 1 號（台北時間）」之後才能建立，已建立的門市只會補漏掉的人，不會動既有資料。請先預覽，確認後再執行。</p>
+    <form class="module-filters" @submit.prevent>
+      <label>初始化年月<input type="month" v-model="initMonth" aria-label="初始化年月" :disabled="!!initBusy" required /></label>
+      <button type="button" data-testid="init-all-preview" :disabled="!!initBusy || !initMonth" @click="runInitAll('init_all_preview')">{{ initBusy === "init_all_preview" ? "預覽中…" : "預覽初始化" }}</button>
+      <button type="button" class="primary" data-testid="init-all-run" :disabled="!!initBusy || !initMonth" @click="initConfirm = 'init_all_run'">{{ initBusy === "init_all_run" ? "執行中…" : "執行初始化" }}</button>
+      <button type="button" data-testid="recompute-all-preview" :disabled="!!initBusy || !initMonth" @click="runInitAll('recompute_all_preview')">{{ initBusy === "recompute_all_preview" ? "預覽中…" : "預覽全門市依異動重算" }}</button>
+      <button type="button" data-testid="recompute-all-run" :disabled="!!initBusy || !initMonth" @click="initConfirm = 'recompute_all_run'">{{ initBusy === "recompute_all_run" ? "重算中…" : "全門市依異動重算" }}</button>
+    </form>
+    <p v-if="initError" class="notice error" role="alert">{{ initError }}</p>
+    <div v-if="initResult" data-testid="init-all-result">
+      <h3>{{ initResultIsInit ? "全門市初始化" : "全門市依異動重算" }}：{{ initResult.month }}（{{ initResult.dry_run ? "預覽，沒有寫入任何資料" : "已執行" }}）</h3>
+      <p v-if="initResultIsInit" class="init-summary">
+        共 {{ initResult.summary.stores_total }} 間門市：新建 {{ initResult.summary.create }} 間（{{ initResult.summary.rows_created }} 人）、補人 {{ initResult.summary.fill }} 間（{{ initResult.summary.rows_filled }} 人）、跳過 {{ initResult.summary.skip_locked }} 間、需人工 {{ initResult.summary.manual }} 間、失敗 {{ initResult.summary.errors }} 間；提醒共 {{ initResult.summary.reminders_total }} 項。
+      </p>
+      <p v-else class="init-summary">
+        共 {{ initResult.summary.stores_total }} 間門市：重算 {{ initResult.summary.recomputed }} 間、本月沒有名單 {{ initResult.summary.no_roster }} 間、失敗 {{ initResult.summary.errors }} 間；更新 {{ initResult.summary.updated }} 列、新增 {{ initResult.summary.created }} 列、移除 {{ initResult.summary.removed }} 列、需重新確認 {{ initResult.summary.recheck }} 項、異動調整 {{ initResult.summary.adjusted }} 項。
+      </p>
+      <ul v-if="initResult.summary.warnings?.length" class="init-warnings"><li v-for="(w, i) in initResult.summary.warnings" :key="i">{{ w }}</li></ul>
+      <TopScrollTable>
+        <table class="init-table">
+          <thead v-if="initResultIsInit"><tr><th>門市</th><th>結果</th><th>名單來源</th><th>原有</th><th>複製</th><th>新建</th><th>補人</th><th>合計</th><th>說明</th><th>提醒</th></tr></thead>
+          <thead v-else><tr><th>門市</th><th>結果</th><th>更新</th><th>新增</th><th>移除</th><th>需重新確認</th><th>說明</th></tr></thead>
+          <tbody>
+            <template v-if="initResultIsInit">
+              <tr v-for="st in initResult.stores" :key="st.store_id" :data-class="st.class">
+                <td>{{ st.store_code }} {{ st.store_name }}</td>
+                <td><span class="tag" :data-class="st.class">{{ classLabels[st.class] || st.class }}</span><span v-if="st.based_on_unconfirmed_prev" class="tag">依未確認的上月資料</span></td>
+                <td>{{ sourceLabels[st.source] || "—" }}</td>
+                <td>{{ st.existing_rows ?? "—" }}</td><td>{{ st.copied ?? "—" }}</td><td>{{ st.created ?? "—" }}</td><td>{{ st.filled ?? "—" }}</td><td>{{ st.final_rows ?? "—" }}</td>
+                <td>
+                  {{ skipText(st) || "—" }}
+                  <details v-if="st.missing?.length || st.manual?.length"><summary>名單</summary>
+                    <ul><li v-for="x in st.missing || []" :key="'m' + x.code">沒補上：{{ x.code }} {{ x.name }}</li><li v-for="x in st.manual || []" :key="'n' + x.code">{{ x.code }} {{ x.name }}<small v-if="x.note">{{ x.note }}</small></li></ul>
+                  </details>
+                </td>
+                <td>
+                  <template v-if="reminderCount(st)"><details><summary>{{ reminderCount(st) }} 項</summary>
+                    <div v-for="g in reminderGroups(st)" :key="g.key"><strong>{{ g.label }}</strong><ul><li v-for="(x, i) in g.items" :key="i">{{ reminderText(g.key, x) }}</li></ul></div>
+                  </details></template><template v-else>—</template>
+                </td>
+              </tr>
+            </template>
+            <template v-else>
+              <tr v-for="st in initResult.stores" :key="st.store_id" :data-class="st.class">
+                <td>{{ st.store_code }} {{ st.store_name }}</td>
+                <td><span class="tag" :data-class="st.class">{{ classLabels[st.class] || st.class }}</span></td>
+                <td>{{ st.result?.updated ?? "—" }}</td><td>{{ st.result?.created ?? "—" }}</td><td>{{ st.result?.removed ?? "—" }}</td><td>{{ st.result?.recheck ?? "—" }}</td>
+                <td>{{ st.class === "error" ? st.error : "" }}</td>
+              </tr>
+            </template>
+            <tr v-if="!initResult.stores?.length"><td :colspan="initResultIsInit ? 10 : 7">沒有需要處理的門市。</td></tr>
+          </tbody>
+        </table>
+      </TopScrollTable>
+      <details v-if="initResultIsInit && initResult.inactive_stores?.length" class="init-inactive"><summary>已停用門市本月仍有離職或調出（{{ initResult.inactive_stores.length }} 間，只列在報告，不處理）</summary>
+        <ul><li v-for="x in initResult.inactive_stores" :key="x.store_id">{{ x.store_code }} {{ x.store_name }}：<span v-for="(m, i) in x.movements" :key="i">{{ m.code }} {{ m.name }}（{{ movementTypeLabel(m.type, null) }} {{ m.date }}）{{ i < x.movements.length - 1 ? "、" : "" }}</span></li></ul>
+      </details>
+    </div>
+    <h3>歷史紀錄</h3>
+    <p v-if="initRunsError" class="notice error" role="alert">{{ initRunsError }} <button @click="loadRuns">重試</button></p>
+    <TopScrollTable>
+      <table class="init-table" data-testid="init-runs">
+        <thead><tr><th>時間</th><th>月份</th><th>類型</th><th>執行人</th><th>結果</th><th></th></tr></thead>
+        <tbody>
+          <tr v-for="r in initRuns" :key="r.id">
+            <td>{{ new Date(r.started_at).toLocaleString("zh-TW", { hour12: false }) }}</td>
+            <td>{{ r.year_month }}</td>
+            <td>{{ runKindLabel(r) }}{{ r.trigger === "cron" ? "（自動排程）" : "" }}</td>
+            <td>{{ r.actor_name || "—" }}</td>
+            <td>{{ runSummaryText(r) }}</td>
+            <td><button type="button" @click="openRun(r)">查看逐店結果</button></td>
+          </tr>
+          <tr v-if="!initRuns.length"><td colspan="6">尚無執行紀錄（預覽不會留下紀錄）。</td></tr>
+        </tbody>
+      </table>
+    </TopScrollTable>
   </section>
   <div v-if="showTabs" class="store-tabs-bar">
     <div class="store-tabs" role="tablist" aria-label="門市狀態頁籤">
@@ -336,11 +518,6 @@ watch(
   </form><div class="monthly-store-actions"><div ref="storeToolsTarget"/>  <div class="module-actions"><button @click="load" :disabled="loading || tab.busy || tab.dirty">重新整理</button>
     <template v-if="permissions.canEdit && !monthLocked"
       ><button
-        @click="confirmation = 'initialize'"
-        :disabled="loading || queryChanged || tab.busy || !tab.store"
-      >
-        初始化本月人員</button
-      ><button
         v-if="permissions.canRecompute && rows.length"
         data-testid="monthly-recompute"
         @click="confirmation = 'recompute'"
@@ -373,7 +550,8 @@ watch(
       :disabled="loading || queryChanged || tab.busy || !rows.length"
     >
       取消確認</button
-    ><span class="muted">{{ rows.length }} 位人員</span>
+    ><span class="muted">{{ rows.length }} 位人員</span
+    ><span v-if="permissions.canEdit" class="muted" data-testid="monthly-init-note">每月名單由總部於次月 1 號統一建立。</span>
   </div>
 </div></div>
   <div v-if="error" class="notice error" role="alert">
@@ -473,7 +651,7 @@ watch(
         </tr>
         </template>
         <tr v-if="!rows.length">
-          <td :colspan="colCount">此門市本月尚無人員資料。</td>
+          <td :colspan="colCount">此門市本月尚無人員資料。每月名單由總部於次月 1 號統一建立。</td>
         </tr>
       </tbody>
     </table>
@@ -494,6 +672,25 @@ watch(
       </button>
     </div></Modal
   >
+  <Modal v-if="initConfirm" :title="initConfirm === 'init_all_run' ? '執行全門市初始化' : '執行全門市依異動重算'" :busy="!!initBusy" @cancel="initConfirm = ''">
+    <p>即將處理 {{ initMonth }} 的全部門市。</p>
+    <p v-if="initConfirm === 'init_all_run'" class="muted">沒有名單的門市會建立名單；已有名單的門市只補漏掉的人，已送審或已確認的門市會跳過。建議先按「預覽初始化」確認結果。</p>
+    <p v-else class="muted">只處理草稿月份的名單：依人員異動重算職位、階段、狀態與天數，並以異動為準覆蓋手動修改；已送審或已確認的月份不會動，會列在「需重新確認」。</p>
+    <div class="dialog-actions">
+      <button @click="initConfirm = ''" :disabled="!!initBusy">取消</button
+      ><button class="primary" @click="runInitAll(initConfirm as InitAction)" :disabled="!!initBusy">確認執行</button>
+    </div>
+  </Modal>
+  <Modal v-if="initRunDetail" :title="runKindLabel(initRunDetail) + '：' + initRunDetail.year_month" @cancel="initRunDetail = null">
+    <p class="muted">{{ runSummaryText(initRunDetail) }}</p>
+    <ul class="movement-list">
+      <li v-for="st in initRunDetail.result?.stores || []" :key="st.store_id"><strong>{{ st.store_code }} {{ st.store_name }}</strong> <span class="tag">{{ classLabels[st.class] || st.class }}</span>
+        <template v-if="initRunDetail.mode === 'init'"> 新建 {{ st.created ?? 0 }}、補人 {{ st.filled ?? 0 }}<small v-if="skipText(st)">{{ skipText(st) }}</small></template>
+        <template v-else> 更新 {{ st.result?.updated ?? 0 }}、新增 {{ st.result?.created ?? 0 }}、移除 {{ st.result?.removed ?? 0 }}<small v-if="st.error">{{ st.error }}</small></template>
+      </li>
+    </ul>
+    <div class="dialog-actions"><button @click="initRunDetail = null">關閉</button></div>
+  </Modal>
   <Modal v-if="report" title="送審前檢查" :busy="tab.busy" @cancel="report = null">
     <p>送出前請先確認以下項目。可以先去編輯補齊，也可以確認無誤後仍要送出。</p>
     <section v-if="report.partTimeMissingHours.length" aria-label="兼職缺時數">
@@ -548,5 +745,6 @@ watch(
 .detail-row td{background:var(--soft)}.detail-box{padding:6px 0 6px 24px}.detail-box table{min-width:0;width:auto;background:var(--surface)}.detail-box .total td{font-weight:600}
 .check-list{list-style:none;padding:0;margin:8px 0 16px}.check-list li{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}.movement-list{list-style:none;padding:0;margin:12px 0;max-height:50vh;overflow:auto}.movement-list li{padding:10px 0;border-bottom:1px solid var(--line)}.movement-list p{margin:4px 0}
 .roster-panel{border:1px solid var(--line);background:var(--surface);padding:12px 16px;margin:0 0 16px}.roster-panel h2{font-size:16px;margin:0 0 6px}.roster-panel ul{margin:8px 0 0;padding-left:18px;max-height:240px;overflow:auto}.roster-panel li{margin:4px 0}.roster-panel small{display:block;color:var(--muted)}.roster-panel.recheck{border-color:#e0b04a}.movement-hint{display:block;font-size:12px;color:var(--danger)}
+.init-all h3{font-size:14px;margin:14px 0 6px}.init-all .module-filters{align-items:end;flex-wrap:wrap;margin:8px 0}.init-summary{margin:4px 0 8px}.init-warnings{margin:4px 0 8px;padding-left:18px;color:#6a3b05}.init-table{min-width:900px}.init-table td{vertical-align:top}.init-table details ul{margin:4px 0;padding-left:16px;max-height:160px;overflow:auto}.init-table small{display:block;color:var(--muted)}.init-table tr[data-class=error] td{background:color-mix(in srgb,var(--danger) 10%,transparent)}.init-table tr[data-class=manual] td{background:color-mix(in srgb,#fbe3c4 22%,transparent)}.init-table .tag[data-class=error]{background:var(--danger);color:#fff}.init-inactive{margin-top:8px}
 @media(max-width:650px){.monthly-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.store-tabs-bar{flex-wrap:wrap}.check-list li{flex-wrap:wrap}.detail-box{padding-left:0}}
 </style>

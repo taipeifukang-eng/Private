@@ -95,8 +95,7 @@ async function seed() {
   const admin = await api('admin');
   const cases = JSON.parse(fs.readFileSync(opt('cases', 'cases.json'), 'utf8'));
   const store = cases.seedStoreId;
-  const init = await admin.post('/api/workspace/monthly', { data: { action: 'initialize', store, month: SEED_MONTH } });
-  console.log('initialize', init.status());
+  // 單店初始化 API 已改為總部專用且受次月 1 號限制（2099 月份會被擋），這裡不呼叫；manual 新增不需要事先有名單。
   for (const [code, name] of SEED_CODES) {
     const r = await admin.post('/api/workspace/monthly/tools', {
       data: {

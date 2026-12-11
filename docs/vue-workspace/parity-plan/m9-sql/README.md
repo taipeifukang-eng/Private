@@ -596,14 +596,39 @@
 - 已確認月份 32 個：直接修改名單列，不退回月結狀態；新增列沿用同店同月其他列的送審／確認欄位。
 - 正式區套用前以「整筆執行後 ROLLBACK」試跑，並驗證「套用＋還原」後名單、彙總、主檔、異動與原本 md5 相同。套用後 verify：重複列 0、彙總不符 0、列數 481→509、12 月 0、FKF04507 主檔 0、FKPT094 藥師 1。
 
+## 132：全門市初始化權限碼 monthly.status.init_all（2026-12-11 使用者同意，已套用到正式區；verify 1 項全 true）
+- 檔案：目前放在 `../m9-sql/132_monthly_init_all_permission.sql`、`.rollback.sql`、`.verify.sql`、`.precheck.readonly.sql`（尚未搬進 m9-sql；套用前建議搬進本目錄，與其他補丁同處）。
+- 內容：只新增 `permissions` 一筆權限碼 `monthly.status.init_all`，**不授權給任何角色**；套用後由使用者在權限勾選頁指派（例如總部人資）。133 的前置檢查會確認它存在，所以必須先套 132。
+- 預檢（唯讀）：`132_monthly_init_all_permission.precheck.readonly.sql` 是查 monthly_staff_status 重複列，與 133 的重複列檢查同一件事。
+
+## 133：全門市一鍵初始化資料層（2026-12-11 使用者同意，已套用到正式區，verify 18 項全 true；規格 `../monthly-bulk-init-spec.md`）
+- 檔案：`m9-sql/133_monthly_bulk_init.sql`、`.rollback.sql`、`.verify.sql`、`.precheck.readonly.sql`。
+- 內容：先清掉 0020 2025-12 FK0842 謝秉睿的重複列；`monthly_staff_status` 加唯一索引 `monthly_staff_status_store_month_code_type_uk (store_id,year_month,employee_code,employment_type) WHERE employee_code IS NOT NULL`（同人同月正職、兼職各一列允許）；新增 `monthly_init_runs` 執行紀錄表（RLS：service_role 或有 `monthly.status.init_all` 的人可讀）；新增 `workspace_roster_init_month`（次月 1 號台北時間後才能建、預覽／執行、建立／補漏人／已送審跳過／新開門市需人工、同月 advisory lock）與 `workspace_roster_recompute_month_all`（全門市依異動重算，只動草稿），兩支函式只授權 service_role。函式本文與 DEV 遷移 `20261211100000_monthly_bulk_init.sql` 逐字相同（函式以員編判斷「已存在」，同人兩列不會被當成缺人，也不會複製出衝突）。
+- 使用者規則：留停未復職者只列留停起始月，之後不複製。
+- **會改資料（使用者 2026-12-11 決定）**：兩組重複列的處理方式——0020 2025-12 FK0842 謝秉睿兩列完全相同，刪 `c57537d0-368e-40c5-8f4a-b5a765c7e587`、保留 `63fd1e83-76b2-45df-b69c-74a563eed06d`（守衛：兩列都在、除 id／created_at／updated_at 外 to_jsonb 完全相同，否則中止；刪前整列備份到 `public._m9_backup_133_dup`、月摘要備份到 `public._m9_backup_133_dup_summary`，皆開 RLS 並 REVOKE anon／authenticated；刪後若該月 `monthly_store_summary` 的 total_employees／confirmed_count 與實際列數不符，依實際列數更正，預期 9→8）；0025 2026-03 FK1006 羅玉涵是月中轉兼職各一列，**不刪**，由新索引含 employment_type 放行。
+- 前置檢查（不符就 RAISE EXCEPTION 中止）：補丁 15／98 的 `workspace_staff_month_locked`、補丁 30／80 的 `workspace_apply_due_promotions`、`workspace_roster_apply_store_month`、`workspace_roster_recompute`（簽章、回傳型別、本文 md5）、`stores.source_store_id` 等欄位、補丁 132 的權限碼、`monthly_staff_status` 以新鍵（含 employment_type 與 upper(btrim)）沒有重複列（待刪的 c57537d0 不算）。
+- 套用順序：132（權限碼）→ 133（含刪重複列）→ 到權限頁勾 `monthly.status.init_all`。套用前請先跑 `133_monthly_bulk_init.precheck.readonly.sql`（ok 全為 true）；套用後跑 `.verify.sql`。還原：rollback 會把 c57537d0 放回、還原月摘要人數、刪備份表與新舊兩個名稱的索引。
+
 ## 134：FK0391 林品妤補員工主檔與 2025-12-01 留停（2026-12-11 使用者同意，已套用到正式區）
 
 - `m9-sql/134_fk0391_master_and_leave.sql`（含 `.rollback.sql`、`.verify.sql`）。原因：她在正式區沒有任何主檔，只有 2026-05-31 0019 的離職異動，異動頁「找不到可查看的員工主檔」擋下補留停。
 - 內容：建 0019 門市人員主檔（店長、已離職、停用）；補 2025-12-01 留職停薪異動；異動觸發器把主檔改成留停後，同交易改回離職（5/31 已離職）。不動月結名單（使用者：1 號就留停的當月本來就不列）。
 
+## 135：留停日是 1 號、當月不列月結名單（2026-12-11 使用者同意，於 133 之後套用到正式區，verify 5 項全 true）
+
+- `m9-sql/135_roster_leave_first_day.sql`（含 `.rollback.sql`、`.verify.sql`）。使用者定案規則：留停且未復職的人不列在名單；留停起始月當月有上班日才列（12/5 留停列 4 天）；1 號留停當月不列；之後月份都不列；復職月由復職異動建列。
+- 內容：只改 `workspace_roster_recompute` 一處，留停標記要排除留停日是 1 號的情況（原本會列成「留停 0 天」）。對應 DEV 遷移 `20261211120000_roster_leave_first_day.sql`，DEV 已套用。
+- 前置檢查：recompute 本文 md5 必須是補丁 80 版（75a567e4da17618b44c8487dc9530a3d），不符就中止；新版 md5 = 49664794c27169a92b9f27d3137510ee。rollback 內嵌補丁 80 版原函式。
+- **套用順序：133 先、135 後**。133 的前置檢查比對 recompute 是補丁 80 版，135 先套會讓 133 中止。133 已併入「1 號留停的人不複製」（init_month 本文 md5 改為 c5136606c8d70e5ac584fc666e1b95ff）。
+- 正式區既有資料不在本補丁範圍（唯讀查詢）：1 號留停且名單仍有列 0 筆（FK0391 林品妤 2025-12-01 名單上沒有列）；留停未復職但起始月之後仍有列 0 筆。另有 3 筆已確認的 `leave_of_absence` 列沒有對應留停異動（2026-01 FK1067、FK0409、FK0378），待另案問使用者。
+
 ## 136：停用 0050 兩筆重複在職主檔（2026-12-11 使用者同意，已套用到正式區）
 
 - `m9-sql/136_duplicate_master_deactivate.sql`：FK0888 蕭雅文（0050，名單已統一用 FKF05003）、FK1293 胡仕杰 0050 那筆（10/8 多建，實際在 0062B）設 is_active=false。還原語句寫在檔頭。
+
+## 137：FK0956 陸芷妍 12/1 升職異動姓名異體字更正（2026-12-11 使用者同意，已套用到正式區）
+
+- `m9-sql/137_fk0956_movement_name_fix.sql`：舊版介面匯入時 Excel 用了異體字「姸」（U+59F8），主檔與其他異動是「妍」（U+598D），只改這筆異動的 employee_name。還原語句在檔頭。新版異動頁的姓名不符訊息同步改成直接顯示主檔姓名。
 
 ## 138：兼職「到職」狀態被沿用到之後月份的修正（2026-12-11 使用者同意「全部都修正」，已套用到正式區，verify 6 項全 true）
 

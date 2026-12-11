@@ -5,6 +5,15 @@ type Store={id:string;store_code:string;store_name:string;is_active:boolean|null
 type Unit=PlacementUnit;
 type Employee={employee_code:string;employee_name:string;store_id:string|null};
 type History={employee_code:string;movement_date:string;movement_type:string;new_value:string|null;notes:string|null};
+function nameMismatchMessage(prefix:string,pool:Employee[],filled:string){
+ const names=Array.from(new Set(pool.map(e=>e.employee_name.trim())));
+ let message=`${prefix}：主檔是「${names.join('」、「')}」，這列填的是「${filled}」`;
+ if(names.length===1){
+  const a=Array.from(names[0]),b=Array.from(filled);
+  if(a.length===b.length){const diff=a.map((c,i)=>c===b[i]?-1:i).filter(i=>i>=0);if(diff.length===1)message+=`（第 ${diff[0]+1} 個字不同，可能是異體字）`;}
+ }
+ return message;
+}
 export function validateMovementReferences(rows:MovementDraft[],sources:{stores:Store[];units:Unit[];employees:Employee[];history:History[]}){
  const errors:MovementIssue[]=[],skipped:{row:number;message:string}[]=[],stores=new Map(sources.stores.map(s=>[s.id,s])),units=new Map(movementPlacementOptions(sources.units).map(u=>[u.id,u]));
  const employees=new Map<string,Employee[]>(),history=new Map<string,History[]>();
@@ -16,12 +25,12 @@ export function validateMovementReferences(rows:MovementDraft[],sources:{stores:
   for(const field of storeFields){const id=r[field];if(id.startsWith('org:')){const unit=units.get(id.slice(4));if(!unit||unit.status!=='active')add(field,'請選擇可用的總部最下層組織單位');}else{const store=stores.get(id);if(!store)add(field,'找不到可查看的門市');else if(store.is_active!==true)add(field,'此門市已停用，不能登記新的異動');}}
   const candidates=employees.get(r.employee_code)||[];
   if(r.movement_type!=='onboarding'&&!candidates.length)add('employee_code','找不到可查看的員工主檔，請先核對員編');
-  if(candidates.length&&!candidates.some(e=>e.employee_name.trim()===r.employee_name))add('employee_name','姓名與此員編的員工主檔不符');
+  if(candidates.length&&!candidates.some(e=>e.employee_name.trim()===r.employee_name))add('employee_name',nameMismatchMessage('姓名與此員編的員工主檔不符',candidates,r.employee_name));
   const source=r.movement_type==='store_transfer'?r.from_store_id:r.store_id;
   // M2 A.4：復職不一定回原店，復職門市可與主檔原任職門市不同（只要求員工存在、姓名相符）。
   const placeCheck=r.movement_type!=='onboarding'&&r.movement_type!=='return_to_work';
   if(placeCheck&&candidates.length&&!candidates.some(e=>e.store_id===source||e.store_id===null))add('store_id','此員工主檔不屬於所選任職門市，請核對異動來源');
-  if(placeCheck&&candidates.some(e=>e.store_id===source||e.store_id===null)&&!candidates.some(e=>(e.store_id===source||e.store_id===null)&&e.employee_name.trim()===r.employee_name))add('employee_name','姓名與所選任職門市的主檔不符');
+  if(placeCheck&&candidates.some(e=>e.store_id===source||e.store_id===null)&&!candidates.some(e=>(e.store_id===source||e.store_id===null)&&e.employee_name.trim()===r.employee_name))add('employee_name',nameMismatchMessage('姓名與所選任職門市的主檔不符',candidates.filter(e=>e.store_id===source||e.store_id===null),r.employee_name));
   const existing=history.get(JSON.stringify([r.employee_code,r.effective_date]))||[];
   const duplicate=existing.some(h=>{
    const type=h.movement_type==='promotion'&&h.new_value==='代理店長'?'acting_manager':h.movement_type;

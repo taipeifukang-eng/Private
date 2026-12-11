@@ -16,7 +16,6 @@ import { buildMonthlyMeta, fetchMonthlyRx } from "@/lib/workspace/monthly-meta";
 import {
   getMonthlyStaffStatus,
   getStoreMonthlySummary,
-  initializeMonthlyStatus,
   submitStoreStatus,
   confirmStoreStatus,
   revertSubmitStatus,
@@ -45,6 +44,21 @@ import {
   SPECIAL_ROLE_OPTIONS,
 } from "@/types/workflow";
 export const dynamic = "force-dynamic";
+// 全門市初始化／重算要逐店執行，放寬後端逾時（比照 import-store-stats）。
+export const maxDuration = 120;
+// 全門市初始化（總部）：只有 monthly.status.init_all（管理員亦可）能用；資料庫函式只開給 service role，權限在這裡檢查。
+const INIT_ALL_ACTIONS = ["init_all_preview", "init_all_run", "recompute_all_preview", "recompute_all_run", "init_runs"];
+const canInitAll = (ctx: any) => !!(ctx.isAdmin || ctx.has("monthly.status.init_all"));
+function initAllError(message: string | undefined) {
+  const text = String(message || "");
+  if (text.includes("WORKSPACE_TOO_EARLY"))
+    return new WorkspaceError(409, "這個月份的名單要到次月 1 號（台北時間）之後才能建立");
+  if (text.includes("WORKSPACE_BUSY")) return new WorkspaceError(409, "這個月份已有人正在執行全門市初始化或重算，請稍後再試");
+  if (text.includes("WORKSPACE_INVALID")) return new WorkspaceError(400, "月份格式不正確");
+  if (text.includes("WORKSPACE_NOT_FOUND")) return new WorkspaceError(404, "找不到指定的門市");
+  console.error("[workspace/monthly] init rpc failed:", text);
+  return new WorkspaceError(503, "全門市初始化失敗，請稍後重試");
+}
 const PERFORMANCE_FIELDS = [
   "transaction_count",
   "sales_amount",
@@ -195,6 +209,7 @@ export async function GET(request: Request) {
         stats,
         records: [],
         canEdit: false,
+        canInitAll: canInitAll(ctx),
         canViewStats: !!stats,
         canViewPerformance: ctx.has("monthly.status.view_performance"),
       });
@@ -268,6 +283,7 @@ export async function GET(request: Request) {
       recheck,
       adjustments,
       canRecompute: storeActive && ctx.has("monthly.status.edit"),
+      canInitAll: canInitAll(ctx),
       canViewStats: !!stats,
       canViewPerformance,
       // 刪除（規格 B.2）：管理員或該門市店長；實際只有草稿可刪（已送審回 409 需先退回）。
@@ -283,8 +299,43 @@ export async function POST(request: Request) {
     checkOrigin(request);
     const ctx = await moduleContext("monthly", { profile: false });
     const body = await request.json();
+    if (INIT_ALL_ACTIONS.includes(body.action)) {
+      if (!canInitAll(ctx)) throw new WorkspaceError(403, "沒有全門市初始化的權限");
+      if (body.action === "init_runs") {
+        const runId = typeof body.id === "string" && /^[0-9a-f-]{36}$/i.test(body.id) ? body.id : "";
+        let query: any = ctx.admin
+          .from("monthly_init_runs")
+          .select(runId ? "*" : "id,actor,year_month,mode,trigger,dry_run,started_at,finished_at,summary");
+        if (runId) query = query.eq("id", runId);
+        const runs = (checked(await query.order("started_at", { ascending: false }).limit(runId ? 1 : 30)) || []) as any[];
+        const actors = Array.from(new Set(runs.map((r) => r.actor).filter(Boolean)));
+        const names = new Map<string, string>();
+        if (actors.length) {
+          const profiles = (checked(await ctx.admin.from("profiles").select("id,full_name").in("id", actors)) || []) as any[];
+          for (const p of profiles) names.set(p.id, p.full_name || "");
+        }
+        return respond({ runs: runs.map((r) => ({ ...r, actor_name: names.get(r.actor) || "" })) });
+      }
+      const initMonth = monthValue(body.month);
+      const rpc = body.action.startsWith("init_all") ? "workspace_roster_init_month" : "workspace_roster_recompute_month_all";
+      const res = await ctx.admin.rpc(rpc, { p_actor: ctx.user.id, p_month: initMonth, p_dry_run: body.action.endsWith("_preview") });
+      if (res.error) throw initAllError(res.error.message);
+      return respond({ success: true, result: res.data });
+    }
     const month = monthValue(body.month);
     await requireStore(ctx, "monthly", body.store);
+    if (body.action === "initialize") {
+      // 每月名單改由總部統一初始化；單店初始化只留給管理員，同樣走新函式（受次月 1 號時間檢查）。
+      if (!ctx.isAdmin) throw new WorkspaceError(403, "每月名單改由總部統一初始化");
+      const res = await ctx.admin.rpc("workspace_roster_init_month", {
+        p_actor: ctx.user.id,
+        p_month: month,
+        p_store: body.store,
+        p_dry_run: false,
+      });
+      if (res.error) throw initAllError(res.error.message);
+      return respond({ success: true, result: res.data });
+    }
     const elevated: Record<string, string> = {
       confirm: "monthly.status.confirm",
       revert: "monthly.status.revert",
@@ -539,7 +590,6 @@ export async function POST(request: Request) {
       return respond({ success: true, recomputed: applied });
     }
     const actions: Record<string, (m: string, s: string, skip?: boolean) => Promise<any>> = {
-      initialize: initializeMonthlyStatus,
       submit: submitStoreStatus,
       confirm: confirmStoreStatus,
       revert: revertSubmitStatus,
@@ -547,52 +597,37 @@ export async function POST(request: Request) {
     };
     if (!actions[body.action]) throw new WorkspaceError(400, "不支援的操作");
     let skipChecks = false;
-    if (body.action !== "initialize") {
-      // M1-x1：以各列狀態套用「狀態 × 動作」規則表，不符合一律 409。
-      const rows = (checked(
-        await ctx.auth
-          .from("monthly_staff_status")
-          .select(STAFF_CHECK_COLUMNS)
-          .eq("store_id", body.store)
-          .eq("year_month", month),
-      ) || []) as any[];
-      const action = body.action as MonthlyAction;
-      // 確認／退回／取消確認是整間門市動作：每一列都要符合，混合狀態回 409；其餘動作任一列符合即可。
-      const storeWide = STORE_WIDE_ACTIONS.includes(action);
-      if (!(storeWide ? rowsAllowAll(rows, action) : rowsAllow(rows, action)))
+    // M1-x1：以各列狀態套用「狀態 × 動作」規則表，不符合一律 409。
+    const rows = (checked(
+      await ctx.auth
+        .from("monthly_staff_status")
+        .select(STAFF_CHECK_COLUMNS)
+        .eq("store_id", body.store)
+        .eq("year_month", month),
+    ) || []) as any[];
+    const action = body.action as MonthlyAction;
+    // 確認／退回／取消確認是整間門市動作：每一列都要符合，混合狀態回 409；其餘動作任一列符合即可。
+    const storeWide = STORE_WIDE_ACTIONS.includes(action);
+    if (!(storeWide ? rowsAllowAll(rows, action) : rowsAllow(rows, action)))
+      throw new WorkspaceError(
+        409,
+        !rows.length
+          ? "此門市本月尚無人員資料"
+          : storeWide && rows.some((r) => canDoMonthlyAction(r.status, action))
+            ? "此門市人員狀態不一致（部分尚未符合條件），請先處理後再操作"
+            : monthlyActionBlockedMessage("none", action),
+      );
+    if (body.action === "submit") {
+      const report = preSubmitReport(rows, month);
+      skipChecks = body.skipChecks === true;
+      // 舊版 submitStoreStatus：新人階段未確認不得送出（需 skipChecks）；兼職缺時數只是提醒，由畫面同一視窗處理。
+      if (report.newbiesNeedCheck.length && !skipChecks)
         throw new WorkspaceError(
           409,
-          !rows.length
-            ? "此門市本月尚無人員資料"
-            : storeWide && rows.some((r) => canDoMonthlyAction(r.status, action))
-              ? "此門市人員狀態不一致（部分尚未符合條件），請先處理後再操作"
-              : monthlyActionBlockedMessage("none", action),
+          `尚有 ${report.newbiesNeedCheck.length} 位新人階段需確認，請先完成送審前檢查`,
         );
-      if (body.action === "submit") {
-        const report = preSubmitReport(rows, month);
-        skipChecks = body.skipChecks === true;
-        // 舊版 submitStoreStatus：新人階段未確認不得送出（需 skipChecks）；兼職缺時數只是提醒，由畫面同一視窗處理。
-        if (report.newbiesNeedCheck.length && !skipChecks)
-          throw new WorkspaceError(
-            409,
-            `尚有 ${report.newbiesNeedCheck.length} 位新人階段需確認，請先完成送審前檢查`,
-          );
-      }
     }
     const result = await actions[body.action](month, body.store, skipChecks);
-    if (result.success && body.action === "initialize" && result.initialized) {
-      // M2 A.1：初始化後套用異動回寫的同一套計算，確保「先初始化後登錄」與「先登錄後初始化」結果相同。
-      const applied = await ctx.admin.rpc("workspace_roster_apply_store_month", {
-        p_actor: ctx.user.id,
-        p_store: body.store,
-        p_month: month,
-        p_log: false,
-        p_apply_locked: false,
-        p_label: "初始化",
-      });
-      if (applied.error)
-        throw new WorkspaceError(503, "名冊已初始化，但依異動套用失敗，請按「依異動重算」重試");
-    }
     if (!result.success)
       throw new WorkspaceError(
         400,
