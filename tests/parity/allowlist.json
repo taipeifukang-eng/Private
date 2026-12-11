@@ -826,21 +826,21 @@
     "page": "movement-sync",
     "description": "新版「人員異動管理」多一個「雙店長異動」分頁（擔任、取消留任、同日改組、作廢最新一筆），異動歷史多兩種類型「擔任雙店長」「取消雙店長」（每家店各一列、不可直接修改刪除，只能作廢最新一筆）；舊版沒有這項功能。名單上會自動出現「擔任雙店長」列，次月初始化沿用，取消後留任店整月、其他店不列。",
     "reason": "規格 monthly-status-rules-spec.md 第 3、4 節與 X1～X9（使用者 2026-12-11 兩份勾選清單與第三份問卷）。待使用者確認是否核可為新增功能。",
-    "approvedBy": null
+    "approvedBy": "user (2026-12-11 核准：月結狀態規則、跨店支援、雙店長異動上線)"
   },
   {
     "id": "w07-leave-return-status",
     "page": "movement-sync",
     "description": "復職異動依異動重算後，新版把當月狀態寫成「留停復職」（leave_return，正職獎金區塊 1 變 3）；補丁 144 之前的重算是寫成「整月在職」。既有資料不會被補丁改動。",
     "reason": "規格 R1（使用者 2026-12-11 勾選清單）。待使用者確認。",
-    "approvedBy": null
+    "approvedBy": "user (2026-12-11 核准：月結狀態規則、跨店支援、雙店長異動上線)"
   },
   {
     "id": "w07-cross-store-support-status",
     "page": "movement-sync",
     "description": "新增每月狀態「跨店支援」（cross_store_support）：正職獎金區塊 3；人數計算兩家店都計入（X1）；次月初始化只在主店（上月天數較多者）沿用成整月，天數相同兩店都留並提醒總部確認主店（X2）；舊版沒有此狀態。",
     "reason": "規格 X1、X2（使用者 2026-12-11 第三份問卷）。待使用者確認。",
-    "approvedBy": null
+    "approvedBy": "user (2026-12-11 核准：月結狀態規則、跨店支援、雙店長異動上線)"
   },
   {
     "id": "w06-master-position-sync",

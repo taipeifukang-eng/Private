@@ -1,13 +1,13 @@
 # 補丁 141～144：月結狀態規則與雙店長異動（2026-12-11 使用者規格）
 
-規格：`../monthly-status-rules-spec.md`；技術設計：`../monthly-status-rules-design.md`。本檔只記補丁清單與套用順序（README.md 不在本批修改範圍）。
+規格：`../monthly-status-rules-spec.md`；技術設計：`../monthly-status-rules-design.md`。**2026-12-11 使用者同意，141→144 已依序套用到正式區，各自 verify 全過。**本檔只記補丁清單與套用順序（README.md 不在本批修改範圍）。
 
 | 補丁 | 內容 | 檔案 | 狀態 |
 |---|---|---|---|
-| 141 | monthly_status CHECK 加 `cross_store_support`；新增欄位 `monthly_staff_status.partial_month_event_date`（date、可 NULL）；`workspace_add_monthly_employee` 接受非整月原因、說明、異動日期 | `141_monthly_status_cross_store.sql` / `.rollback.sql` / `.verify.sql` | 檔案完成、DEV 已套用；正式區未套用 |
-| 142 | 王品涵 FK0855 2026-01 兩列（門市 0048 full_month 區塊 1、門市 0019 support_rotation）改為 `cross_store_support`，0048 區塊 1 變 3（使用者同意） | `142_wang_pinhan_cross_store_fix.sql` / `.rollback.sql` / `.verify.sql` | 檔案完成；正式區未套用 |
-| 143 | 雙店長資料表與函式（dualdb 單位） | `143_dual_store_movement.*` | 由其他單位處理 |
-| 144 | 名單函式：原因狀態規則與雙店長整合（rosterdb 單位） | `144_roster_status_rules_dual.*` | 由其他單位處理 |
+| 141 | monthly_status CHECK 加 `cross_store_support`；新增欄位 `monthly_staff_status.partial_month_event_date`（date、可 NULL）；`workspace_add_monthly_employee` 接受非整月原因、說明、異動日期 | `141_monthly_status_cross_store.sql` / `.rollback.sql` / `.verify.sql` | **正式區 2026-12-11 已套用並驗證**（試跑 32 項全過） |
+| 142 | 王品涵 FK0855 2026-01 兩列（門市 0048 full_month 區塊 1、門市 0019 support_rotation）改為 `cross_store_support`，0048 區塊 1 變 3（使用者同意） | `142_wang_pinhan_cross_store_fix.sql` / `.rollback.sql` / `.verify.sql` | **正式區 2026-12-11 已套用並驗證**（試跑 32 項全過） |
+| 143 | 雙店長資料表與函式（dualdb 單位） | `143_dual_store_movement.*` | **正式區 2026-12-11 已套用並驗證**（試跑 32 項全過） |
+| 144 | 名單函式：原因狀態規則與雙店長整合（rosterdb 單位） | `144_roster_status_rules_dual.*` | **正式區 2026-12-11 已套用並驗證**（試跑 32 項全過） |
 
 ## 套用順序與守衛
 
