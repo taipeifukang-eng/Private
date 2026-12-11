@@ -19,6 +19,7 @@ import type {
   MonthlyStatusType,
   EmploymentType 
 } from '@/types/workflow';
+import { carryForwardMonthlyStatus } from '@/lib/monthly-staff/carry-forward';
 
 // =====================================================
 // 門市管理 Actions
@@ -1527,11 +1528,10 @@ export async function initializeMonthlyStatus(yearMonth: string, storeId: string
         // 判斷是否為兼職（工作時數需重設為0）
         const isPartTime = prev.employment_type === 'part_time';
         
-        // 判斷是否為區塊3（非整月，天數需重設）
-        const isBlock3 = prev.calculated_block === 3;
         
         // 判斷是否為督導(代理店長)-雙（區塊4，時數需重設）
         const isBlock4 = prev.calculated_block === 4;
+        const carried = carryForwardMonthlyStatus(prev);
 
         return {
           year_month: yearMonth,
@@ -1543,8 +1543,8 @@ export async function initializeMonthlyStatus(yearMonth: string, storeId: string
           employment_type: prev.employment_type,
           is_pharmacist: prev.is_pharmacist,
           start_date: prev.start_date,
-          // 從上個月複製狀態，但區塊3的非整月需重設為整月
-          monthly_status: isBlock3 ? 'full_month' as MonthlyStatusType : prev.monthly_status,
+          // 從上個月複製狀態：區塊3的非整月、以及到職／調入／復職／升職這類只算當月的狀態，都重設為整月在職
+          monthly_status: carried.monthly_status as MonthlyStatusType,
           // 正職：天數都重設為本月天數（重要！）
           work_days: prev.employment_type === 'full_time' ? daysInMonth : null,
           total_days_in_month: daysInMonth,
@@ -1556,10 +1556,10 @@ export async function initializeMonthlyStatus(yearMonth: string, storeId: string
           is_acting_manager: prev.is_acting_manager || false, // 複製代理店長設定
           // 新人等級維持
           newbie_level: prev.newbie_level,
-          // 非整月原因（區塊3需清除）
-          partial_month_reason: isBlock3 ? null : prev.partial_month_reason,
-          partial_month_days: isBlock3 ? null : prev.partial_month_days,
-          partial_month_notes: isBlock3 ? null : prev.partial_month_notes,
+          // 非整月原因（區塊3與單次狀態需清除）
+          partial_month_reason: carried.partial_month_reason,
+          partial_month_days: carried.partial_month_days,
+          partial_month_notes: carried.partial_month_notes,
           // 督導卡班時數（區塊4需重設）
           supervisor_shift_hours: isBlock4 ? 0 : prev.supervisor_shift_hours,
           supervisor_employee_code: prev.supervisor_employee_code,
