@@ -30,6 +30,7 @@ export const MONTHLY_STATUS_LABELS: Record<string, string> = {
   support_rotation: '支援卡班',
   dual_store_manager: '擔任雙店長',
   leave_return: '留停復職',
+  cross_store_support: '跨店支援',
 };
 
 export interface ActualStaffPointInput {
@@ -220,7 +221,7 @@ export function calculateActualStaffPoint(
       reviewNotes.push('需求未明列此職位未整月算法，已依整月基準點值按天數比例推定');
     }
 
-    if (status && !['new_hire', 'resigned', 'leave_of_absence', 'transferred_in', 'transferred_out', 'leave_return'].includes(status)) {
+    if (status && !['new_hire', 'resigned', 'leave_of_absence', 'transferred_in', 'transferred_out', 'leave_return', 'cross_store_support'].includes(status)) {
       reviewNotes.push(`本月狀態「${MONTHLY_STATUS_LABELS[status] || status}」未在需求中明列，已依未整月規則計算`);
     }
   }

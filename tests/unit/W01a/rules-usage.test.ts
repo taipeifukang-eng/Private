@@ -17,6 +17,8 @@ describe('M1-x1 規則表被實際引用', () => {
     expect(route).toContain('rowsAllowAll');
     expect(route).toContain('PERFORMANCE_FIELDS');
     expect(route).toContain('preSubmitReport');
+    expect(route).toContain('isSubmitBlocked');
+    expect(route).toContain('checkReasonStatus');
     expect(route).not.toMatch(/status\s*!==\s*["']draft["']/);
   });
   it('Vue 畫面引用規則表（狀態、按鈕可用性、送審前檢查、自動跳下一間、標籤）', () => {

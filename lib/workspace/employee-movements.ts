@@ -1,5 +1,9 @@
 import {checked,type Context} from './server';
-export {movementTypes} from './movement-fields';
+import {movementTypes} from './movement-fields';
+import {DUAL_TYPES,DUAL_TYPE_LABELS} from './dual-store';
+export {movementTypes};
+// 異動歷史頁的類型：批次輸入的 8 種＋雙店長 2 種（雙店長只能在雙店長分頁登記，歷史頁僅顯示與篩選）。
+export const historyMovementTypes=[...movementTypes,...DUAL_TYPES.map(value=>({value,label:DUAL_TYPE_LABELS[value]}))] as readonly {value:string;label:string}[];
 // C.2（M2 規格）：批次升遷權限者可看歷史頁；舊版管理員仍可查看。
 export async function canReadMovementHistory(ctx:Context) {
  const profile=checked(await ctx.auth.from('profiles').select('role').eq('id',ctx.user.id).maybeSingle());

@@ -107,6 +107,8 @@ const fieldLabels: Record<string, string> = {
   work_days: "工作天數",
   partial_month_reason: "未滿月原因",
   roster_row: "名冊列",
+  is_dual_position: "雙職務",
+  partial_month_event_date: "異動日期",
 };
 function fieldValue(field: string, value: string | null) {
   if (value === null || value === undefined || value === "") return "（空）";
@@ -610,7 +612,7 @@ watch(
           <td>{{ r.employment_type === "part_time" ? "兼職" : "正職" }}<span v-if="r.is_pharmacist" class="tag">藥師</span><br />{{ r.start_date || "—" }}</td>
           <td>{{ labels[r.monthly_status] || r.monthly_status }}<small v-if="r.movement_hint" class="movement-hint" data-testid="movement-hint">{{ r.movement_hint }}</small></td>
           <td data-cell="workload">{{ workloadText(r) }}</td>
-          <td><span class="tags"><span v-for="t in staffTags(r)" :key="t.key" class="tag" :data-tag="t.key">{{ t.label }}</span><span v-if="adjustedCodes.has(r.employee_code)" class="tag" data-tag="adjusted">異動調整</span><template v-if="!staffTags(r).length && !adjustedCodes.has(r.employee_code)">—</template></span></td>
+          <td><span class="tags"><span v-for="t in staffTags(r)" :key="t.key" class="tag" :data-tag="t.key">{{ t.label }}</span><span v-if="r.monthly_status === 'cross_store_support'" class="tag" data-tag="cross-store">跨店支援</span><span v-if="adjustedCodes.has(r.employee_code)" class="tag" data-tag="adjusted">異動調整</span><template v-if="!staffTags(r).length && r.monthly_status !== 'cross_store_support' && !adjustedCodes.has(r.employee_code)">—</template></span></td>
           <template v-if="canPerf">
             <td>{{ r.last_month_single_item_bonus ? `$${r.last_month_single_item_bonus.toLocaleString()}` : "—" }}</td>
             <td>{{ r.calculated_block ? `區塊 ${r.calculated_block}` : "—" }}</td>
@@ -693,6 +695,12 @@ watch(
   </Modal>
   <Modal v-if="report" title="送審前檢查" :busy="tab.busy" @cancel="report = null">
     <p>送出前請先確認以下項目。可以先去編輯補齊，也可以確認無誤後仍要送出。</p>
+    <section v-if="report.reasonStatusMismatch?.length" aria-label="狀態與原因不符" data-reason-mismatch>
+      <h3>本月狀態與非整月原因不符（必須修正才能送出）</h3>
+      <ul class="check-list">
+        <li v-for="m in report.reasonStatusMismatch" :key="m.id"><span>{{ m.employee_code }} {{ m.employee_name }}<br /><small class="field-error">{{ m.message }}</small></span><button type="button" @click="editById(m.id)">去編輯</button></li>
+      </ul>
+    </section>
     <section v-if="report.partTimeMissingHours.length" aria-label="兼職缺時數">
       <h3>兼職人員尚未填寫本月工作時數（空白或 0）</h3>
       <ul class="check-list">
@@ -707,7 +715,7 @@ watch(
     </section>
     <div class="dialog-actions">
       <button @click="report = null" :disabled="tab.busy">返回補填</button
-      ><button class="primary" @click="submitAnyway" :disabled="tab.busy">確認無誤，仍要送出</button>
+      ><button v-if="!report.reasonStatusMismatch?.length" class="primary" @click="submitAnyway" :disabled="tab.busy">確認無誤，仍要送出</button>
     </div>
   </Modal>
   <Modal v-if="deleting" title="刪除人員" :busy="tab.busy" @cancel="deleting = null">

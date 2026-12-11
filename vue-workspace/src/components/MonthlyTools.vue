@@ -6,6 +6,7 @@ import Modal from './Modal.vue';
 import MonthlyQuarter from './MonthlyQuarter.vue';
 import { checkEmployeeId, employmentTypeForEmployeeId, isValidEmployeeId, EMPLOYMENT_TYPE_BY_CODE_LABEL } from '../../../lib/workspace/employee-id-rule';
 import ActivityPlan from './ActivityPlan.vue';
+import { checkEventDate, checkReasonStatus, expectedStatusForReason, withEventDatePrefix } from '../../../lib/monthly-staff/reason-status';
 const quarterMode=ref<'quarterBonuses'|'quarterPerformance'|''>('');
 const quarterNumber=computed(()=>Math.ceil(Number(props.tab.month.slice(5))/3));
 const props = defineProps<{ tab: WorkTab; monthState: string; rows: any[]; options: any; revision: number; meta?: any; loadingRoster?: boolean; disabled: boolean; globalTarget?:HTMLElement; storeTarget?:HTMLElement }>();
@@ -81,7 +82,7 @@ async function open(kind:string) {
   } else if(kind==='stats'||kind==='supportHours') {
    const r=await read('meta'); if(sequence!==openSequence)return; meta.value=r;
    for(const [key] of kind==='stats'?statsFields:supportFields) form.value[key]=r.stats[key] ?? 0;
-  } else if(kind==='manual') form.value={employee_code:'',employee_name:'',position:'專員',employment_type:'full_time',monthly_status:'full_month',work_days:new Date(Number(context.month.slice(0,4)),Number(context.month.slice(5)),0).getDate(),work_hours:0,is_pharmacist:false,newbie_level:'',notes:''};
+  } else if(kind==='manual') form.value={employee_code:'',employee_name:'',position:'專員',employment_type:'full_time',monthly_status:'full_month',work_days:new Date(Number(context.month.slice(0,4)),Number(context.month.slice(5)),0).getDate(),work_hours:0,is_pharmacist:false,newbie_level:'',notes:'',partial_month_reason:'',partial_month_event_date:''};
   else if(['activity','bonuses','performance'].includes(kind)) { const r=await read(kind); if(sequence!==openSequence)return; readRows.value=kind==='bonuses' ? (r.data || []).flatMap((person:any)=>(person.entries || []).map((entry:any)=>({...entry,employee_code:person.employee_code,employee_name:person.employee_name}))) : r.data || r.records || []; }
   ready.value=true;
  } catch(e){dialogError.value=(e as Error).message;}
@@ -101,6 +102,14 @@ async function search(index:number) {
  if(!query.value.trim())return;
  try {const r=await read('employees',{q:query.value}); if(seq===searchSequence)candidates.value=r.records;}catch(e){dialogError.value=(e as Error).message;}
 }
+// 手動新增：非整月原因（8 種）、異動日期（選了原因就必填）、狀態與原因要對得上（規格第 1 節、R6、X8）。
+const manualRow = computed(()=>({year_month:props.tab.month,employment_type:isValidEmployeeId(form.value?.employee_code)?employmentTypeForEmployeeId(form.value.employee_code):'full_time',monthly_status:form.value?.monthly_status,partial_month_reason:form.value?.partial_month_reason,partial_month_event_date:form.value?.partial_month_event_date,work_days:Number(form.value?.work_days)}));
+const manualLast = computed(()=>props.tab.month+'-'+String(new Date(Number(props.tab.month.slice(0,4)),Number(props.tab.month.slice(5)),0).getDate()).padStart(2,'0'));
+const manualReasonKnown = computed(()=>!!expectedStatusForReason(form.value?.partial_month_reason));
+const manualReasonIssue = computed(()=>mode.value==='manual'?checkReasonStatus(manualRow.value):{ok:true,message:''});
+const manualDateIssue = computed(()=>mode.value==='manual'&&manualReasonKnown.value?checkEventDate(manualRow.value):{ok:true,message:''});
+function onManualReason(){const s=expectedStatusForReason(form.value.partial_month_reason);if(s)form.value.monthly_status=s;else form.value.partial_month_event_date='';}
+function onManualDate(){if(form.value.partial_month_event_date)form.value.notes=withEventDatePrefix(form.value.notes,form.value.partial_month_event_date);}
 const manualTypeText = computed(() => isValidEmployeeId(form.value?.employee_code) ? (employmentTypeForEmployeeId(form.value.employee_code)==='part_time' ? EMPLOYMENT_TYPE_BY_CODE_LABEL : '正職（依員編）') : '依員編判斷（請先填寫正確員編）');
 function choose(e:any) {
  const r=mode.value==='manual'?form.value:entries.value[selectedIndex.value];
@@ -116,7 +125,7 @@ async function save() {
  try {
   const body:any={...context,op:fields[mode.value]?'allowance':mode.value};
   if(fields[mode.value]){ if(mode.value==='transport'&&entries.value.some(e=>!e.employee_code)) throw Error('請為每一列選擇人員，或移除空白列'); body.kind=mode.value;body.records=mode.value==='transport'?transportRecords():entries.value;body.expected=expected.value;}
-  else if(mode.value==='manual'){const id=checkEmployeeId(form.value.employee_code);if(!id.ok)throw Error(id.message);form.value.employee_code=id.code;form.value.employment_type=employmentTypeForEmployeeId(id.code);body.employee=form.value;body.requestId=requestId;}
+  else if(mode.value==='manual'){const id=checkEmployeeId(form.value.employee_code);if(!id.ok)throw Error(id.message);if(!manualReasonIssue.value.ok)throw Error(manualReasonIssue.value.message);if(!manualDateIssue.value.ok)throw Error(manualDateIssue.value.message);form.value.employee_code=id.code;form.value.employment_type=employmentTypeForEmployeeId(id.code);body.employee=form.value;body.requestId=requestId;}
   else {body.updates=form.value;body.version=meta.value.version;}
   await api('monthly/tools',{method:'POST',body:JSON.stringify(body)});
   props.tab.dirty=false;baseline=snapshot();message.value=`${titles[mode.value]}已儲存`;mode.value='';emit('refresh');return true;
@@ -221,6 +230,9 @@ async function activity(r:any){const sequence=++openSequence;dialogLoading.value
       <label>員工代號<input v-model="form.employee_code" required autocomplete="off" aria-label="員工代號" placeholder="FK1234／FKF12345／FKPT123" /><small>必填。格式：FK+4碼、FKF+5碼、FKPT+3碼數字</small></label><label>姓名<input v-model="form.employee_name" required maxlength="100" /></label><button type="button" @click="selectedIndex=0">搜尋既有人員</button>
       <label>職位<select v-model="form.position"><option v-for="p in options.positions" :value="p">{{p}}</option></select></label><p class="monthly-readonly" data-testid="manual-employment-type" aria-label="僱用類型">類型：{{manualTypeText}}</p>
       <label>本月狀態<select v-model="form.monthly_status"><option v-for="s in options.statuses" :value="s.value">{{s.label}}</option></select></label>
+      <label>非整月原因<select name="partial_month_reason" v-model="form.partial_month_reason" @change="onManualReason"><option value="">請選擇原因</option><option v-for="r in options.reasons" :value="r.value">{{r.label}}</option></select></label>
+      <label v-if="manualReasonKnown">異動日期（必填）<input name="partial_month_event_date" type="date" :min="tab.month+'-01'" :max="manualLast" v-model="form.partial_month_event_date" @change="onManualDate" /></label>
+      <p v-if="!manualReasonIssue.ok" class="field-error" role="alert" data-reason-status-error>{{manualReasonIssue.message}}</p><p v-if="!manualDateIssue.ok" class="field-error" role="alert" data-event-date-error>{{manualDateIssue.message}}</p>
       <label>階段<select v-model="form.newbie_level"><option value="">不適用</option><option v-for="s in options.levels" :value="s.value">{{s.label}}</option></select></label>
       <label>工作天數<input type="number" min="0" max="31" step="0.5" v-model.number="form.work_days" required /></label><label>工作時數<input type="number" min="0" max="744" step="0.5" v-model.number="form.work_hours" required /></label>
       <label class="monthly-check"><input type="checkbox" v-model="form.is_pharmacist" /> 藥師</label><label>備註<input v-model="form.notes" maxlength="2000" /></label>

@@ -50,7 +50,8 @@ describe('H.8 每月手動新增：類型依員編，不再讓人選', () => {
   });
   it('API 忽略送來的類型、一律依員編；畫面不再有正職／兼職下拉', () => {
     const api = read('app/api/workspace/monthly/tools/route.ts');
-    expect(api).toContain('employment_type:employmentTypeForEmployeeId(employeeId.code)');
+    expect(api).toContain('const employmentType = employmentTypeForEmployeeId(employeeId.code)');
+    expect(api).toMatch(/employment_type:\s*employmentType\b/);
     expect(api).not.toContain("['full_time','part_time'].includes(d.employment_type)");
     const vue = read('vue-workspace/src/components/MonthlyTools.vue');
     expect(vue).not.toMatch(/<label>僱用類型<select/);

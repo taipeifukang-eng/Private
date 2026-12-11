@@ -1,8 +1,10 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { apiAs } from '../support/auth';
 import { readRowsAsServiceRole } from '../support/parity';
+import { adminDb } from '../support/w05-fixtures';
 import { previewBonusBlock } from '../../lib/monthly-staff/block';
 import { plannedExtraTaskHours } from '../../lib/monthly-staff/hours';
 import { addManual, clearDraftMonth, editUpdates, ensureSummary, postSave, readMonth, registerFixtureRows, staffCode, testStoreIds, W01B_MONTHS } from '../support/w01b-fixtures';
@@ -178,7 +180,7 @@ test.describe('W01b 單人編輯 API（ZT 測試門市 + 2099-02 / 2099-03）', 
     {},
     { work_days: 0 },
     { monthly_status: 'new_hire', work_days: 12 },
-    { monthly_status: 'resigned', work_days: 20, partial_month_reason: '離職' },
+    { monthly_status: 'resigned', work_days: 20, partial_month_reason: '離職', partial_month_event_date: '2099-02-20' },
     { position: '店長', is_dual_position: true },
     { position: '副店長', is_dual_position: true },
     { position: '區經理(代理店長)', is_dual_position: true },
@@ -288,6 +290,136 @@ test.describe('W01b 單人編輯 API（ZT 測試門市 + 2099-02 / 2099-03）', 
     expect(six.body.record.position).toBe('新人');
   });
 
+  // ------------------------------------------------------------------ 非整月原因與本月狀態（規格第 1 節）、異動日期（X8）
+  test('X8：離職不滿月存檔，異動日期寫入，說明開頭自動補 MM/DD，重存會換掉舊日期', async () => {
+    const ok = await saveMain({ monthly_status: 'resigned', work_days: 20, partial_month_reason: '離職', partial_month_event_date: '2099-02-20', partial_month_notes: '換工作' });
+    expect(ok.status, JSON.stringify(ok.body).slice(0, 200)).toBe(200);
+    expect(ok.body.record.partial_month_event_date).toBe('2099-02-20');
+    expect(ok.body.record.partial_month_notes).toBe('02/20 換工作');
+    const again = await saveMain({ monthly_status: 'resigned', work_days: 21, partial_month_reason: '離職', partial_month_event_date: '2099-02-21', partial_month_notes: '02/20 換工作' });
+    expect(again.status).toBe(200);
+    expect(again.body.record.partial_month_notes).toBe('02/21 換工作');
+    // 外務時數前綴仍在最前面，MM/DD 接在後面
+    const withExtra = await saveMain({ monthly_status: 'resigned', work_days: 21, partial_month_reason: '離職', partial_month_event_date: '2099-02-21', partial_month_notes: '換工作', extra_tasks: ['長照外務'], extra_task_external_hours: 3 });
+    expect(withExtra.body.record.partial_month_notes).toBe('外務時數: 3小時; 02/21 換工作');
+  });
+
+  test('X8：選了原因沒填異動日期、或日期不在本月：400，DB 不變', async () => {
+    await saveMain({ partial_month_reason: null, monthly_status: 'full_month' });
+    const before = await dbRow(ids.main);
+    const missing = await saveMain({ monthly_status: 'new_hire', work_days: 10, partial_month_reason: '入職' });
+    expect(missing.status).toBe(400);
+    expect(missing.body.error).toContain('異動日期');
+    const outOfMonth = await saveMain({ monthly_status: 'new_hire', work_days: 10, partial_month_reason: '入職', partial_month_event_date: '2099-03-01' });
+    expect(outOfMonth.status).toBe(400);
+    const badFormat = await saveMain({ monthly_status: 'new_hire', work_days: 10, partial_month_reason: '入職', partial_month_event_date: '2099/02/19' });
+    expect(badFormat.status).toBe(400);
+    expect(await dbRow(ids.main)).toEqual(before);
+  });
+
+  test('原因與狀態不符：天數不滿月時 400（說明原因應搭配的狀態），DB 不變', async () => {
+    const before = await dbRow(ids.main);
+    const wrong = await saveMain({ monthly_status: 'full_month', work_days: 10, partial_month_reason: '入職', partial_month_event_date: '2099-02-19' });
+    expect(wrong.status).toBe(400);
+    expect(wrong.body.error).toContain('原因「入職」應搭配狀態「到職');
+    const other = await saveMain({ monthly_status: 'new_hire', work_days: 10, partial_month_reason: '離職', partial_month_event_date: '2099-02-10' });
+    expect(other.status).toBe(400);
+    expect(other.body.error).toContain('應搭配狀態「離職');
+    expect(await dbRow(ids.main)).toEqual(before);
+    // 對應的狀態可以存；復職對應「留停復職」
+    expect((await saveMain({ monthly_status: 'transferred_in', work_days: 10, partial_month_reason: '調入店', partial_month_event_date: '2099-02-19' })).status).toBe(200);
+    expect((await saveMain({ monthly_status: 'leave_return', work_days: 10, partial_month_reason: '復職', partial_month_event_date: '2099-02-19' })).status).toBe(200);
+    const dual = await saveMain({ monthly_status: 'dual_store_manager', work_days: 10, partial_month_reason: '店長-雙', partial_month_event_date: '2099-02-19' });
+    expect(dual.status).toBe(200);
+  });
+
+  test('天數滿月：整月在職加原因（原因當註記）可存；兼職以異動日期判斷是不是 1 號', async () => {
+    const full = await saveMain({ monthly_status: 'full_month', work_days: 30, partial_month_reason: '調入店', partial_month_event_date: '2099-02-01' });
+    expect(full.status, JSON.stringify(full.body).slice(0, 200)).toBe(200);
+    expect(full.body.record.partial_month_notes).toBe('02/01');
+    const partMid = await saveMain({ employment_type: 'part_time', position: '助理', work_days: 0, work_hours: 40, monthly_status: 'full_month', partial_month_reason: '入職', partial_month_event_date: '2099-02-10' });
+    expect(partMid.status).toBe(400);
+    const partFirst = await saveMain({ employment_type: 'part_time', position: '助理', work_days: 0, work_hours: 40, monthly_status: 'full_month', partial_month_reason: '入職', partial_month_event_date: '2099-02-01' });
+    expect(partFirst.status, JSON.stringify(partFirst.body).slice(0, 200)).toBe(200);
+    const partNew = await saveMain({ employment_type: 'part_time', position: '助理', work_days: 0, work_hours: 40, monthly_status: 'new_hire', partial_month_reason: '入職', partial_month_event_date: '2099-02-10' });
+    expect(partNew.status).toBe(200);
+  });
+
+  test('拿掉原因就清掉異動日期；沒有原因的狀態（例如自動產生的到職）照樣可存', async () => {
+    const cleared = await saveMain({ partial_month_reason: null, partial_month_event_date: '2099-02-19', monthly_status: 'new_hire', work_days: 10 });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.record.partial_month_event_date).toBeNull();
+    expect(cleared.body.record.partial_month_reason).toBeNull();
+  });
+
+  test('快速更新只改天數：改成不滿月且原因與狀態對不上時 400；對得上或沒有原因時 200', async () => {
+    expect((await saveMain({ monthly_status: 'full_month', work_days: 30, partial_month_reason: '調入店', partial_month_event_date: '2099-02-01' })).status).toBe(200);
+    const bad = await postSave(admin, zt01, DRAFT, ids.main, null, { work_days: 10, work_hours: null, notes: '快速' });
+    expect(bad.status()).toBe(400);
+    expect((await bad.json()).error).toContain('應搭配狀態「調入');
+    expect((await dbRow(ids.main)).work_days).toBe(30);
+    const fine = await postSave(admin, zt01, DRAFT, ids.main, null, { work_days: 28, work_hours: null, notes: '快速' });
+    expect(fine.status()).toBe(200);
+    expect((await dbRow(ids.main)).work_days).toBe(28);
+    // 只改備註不重新檢查（舊資料不會被卡住）
+    expect((await postSave(admin, zt01, DRAFT, ids.main, null, { work_days: 28, work_hours: null, notes: '只改備註' })).status()).toBe(200);
+    await saveMain({ partial_month_reason: null, monthly_status: 'full_month' });
+  });
+
+  test('手動新增（tools route）：非整月原因必填異動日期、狀態要對得上；說明開頭由資料庫函式補 MM/DD', async () => {
+    const post = (code: string, extra: Record<string, unknown>) =>
+      admin.post('/api/workspace/monthly/tools', {
+        data: { op: 'manual', store: zt01, month: DRAFT, requestId: randomUUID(), employee: { employee_name: 'W01b 手動原因', employee_code: code, position: '專員', monthly_status: 'new_hire', work_days: 10, work_hours: 0, ...extra } },
+      });
+    const code = staffCode('N');
+    const noDate = await post(staffCode('O'), { partial_month_reason: '入職' });
+    expect(noDate.status()).toBe(400);
+    expect((await noDate.json()).error).toContain('異動日期');
+    const mismatch = await post(staffCode('O'), { monthly_status: 'full_month', partial_month_reason: '入職', partial_month_event_date: '2099-02-10' });
+    expect(mismatch.status()).toBe(400);
+    expect((await mismatch.json()).error).toContain('應搭配狀態「到職');
+    const badReason = await post(staffCode('O'), { partial_month_reason: '跨月更正保留', partial_month_event_date: '2099-02-10' });
+    expect(badReason.status()).toBe(400);
+    const outOfMonth = await post(staffCode('O'), { partial_month_reason: '入職', partial_month_event_date: '2099-03-02' });
+    expect(outOfMonth.status()).toBe(400);
+    const ok = await post(code, { partial_month_reason: '入職', partial_month_event_date: '2099-02-10', partial_month_notes: '新同事' });
+    expect(ok.status(), JSON.stringify(await ok.json()).slice(0, 200)).toBe(200);
+    const row = await dbRow(((await ok.json()).data as { id: string }).id);
+    expect(row).toMatchObject({ partial_month_reason: '入職', monthly_status: 'new_hire' });
+    expect(String(row.partial_month_event_date).slice(0, 10)).toBe('2099-02-10');
+    expect(row.notes).toBe('02/10');
+    expect(row.partial_month_notes).toBe('02/10 新同事');
+    await registerFixtureRows(zt01, DRAFT);
+    await admin.post('/api/workspace/monthly', { data: { action: 'delete', store: zt01, month: DRAFT, id: row.id } });
+  });
+
+  test('送審：狀態與原因不符一律 409（略過檢查也不行）；送審前檢查回報不符清單', async () => {
+    const zt03 = (await testStoreIds(admin, DRAFT)).ZT03;
+    const row = await addManual(admin, zt03, DRAFT, { name: 'W01b 送審不符', code: staffCode('S') });
+    await registerFixtureRows(zt03, DRAFT);
+    try {
+      const { error } = await adminDb().from('monthly_staff_status').update({ monthly_status: 'full_month', partial_month_reason: '調入店', work_days: 10 }).eq('id', row.id);
+      expect(error).toBeNull();
+      const pre = await admin.get('/api/workspace/monthly', { params: { op: 'precheck', month: DRAFT, store: zt03 } });
+      const { report } = await pre.json();
+      expect(report.reasonStatusMismatch.map((m: any) => m.id)).toEqual([row.id]);
+      expect(report.reasonStatusMismatch[0]).toMatchObject({ partial_month_reason: '調入店', expected_status: 'transferred_in' });
+      expect(report.hasIssues).toBe(true);
+      for (const skipChecks of [false, true]) {
+        const res = await admin.post('/api/workspace/monthly', { data: { action: 'submit', store: zt03, month: DRAFT, skipChecks } });
+        expect(res.status(), `skipChecks=${skipChecks}`).toBe(409);
+        expect((await res.json()).error).toContain('與原因不符');
+      }
+      expect((await dbRow(row.id)).status).toBe('draft');
+      // 修成對應狀態後，不符清單清空
+      await adminDb().from('monthly_staff_status').update({ monthly_status: 'transferred_in' }).eq('id', row.id);
+      const fixed = await (await admin.get('/api/workspace/monthly', { params: { op: 'precheck', month: DRAFT, store: zt03 } })).json();
+      expect(fixed.report.reasonStatusMismatch).toEqual([]);
+    } finally {
+      await admin.post('/api/workspace/monthly', { data: { action: 'delete', store: zt03, month: DRAFT, id: row.id } });
+    }
+  });
+
   // ------------------------------------------------------------------ 樂觀鎖、跨店、狀態
   test('並行寫入照舊版後寫覆蓋：舊版本（或不帶版本）存檔也成功', async () => {
     const stale = versions.main;
@@ -306,15 +438,18 @@ test.describe('W01b 單人編輯 API（ZT 測試門市 + 2099-02 / 2099-03）', 
     expect((await dbRow(ids.other)).notes ?? '').not.toBe('跨店');
   });
 
-  test('已送審與已確認不可儲存（規則表：只有草稿可編輯）', async () => {
+  test('已確認不可儲存；已送審仍可儲存（2026-12-01 照舊版，規則表 submitted.edit = true）', async () => {
     const confirmed = await postSave(admin, zt01, CONFIRMED, ids.confirmed, versions.confirmed, editUpdates({ notes: '已確認' }));
     expect(confirmed.status()).toBe(409);
     expect((await dbRow(ids.confirmed)).notes ?? '').not.toBe('已確認');
-    // 草稿月份送審後同樣不可存（用 ZT02 那一列，不影響主測資料）
+    // 草稿月份送審後仍可存（用 ZT02 那一列，不影響主測資料）；送審後狀態與原因不符的存檔照樣被擋
     const submit = await admin.post('/api/workspace/monthly', { data: { action: 'submit', store: zt02, month: DRAFT, skipChecks: true } });
     expect(submit.status()).toBe(200);
     const submitted = await postSave(admin, zt02, DRAFT, ids.other, (await dbRow(ids.other)).updated_at as string, editUpdates({ notes: '已送審' }));
-    expect(submitted.status()).toBe(409);
+    expect(submitted.status()).toBe(200);
+    expect((await dbRow(ids.other)).notes).toBe('已送審');
+    const mismatch = await postSave(admin, zt02, DRAFT, ids.other, null, editUpdates({ monthly_status: 'full_month', work_days: 10, partial_month_reason: '離職', partial_month_event_date: '2099-02-10' }));
+    expect(mismatch.status()).toBe(400);
   });
 
   test('已確認的人員：名冊讀取仍能回傳（供專屬畫面），且 status 為 confirmed', async () => {

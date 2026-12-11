@@ -7,6 +7,13 @@ import { stripRxDerivedKeys } from '@/lib/monthly-stats/rx-link';
 import { loadRxLinkForStore, RX_LINK_PERMISSION } from '@/lib/monthly-stats/rx-link-server';
 import { requirePermission, hasPermission, hasAnyPermission } from '@/lib/permissions/check';
 import { revalidatePath } from 'next/cache';
+import {
+  checkEventDate,
+  checkReasonStatus,
+  expectedStatusForReason,
+  reasonStatusMismatches,
+  withEventDatePrefix,
+} from '@/lib/monthly-staff/reason-status';
 import { canEnterCampaignViewWithSnapshot, CAMPAIGN_PERM } from '@/lib/campaign-access';
 import { loadPermissionSnapshot, loadLegacyPermissionSnapshot, type PermissionSnapshot } from '@/lib/permissions/snapshot';
 import { buildHistoricalStoreCodeMap } from '@/lib/store/historical';
@@ -1508,6 +1515,7 @@ export async function updateStaffStatus(
     // 新增欄位
     newbie_level: string | null;
     partial_month_reason: string | null;
+    partial_month_event_date: string | null; // 非整月原因的異動日期（選了原因就必填）
     partial_month_days: number | null;
     partial_month_notes: string | null;
     supervisor_shift_hours: number | null;
@@ -1542,10 +1550,42 @@ export async function updateStaffStatus(
       return { success: false, error: '職位為行政時，必須標註「過階」或「未過階」' };
     }
 
+    // 規格第 1 節：非整月原因與本月狀態不符就擋下；X8：選了原因要有異動日期，並自動寫進說明開頭 MM/DD。
+    const finalUpdates: Record<string, unknown> = { ...updates };
+    const touchesReasonRule = ['monthly_status', 'partial_month_reason', 'partial_month_event_date', 'work_days', 'employment_type', 'start_date']
+      .some(key => key in updates);
+    if (touchesReasonRule) {
+      const { data: existing } = await supabase
+        .from('monthly_staff_status')
+        .select('year_month,employment_type,monthly_status,work_days,total_days_in_month,start_date,partial_month_reason,partial_month_notes,partial_month_event_date,is_manually_added')
+        .eq('id', statusId)
+        .maybeSingle();
+      if (existing) {
+        const merged: any = { ...existing, ...updates };
+        const reasonKnown = !!expectedStatusForReason(merged.partial_month_reason);
+        if (!reasonKnown) {
+          // 沒有（或不在對照表內的）原因：異動日期不留
+          if ('partial_month_reason' in updates) finalUpdates.partial_month_event_date = null;
+        } else {
+          const reasonChanged = 'partial_month_reason' in updates && updates.partial_month_reason !== existing.partial_month_reason;
+          // 只放行舊資料列：原因與狀態都沒動、原本沒日期、且不是手動新增的列。
+          const legacyNoDate = !reasonChanged && merged.monthly_status === existing.monthly_status && !(existing as any).is_manually_added && !existing.partial_month_event_date && !merged.partial_month_event_date;
+          if (!legacyNoDate) {
+            const dateCheck = checkEventDate(merged);
+            if (!dateCheck.ok) return { success: false, error: dateCheck.message };
+          }
+          if (merged.partial_month_event_date && ('partial_month_event_date' in updates || 'partial_month_notes' in updates || reasonChanged))
+            finalUpdates.partial_month_notes = withEventDatePrefix(merged.partial_month_notes, merged.partial_month_event_date) || null;
+        }
+        const check = checkReasonStatus(merged);
+        if (!check.ok) return { success: false, error: check.message };
+      }
+    }
+
     const { data, error } = await supabase
       .from('monthly_staff_status')
       .update({
-        ...updates,
+        ...finalUpdates,
         updated_at: new Date().toISOString()
       })
       .eq('id', statusId)
@@ -1660,6 +1700,23 @@ export async function submitStoreStatus(yearMonth: string, storeId: string, skip
 
     if (!isAdmin && !storeManager) {
       return { success: false, error: '您沒有權限提交此門市的狀態' };
+    }
+
+    // 規格第 1 節：非整月原因與本月狀態不符不可送審（不受「略過檢查」影響）。
+    const { data: draftRows } = await supabase
+      .from('monthly_staff_status')
+      .select('id,employee_code,employee_name,employment_type,monthly_status,work_days,total_days_in_month,start_date,year_month,partial_month_reason,partial_month_notes,partial_month_event_date')
+      .eq('year_month', yearMonth)
+      .eq('store_id', storeId)
+      .eq('status', 'draft');
+    const mismatches = reasonStatusMismatches((draftRows || []) as any[]);
+    if (mismatches.length > 0) {
+      return {
+        success: false,
+        error: `尚有 ${mismatches.length} 位人員的狀態與原因不符，請先修正：` +
+          mismatches.slice(0, 5).map(m => `${m.employee_name || m.employee_code}（${m.message}）`).join('；'),
+        reasonStatusMismatch: mismatches
+      };
     }
 
     // 如果沒有跳過檢查，先檢查新人階段狀態
@@ -2038,6 +2095,7 @@ function getMonthlyStatusLabel(status: MonthlyStatusType): string {
     'transferred_out': '調出',
     'promoted': '升職',
     'support_rotation': '支援卡班',
+    'cross_store_support': '跨店支援',
     'dual_store_manager': '擔任雙店長',
     'leave_return': '留停復職'
   };
@@ -2064,6 +2122,7 @@ export async function addManualEmployee(
     // 新增欄位
     newbie_level?: string;
     partial_month_reason?: string;
+    partial_month_event_date?: string; // 非整月原因的異動日期（選了原因就必填）
     partial_month_days?: number;
     partial_month_notes?: string;
     supervisor_shift_hours?: number;
@@ -2110,6 +2169,26 @@ export async function addManualEmployee(
     const workDays = employeeData.work_days ?? (
       employeeData.monthly_status === 'full_month' ? totalDays : 0
     );
+    // 規格第 1 節與 X8：非整月原因與狀態要對得上、要有異動日期；說明開頭自動補 MM/DD。
+    const manualReason = (employeeData.partial_month_reason || '').trim();
+    let manualEventDate: string | null = null;
+    if (manualReason && expectedStatusForReason(manualReason)) {
+      manualEventDate = employeeData.partial_month_event_date || null;
+      const eventRow = {
+        year_month: yearMonth,
+        employment_type: employeeData.employment_type,
+        monthly_status: employeeData.monthly_status,
+        partial_month_reason: manualReason,
+        partial_month_event_date: manualEventDate,
+        work_days: workDays,
+        total_days_in_month: totalDays,
+        start_date: employeeData.start_date
+      };
+      const dateCheck = checkEventDate(eventRow);
+      if (!dateCheck.ok) return { success: false, error: dateCheck.message };
+      const reasonCheck = checkReasonStatus(eventRow);
+      if (!reasonCheck.ok) return { success: false, error: reasonCheck.message };
+    }
     const resolvedStartDate = employeeData.start_date ||
       await resolveEmployeeStartDate(supabase, employeeData.employee_code, storeId);
 
@@ -2128,14 +2207,15 @@ export async function addManualEmployee(
         work_days: workDays,
         work_hours: employeeData.work_hours || null,
         total_days_in_month: totalDays,
-        notes: employeeData.notes || null,
+        notes: (manualEventDate ? withEventDatePrefix(employeeData.notes, manualEventDate) : employeeData.notes) || null,
         status: 'draft',
         is_manually_added: true,
         // 新增欄位
         newbie_level: employeeData.newbie_level || null,
         partial_month_reason: employeeData.partial_month_reason || null,
+        partial_month_event_date: manualEventDate,
         partial_month_days: employeeData.partial_month_days || null,
-        partial_month_notes: employeeData.partial_month_notes || null,
+        partial_month_notes: (manualEventDate ? withEventDatePrefix(employeeData.partial_month_notes, manualEventDate) : employeeData.partial_month_notes) || null,
         supervisor_shift_hours: employeeData.supervisor_shift_hours || null,
         supervisor_employee_code: employeeData.supervisor_employee_code || null,
         supervisor_name: employeeData.supervisor_name || null,

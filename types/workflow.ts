@@ -157,7 +157,8 @@ export type MonthlyStatusType =
   | 'promoted'             // 升職
   | 'support_rotation'     // 支援卡班
   | 'dual_store_manager'   // 擔任雙店長
-  | 'leave_return';        // 留停復職
+  | 'leave_return'         // 留停復職
+  | 'cross_store_support'; // 跨店支援（正職同月在兩家店上班、非雙店長）
 
 // 審核狀態
 export type StaffStatusReviewStatus = 'draft' | 'submitted' | 'confirmed';
@@ -370,7 +371,8 @@ export const MONTHLY_STATUS_OPTIONS: { value: MonthlyStatusType; label: string }
   { value: 'promoted', label: '升職' },
   { value: 'support_rotation', label: '支援卡班' },
   { value: 'dual_store_manager', label: '擔任雙店長' },
-  { value: 'leave_return', label: '留停復職' }
+  { value: 'leave_return', label: '留停復職' },
+  { value: 'cross_store_support', label: '跨店支援' }
 ];
 
 // 新人階級選項
@@ -531,7 +533,7 @@ export interface EmployeeMovementHistory {
   employee_code: string;
   employee_name: string;
   store_id: string;
-  movement_type: 'onboarding' | 'promotion' | 'acting_manager' | 'store_transfer' | 'leave_without_pay' | 'return_to_work' | 'pass_probation' | 'resignation';
+  movement_type: 'onboarding' | 'promotion' | 'acting_manager' | 'store_transfer' | 'leave_without_pay' | 'return_to_work' | 'pass_probation' | 'resignation' | 'dual_store_assign' | 'dual_store_end';
   movement_date: string; // YYYY-MM-DD
   new_value: string;
   old_value: string | null;

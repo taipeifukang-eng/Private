@@ -1,6 +1,7 @@
 import { getMovementDateError } from '@/lib/employee-movement-date';
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { createClient, createAdminClient } from '@/lib/supabase/server';
+import { dualBlockMessage } from '@/lib/workspace/dual-store';
 import { hasPermission } from '@/lib/permissions/check';
 
 function getDaysInMonth(yearMonth: string): number {
@@ -68,6 +69,18 @@ export async function POST(
       if (!managedList || managedList.length === 0) {
         return NextResponse.json({ success: false, error: '您不是此調店相關門市的督導，無法確認此調店申請' }, { status: 403 });
       }
+    }
+
+    // X5：雙店長期間不能調店，請先登記取消雙店長（雙店長資料表只授服務角色，用管理端查）
+    const { data: dualActive, error: dualError } = await createAdminClient().rpc('workspace_dual_active_on', {
+      p_code: String(req.employee_code || ''),
+      p_date: effective_date,
+    });
+    if (dualError) {
+      return NextResponse.json({ success: false, error: '無法確認雙店長狀態，請稍後重試' }, { status: 503 });
+    }
+    if (dualActive === true) {
+      return NextResponse.json({ success: false, error: dualBlockMessage('調店', effective_date) }, { status: 409 });
     }
 
     // 查詢門市名稱

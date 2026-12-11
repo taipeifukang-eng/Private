@@ -3,10 +3,11 @@
  *
  * 資料來源：monthly_staff_status（每月人員狀態）。唯讀統計，不修改任何資料。
  *
- * ── 月底在職判斷（依 monthly_status CHECK 約束的 10 個值逐一列出）──
+ * ── 月底在職判斷（依 monthly_status CHECK 約束的 11 個值逐一列出）──
  *   計入（月底仍在該門市）：
  *     full_month 整月在職 / new_hire 到職（本月新進） / transferred_in 調入 / promoted 升職 /
- *     leave_return 留停復職 / dual_store_manager 擔任雙店長
+ *     leave_return 留停復職 / dual_store_manager 擔任雙店長 /
+ *     cross_store_support 跨店支援（2026-12-11 X1：兩家店都計入，與支援卡班不同）
  *   不計入：
  *     resigned 離職 / leave_of_absence 留停（另有舊別名 leave_without_pay 留職停薪） /
  *     transferred_out 調出（不算在原門市；新門市由其「調入」那筆計入） /
@@ -110,10 +111,11 @@ export const MONTHLY_STATUS_LABELS_ZH: Record<string, string> = {
   support_rotation: '支援卡班',
   dual_store_manager: '擔任雙店長',
   leave_return: '留停復職',
+  cross_store_support: '跨店支援',
 };
 
 /** 月底仍在該門市（計入）的狀態 */
-export const COUNTED_STATUSES = ['full_month', 'new_hire', 'transferred_in', 'promoted', 'leave_return', 'dual_store_manager'];
+export const COUNTED_STATUSES = ['full_month', 'new_hire', 'transferred_in', 'promoted', 'leave_return', 'dual_store_manager', 'cross_store_support'];
 /** 不計入的狀態與原因 */
 export const EXCLUDED_STATUSES: Record<string, string> = {
   resigned: '當月離職',

@@ -77,7 +77,7 @@ test.describe('W06 留停日與名單（資料庫）', () => {
     expect(await rowOf(z1.id, M1, c.same)).toMatchObject({ work_days: 16 }); // 4 + 12，與現行規則一致
     const n = await initOk({ month: M2, store: z1.id, now: NOW_NEXT });
     expect(n.store.error).toBeNull();
-    expect(await rowOf(z1.id, M2, c.ret)).toMatchObject({ monthly_status: 'full_month', work_days: 19, partial_month_reason: '復職' }); // 30 - 11
+    expect(await rowOf(z1.id, M2, c.ret)).toMatchObject({ monthly_status: 'leave_return', work_days: 19, partial_month_reason: '復職' }); // 30 - 11
   });
 
   test('初始化與依異動重算結果一致', async () => {

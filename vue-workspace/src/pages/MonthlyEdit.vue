@@ -16,6 +16,12 @@ import {
   plannedExtraTaskHours,
 } from "../../../lib/monthly-staff/hours";
 import {
+  checkEventDate,
+  checkReasonStatus,
+  expectedStatusForReason,
+  withEventDatePrefix,
+} from "../../../lib/monthly-staff/reason-status";
+import {
   usesNewbieLevel,
   newbiePromotionPrompt,
 } from "../../../lib/monthly-staff/newbie";
@@ -54,6 +60,8 @@ for (const key of [
   "supervisor_position",
 ])
   more[key] = record.value[key] || "";
+// X8：非整月原因的異動日期（YYYY-MM-DD，沒有就空白）。
+more.partial_month_event_date = String(record.value.partial_month_event_date || "").slice(0, 10);
 for (const [key] of booleans) more[key] = !!record.value[key];
 more.is_pharmacist = !!record.value.is_pharmacist;
 for (const key of ["supervisor_shift_hours", "extra_task_external_hours"])
@@ -107,6 +115,52 @@ const positionChoices = computed<string[]>(() => {
   return current && !list.includes(current) ? [...list, current] : list;
 });
 const isPartialMonth = computed(() => form.value.monthly_status !== "full_month");
+// 規格第 1 節：非整月原因與本月狀態要對得上；沒對上時在欄位旁顯示紅字，存檔前也會擋下。
+const reasonKnown = computed(() => !!expectedStatusForReason(form.value.partial_month_reason));
+function reasonRow() {
+  const fullTimeDays = !supervisorDual.value && form.value.employment_type === "full_time";
+  return {
+    year_month: props.tab.month,
+    employment_type: form.value.employment_type,
+    monthly_status: form.value.monthly_status,
+    partial_month_reason: form.value.partial_month_reason,
+    partial_month_notes: form.value.partial_month_notes,
+    partial_month_event_date: form.value.partial_month_event_date,
+    start_date: form.value.start_date,
+    work_days: fullTimeDays ? blankToZero(form.value.work_days) : null,
+    total_days_in_month: totalDays.value,
+  };
+}
+const reasonStatusIssue = computed(() => checkReasonStatus(reasonRow()));
+// 原本就沒有異動日期的舊資料（原因與狀態都沒改）不強迫補日期，與伺服器規則一致。
+const legacyNoDate = computed(
+  () =>
+    !record.value.is_manually_added &&
+    !String(record.value.partial_month_event_date || "") &&
+    (form.value.partial_month_reason || "") === (record.value.partial_month_reason || "") &&
+    form.value.monthly_status === record.value.monthly_status,
+);
+const eventDateIssue = computed(() =>
+  !reasonKnown.value || (legacyNoDate.value && !form.value.partial_month_event_date)
+    ? { ok: true, message: "" }
+    : checkEventDate(reasonRow()),
+);
+const monthFirst = computed(() => `${props.tab.month}-01`);
+const monthLast = computed(() => `${props.tab.month}-${String(totalDays.value).padStart(2, "0")}`);
+// 選原因就自動帶出對應狀態；清掉原因時一併清掉異動日期。
+function onReasonChange() {
+  const expected = expectedStatusForReason(form.value.partial_month_reason);
+  if (expected) form.value.monthly_status = expected;
+  else form.value.partial_month_event_date = "";
+}
+// 填異動日期就自動把 MM/DD 寫進說明開頭（伺服器存檔時也會再補一次）。
+function onEventDateChange() {
+  if (form.value.partial_month_event_date)
+    form.value.partial_month_notes = withEventDatePrefix(
+      form.value.partial_month_notes,
+      form.value.partial_month_event_date,
+    );
+}
 const hasExternalTask = computed(() => form.value.extra_tasks.length > 0);
 const plannedHours = computed(() =>
   plannedExtraTaskHours({
@@ -152,6 +206,8 @@ function blankToZero(value: unknown): number {
 function validate(): string {
   if (adminLevelMissing.value)
     return "職位為行政時，請標註「過階」或「未過階」";
+  if (!reasonStatusIssue.value.ok) return reasonStatusIssue.value.message;
+  if (!eventDateIssue.value.ok) return eventDateIssue.value.message;
   return "";
 }
 async function save() {
@@ -344,21 +400,51 @@ onBeforeUnmount(() => {
           </p>
         </fieldset>
 
-        <div v-if="isPartialMonth" class="module-form-grid" data-partial-month>
+        <div class="module-form-grid" data-partial-month>
           <h3 class="module-subheading">非整月在職詳細資訊</h3>
           <label
-            >非整月原因<select name="partial_month_reason" v-model="form.partial_month_reason">
+            >非整月原因<select
+              name="partial_month_reason"
+              v-model="form.partial_month_reason"
+              @change="onReasonChange"
+            >
               <option value="">請選擇原因</option>
               <option v-for="s in options.reasons" :value="s.value">
                 {{ s.label }}
               </option>
             </select></label
-          ><label
+          ><label v-if="reasonKnown"
+            >異動日期（必填）<input
+              name="partial_month_event_date"
+              type="date"
+              :min="monthFirst"
+              :max="monthLast"
+              v-model="form.partial_month_event_date"
+              @change="onEventDateChange"
+          /></label>
+          <label
             >說明<input
+              name="partial_month_notes"
               v-model="form.partial_month_notes"
               maxlength="1000"
               placeholder="如有特殊情況請說明，例如：5/15 到職"
           /></label>
+          <p
+            v-if="!reasonStatusIssue.ok"
+            class="field-error"
+            role="alert"
+            data-reason-status-error
+          >
+            {{ reasonStatusIssue.message }}
+          </p>
+          <p
+            v-if="!eventDateIssue.ok"
+            class="field-error"
+            role="alert"
+            data-event-date-error
+          >
+            {{ eventDateIssue.message }}
+          </p>
         </div>
 
         <div class="module-form-grid">

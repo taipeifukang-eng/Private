@@ -147,7 +147,7 @@ test.describe('W06 全門市初始化（資料庫）', () => {
     expect(await row(c.newHire)).toMatchObject({ monthly_status: 'new_hire', work_days: 22, position: '新人', newbie_level: '未過階新人', start_date: `${M1}-10`, partial_month_notes: '08/10到職', status: 'draft' });
     expect(await row(c.resign)).toMatchObject({ monthly_status: 'resigned', work_days: 20, partial_month_reason: '離職' });
     expect(await row(c.leave)).toMatchObject({ monthly_status: 'leave_of_absence', work_days: 9, partial_month_reason: '留職停薪' });
-    expect(await row(c.back)).toMatchObject({ monthly_status: 'full_month', work_days: 20, partial_month_reason: '復職', partial_month_notes: '08/12復職' }); // 上月留停不複製，由復職異動建列
+    expect(await row(c.back)).toMatchObject({ monthly_status: 'leave_return', work_days: 20, partial_month_reason: '復職', partial_month_notes: '08/12復職' }); // 上月留停不複製，由復職異動建列
     expect(await row(c.xferIn)).toMatchObject({ monthly_status: 'transferred_in', work_days: 17, partial_month_reason: '調入店', movement_hint: '請填寫本店實際時數' });
     expect(await row(c.promo)).toMatchObject({ position: '組長' }); // 升遷日所在月整月算新職位
     expect(await row(c.actEnd)).toMatchObject({ position: '店長', is_acting_manager: false }); // 升為店長：代理結束
@@ -179,7 +179,7 @@ test.describe('W06 全門市初始化（資料庫）', () => {
     await hist(c.leave, z1, 'return_to_work', `${M2}-12`);
     const again = await initOk({ month: M2, store: a, now: NOW_NEXT });
     expect(again.store).toMatchObject({ class: 'fill' });
-    expect(await rowOf(a, M2, c.leave)).toMatchObject({ monthly_status: 'full_month', partial_month_reason: '復職', work_days: 19 });
+    expect(await rowOf(a, M2, c.leave)).toMatchObject({ monthly_status: 'leave_return', partial_month_reason: '復職', work_days: 19 });
     expect(await rowOf(a, M2, c.normal)).toBeTruthy();
   });
 

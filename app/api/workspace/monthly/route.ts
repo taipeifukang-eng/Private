@@ -26,6 +26,7 @@ import {
   canRebuildMonth,
   computeStoreStats,
   monthlyActionBlockedMessage,
+  isSubmitBlocked,
   preSubmitReport,
   rowsAllow,
   rowsAllowAll,
@@ -33,8 +34,14 @@ import {
   type MonthlyAction,
 } from "@/lib/workspace/monthly-status-rules";
 import { isSupervisorActingManagerDual } from "@/lib/monthly-staff/block";
-import { applyExternalHoursPrefix } from "@/lib/monthly-staff/external-hours-note";
+import { applyExternalHoursPrefix, stripExternalHoursPrefix } from "@/lib/monthly-staff/external-hours-note";
 import { plannedExtraTaskHours } from "@/lib/monthly-staff/hours";
+import {
+  checkEventDate,
+  checkReasonStatus,
+  expectedStatusForReason,
+  withEventDatePrefix,
+} from "@/lib/monthly-staff/reason-status";
 import {
   MONTHLY_STATUS_OPTIONS,
   POSITION_OPTIONS,
@@ -67,7 +74,17 @@ const PERFORMANCE_FIELDS = [
   "last_month_single_item_bonus",
 ] as const;
 const STAFF_CHECK_COLUMNS =
-  "id,status,employee_code,employee_name,employment_type,work_hours,start_date,position,monthly_status,newbie_level";
+  "id,status,employee_code,employee_name,employment_type,work_hours,start_date,position,monthly_status,newbie_level,year_month,partial_month_reason,partial_month_notes,partial_month_event_date,work_days,total_days_in_month";
+// 存檔驗證要看到整列原值（快速更新只改天數時，原因與狀態從原值取）。
+const SAVE_BEFORE_COLUMNS =
+  "id,status,position,updated_at,year_month,employment_type,monthly_status,work_days,total_days_in_month,start_date,partial_month_reason,partial_month_notes,partial_month_event_date,is_manually_added";
+const validIsoDate = (v: unknown) =>
+  typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v));
+// 規格第 1 節：非整月原因與本月狀態不符就擋下（共用規則在 lib/monthly-staff/reason-status.ts）。
+function assertReasonStatus(row: Parameters<typeof checkReasonStatus>[0]) {
+  const check = checkReasonStatus(row);
+  if (!check.ok) throw new WorkspaceError(400, check.message);
+}
 const isAssigned = (ctx: any, store: string) => isAssignedTo(ctx, store);
 const extractStoreCode = (raw: unknown) => {
   const text = String(raw || "").toUpperCase();
@@ -386,7 +403,7 @@ export async function POST(request: Request) {
       const before = checked(
         await ctx.auth
           .from("monthly_staff_status")
-          .select("id,status,position,updated_at")
+          .select(SAVE_BEFORE_COLUMNS)
           .eq("id", body.id)
           .eq("store_id", body.store)
           .eq("year_month", month)
@@ -414,6 +431,7 @@ export async function POST(request: Request) {
         throw new WorkspaceError(400, "備註最多 4000 字");
       updates.notes = body.updates.notes;
       const u = body.updates;
+      const monthDays = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
       if ("position" in u) {
         // 舊版職位下拉只有 POSITION_OPTIONS；紀錄原本就是特殊職位時，維持原值才放行（避免資料遺失）。
         if (
@@ -445,6 +463,8 @@ export async function POST(request: Request) {
           )
         )
           throw new WorkspaceError(400, "未滿月原因不正確");
+        if (u.partial_month_event_date != null && u.partial_month_event_date !== "" && !validIsoDate(u.partial_month_event_date))
+          throw new WorkspaceError(400, "異動日期不正確");
         if (
           u.start_date &&
           (!/^\d{4}-\d{2}-\d{2}$/.test(u.start_date) ||
@@ -460,6 +480,24 @@ export async function POST(request: Request) {
           "partial_month_reason",
         ])
           updates[key] = u[key] || null;
+        // X8：選了表內的非整月原因，異動日期必填；沒選原因就清掉異動日期。
+        // 只放行「舊資料列」：原因與本月狀態都沒動、原本沒填過日期、而且不是手動新增的列；其餘（含手動新增、改了原因或狀態）一律必填。
+        const reasonKnown = !!expectedStatusForReason(u.partial_month_reason);
+        const legacyNoDate =
+          !before.is_manually_added &&
+          (u.partial_month_reason || null) === (before.partial_month_reason || null) &&
+          u.monthly_status === before.monthly_status &&
+          !before.partial_month_event_date;
+        const eventDate = reasonKnown ? u.partial_month_event_date || null : null;
+        if (reasonKnown && !(legacyNoDate && !eventDate)) {
+          const dateCheck = checkEventDate({
+            year_month: month,
+            partial_month_reason: u.partial_month_reason,
+            partial_month_event_date: eventDate,
+          });
+          if (!dateCheck.ok) throw new WorkspaceError(400, dateCheck.message);
+        }
+        updates.partial_month_event_date = eventDate;
         for (const key of [
           "is_dual_position",
           "has_manager_bonus",
@@ -505,6 +543,17 @@ export async function POST(request: Request) {
         const dual = isSupervisorActingManagerDual(u.position, u.is_dual_position);
         updates.work_days =
           !dual && u.employment_type === "full_time" ? u.work_days : null;
+        assertReasonStatus({
+          year_month: month,
+          employment_type: u.employment_type,
+          monthly_status: u.monthly_status,
+          partial_month_reason: u.partial_month_reason,
+          partial_month_notes: u.partial_month_notes,
+          partial_month_event_date: eventDate,
+          start_date: u.start_date,
+          work_days: updates.work_days as number | null,
+          total_days_in_month: before.total_days_in_month || monthDays,
+        });
         updates.work_hours =
           dual || u.employment_type === "part_time" ? u.work_hours : null;
         updates.partial_month_days =
@@ -530,8 +579,11 @@ export async function POST(request: Request) {
           : null;
         // 規格 C.2／G.3：有外務時數（>0）時，把「外務時數: N小時」加在 partial_month_notes 前面（原備註以「; 」接在後面）；
         // 先移除既有前綴避免重複儲存疊加（與舊版不同）；外務時數為 0 或空時只移除前綴、保留原備註。
+        // X8：有異動日期時，把 MM/DD 自動寫進說明開頭（外務時數前綴仍在最前面）。
         updates.partial_month_notes = applyExternalHoursPrefix(
-          u.partial_month_notes,
+          eventDate
+            ? withEventDatePrefix(stripExternalHoursPrefix(u.partial_month_notes), eventDate)
+            : u.partial_month_notes,
           u.extra_tasks.length ? u.extra_task_external_hours : null,
         );
         updates.extra_task_planned_hours = u.extra_tasks.length
@@ -544,6 +596,15 @@ export async function POST(request: Request) {
               work_hours: u.work_hours,
             })
           : null;
+      }
+      else if ("work_days" in updates && Number(updates.work_days) !== Number(before.work_days)) {
+        // 快速更新只改天數：用原值的狀態與原因重新檢查（天數改成不滿月，原因與狀態就必須對得上）。
+        assertReasonStatus({
+          ...before,
+          year_month: month,
+          work_days: updates.work_days as number | null,
+          total_days_in_month: before.total_days_in_month || monthDays,
+        });
       }
       updates.updated_at = new Date().toISOString();
       // 舊版 updateStaffStatus 後寫覆蓋（W03-q3 同一決定）：不再用 updated_at 樂觀鎖；草稿與已送審可改（2026-12-01 照舊版），已確認不可。
@@ -620,6 +681,16 @@ export async function POST(request: Request) {
     if (body.action === "submit") {
       const report = preSubmitReport(rows, month);
       skipChecks = body.skipChecks === true;
+      // 規格第 1 節：非整月原因與本月狀態不符不可送審，也不能略過檢查。
+      if (isSubmitBlocked(report))
+        throw new WorkspaceError(
+          409,
+          `尚有 ${report.reasonStatusMismatch.length} 位人員的狀態與原因不符，請先修正：` +
+            report.reasonStatusMismatch
+              .slice(0, 5)
+              .map((m) => `${m.employee_name || m.employee_code}（${m.message}）`)
+              .join("；"),
+        );
       // 舊版 submitStoreStatus：新人階段未確認不得送出（需 skipChecks）；兼職缺時數只是提醒，由畫面同一視窗處理。
       if (report.newbiesNeedCheck.length && !skipChecks)
         throw new WorkspaceError(

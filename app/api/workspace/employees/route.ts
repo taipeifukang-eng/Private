@@ -15,7 +15,7 @@ export async function GET(request:Request){try{
  if(code!==null){
   const normalized=code.trim().toUpperCase();if(!/^[A-Z0-9_-]{1,30}$/.test(normalized))throw new WorkspaceError(400,'員工代碼格式不正確');
   const history=await all(()=>ctx.auth.from('employee_movement_history').select('id,employee_code,employee_name,movement_type,movement_date,old_value,new_value,notes,store:stores(store_code,store_name)').eq('employee_code',normalized).order('movement_date',{ascending:false}).order('created_at',{ascending:false}).order('id'));
-  const label=(v:string)=>({active:'在職',resigned:'離職',full_month:'整月在職',new_hire:'新進',leave_of_absence:'留職停薪',leave_without_pay:'留職停薪',transferred_in:'調入',transferred_out:'調出',promoted:'升職',support_rotation:'支援卡班',dual_store_manager:'擔任雙店長',leave_return:'留停復職'}[v]||v||'—');
+  const label=(v:string)=>({active:'在職',resigned:'離職',full_month:'整月在職',new_hire:'新進',leave_of_absence:'留職停薪',leave_without_pay:'留職停薪',transferred_in:'調入',transferred_out:'調出',promoted:'升職',support_rotation:'支援卡班',cross_store_support:'跨店支援',dual_store_manager:'擔任雙店長',leave_return:'留停復職'}[v]||v||'—');
   return respond({history:history.map(h=>({...h,old_label:label(h.old_value),new_label:formatPromotionPosition(label(h.new_value),h.notes),display_notes:getMovementNotesForDisplay(h.notes)}))});
  }
  const [masters,statuses,movements,orgUnits]=await Promise.all([
