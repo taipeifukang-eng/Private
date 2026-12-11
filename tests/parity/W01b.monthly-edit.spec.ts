@@ -309,7 +309,7 @@ test('新人升階提醒對等：是否提醒、訊息、回答「否」後是�
 // 4. 天數與本月狀態（W01b-q3）
 // ---------------------------------------------------------------------------
 
-test('天數與本月狀態：滿月自動整月一致；不滿月舊版自動改新進、新版不改並提示', async ({ browser }) => {
+test('天數與本月狀態：滿月自動整月一致；不滿月兩邊都不改狀態、都提示（R4）', async ({ browser }) => {
   test.setTimeout(240_000);
   const ctx = await loginAs(browser, 'admin');
   try {
@@ -332,7 +332,8 @@ test('天數與本月狀態：滿月自動整月一致；不滿月舊版自動�
     const result = compareTables({ recorder, entry: 'partial-month-status', title: '天數改動後的本月狀態與提示', role: 'admin', legacySource: entry('partial-month-status').legacy.source!, nativeSource: entry('partial-month-status').native.source!, legacyRows, nativeRows, columns: [col('scenario'), col('statusAfterDays'), col('hintShown')], key: 'scenario' });
     assertNoUnlistedDiffs(result);
     expect(ok).toContain(result.status);
-    expect(legacyRows).toEqual([{ scenario: 'm1', statusAfterDays: 'new_hire', hintShown: 'N' }, { scenario: 'm2', statusAfterDays: 'full_month', hintShown: 'N' }]);
+    // 規則 R4（2026-12-11）：舊版編輯頁也拿掉「天數不滿月自動改成到職」，改成提示「請確認本月狀態」，兩邊行為一致。
+    expect(legacyRows).toEqual([{ scenario: 'm1', statusAfterDays: 'full_month', hintShown: 'Y' }, { scenario: 'm2', statusAfterDays: 'full_month', hintShown: 'N' }]);
     expect(nativeRows).toEqual([{ scenario: 'm1', statusAfterDays: 'full_month', hintShown: 'Y' }, { scenario: 'm2', statusAfterDays: 'full_month', hintShown: 'N' }]);
   } finally {
     await ctx.close();

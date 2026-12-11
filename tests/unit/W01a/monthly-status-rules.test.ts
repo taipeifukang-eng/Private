@@ -16,6 +16,7 @@ import {
   normalizeSummaryStatus,
   partTimeMissingHours,
   preSubmitReport,
+  isSubmitBlocked,
   resolveMonthState,
   rowsAllow,
   rowsAllowAll,
@@ -221,6 +222,25 @@ describe('送審前檢查：同一份報告（W01a-q2）', () => {
   it('都沒有問題 → hasIssues false', () => {
     expect(preSubmitReport([{ id: 'a', employment_type: 'full_time', status: 'draft', position: '專員' }], '2026-10').hasIssues).toBe(false);
   });
+  it('狀態與原因不符：只看草稿列，且擋下送審、不受略過影響', () => {
+    const bad = { id: 'x', employee_code: 'A1', employee_name: '甲', employment_type: 'full_time', status: 'draft', monthly_status: 'full_month', partial_month_reason: '調入店', work_days: 10, total_days_in_month: 31 };
+    const r = preSubmitReport([bad, { ...bad, id: 'y', status: 'submitted' }], '2026-10');
+    expect(r.reasonStatusMismatch.map((m) => m.id)).toEqual(['x']);
+    expect(r.reasonStatusMismatch[0].expected_status).toBe('transferred_in');
+    expect(r.hasIssues).toBe(true);
+    expect(isSubmitBlocked(r)).toBe(true);
+  });
+  it('滿月的整月在職＋原因、狀態相符、狀態非整月且無原因都不擋', () => {
+    const base = { employment_type: 'full_time', status: 'draft', total_days_in_month: 31 };
+    const rows = [
+      { ...base, id: '1', monthly_status: 'full_month', partial_month_reason: '調入店', work_days: 31 },
+      { ...base, id: '2', monthly_status: 'transferred_in', partial_month_reason: '調入店', work_days: 10 },
+      { ...base, id: '3', monthly_status: 'new_hire', partial_month_reason: null, work_days: 10 },
+    ];
+    const r = preSubmitReport(rows, '2026-10');
+    expect(r.reasonStatusMismatch).toEqual([]);
+    expect(isSubmitBlocked(r)).toBe(false);
+  });
   it('已送審的兼職列不列入（不能再補填）', () => {
     expect(preSubmitReport([{ id: 'a', employment_type: 'part_time', work_hours: 0, status: 'submitted' }], '2026-10').hasIssues).toBe(false);
   });
@@ -260,6 +280,8 @@ describe('細節標籤與顯示（舊版特殊標記欄）', () => {
     expect(movementTypeLabel('onboarding')).toBe('入職');
     expect(movementTypeLabel('store_transfer')).toBe('調店');
     expect(movementTypeLabel('promotion', '代理店長')).toBe('代理（舊紀錄）');
+    expect(movementTypeLabel('dual_store_assign')).toBe('擔任雙店長');
+    expect(movementTypeLabel('dual_store_end')).toBe('取消雙店長');
     expect(movementTypeLabel('xxx')).toBe('xxx');
   });
 });

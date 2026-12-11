@@ -67,6 +67,18 @@ describe('D.1 異動批次：完全重複列略過、調店只是待確認申請
     expect(r.valid).toBe(false);
     expect(r.errors.some((e) => e.field === 'employee_code')).toBe(true);
   });
+  it('姓名不符：訊息直接顯示主檔姓名，單字差異提示可能是異體字', () => {
+    const src = { ...sources(), employees: [{ employee_code: 'FKF60001', employee_name: '陸芷\u598D', store_id: A }] };
+    const r = validateMovementReferences([draft({ employee_name: '陸芷\u59F8' })], src);
+    const msgs = r.errors.filter((e) => e.field === 'employee_name').map((e) => e.message);
+    expect(msgs).toContain('姓名與此員編的員工主檔不符：主檔是「陸芷\u598D」，這列填的是「陸芷\u59F8」（第 3 個字不同，可能是異體字）');
+    expect(msgs.some((m) => m.startsWith('姓名與所選任職門市的主檔不符：主檔是「陸芷\u598D」，這列填的是「陸芷\u59F8」'))).toBe(true);
+  });
+  it('姓名不符：主檔有多個姓名時用「、」列出，長度不同不加異體字提示', () => {
+    const src = { ...sources(), employees: [{ employee_code: 'FKF60001', employee_name: '王大明', store_id: A }, { employee_code: 'FKF60001', employee_name: '王小', store_id: B }] };
+    const r = validateMovementReferences([draft({ employee_name: '李四' })], src);
+    expect(r.errors.find((e) => e.field === 'employee_name')?.message).toBe('姓名與此員編的員工主檔不符：主檔是「王大明」、「王小」，這列填的是「李四」');
+  });
   it('調店列不會改變後續列看到的任職門市：調店後同批的新店列仍要等調店確認生效', () => {
     const transfer = draft({ movement_type: 'store_transfer', position: '', store_id: '', from_store_id: A, to_store_id: B, effective_date: '2099-06-10' });
     const next = draft({ movement_type: 'promotion', store_id: B, effective_date: '2099-06-20' });

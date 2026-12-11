@@ -15,6 +15,7 @@ import { activityDetailResponse, activityListResponse } from '@/lib/workspace/ac
 import { POST as importPerformance } from '@/app/api/import-performance/route';
 import { POST as importStats } from '@/app/api/import-store-stats/route';
 import { canDoMonthlyAction, monthlyActionBlockedMessage, summaryStatusToMonthly } from '@/lib/workspace/monthly-status-rules';
+import { checkEventDate, checkReasonStatus, expectedStatusForReason } from '@/lib/monthly-staff/reason-status';
 import { MONTHLY_STATUS_OPTIONS, POSITION_OPTIONS, SPECIAL_ROLE_OPTIONS, NEWBIE_LEVEL_OPTIONS, ADMIN_LEVEL_OPTIONS } from '@/types/workflow';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -158,8 +159,19 @@ export async function POST(request: Request) {
       // E.1／H.2：手動新增的員編必填且符合員編規則（FKI 一律拒絕，不再有「留空加實習生」入口）；H.8：僱用類型一律依員編（FKPT 兼職、其餘正職），不再讓人選。
       const employeeId = checkEmployeeId(d.employee_code); if (!employeeId.ok) throw new WorkspaceError(400,employeeId.message);
       if(d.position==='行政' && !ADMIN_LEVEL_OPTIONS.some(o=>o.value===d.newbie_level)) throw new WorkspaceError(400,'行政人員須選擇行政階段');
-      const result = await ctx.admin.rpc('workspace_add_monthly_employee',{p_store:store,p_month:month,p_id:b.requestId,p_employee:{employee_name:d.employee_name.trim(),employee_code:employeeId.code,position:d.position,employment_type:employmentTypeForEmployeeId(employeeId.code),monthly_status:d.monthly_status,is_pharmacist:!!d.is_pharmacist,work_days:d.work_days,work_hours:d.work_hours,newbie_level:d.newbie_level || undefined,notes:String(d.notes||'').slice(0,2000)}});
-      if (result.error) throw new WorkspaceError(409,result.error.message.includes('duplicated')?'此員工已在本月名冊，請編輯原有人員資料':'新增未完成，請重新查詢月份狀態後再試');
+      // R6／X8：非整月原因（選填）。選了原因就必填異動日期，且狀態要符合規則（規格第 1 節）；說明開頭的 MM/DD 由資料庫函式自動補。
+      const reason = typeof d.partial_month_reason === 'string' ? d.partial_month_reason.trim() : '';
+      const employmentType = employmentTypeForEmployeeId(employeeId.code);
+      if (reason) {
+        if (!expectedStatusForReason(reason)) throw new WorkspaceError(400,'非整月原因不正確');
+        const eventRow = { year_month: month, employment_type: employmentType, monthly_status: d.monthly_status, partial_month_reason: reason, partial_month_event_date: typeof d.partial_month_event_date === 'string' ? d.partial_month_event_date : null, work_days: d.work_days, total_days_in_month: new Date(Number(month.slice(0,4)), Number(month.slice(5,7)), 0).getDate() };
+        const dateCheck = checkEventDate(eventRow); if (!dateCheck.ok) throw new WorkspaceError(400,dateCheck.message);
+        const reasonCheck = checkReasonStatus(eventRow); if (!reasonCheck.ok) throw new WorkspaceError(400,reasonCheck.message);
+        if (typeof d.partial_month_notes === 'string' && d.partial_month_notes.length > 1000) throw new WorkspaceError(400,'說明最多 1000 字');
+      }
+      const reasonFields = reason ? { partial_month_reason: reason, partial_month_event_date: d.partial_month_event_date, partial_month_notes: typeof d.partial_month_notes === 'string' ? d.partial_month_notes.trim() : '' } : {};
+      const result = await ctx.admin.rpc('workspace_add_monthly_employee',{p_store:store,p_month:month,p_id:b.requestId,p_employee:{employee_name:d.employee_name.trim(),employee_code:employeeId.code,position:d.position,employment_type:employmentType,monthly_status:d.monthly_status,is_pharmacist:!!d.is_pharmacist,work_days:d.work_days,work_hours:d.work_hours,newbie_level:d.newbie_level || undefined,notes:String(d.notes||'').slice(0,2000),...reasonFields}});
+      if (result.error) throw new WorkspaceError(/invalid reason|event date|invalid event date/.test(result.error.message)?400:409,result.error.message.includes('duplicated')?'此員工已在本月名冊，請編輯原有人員資料':/invalid reason|event date|invalid event date/.test(result.error.message)?'非整月原因或異動日期不正確':'新增未完成，請重新查詢月份狀態後再試');
       return respond({success:true,data:result.data});
     }
     throw new WorkspaceError(400,'不支援的操作');

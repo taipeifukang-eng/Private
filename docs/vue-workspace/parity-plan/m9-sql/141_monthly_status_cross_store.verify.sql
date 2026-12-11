@@ -1,0 +1,7 @@
+-- 141 驗證（唯讀；ok 全 true）
+SELECT 'CHECK 含 cross_store_support 且共 11 值' AS item,
+  COALESCE((SELECT (SELECT count(DISTINCT x[1]) FROM regexp_matches(pg_get_constraintdef(c.oid), '''([a-z_]+)''::', 'g') AS x) = 11 AND pg_get_constraintdef(c.oid) LIKE '%cross_store_support%'
+    FROM pg_constraint c WHERE c.conrelid = to_regclass('public.monthly_staff_status') AND c.conname = 'monthly_staff_status_monthly_status_check'), false) AS ok
+UNION ALL SELECT 'partial_month_event_date 欄位存在（date、可 NULL）', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='monthly_staff_status' AND column_name='partial_month_event_date' AND data_type='date' AND is_nullable='YES')
+UNION ALL SELECT 'workspace_add_monthly_employee 本文 md5 = 141 版（ae9c3d5bbe558018b83b995828789d2a）', COALESCE((SELECT md5(replace(prosrc,E'\r',''))='ae9c3d5bbe558018b83b995828789d2a' FROM pg_proc WHERE oid=to_regprocedure('public.workspace_add_monthly_employee(uuid,text,uuid,jsonb)')),false)
+UNION ALL SELECT 'workspace_add_monthly_employee 只有 service_role 可執行', NOT has_function_privilege('anon','public.workspace_add_monthly_employee(uuid,text,uuid,jsonb)','EXECUTE') AND NOT has_function_privilege('authenticated','public.workspace_add_monthly_employee(uuid,text,uuid,jsonb)','EXECUTE') AND has_function_privilege('service_role','public.workspace_add_monthly_employee(uuid,text,uuid,jsonb)','EXECUTE');

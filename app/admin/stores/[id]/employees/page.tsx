@@ -65,6 +65,7 @@ const STATUS_LABELS: { [key: string]: string } = {
   transferred_out: '調出',
   promoted: '升職',
   support_rotation: '支援卡班',
+  cross_store_support: '跨店支援',
   dual_store_manager: '雙店長',
   leave_return: '留停復職',
 };
@@ -78,6 +79,7 @@ const STATUS_BADGE: { [key: string]: string } = {
   transferred_out: 'bg-orange-100 text-orange-700',
   promoted: 'bg-teal-100 text-teal-700',
   support_rotation: 'bg-indigo-100 text-indigo-700',
+  cross_store_support: 'bg-sky-100 text-sky-700',
   dual_store_manager: 'bg-pink-100 text-pink-700',
   leave_return: 'bg-cyan-100 text-cyan-700',
 };

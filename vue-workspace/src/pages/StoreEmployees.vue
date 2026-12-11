@@ -2,7 +2,7 @@
 import {ref,computed,onMounted} from 'vue';import {api} from '../api';import {useWorkspace,type WorkTab} from '../stores';
 const props=defineProps<{tab:WorkTab}>(),work=useWorkspace();const data=ref<any>(null),month=ref(''),showResigned=ref(false),query=ref(''),loading=ref(false),error=ref('');let sequence=0;
 const positions=['總經理','副總經理','資深經理','經理','督導','督導(代理店長)','店長','代理店長','副店長','主任','資深副理','副理','組長','資深專員','高級專員','專員','出納專員','助理','新人','行政','兼職藥師','兼職專員','兼職助理'];
-const statuses:Record<string,string>={full_month:'整月在職',new_hire:'到職',resigned:'離職',leave_of_absence:'留停',transferred_in:'調入',transferred_out:'調出',promoted:'升職',support_rotation:'支援卡班',dual_store_manager:'雙店長',leave_return:'留停復職'};
+const statuses:Record<string,string>={full_month:'整月在職',new_hire:'到職',resigned:'離職',leave_of_absence:'留停',transferred_in:'調入',transferred_out:'調出',promoted:'升職',support_rotation:'支援卡班',cross_store_support:'跨店支援',dual_store_manager:'雙店長',leave_return:'留停復職'};
 const rank=(p:string)=>positions.includes(p)?positions.indexOf(p):999;
 const rows=computed(()=>(data.value?.records||[]).filter((r:any)=>(showResigned.value||r.monthly_status!=='resigned')&&[r.employee_code,r.employee_name,r.position].join(' ').toLowerCase().includes(query.value.toLowerCase())).sort((a:any,b:any)=>rank(a.position)-rank(b.position)||(a.employee_name||'').localeCompare(b.employee_name||'','zh-TW')||(a.employee_code||'').localeCompare(b.employee_code||'')));
 const counts=computed(()=>({active:(data.value?.records||[]).filter((r:any)=>r.monthly_status!=='resigned').length,resigned:(data.value?.records||[]).filter((r:any)=>r.monthly_status==='resigned').length}));

@@ -13,6 +13,7 @@
  * - 新增／編輯：舊版已送審仍可編輯；新版已送審整月鎖定（既有行為，維持）。
  */
 
+import { reasonStatusMismatches, type ReasonStatusMismatch } from '../monthly-staff/reason-status';
 import { isNewbieCandidate, monthIndex, monthsSinceHire, suggestedNewbieAction } from '../monthly-staff/newbie';
 
 export type MonthlyStatus = 'draft' | 'submitted' | 'confirmed';
@@ -205,6 +206,12 @@ export interface PreSubmitStaff {
   monthly_status?: string | null;
   newbie_level?: string | null;
   status?: string | null;
+  year_month?: string | null;
+  partial_month_reason?: string | null;
+  partial_month_notes?: string | null;
+  partial_month_event_date?: string | null;
+  work_days?: number | string | null;
+  total_days_in_month?: number | string | null;
 }
 
 export interface PartTimeMissingHours {
@@ -225,6 +232,8 @@ export interface NewbieNeedsCheck {
 export interface PreSubmitReport {
   partTimeMissingHours: PartTimeMissingHours[];
   newbiesNeedCheck: NewbieNeedsCheck[];
+  /** 狀態與非整月原因不符（規格第 1 節）：有任何一筆就不可送審，不能略過。 */
+  reasonStatusMismatch: ReasonStatusMismatch[];
   hasIssues: boolean;
 }
 
@@ -270,7 +279,18 @@ export function preSubmitReport(rows: readonly PreSubmitStaff[], yearMonth: stri
   const drafts = rows.filter((r) => r.status === 'draft');
   const partTime = partTimeMissingHours(drafts);
   const newbies = newbiesNeedCheck(rows, yearMonth);
-  return { partTimeMissingHours: partTime, newbiesNeedCheck: newbies, hasIssues: partTime.length + newbies.length > 0 };
+  const mismatch = reasonStatusMismatches(drafts.map((r) => ({ ...r, year_month: r.year_month || yearMonth })));
+  return {
+    partTimeMissingHours: partTime,
+    newbiesNeedCheck: newbies,
+    reasonStatusMismatch: mismatch,
+    hasIssues: partTime.length + newbies.length + mismatch.length > 0,
+  };
+}
+
+/** 有「狀態與原因不符」就擋下送審；不受略過檢查（skipChecks）影響。 */
+export function isSubmitBlocked(report: Pick<PreSubmitReport, 'reasonStatusMismatch'>): boolean {
+  return report.reasonStatusMismatch.length > 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -350,6 +370,8 @@ export function movementTypeLabel(type: string, newValue?: string | null): strin
     return_to_work: '復職',
     pass_probation: '過試用期',
     resignation: '離職',
+    dual_store_assign: '擔任雙店長',
+    dual_store_end: '取消雙店長',
   };
   return map[type] || type;
 }

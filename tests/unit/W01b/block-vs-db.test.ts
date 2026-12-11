@@ -65,7 +65,7 @@ function rng(seed: number) {
   };
 }
 const POSITIONS = ['專員', '店長', '代理店長', '督導', '督導(代理店長)', '督導(店長)', '區經理(代理店長)', '區經理(店長)', '兼職專員', '助理', '新人', '行政'];
-const STATUSES = ['full_month', 'new_hire', 'resigned', 'leave_of_absence', 'transferred_in', 'transferred_out', 'promoted', 'support_rotation', 'dual_store_manager', 'leave_return'];
+const STATUSES = ['full_month', 'new_hire', 'resigned', 'leave_of_absence', 'transferred_in', 'transferred_out', 'promoted', 'support_rotation', 'dual_store_manager', 'leave_return', 'cross_store_support'];
 const TASKS: (string[] | null)[] = [null, null, ['長照外務'], ['診所業務'], ['長照外務', '診所業務']];
 
 function sampled(count: number): BlockInput[] {

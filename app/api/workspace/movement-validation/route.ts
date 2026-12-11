@@ -6,6 +6,7 @@ import {POSITION_OPTIONS,NEWBIE_LEVEL_OPTIONS,ADMIN_LEVEL_OPTIONS} from '@/types
 import {checked,checkOrigin,context,failed,requireCapability,respond,WorkspaceError} from '@/lib/workspace/server';
 import {validateMovementFields} from '@/lib/workspace/movement-fields';
 import {validateMovementReferences} from '@/lib/workspace/movement-references';
+import {dualActiveKey,dualCheckTargets} from '@/lib/workspace/dual-store';
 export const dynamic='force-dynamic';
 async function readAll(query:()=>any){const rows:any[]=[];for(let from=0;;from+=500){const page=checked(await query().range(from,from+499)) as any[];rows.push(...page);if(page.length<500)return rows;}}
 export async function POST(request:Request){try{
@@ -36,7 +37,10 @@ export async function POST(request:Request){try{
   readAll(()=>ctx.auth.from('store_employees').select('employee_code,employee_name,store_id').in('employee_code',chunk).order('id')),
   readAll(()=>ctx.auth.from('employee_movement_history').select('employee_code,movement_date,movement_type,new_value,notes').in('employee_code',chunk).gte('movement_date',dates[0]).lte('movement_date',dates[dates.length-1]).order('id')),
  ]);employees.push(...e);history.push(...h);}
- const result=validateMovementReferences(fields.rows,{stores,units,employees,history});let transferRequests=0;
+ // X5：雙店長期間不能調店、離職、留停；先查出這些列的員編與日期是否在雙店長期間。
+ const dualActive=new Set<string>();
+ for(const t of dualCheckTargets(fields.rows))if(checked(await ctx.admin.rpc('workspace_dual_active_on',{p_code:t.code,p_date:t.date}))===true)dualActive.add(dualActiveKey(t.code,t.date));
+ const result=validateMovementReferences(fields.rows,{stores,units,employees,history,dualActive});let transferRequests=0;
  // H.5：預覽時標出「目前是代理店長」的調店列（員編｜生效日），畫面逐列可勾「新店續任代理」。
  const actingTransfers:string[]=[];
  if(result.valid)for(const r of fields.rows.filter(r=>r.movement_type==='store_transfer')){const key=`${r.employee_code}|${r.effective_date}`;if(actingTransfers.includes(key))continue;if(checked(await ctx.admin.rpc('workspace_acting_active',{p_code:r.employee_code,p_store:r.from_store_id,p_until:r.effective_date}))===true)actingTransfers.push(key);}

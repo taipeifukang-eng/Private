@@ -7,6 +7,13 @@ import { stripRxDerivedKeys } from '@/lib/monthly-stats/rx-link';
 import { loadRxLinkForStore, RX_LINK_PERMISSION } from '@/lib/monthly-stats/rx-link-server';
 import { requirePermission, hasPermission, hasAnyPermission } from '@/lib/permissions/check';
 import { revalidatePath } from 'next/cache';
+import {
+  checkEventDate,
+  checkReasonStatus,
+  expectedStatusForReason,
+  reasonStatusMismatches,
+  withEventDatePrefix,
+} from '@/lib/monthly-staff/reason-status';
 import { canEnterCampaignViewWithSnapshot, CAMPAIGN_PERM } from '@/lib/campaign-access';
 import { loadPermissionSnapshot, loadLegacyPermissionSnapshot, type PermissionSnapshot } from '@/lib/permissions/snapshot';
 import { buildHistoricalStoreCodeMap } from '@/lib/store/historical';
@@ -19,7 +26,6 @@ import type {
   MonthlyStatusType,
   EmploymentType 
 } from '@/types/workflow';
-import { carryForwardMonthlyStatus } from '@/lib/monthly-staff/carry-forward';
 
 // =====================================================
 // 門市管理 Actions
@@ -1480,508 +1486,8 @@ export async function initializeMonthlyStatus(yearMonth: string, storeId: string
       return { success: true, message: '資料已存在', initialized: false };
     }
 
-    // 計算上個月的年月
-    const prevDate = new Date(year, month - 2, 1); // month-2 因為 JS 月份從 0 開始
-    const prevYearMonth = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
-
-    // 嘗試獲取上個月的資料（先查本門市，若無則回查搬遷來源門市）
-    let { data: prevMonthData } = await supabase
-      .from('monthly_staff_status')
-      .select('*')
-      .eq('year_month', prevYearMonth)
-      .eq('store_id', storeId);
-
-    // 若本月是新開的搬遷門市，且本身無上月紀錄，嘗試從來源門市取資料
-    if (!prevMonthData || prevMonthData.length === 0) {
-      const { data: storeInfo } = await supabase
-        .from('stores')
-        .select('source_store_id')
-        .eq('id', storeId)
-        .single();
-      if (storeInfo?.source_store_id) {
-        const { data: prevFromSource } = await supabase
-          .from('monthly_staff_status')
-          .select('*')
-          .eq('year_month', prevYearMonth)
-          .eq('store_id', storeInfo.source_store_id);
-        if (prevFromSource && prevFromSource.length > 0) {
-          prevMonthData = prevFromSource;
-        }
-      }
-    }
-
-    let statusRecords: any[] = [];
-
-    if (prevMonthData && prevMonthData.length > 0) {
-      const preMonthResignedCodes = await resolvePreMonthResignedEmployeeCodes(
-        supabase,
-        prevMonthData.map(prev => prev.employee_code),
-        `${yearMonth}-01`
-      );
-      const carryForwardMonthData = prevMonthData.filter(prev => {
-        const code = String(prev.employee_code || '').trim().toUpperCase();
-        return prev.monthly_status !== 'resigned' && !preMonthResignedCodes.has(code);
-      });
-
-      // 有上個月的資料，從上個月複製
-      statusRecords = carryForwardMonthData.map(prev => {
-        // 判斷是否為兼職（工作時數需重設為0）
-        const isPartTime = prev.employment_type === 'part_time';
-        
-        
-        // 判斷是否為督導(代理店長)-雙（區塊4，時數需重設）
-        const isBlock4 = prev.calculated_block === 4;
-        const carried = carryForwardMonthlyStatus(prev);
-
-        return {
-          year_month: yearMonth,
-          store_id: storeId,
-          user_id: prev.user_id,
-          employee_code: prev.employee_code,
-          employee_name: prev.employee_name,
-          position: prev.position,
-          employment_type: prev.employment_type,
-          is_pharmacist: prev.is_pharmacist,
-          start_date: prev.start_date,
-          // 從上個月複製狀態：區塊3的非整月、以及到職／調入／復職／升職這類只算當月的狀態，都重設為整月在職
-          monthly_status: carried.monthly_status as MonthlyStatusType,
-          // 正職：天數都重設為本月天數（重要！）
-          work_days: prev.employment_type === 'full_time' ? daysInMonth : null,
-          total_days_in_month: daysInMonth,
-          // 兼職時數重設為0，區塊4時數也重設為0
-          work_hours: (isPartTime || isBlock4) ? 0 : prev.work_hours,
-          is_dual_position: prev.is_dual_position,
-          has_manager_bonus: prev.has_manager_bonus,
-          is_supervisor_rotation: prev.is_supervisor_rotation,
-          is_acting_manager: prev.is_acting_manager || false, // 複製代理店長設定
-          // 新人等級維持
-          newbie_level: prev.newbie_level,
-          // 非整月原因（區塊3與單次狀態需清除）
-          partial_month_reason: carried.partial_month_reason,
-          partial_month_days: carried.partial_month_days,
-          partial_month_notes: carried.partial_month_notes,
-          // 督導卡班時數（區塊4需重設）
-          supervisor_shift_hours: isBlock4 ? 0 : prev.supervisor_shift_hours,
-          supervisor_employee_code: prev.supervisor_employee_code,
-          supervisor_name: prev.supervisor_name,
-          supervisor_position: prev.supervisor_position,
-          // 額外任務維持
-          extra_tasks: prev.extra_tasks,
-          status: 'draft' as const
-        };
-      });
-    } else {
-      // 沒有上個月的資料，從員工設定初始化
-      const { data: employees, error: empError } = await supabase
-        .from('store_employees')
-        .select('*')
-        .eq('store_id', storeId)
-        .eq('is_active', true);
-
-      if (empError) {
-        return { success: false, error: empError.message };
-      }
-
-      if (!employees || employees.length === 0) {
-        return { success: false, error: '該門市沒有員工資料' };
-      }
-
-      const preMonthResignedCodes = await resolvePreMonthResignedEmployeeCodes(
-        supabase,
-        employees.map(emp => emp.employee_code),
-        `${yearMonth}-01`
-      );
-      const activeEmployees = employees.filter(emp => {
-        const code = String(emp.employee_code || '').trim().toUpperCase();
-        return !preMonthResignedCodes.has(code);
-      });
-
-      if (activeEmployees.length === 0) {
-        return { success: false, error: '該門市沒有可初始化的在職員工資料' };
-      }
-
-      statusRecords = activeEmployees.map(emp => {
-        // 判斷是否有店長加成：只有「店長」或「代理店長」才有，「副店長」沒有
-        const position = emp.position || '';
-        const hasManagerBonus = position === '店長' || 
-                               position === '代理店長' || 
-                               position.includes('店長-雙') || 
-                               position.includes('代理店長-雙');
-        
-        return {
-          year_month: yearMonth,
-          store_id: storeId,
-          user_id: emp.user_id || null,
-          employee_code: emp.employee_code,
-          employee_name: emp.employee_name || '',
-          position: emp.position,
-          employment_type: emp.employment_type,
-          is_pharmacist: emp.is_pharmacist,
-          start_date: emp.start_date || null,
-          monthly_status: 'full_month' as MonthlyStatusType,
-          work_days: emp.employment_type === 'full_time' ? daysInMonth : null,
-          total_days_in_month: daysInMonth,
-          work_hours: emp.employment_type === 'part_time' ? 0 : null,
-          is_dual_position: false,
-          has_manager_bonus: hasManagerBonus,
-          is_supervisor_rotation: false,
-          status: 'draft' as const
-        };
-      });
-    }
-
-    // ====== 檢查該月份是否有入職異動，自動帶入新人記錄 ======
-    const { data: onboardingMovements } = await supabase
-      .from('employee_movement_history')
-      .select('*')
-      .eq('store_id', storeId)
-      .eq('movement_type', 'onboarding')
-      .gte('movement_date', `${yearMonth}-01`)
-      .lte('movement_date', `${yearMonth}-${String(daysInMonth).padStart(2, '0')}`);
-
-    const buildOnboardingOverrides = (movement: any) => {
-      const employeeCode = String(movement.employee_code || '').toUpperCase();
-      const isPartTimeOnboarding = employeeCode.startsWith('FKPT');
-      const isPharmacistOnboarding = Boolean(movement.onboarding_is_pharmacist);
-      const movementDate = new Date(movement.movement_date);
-      const startDay = movementDate.getDate();
-      const workDays = daysInMonth - startDay + 1;
-      const mmdd = `${String(movementDate.getMonth() + 1).padStart(2, '0')}/${String(startDay).padStart(2, '0')}`;
-
-      return {
-        employeeCode,
-        isPartTimeOnboarding,
-        isPharmacistOnboarding,
-        movementDate,
-        workDays,
-        mmdd,
-        position: isPartTimeOnboarding
-          ? (isPharmacistOnboarding ? '兼職藥師' : '兼職助理')
-          : '新人',
-        employmentType: isPartTimeOnboarding ? 'part_time' as const : 'full_time' as const,
-        work_days: isPartTimeOnboarding ? null : workDays,
-        work_hours: isPartTimeOnboarding ? 0 : null
-      };
-    };
-
-    if (onboardingMovements && onboardingMovements.length > 0) {
-      for (const movement of onboardingMovements) {
-        const onboardingOverrides = buildOnboardingOverrides(movement);
-
-        // 檢查是否已經在 statusRecords 中（避免重複）
-        const existingIndex = statusRecords.findIndex(
-          (r: any) => r.employee_code?.toUpperCase() === movement.employee_code?.toUpperCase()
-        );
-        if (existingIndex >= 0) {
-          // 已存在時以入職異動覆蓋本月初始化資料，避免被 store_employees / 上月資料誤判
-          statusRecords[existingIndex].employee_code = movement.employee_code;
-          statusRecords[existingIndex].employee_name = movement.employee_name;
-          statusRecords[existingIndex].position = onboardingOverrides.position;
-          statusRecords[existingIndex].employment_type = onboardingOverrides.employmentType;
-          statusRecords[existingIndex].is_pharmacist = onboardingOverrides.isPharmacistOnboarding;
-          statusRecords[existingIndex].start_date = movement.movement_date;
-          statusRecords[existingIndex].monthly_status = 'new_hire';
-          statusRecords[existingIndex].work_days = onboardingOverrides.work_days;
-          statusRecords[existingIndex].work_hours = onboardingOverrides.work_hours;
-          statusRecords[existingIndex].partial_month_notes = `${onboardingOverrides.mmdd}到職`;
-          statusRecords[existingIndex].is_manually_added = false;
-          continue;
-        }
-
-        statusRecords.push({
-          year_month: yearMonth,
-          store_id: storeId,
-          user_id: null,
-          employee_code: movement.employee_code,
-          employee_name: movement.employee_name,
-          position: onboardingOverrides.position,
-          employment_type: onboardingOverrides.employmentType,
-          is_pharmacist: onboardingOverrides.isPharmacistOnboarding,
-          start_date: movement.movement_date,
-          monthly_status: 'new_hire' as MonthlyStatusType,
-          work_days: onboardingOverrides.work_days,
-          total_days_in_month: daysInMonth,
-          work_hours: onboardingOverrides.work_hours,
-          is_dual_position: false,
-          has_manager_bonus: false,
-          is_supervisor_rotation: false,
-          is_acting_manager: false,
-          newbie_level: '未過階新人',
-          partial_month_reason: null,
-          partial_month_days: null,
-          partial_month_notes: `${onboardingOverrides.mmdd}到職`,
-          extra_tasks: null,
-          is_manually_added: false,
-          status: 'draft' as const
-        });
-      }
-    }
-
-    // ====== 檢查該月份是否有離職異動，自動更新或新增離職人員狀態 ======
-    const { data: resignationMovements } = await supabase
-      .from('employee_movement_history')
-      .select('*')
-      .eq('store_id', storeId)
-      .eq('movement_type', 'resignation')
-      .gte('movement_date', `${yearMonth}-01`)
-      .lte('movement_date', `${yearMonth}-${String(daysInMonth).padStart(2, '0')}`);
-
-    if (resignationMovements && resignationMovements.length > 0) {
-      for (const movement of resignationMovements) {
-        const movementDate = new Date(movement.movement_date);
-        const resignDay = movementDate.getDate();
-        // 離職當天仍有上班，工作天數 = 離職日
-        const workDays = resignDay;
-        const mmdd = `${String(movementDate.getMonth() + 1).padStart(2, '0')}/${String(resignDay).padStart(2, '0')}`;
-
-        // 檢查是否已在 statusRecords 中
-        const existingIndex = statusRecords.findIndex(
-          (r: any) => r.employee_code?.toUpperCase() === movement.employee_code?.toUpperCase()
-        );
-
-        if (existingIndex >= 0) {
-          // 已存在：更新為離職狀態
-          statusRecords[existingIndex].monthly_status = 'resigned' as MonthlyStatusType;
-          statusRecords[existingIndex].work_days = workDays;
-          statusRecords[existingIndex].partial_month_reason = '離職';
-          statusRecords[existingIndex].partial_month_notes = `${mmdd}離職`;
-        } else {
-          // 不存在（離職觸發器已將 is_active 設為 false，初始化時查不到）
-          // 查詢該員工在 store_employees 的資料（含已離職的）
-          const { data: empData } = await supabase
-            .from('store_employees')
-            .select('*')
-            .eq('employee_code', movement.employee_code.toUpperCase())
-            .eq('store_id', storeId)
-            .order('last_movement_date', { ascending: false })
-            .limit(1)
-            .single();
-
-          statusRecords.push({
-            year_month: yearMonth,
-            store_id: storeId,
-            user_id: empData?.user_id || null,
-            employee_code: movement.employee_code,
-            employee_name: movement.employee_name || empData?.employee_name || '',
-            position: empData?.current_position || empData?.position || '新人',
-            employment_type: empData?.employment_type || 'full_time',
-            is_pharmacist: empData?.is_pharmacist || false,
-            start_date: empData?.start_date || null,
-            monthly_status: 'resigned' as MonthlyStatusType,
-            work_days: workDays,
-            total_days_in_month: daysInMonth,
-            work_hours: null,
-            is_dual_position: false,
-            has_manager_bonus: false,
-            is_supervisor_rotation: false,
-            is_acting_manager: false,
-            newbie_level: empData?.current_position === '新人' ? '未過階新人' : null,
-            partial_month_reason: '離職',
-            partial_month_days: null,
-            partial_month_notes: `${mmdd}離職`,
-            extra_tasks: null,
-            is_manually_added: false,
-            status: 'draft' as const
-          });
-        }
-      }
-    }
-
-    // ====== 檢查該月份是否有留職停薪異動 ======
-    const { data: leaveMovements } = await supabase
-      .from('employee_movement_history')
-      .select('*')
-      .eq('store_id', storeId)
-      .eq('movement_type', 'leave_without_pay')
-      .gte('movement_date', `${yearMonth}-01`)
-      .lte('movement_date', `${yearMonth}-${String(daysInMonth).padStart(2, '0')}`);
-
-    if (leaveMovements && leaveMovements.length > 0) {
-      for (const movement of leaveMovements) {
-        const movementDate = new Date(movement.movement_date);
-        const leaveDay = movementDate.getDate();
-        // 留停前一天為最後工作日
-        const workDays = leaveDay - 1;
-        const mmdd = `${String(movementDate.getMonth() + 1).padStart(2, '0')}/${String(leaveDay).padStart(2, '0')}`;
-
-        const existingIndex = statusRecords.findIndex(
-          (r: any) => r.employee_code?.toUpperCase() === movement.employee_code?.toUpperCase()
-        );
-
-        if (existingIndex >= 0) {
-          statusRecords[existingIndex].monthly_status = 'leave_of_absence' as MonthlyStatusType;
-          statusRecords[existingIndex].work_days = workDays;
-          statusRecords[existingIndex].partial_month_reason = '留職停薪';
-          statusRecords[existingIndex].partial_month_notes = `${mmdd}留職停薪`;
-        }
-      }
-    }
-
-    // ====== 檢查該月份是否有復職異動 ======
-    const { data: returnMovements } = await supabase
-      .from('employee_movement_history')
-      .select('*')
-      .eq('store_id', storeId)
-      .eq('movement_type', 'return_to_work')
-      .gte('movement_date', `${yearMonth}-01`)
-      .lte('movement_date', `${yearMonth}-${String(daysInMonth).padStart(2, '0')}`);
-
-    if (returnMovements && returnMovements.length > 0) {
-      for (const movement of returnMovements) {
-        const movementDate = new Date(movement.movement_date);
-        const returnDay = movementDate.getDate();
-        const workDays = daysInMonth - returnDay + 1; // 含復職當天
-        const mmdd = `${String(movementDate.getMonth() + 1).padStart(2, '0')}/${String(returnDay).padStart(2, '0')}`;
-
-        const existingIndex = statusRecords.findIndex(
-          (r: any) => r.employee_code?.toUpperCase() === movement.employee_code?.toUpperCase()
-        );
-
-        if (existingIndex >= 0) {
-          statusRecords[existingIndex].monthly_status = 'full_month' as MonthlyStatusType;
-          statusRecords[existingIndex].work_days = workDays;
-          statusRecords[existingIndex].partial_month_reason = '復職';
-          statusRecords[existingIndex].partial_month_notes = `${mmdd}復職`;
-        }
-      }
-    }
-
-    // ====== 檢查該月份是否有調店異動 ======
-    const { data: transferMovements } = await supabase
-      .from('employee_movement_history')
-      .select('*')
-      .eq('movement_type', 'store_transfer')
-      .gte('movement_date', `${yearMonth}-01`)
-      .lte('movement_date', `${yearMonth}-${String(daysInMonth).padStart(2, '0')}`);
-
-    if (transferMovements && transferMovements.length > 0) {
-      for (const movement of transferMovements) {
-        const movementDate = new Date(movement.movement_date);
-        const transferDay = movementDate.getDate();
-        const mmdd = `${String(movementDate.getMonth() + 1).padStart(2, '0')}/${String(transferDay).padStart(2, '0')}`;
-
-        // 調出：僅在原門市處理（store_id 為新門市，故需排除當前為新門市的情境）
-        if (movement.old_value && movement.store_id !== storeId) {
-          const existingIndex = statusRecords.findIndex(
-            (r: any) => r.employee_code?.toUpperCase() === movement.employee_code?.toUpperCase()
-          );
-          if (existingIndex >= 0) {
-            // 此門市是原門市（員工調出去）
-            statusRecords[existingIndex].monthly_status = 'transferred_out' as MonthlyStatusType;
-            statusRecords[existingIndex].work_days = transferDay - 1; // 調店前一天為最後工作日
-            statusRecords[existingIndex].partial_month_reason = '調出店';
-            statusRecords[existingIndex].partial_month_notes = `${mmdd}調出至${movement.new_value || ''}`;
-          }
-        }
-
-        // 調入：新門市（store_id 就是新門市）
-        if (movement.store_id === storeId) {
-          const alreadyExists = statusRecords.some(
-            (r: any) => r.employee_code?.toUpperCase() === movement.employee_code?.toUpperCase()
-          );
-          if (!alreadyExists) {
-            // 查詢該員工在新門市的資料
-            const { data: empData } = await supabase
-              .from('store_employees')
-              .select('*')
-              .eq('employee_code', movement.employee_code.toUpperCase())
-              .eq('store_id', storeId)
-              .limit(1)
-              .single();
-
-            // 調入時優先沿用既有到職日；若新門市員工檔缺值，再回查歷史月資料與入職異動
-            let resolvedStartDate = empData?.start_date || null;
-
-            if (!resolvedStartDate) {
-              const { data: latestStartDateRow } = await supabase
-                .from('monthly_staff_status')
-                .select('start_date, year_month')
-                .eq('employee_code', movement.employee_code.toUpperCase())
-                .not('start_date', 'is', null)
-                .lt('year_month', yearMonth)
-                .order('year_month', { ascending: false })
-                .limit(1)
-                .maybeSingle();
-
-              if (latestStartDateRow?.start_date) {
-                resolvedStartDate = latestStartDateRow.start_date;
-              }
-            }
-
-            if (!resolvedStartDate) {
-              const { data: firstOnboarding } = await supabase
-                .from('employee_movement_history')
-                .select('movement_date')
-                .eq('employee_code', movement.employee_code.toUpperCase())
-                .eq('movement_type', 'onboarding')
-                .order('movement_date', { ascending: true })
-                .limit(1)
-                .maybeSingle();
-
-              if (firstOnboarding?.movement_date) {
-                resolvedStartDate = firstOnboarding.movement_date;
-              }
-            }
-
-            const workDays = daysInMonth - transferDay + 1; // 含調入當天
-
-            statusRecords.push({
-              year_month: yearMonth,
-              store_id: storeId,
-              user_id: empData?.user_id || null,
-              employee_code: movement.employee_code,
-              employee_name: movement.employee_name || empData?.employee_name || '',
-              position: empData?.current_position || empData?.position || '',
-              employment_type: empData?.employment_type || 'full_time',
-              is_pharmacist: empData?.is_pharmacist || false,
-              start_date: resolvedStartDate,
-              monthly_status: 'transferred_in' as MonthlyStatusType,
-              work_days: workDays,
-              total_days_in_month: daysInMonth,
-              work_hours: null,
-              is_dual_position: false,
-              has_manager_bonus: false,
-              is_supervisor_rotation: false,
-              is_acting_manager: false,
-              newbie_level: null,
-              partial_month_reason: '調入店',
-              partial_month_days: null,
-              partial_month_notes: `${mmdd}自${movement.old_value || ''}調入`,
-              extra_tasks: null,
-              is_manually_added: false,
-              status: 'draft' as const
-            });
-          }
-        }
-      }
-    }
-
-    await ensureStatusRecordStartDates(supabase, statusRecords);
-
-    const { error: insertError } = await supabase
-      .from('monthly_staff_status')
-      .insert(statusRecords);
-
-    if (insertError) {
-      console.error('Error initializing monthly status:', insertError);
-      return { success: false, error: insertError.message };
-    }
-
-    // 初始化門市摘要
-    await supabase
-      .from('monthly_store_summary')
-      .upsert({
-        year_month: yearMonth,
-        store_id: storeId,
-        total_employees: statusRecords.length,
-        confirmed_count: 0,
-        store_status: 'pending'
-      }, {
-        onConflict: 'year_month,store_id'
-      });
-
-    revalidatePath('/monthly-status');
-    return { success: true, initialized: true, count: statusRecords.length };
+    // 每月名單改由總部「全門市初始化」統一建立（有權限檢查與次月 1 號時間檢查）；舊頁不再自行建立名單。
+    return { success: false, error: '每月名單改由總部統一初始化，請聯絡總部人資' };
   } catch (error: any) {
     console.error('Unexpected error:', error);
     return { success: false, error: error.message };
@@ -2009,6 +1515,7 @@ export async function updateStaffStatus(
     // 新增欄位
     newbie_level: string | null;
     partial_month_reason: string | null;
+    partial_month_event_date: string | null; // 非整月原因的異動日期（選了原因就必填）
     partial_month_days: number | null;
     partial_month_notes: string | null;
     supervisor_shift_hours: number | null;
@@ -2043,10 +1550,42 @@ export async function updateStaffStatus(
       return { success: false, error: '職位為行政時，必須標註「過階」或「未過階」' };
     }
 
+    // 規格第 1 節：非整月原因與本月狀態不符就擋下；X8：選了原因要有異動日期，並自動寫進說明開頭 MM/DD。
+    const finalUpdates: Record<string, unknown> = { ...updates };
+    const touchesReasonRule = ['monthly_status', 'partial_month_reason', 'partial_month_event_date', 'work_days', 'employment_type', 'start_date']
+      .some(key => key in updates);
+    if (touchesReasonRule) {
+      const { data: existing } = await supabase
+        .from('monthly_staff_status')
+        .select('year_month,employment_type,monthly_status,work_days,total_days_in_month,start_date,partial_month_reason,partial_month_notes,partial_month_event_date,is_manually_added')
+        .eq('id', statusId)
+        .maybeSingle();
+      if (existing) {
+        const merged: any = { ...existing, ...updates };
+        const reasonKnown = !!expectedStatusForReason(merged.partial_month_reason);
+        if (!reasonKnown) {
+          // 沒有（或不在對照表內的）原因：異動日期不留
+          if ('partial_month_reason' in updates) finalUpdates.partial_month_event_date = null;
+        } else {
+          const reasonChanged = 'partial_month_reason' in updates && updates.partial_month_reason !== existing.partial_month_reason;
+          // 只放行舊資料列：原因與狀態都沒動、原本沒日期、且不是手動新增的列。
+          const legacyNoDate = !reasonChanged && merged.monthly_status === existing.monthly_status && !(existing as any).is_manually_added && !existing.partial_month_event_date && !merged.partial_month_event_date;
+          if (!legacyNoDate) {
+            const dateCheck = checkEventDate(merged);
+            if (!dateCheck.ok) return { success: false, error: dateCheck.message };
+          }
+          if (merged.partial_month_event_date && ('partial_month_event_date' in updates || 'partial_month_notes' in updates || reasonChanged))
+            finalUpdates.partial_month_notes = withEventDatePrefix(merged.partial_month_notes, merged.partial_month_event_date) || null;
+        }
+        const check = checkReasonStatus(merged);
+        if (!check.ok) return { success: false, error: check.message };
+      }
+    }
+
     const { data, error } = await supabase
       .from('monthly_staff_status')
       .update({
-        ...updates,
+        ...finalUpdates,
         updated_at: new Date().toISOString()
       })
       .eq('id', statusId)
@@ -2161,6 +1700,23 @@ export async function submitStoreStatus(yearMonth: string, storeId: string, skip
 
     if (!isAdmin && !storeManager) {
       return { success: false, error: '您沒有權限提交此門市的狀態' };
+    }
+
+    // 規格第 1 節：非整月原因與本月狀態不符不可送審（不受「略過檢查」影響）。
+    const { data: draftRows } = await supabase
+      .from('monthly_staff_status')
+      .select('id,employee_code,employee_name,employment_type,monthly_status,work_days,total_days_in_month,start_date,year_month,partial_month_reason,partial_month_notes,partial_month_event_date')
+      .eq('year_month', yearMonth)
+      .eq('store_id', storeId)
+      .eq('status', 'draft');
+    const mismatches = reasonStatusMismatches((draftRows || []) as any[]);
+    if (mismatches.length > 0) {
+      return {
+        success: false,
+        error: `尚有 ${mismatches.length} 位人員的狀態與原因不符，請先修正：` +
+          mismatches.slice(0, 5).map(m => `${m.employee_name || m.employee_code}（${m.message}）`).join('；'),
+        reasonStatusMismatch: mismatches
+      };
     }
 
     // 如果沒有跳過檢查，先檢查新人階段狀態
@@ -2539,6 +2095,7 @@ function getMonthlyStatusLabel(status: MonthlyStatusType): string {
     'transferred_out': '調出',
     'promoted': '升職',
     'support_rotation': '支援卡班',
+    'cross_store_support': '跨店支援',
     'dual_store_manager': '擔任雙店長',
     'leave_return': '留停復職'
   };
@@ -2565,6 +2122,7 @@ export async function addManualEmployee(
     // 新增欄位
     newbie_level?: string;
     partial_month_reason?: string;
+    partial_month_event_date?: string; // 非整月原因的異動日期（選了原因就必填）
     partial_month_days?: number;
     partial_month_notes?: string;
     supervisor_shift_hours?: number;
@@ -2611,6 +2169,26 @@ export async function addManualEmployee(
     const workDays = employeeData.work_days ?? (
       employeeData.monthly_status === 'full_month' ? totalDays : 0
     );
+    // 規格第 1 節與 X8：非整月原因與狀態要對得上、要有異動日期；說明開頭自動補 MM/DD。
+    const manualReason = (employeeData.partial_month_reason || '').trim();
+    let manualEventDate: string | null = null;
+    if (manualReason && expectedStatusForReason(manualReason)) {
+      manualEventDate = employeeData.partial_month_event_date || null;
+      const eventRow = {
+        year_month: yearMonth,
+        employment_type: employeeData.employment_type,
+        monthly_status: employeeData.monthly_status,
+        partial_month_reason: manualReason,
+        partial_month_event_date: manualEventDate,
+        work_days: workDays,
+        total_days_in_month: totalDays,
+        start_date: employeeData.start_date
+      };
+      const dateCheck = checkEventDate(eventRow);
+      if (!dateCheck.ok) return { success: false, error: dateCheck.message };
+      const reasonCheck = checkReasonStatus(eventRow);
+      if (!reasonCheck.ok) return { success: false, error: reasonCheck.message };
+    }
     const resolvedStartDate = employeeData.start_date ||
       await resolveEmployeeStartDate(supabase, employeeData.employee_code, storeId);
 
@@ -2629,14 +2207,15 @@ export async function addManualEmployee(
         work_days: workDays,
         work_hours: employeeData.work_hours || null,
         total_days_in_month: totalDays,
-        notes: employeeData.notes || null,
+        notes: (manualEventDate ? withEventDatePrefix(employeeData.notes, manualEventDate) : employeeData.notes) || null,
         status: 'draft',
         is_manually_added: true,
         // 新增欄位
         newbie_level: employeeData.newbie_level || null,
         partial_month_reason: employeeData.partial_month_reason || null,
+        partial_month_event_date: manualEventDate,
         partial_month_days: employeeData.partial_month_days || null,
-        partial_month_notes: employeeData.partial_month_notes || null,
+        partial_month_notes: (manualEventDate ? withEventDatePrefix(employeeData.partial_month_notes, manualEventDate) : employeeData.partial_month_notes) || null,
         supervisor_shift_hours: employeeData.supervisor_shift_hours || null,
         supervisor_employee_code: employeeData.supervisor_employee_code || null,
         supervisor_name: employeeData.supervisor_name || null,

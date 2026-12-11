@@ -165,9 +165,33 @@ export async function submitMovements(admin: APIRequestContext, rows: MovementIn
   return { ok: s.status() === 200, status: s.status(), stage: 'submit', body: sb };
 }
 
-export async function initializeMonth(admin: APIRequestContext, store: string, month: string) {
-  const res = await admin.post('/api/workspace/monthly', { data: { action: 'initialize', store, month } });
-  return { status: res.status(), body: await res.json().catch(() => ({})) };
+/**
+ * 測試用起始名單：單店初始化 API 已改成「只有總部、次月 1 號後、依上月名單」，測試月份（2099 年）會被擋。
+ * 這裡直接以 service role 依門市員工主檔建立草稿名單，再套用本月異動（等同舊版初始化的結果）。
+ */
+export async function initializeMonth(_admin: APIRequestContext, store: string, month: string) {
+  const db = adminDb();
+  const exist = await db.from('monthly_staff_status').select('id').eq('store_id', store).eq('year_month', month).limit(1);
+  if (exist.error) return { status: 500, body: { error: exist.error.message } };
+  if (!exist.data?.length) {
+    const [y, m] = month.split('-').map(Number);
+    const days = new Date(y, m, 0).getDate();
+    const emps = await db.from('store_employees').select('*').eq('store_id', store).eq('is_active', true);
+    if (emps.error) return { status: 500, body: { error: emps.error.message } };
+    const rows = (emps.data || []).map((e: any) => ({
+      year_month: month, store_id: store, employee_code: e.employee_code, employee_name: e.employee_name, position: e.position || '專員',
+      employment_type: e.employment_type || 'full_time', is_pharmacist: !!e.is_pharmacist, start_date: e.start_date || null,
+      monthly_status: 'full_month', work_days: (e.employment_type || 'full_time') === 'full_time' ? days : null, total_days_in_month: days,
+      work_hours: 0, status: 'draft',
+    }));
+    if (rows.length) {
+      const ins = await db.from('monthly_staff_status').insert(rows);
+      if (ins.error) return { status: 500, body: { error: ins.error.message } };
+    }
+  }
+  const applied = await db.rpc('workspace_roster_apply_store_month', { p_actor: adminUserId(), p_store: store, p_month: month, p_log: true, p_apply_locked: false, p_label: '測試初始化' });
+  if (applied.error) return { status: 500, body: { error: applied.error.message } };
+  return { status: 200, body: { success: true, result: applied.data } };
 }
 
 export async function monthlyView(admin: APIRequestContext, store: string, month: string) {

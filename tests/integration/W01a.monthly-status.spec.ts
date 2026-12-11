@@ -220,12 +220,13 @@ test.describe('W01a 流程（ZT 測試門市 + 2099-01）', () => {
     expect(body.storeStatus).toBe('submitted');
     expect(body.summaries.find((s: any) => s.store_id === zt01).store_status).toBe('submitted');
 
-    // 已送審：不可再送審、不可取消確認；不可儲存（409）
+    // 已送審：不可再送審、不可取消確認；仍可儲存（2026-12-01 照舊版，規則表 submitted.edit = true）
     expect((await admin.post('/api/workspace/monthly', { data: { action: 'submit', store: zt01, month: MONTH, skipChecks: true } })).status()).toBe(409);
     expect((await admin.post('/api/workspace/monthly', { data: { action: 'unconfirm', store: zt01, month: MONTH } })).status()).toBe(409);
     const rec = body.records.find((r: any) => r.id === ids.normal);
-    const save = await admin.post('/api/workspace/monthly', { data: { action: 'save', store: zt01, month: MONTH, id: ids.normal, version: rec.updated_at, updates: { work_days: 29, work_hours: null, notes: '不應寫入' } } });
-    expect(save.status()).toBe(409);
+    const save = await admin.post('/api/workspace/monthly', { data: { action: 'save', store: zt01, month: MONTH, id: ids.normal, version: rec.updated_at, updates: { work_days: 29, work_hours: null, notes: '送審後補登' } } });
+    expect(save.status()).toBe(200);
+    expect((await save.json()).record.notes).toBe('送審後補登');
   });
 
   test('W01a-q1：已送審的人員不可刪除（409，說明需先退回）', async () => {
@@ -277,14 +278,17 @@ test.describe('W01a 流程（ZT 測試門市 + 2099-01）', () => {
     expect(body.records.some((r: any) => r.id === ids.part)).toBe(true);
   });
 
-  test('混合狀態防線：API 無法製造混合狀態（已送審門市不可新增人員），整間門市動作在草稿門市一律 409', async () => {
+  test('混合狀態防線：已送審門市新增的人員一律是已送審（不會出現混合狀態），退回後整間門市動作在草稿門市一律 409', async () => {
     // 混合狀態只可能來自資料異常或舊資料（API 本身擋住）；整間門市動作的 every 判斷由單元測試 rowsAllowAll 與 rules-usage 涵蓋。
-    // 這裡驗證兩道防線：(1) 已送審的 zt02 不可再新增草稿人員；(2) 退回後（全草稿）確認／退回／取消確認皆 409，且狀態不變。
+    // 這裡驗證兩道防線：(1) 已送審的 zt02 仍可新增人員（2026-12-01 照舊版），但新增的人員直接是已送審，不會混出草稿；(2) 退回後（全草稿）確認／退回／取消確認皆 409，且狀態不變。
     expect((await admin.post('/api/workspace/monthly', { data: { action: 'submit', store: zt02, month: MONTH, skipChecks: true } })).status()).toBe(200);
     const blocked = await admin.post('/api/workspace/monthly/tools', {
       data: { op: 'manual', store: zt02, month: MONTH, requestId: randomUUID(), employee: { employee_name: 'W01a 混合', employee_code: staffCode('M'), position: '專員', employment_type: 'full_time', monthly_status: 'full_month', work_days: 30, work_hours: 0 } },
     });
-    expect(blocked.status()).toBe(409);
+    expect(blocked.status()).toBe(200);
+    const addedStatuses = (await readMonth(admin, zt02, MONTH)).body.records.map((r: any) => r.status);
+    expect(new Set(addedStatuses)).toEqual(new Set(['submitted']));
+    await registerFixtureRows(zt02, MONTH);
     expect((await admin.post('/api/workspace/monthly', { data: { action: 'revert', store: zt02, month: MONTH } })).status()).toBe(200);
     const before = (await readMonth(admin, zt02, MONTH)).body.records.map((r: any) => `${r.id}:${r.status}`).sort();
     for (const action of ['confirm', 'revert', 'unconfirm']) {

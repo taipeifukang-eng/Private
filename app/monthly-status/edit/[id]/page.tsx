@@ -23,6 +23,13 @@ import {
   EXTRA_TASK_OPTIONS,
   SPECIAL_ROLE_OPTIONS
 } from '@/types/workflow';
+import {
+  checkEventDate,
+  checkReasonStatus,
+  expectedStatusForReason,
+  statusLabelZh,
+  withEventDatePrefix
+} from '@/lib/monthly-staff/reason-status';
 import type { 
   MonthlyStaffStatus, 
   MonthlyStatusType, 
@@ -63,6 +70,7 @@ export default function EditStaffStatusPage() {
   // 非整月詳情
   const [partialMonthReason, setPartialMonthReason] = useState<PartialMonthReason | ''>('');
   const [partialMonthNotes, setPartialMonthNotes] = useState('');
+  const [partialMonthEventDate, setPartialMonthEventDate] = useState(''); // 非整月原因的異動日期（選了原因就必填）
   
   // 督導卡班資訊
   const [supervisorShiftHours, setSupervisorShiftHours] = useState<number>(0);
@@ -94,10 +102,7 @@ export default function EditStaffStatusPage() {
           setMonthlyStatus('full_month');
         }
       } else if (workDays > 0 && workDays < staffStatus.total_days_in_month) {
-        // 非滿天數 → 自動改為非整月（如果目前是整月的話）
-        if (monthlyStatus === 'full_month') {
-          setMonthlyStatus('new_hire'); // 預設為新進，用戶可自行修改
-        }
+        // 規則 R4：不再自動把狀態改成「到職」；只在畫面上提示「請確認本月狀態」（見下方 statusHint）
       }
     }
   }, [workDays, employmentType, staffStatus?.total_days_in_month]);
@@ -169,6 +174,7 @@ export default function EditStaffStatusPage() {
       setNewbieLevel(data.newbie_level || '');
       setPartialMonthReason(data.partial_month_reason || '');
       setPartialMonthNotes(data.partial_month_notes || '');
+      setPartialMonthEventDate(((data as any).partial_month_event_date || '').slice(0, 10));
       setSupervisorShiftHours(data.supervisor_shift_hours || 0);
       setSupervisorEmployeeCode(data.supervisor_employee_code || '');
       setSupervisorName(data.supervisor_name || '');
@@ -296,6 +302,36 @@ export default function EditStaffStatusPage() {
         }
       }
 
+      // 規格第 1 節與 X8：儲存前先檢查，伺服器端也會再擋一次
+      const ruleRow = {
+        year_month: staffStatus?.year_month || yearMonth,
+        employment_type: employmentType,
+        monthly_status: monthlyStatus,
+        partial_month_reason: partialMonthReason || null,
+        partial_month_event_date: partialMonthEventDate || null,
+        partial_month_notes: partialMonthNotes || null,
+        start_date: startDate || null,
+        work_days: employmentType === 'full_time' ? workDays : null,
+        total_days_in_month: staffStatus?.total_days_in_month
+      };
+      const reasonKnown = !!expectedStatusForReason(partialMonthReason);
+      const reasonChanged = partialMonthReason !== (staffStatus?.partial_month_reason || '');
+      const hadEventDate = !!(staffStatus as any)?.partial_month_event_date;
+      if (reasonKnown && (reasonChanged || hadEventDate || partialMonthEventDate)) {
+        const dateCheck = checkEventDate(ruleRow);
+        if (!dateCheck.ok) {
+          alert(dateCheck.message);
+          setSaving(false);
+          return;
+        }
+      }
+      const reasonCheck = checkReasonStatus(ruleRow);
+      if (!reasonCheck.ok) {
+        alert(reasonCheck.message);
+        setSaving(false);
+        return;
+      }
+
       const { updateStaffStatus } = await import('@/app/store/actions');
       
       // 判斷是否為督導(代理店長)-雙（需要填時數）
@@ -317,11 +353,12 @@ export default function EditStaffStatusPage() {
         // 新增欄位
         newbie_level: newbieLevel || null,
         partial_month_reason: partialMonthReason || null,
+        partial_month_event_date: reasonKnown ? (partialMonthEventDate || null) : null,
         partial_month_days: (employmentType === 'full_time' && workDays > 0) ? workDays : null,
         // 如果有外務時數，將其寫入 partial_month_notes，否則使用原本的備註
         partial_month_notes: (extraTasks.includes('長照外務') || extraTasks.includes('診所業務')) && extraTaskExternalHours > 0
           ? `外務時數: ${extraTaskExternalHours}小時${partialMonthNotes ? '; ' + partialMonthNotes : ''}`
-          : partialMonthNotes || null,
+          : (reasonKnown && partialMonthEventDate ? withEventDatePrefix(partialMonthNotes, partialMonthEventDate) : partialMonthNotes) || null,
         // 督導卡班資訊
         // 如果是督導(代理店長)-雙，使用 workHours；如果只是督導卡班，使用 supervisorShiftHours
         supervisor_shift_hours: isSupervisorRotation ? (isSupervisorActingManagerDual ? workHours : supervisorShiftHours) : null,
@@ -359,7 +396,26 @@ export default function EditStaffStatusPage() {
   const showAdminLevel = position === '行政';
 
   // 判斷是否非整月（需要填寫詳細原因）
-  const isPartialMonth = monthlyStatus !== 'full_month';
+  // 非整月詳細資訊：狀態不是整月在職、已選原因、或天數不滿月時顯示
+  const isPartialMonth =
+    monthlyStatus !== 'full_month' ||
+    !!partialMonthReason ||
+    (employmentType === 'full_time' && !!staffStatus?.total_days_in_month && workDays > 0 && workDays < staffStatus.total_days_in_month);
+  // R4：天數不滿月卻還是「整月在職」時，只提示不自動改
+  const statusHint =
+    employmentType === 'full_time' && monthlyStatus === 'full_month' && !partialMonthReason &&
+    !!staffStatus?.total_days_in_month && workDays > 0 && workDays < staffStatus.total_days_in_month;
+  const reasonRuleCheck = checkReasonStatus({
+    year_month: staffStatus?.year_month || yearMonth,
+    employment_type: employmentType,
+    monthly_status: monthlyStatus,
+    partial_month_reason: partialMonthReason || null,
+    partial_month_event_date: partialMonthEventDate || null,
+    partial_month_notes: partialMonthNotes || null,
+    start_date: startDate || null,
+    work_days: employmentType === 'full_time' ? workDays : null,
+    total_days_in_month: staffStatus?.total_days_in_month
+  });
 
   // 判斷是否顯示督導卡班詳細資訊
   const showSupervisorDetails = isSupervisorRotation;
@@ -586,6 +642,11 @@ export default function EditStaffStatusPage() {
                 <option key={opt.value} value={opt.value}>{opt.label}</option>
               ))}
             </select>
+            {statusHint && (
+              <p className="mt-2 text-xs text-amber-600">
+                本月工作天數不滿整月，請確認本月狀態（目前是「{statusLabelZh(monthlyStatus)}」）；若有新進、調入、離職等情況，請改選對應狀態與非整月原因。
+              </p>
+            )}
           </div>
 
           {/* 非整月詳細資訊 */}
@@ -602,7 +663,14 @@ export default function EditStaffStatusPage() {
                 </label>
                 <select
                   value={partialMonthReason}
-                  onChange={(e) => setPartialMonthReason(e.target.value as PartialMonthReason)}
+                  onChange={(e) => {
+                    const next = e.target.value as PartialMonthReason;
+                    setPartialMonthReason(next);
+                    // 選原因時自動帶出對應狀態（可再自行調整）
+                    const suggested = expectedStatusForReason(next);
+                    if (suggested) setMonthlyStatus(suggested as MonthlyStatusType);
+                    if (!suggested) setPartialMonthEventDate('');
+                  }}
                   className="w-full px-4 py-2 border border-yellow-300 rounded-lg focus:ring-2 focus:ring-yellow-500 focus:border-transparent"
                 >
                   <option value="">請選擇原因</option>
@@ -610,7 +678,29 @@ export default function EditStaffStatusPage() {
                     <option key={opt.value} value={opt.value}>{opt.label}</option>
                   ))}
                 </select>
+                {!reasonRuleCheck.ok && (
+                  <p className="mt-2 text-xs text-red-600">{reasonRuleCheck.message}，請調整後再儲存</p>
+                )}
               </div>
+
+              {expectedStatusForReason(partialMonthReason) && (
+                <div>
+                  <label className="block text-sm font-medium text-yellow-700 mb-2">
+                    異動日期 *
+                  </label>
+                  <input
+                    type="date"
+                    value={partialMonthEventDate}
+                    min={staffStatus?.year_month ? `${staffStatus.year_month}-01` : undefined}
+                    max={staffStatus?.year_month ? `${staffStatus.year_month}-${String(staffStatus.total_days_in_month || 31).padStart(2, '0')}` : undefined}
+                    onChange={(e) => setPartialMonthEventDate(e.target.value)}
+                    className="w-full px-4 py-2 border border-yellow-300 rounded-lg focus:ring-2 focus:ring-yellow-500 focus:border-transparent"
+                  />
+                  <p className="mt-1 text-xs text-yellow-700">
+                    選了原因就要填日期；儲存後會自動寫在說明最前面（例如 {partialMonthEventDate ? withEventDatePrefix('', partialMonthEventDate) : '05/15'}）。
+                  </p>
+                </div>
+              )}
 
               <div>
                 <label className="block text-sm font-medium text-yellow-700 mb-2">

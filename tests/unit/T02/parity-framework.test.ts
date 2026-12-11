@@ -67,6 +67,8 @@ describe('白名單驗證與分類', () => {
     // 2026-11-24 差異確認頁（M9 F01）7 項已全部核可；之後新出現的待核可條目請加進這個清單。
     // 2026-11-25 回歸（ga-improve-b1）：G46 水電話費請款在帳單列表新增的五個欄位，舊版沒有請款功能，登記為待核可（見 plain.json）。
     const STILL_PENDING = new Set<string>([
+      // 2026-12-11 月結狀態規則與雙店長異動（e2e 單位登記）：雙店長異動為新版獨有功能、復職寫成留停復職、新增跨店支援狀態，待使用者核可。
+      'w07-dual-store-movement-native-only', 'w07-leave-return-status', 'w07-cross-store-support-status',
       // 2026-12-07 整併第二批實跑 G01 側欄對等時登記：停用占位項與重複入口在新版選單不列、新增設備報廢與商品主檔設定入口，待使用者核可。
       'g01-nav-legacy-only-inventory-count', 'g01-nav-legacy-only-part-usage-history', 'g01-nav-legacy-only-inventory-management', 'g01-nav-legacy-only-inventory-count-under-inventory', 'g01-nav-legacy-only-transfer-receiving', 'g01-nav-native-only-equipment-scraps', 'g01-nav-native-only-item-master',
       'm7m8-g46-ub-list-locked', 'm7m8-g46-ub-list-paid-by-pr-no', 'm7m8-g46-ub-list-payment-request', 'm7m8-g46-ub-list-attachment-count', 'm7m8-g46-ub-list-payee-vendor-name',

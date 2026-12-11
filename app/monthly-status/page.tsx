@@ -46,6 +46,7 @@ import {
   SPECIAL_ROLE_OPTIONS
 } from '@/types/workflow';
 import { generateSingleItemBonusPDF } from '@/components/SingleItemBonusPDF';
+import { checkEventDate, checkReasonStatus, expectedStatusForReason, withEventDatePrefix } from '@/lib/monthly-staff/reason-status';
 import {
   calcMonthlyBonus,
   calcQuarterlyBonus,
@@ -1150,7 +1151,7 @@ function StoreStatusDetail({
       
       if (result.success) {
         if (result.initialized) {
-          alert(`✅ 成功初始化 ${result.count} 位員工的狀態資料`);
+          alert(`✅ 成功初始化員工的狀態資料`);
         }
         loadStaffStatus();
         onRefresh();
@@ -3010,6 +3011,7 @@ function getMonthlyStatusLabel(status: string): string {
     'transferred_out': '調出',
     'promoted': '升職',
     'support_rotation': '支援卡班',
+    'cross_store_support': '跨店支援',
     'dual_store_manager': '擔任雙店長',
     'leave_return': '留停復職'
   };
@@ -3064,6 +3066,7 @@ function AddManualEmployeeModal({
   const [newbieLevel, setNewbieLevel] = useState<NewbieLevel | ''>('');
   const [partialMonthReason, setPartialMonthReason] = useState<PartialMonthReason | ''>('');
   const [partialMonthNotes, setPartialMonthNotes] = useState('');
+  const [partialMonthEventDate, setPartialMonthEventDate] = useState(''); // 非整月原因的異動日期（選了原因就必填）
   const [extraTasks, setExtraTasks] = useState<ExtraTask[]>([]);
   
   // 外務時數（長照外務/診所業務）
@@ -3235,6 +3238,30 @@ function AddManualEmployeeModal({
       return;
     }
 
+    // 規格第 1 節與 X8：非整月原因要有異動日期，且與本月狀態對得上
+    if (expectedStatusForReason(partialMonthReason)) {
+      const ruleRow = {
+        year_month: yearMonth,
+        employment_type: employmentType,
+        monthly_status: monthlyStatus,
+        partial_month_reason: partialMonthReason,
+        partial_month_event_date: partialMonthEventDate || null,
+        work_days: employmentType === 'full_time' ? workDays : null,
+        total_days_in_month: totalDays,
+        start_date: startDate || null
+      };
+      const dateCheck = checkEventDate(ruleRow);
+      if (!dateCheck.ok) {
+        alert(dateCheck.message);
+        return;
+      }
+      const reasonCheck = checkReasonStatus(ruleRow);
+      if (!reasonCheck.ok) {
+        alert(reasonCheck.message);
+        return;
+      }
+    }
+
     setSaving(true);
     try {
       const { addManualEmployee } = await import('@/app/store/actions');
@@ -3251,6 +3278,7 @@ function AddManualEmployeeModal({
         notes: notes || undefined,
         newbie_level: newbieLevel || undefined,
         partial_month_reason: partialMonthReason || undefined,
+        partial_month_event_date: expectedStatusForReason(partialMonthReason) ? (partialMonthEventDate || undefined) : undefined,
         partial_month_days: (employmentType === 'full_time' && workDays > 0) ? workDays : undefined,
         partial_month_notes: partialMonthNotes || undefined,
         extra_tasks: extraTasks.length > 0 ? extraTasks : undefined,
@@ -3280,7 +3308,18 @@ function AddManualEmployeeModal({
 
   const showNewbieLevel = position === '新人' || monthlyStatus === 'new_hire';
   const showAdminLevel = position === '行政';
-  const isPartialMonth = monthlyStatus !== 'full_month';
+  // 新增人員一律可選非整月原因（例如 1 號調入、月底離職，狀態仍可是整月在職＋原因當註記）
+  const isPartialMonth = true;
+  const reasonRuleCheck = checkReasonStatus({
+    year_month: yearMonth,
+    employment_type: employmentType,
+    monthly_status: monthlyStatus,
+    partial_month_reason: partialMonthReason || null,
+    partial_month_event_date: partialMonthEventDate || null,
+    work_days: employmentType === 'full_time' ? workDays : null,
+    total_days_in_month: totalDays,
+    start_date: startDate || null
+  });
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
@@ -3497,10 +3536,17 @@ function AddManualEmployeeModal({
           {/* 非整月詳細 */}
           {isPartialMonth && (
             <div className="bg-yellow-50 rounded-lg p-4 space-y-3">
-              <label className="block text-sm font-medium text-yellow-700">非整月原因</label>
+              <label className="block text-sm font-medium text-yellow-700">非整月原因（選填）</label>
               <select
                 value={partialMonthReason}
-                onChange={(e) => setPartialMonthReason(e.target.value as PartialMonthReason)}
+                onChange={(e) => {
+                  const next = e.target.value as PartialMonthReason;
+                  setPartialMonthReason(next);
+                  // 選原因時自動帶出對應狀態（可再自行調整）
+                  const suggested = expectedStatusForReason(next);
+                  if (suggested) setMonthlyStatus(suggested as MonthlyStatusType);
+                  else setPartialMonthEventDate('');
+                }}
                 className="w-full px-3 py-2 border border-yellow-300 rounded-lg focus:ring-2 focus:ring-yellow-500 focus:border-transparent"
               >
                 <option value="">請選擇原因</option>
@@ -3508,6 +3554,25 @@ function AddManualEmployeeModal({
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
                 ))}
               </select>
+              {!reasonRuleCheck.ok && (
+                <p className="text-xs text-red-600">{reasonRuleCheck.message}，請調整後再新增</p>
+              )}
+              {expectedStatusForReason(partialMonthReason) && (
+                <div>
+                  <label className="block text-sm font-medium text-yellow-700 mb-1">異動日期 *</label>
+                  <input
+                    type="date"
+                    value={partialMonthEventDate}
+                    min={`${yearMonth}-01`}
+                    max={`${yearMonth}-${String(totalDays).padStart(2, '0')}`}
+                    onChange={(e) => setPartialMonthEventDate(e.target.value)}
+                    className="w-full px-3 py-2 border border-yellow-300 rounded-lg focus:ring-2 focus:ring-yellow-500 focus:border-transparent"
+                  />
+                  <p className="mt-1 text-xs text-yellow-700">
+                    新增後會自動寫在說明最前面（例如 {partialMonthEventDate ? withEventDatePrefix('', partialMonthEventDate) : '05/15'}）。
+                  </p>
+                </div>
+              )}
               <input
                 type="text"
                 value={partialMonthNotes}
