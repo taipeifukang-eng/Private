@@ -8,6 +8,7 @@ import {
   syncEmployeePromotionTimelineToMonthlyStaffStatus,
 } from '@/lib/monthly-staff/promotion-position-sync';
 import { syncOnboardingPharmacistToEmployeeMaster } from '@/lib/pharmacist/onboarding-master-sync';
+import { dualBlockedRows, dualCheckTargets, dualActiveKey } from '@/lib/workspace/dual-store';
 import { getPromotionLevelFromNotes } from '@/lib/monthly-staff/promotion-level';
 
 type MovementType = 'onboarding' | 'promotion' | 'acting_manager' | 'leave_without_pay' | 'return_to_work' | 'pass_probation' | 'resignation' | 'store_transfer';
@@ -367,6 +368,21 @@ export async function POST(request: NextRequest) {
             error: `員工 ${movement.employee_code} 調店的原任職門市和新任職門市不能相同` 
           }, { status: 400 });
         }
+      }
+    }
+
+    // X5：雙店長期間不能登記調店、離職、留職停薪（與 Vue 版一致；請先登記取消雙店長）。
+    {
+      const dualRows = movements.map((m) => ({ employee_code: String(m.employee_code || ''), effective_date: m.effective_date, movement_type: m.movement_type as string }));
+      const activeSet = new Set<string>();
+      for (const target of dualCheckTargets(dualRows)) {
+        const { data: on, error: dualErr } = await adminSupabase.rpc('workspace_dual_active_on', { p_code: target.code, p_date: target.date });
+        if (dualErr) return NextResponse.json({ success: false, error: '無法確認雙店長狀態，請稍後重試' }, { status: 503 });
+        if (on === true) activeSet.add(dualActiveKey(target.code, target.date));
+      }
+      const blocked = dualBlockedRows(dualRows, activeSet);
+      if (blocked.length) {
+        return NextResponse.json({ success: false, error: blocked.map((b) => `第 ${b.row} 筆：${b.message}`).join('；') }, { status: 409 });
       }
     }
 
