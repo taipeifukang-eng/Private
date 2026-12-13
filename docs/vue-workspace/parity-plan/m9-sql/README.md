@@ -684,7 +684,7 @@
 - 以 2027-01-01 試算 0015B 12 月初始化：複製 11 月 6 人＋12/7 到職李怡萱（FKF01510）＝ 7 人，沒有提醒。
 - 同日使用者已手動刪除 0015B 2026-11 誤加的 FK0303、FK0313、FK0435 三列（業績會重複計算）。
 
-## 150、151：員工主檔健檢（2026-12-13 寫好，DEV 已套用，**正式區尚未套用，須使用者同意**）
+## 150、151：員工主檔健檢（2026-12-13 寫好，DEV 已套用；2026-12-14 使用者同意，已套用到正式區）
 
 - 規格：`docs/vue-workspace/parity-plan/employee-health-spec.md`（使用者 2026-12-13 問卷定案）。員工管理頁新增「主檔健檢」分頁：16 項檢查、卡片篩選、不再提醒、H／I／N 依已確認名單批次更新主檔、匯出 Excel；全門市初始化彈窗顯示「員工主檔健檢還有 N 項」。只檢查門市人員，總部人員（`staff_type='hq'`）與 0000 門市完全排除。
 - **150**（權限碼，先套）：`150_employee_health_permission.sql`／`.rollback.sql`／`.verify.sql`／`.precheck.readonly.sql`；DEV 對應 `supabase/workspace-dev/20261213110000_employee_health_permission.sql`。新增 `employees.health_check`，**不授權給任何角色**，套用後由使用者在權限勾選頁勾給總部人資等角色（DEV 只給 admin 測試）。
@@ -692,6 +692,7 @@
 - 編號說明：150、151 套用前請再 `ls` 確認沒被占用；套用順序 150 → 151。本補丁只新增表與函式、不改既有資料，所以不需要備份表；套用後函式日後「依名單更新主檔」才會改 `store_employees`（每筆都寫 `employee_health_fix_log`，rollback 不會還原這些已改的值）。
 - 前置檢查：151 會確認 `stores`、`store_employees`（含 `staff_type`）、`monthly_staff_status`、`employee_movement_history`、`profiles` 的相關欄位都在，缺了就中止、不改任何東西。
 - 驗證：DEV 已用「套用＋ROLLBACK 試跑」與 verify 全數通過；整合測試 `tests/integration/EH01.employee-health-db.spec.ts`。上線後頁面可直接處理的現況筆數（2026-12-13，M=2026-11）：A2、B2、C7、D13、E5、F5、G0、H63、I24、N3、J5、K7、M1、Q43、O0、R0。
+- **2026-12-14 正式區套用 150 → 151（agent 執行，使用者同意）**：先跑兩份唯讀預檢（權限碼與表、函式都還不存在，相依欄位齊全），再把 150＋151＋兩份 verify 合併試跑並 ROLLBACK，全數通過後正式套用；150 verify：權限碼啟用、持有角色 0；151 verify 10 項全 true。套用後 2026-11 筆數：A0、B0、C1、D9、E5、F1、G0、H63、I24、N3、J0、K1、M1、Q42、O0、R0（A、B、C 等比 12-13 少，是補丁 155 修掉的；J、K 少是排除總部人員）。C 項唯一一筆 FK0482 陳寬祐（雙店長）已直接寫入 `employee_health_acks` 標記不再提醒，原因「雙店長，兩筆在職主檔都保留」。權限 `employees.health_check` 尚未勾給任何角色，等使用者在權限勾選頁指派。
 
 ## 155：補兩位已離職者主檔、停用重複主檔（2026-12-13 使用者在勾選清單逐筆確認，已套用到正式區）
 
