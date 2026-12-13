@@ -1,0 +1,15 @@
+-- 160 驗證（唯讀；ok 全 true）
+SELECT 'workspace_add_monthly_employee 本文 md5 = 160 版（410e7d860d136a14cb2d5636ca17dbee）' AS item,
+       COALESCE((SELECT md5(replace(prosrc,E'\r','')) = '410e7d860d136a14cb2d5636ca17dbee' FROM pg_proc WHERE oid = to_regprocedure('public.workspace_add_monthly_employee(uuid,text,uuid,jsonb)')), false) AS ok
+UNION ALL SELECT '函式白名單含「跨店支援」，且跨店支援不要求異動日期', COALESCE((SELECT prosrc LIKE '%''代理店長-雙'',''跨店支援''%' AND prosrc LIKE '%v_reason <> ''跨店支援''%' FROM pg_proc WHERE oid = to_regprocedure('public.workspace_add_monthly_employee(uuid,text,uuid,jsonb)')), false)
+UNION ALL SELECT '函式只有 service_role 可執行', NOT has_function_privilege('anon','public.workspace_add_monthly_employee(uuid,text,uuid,jsonb)','EXECUTE') AND NOT has_function_privilege('authenticated','public.workspace_add_monthly_employee(uuid,text,uuid,jsonb)','EXECUTE') AND has_function_privilege('service_role','public.workspace_add_monthly_employee(uuid,text,uuid,jsonb)','EXECUTE')
+UNION ALL SELECT '函式備份表有 141 版原文 1 筆', COALESCE((SELECT count(*) = 1 FROM public._m9_backup_160_fn WHERE name = 'workspace_add_monthly_employee' AND prosrc_md5 = 'ae9c3d5bbe558018b83b995828789d2a'), false)
+UNION ALL SELECT '資料備份 2 筆（monthly_status_fix_backups patch=160）', (SELECT count(*) FROM public.monthly_status_fix_backups WHERE patch = '160') = 2
+UNION ALL SELECT 'FK0855 2026-01 門市 0048、0019 兩列原因都是「跨店支援」且狀態都是 cross_store_support',
+  (SELECT count(*) FROM public.monthly_staff_status m JOIN public.stores s ON s.id = m.store_id WHERE upper(btrim(m.employee_code)) = 'FK0855' AND m.year_month = '2026-01' AND s.store_code IN ('0048','0019') AND m.partial_month_reason = '跨店支援' AND m.monthly_status = 'cross_store_support') = 2
+UNION ALL SELECT '門市 0048 區塊仍是 3', (SELECT count(*) FROM public.monthly_staff_status m JOIN public.stores s ON s.id = m.store_id WHERE upper(btrim(m.employee_code)) = 'FK0855' AND m.year_month = '2026-01' AND s.store_code = '0048' AND m.calculated_block = 3) = 1
+UNION ALL SELECT '門市 0019 區塊與備份相同（不變）', (SELECT count(*) FROM public.monthly_staff_status m JOIN public.monthly_status_fix_backups b ON b.patch = '160' AND b.row_id = m.id JOIN public.stores s ON s.id = m.store_id WHERE s.store_code = '0019' AND m.calculated_block IS NOT DISTINCT FROM (b.row_data->>'calculated_block')::integer) = 1
+UNION ALL SELECT '兩列除原因外，狀態、區塊、天數、說明、異動日期、確認狀態都與備份相同', (SELECT count(*) FROM public.monthly_staff_status m JOIN public.monthly_status_fix_backups b ON b.patch = '160' AND b.row_id = m.id
+   WHERE m.calculated_block IS NOT DISTINCT FROM (b.row_data->>'calculated_block')::integer AND m.monthly_status IS NOT DISTINCT FROM b.row_data->>'monthly_status' AND m.work_days IS NOT DISTINCT FROM (b.row_data->>'work_days')::numeric
+     AND m.partial_month_notes IS NOT DISTINCT FROM b.row_data->>'partial_month_notes' AND m.partial_month_event_date IS NOT DISTINCT FROM (b.row_data->>'partial_month_event_date')::date AND m.status IS NOT DISTINCT FROM b.row_data->>'status') = 2
+UNION ALL SELECT '調整紀錄 2 筆（補丁160 標籤）', (SELECT count(*) FROM public.monthly_staff_adjustment_log WHERE movement_label = '補丁160：跨店支援補原因（2026-12-13 規格 C5）') = 2;

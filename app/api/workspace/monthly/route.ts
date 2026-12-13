@@ -39,7 +39,7 @@ import { plannedExtraTaskHours } from "@/lib/monthly-staff/hours";
 import {
   checkEventDate,
   checkReasonStatus,
-  expectedStatusForReason,
+  reasonRequiresEventDate,
   withEventDatePrefix,
 } from "@/lib/monthly-staff/reason-status";
 import {
@@ -482,7 +482,7 @@ export async function POST(request: Request) {
           updates[key] = u[key] || null;
         // X8：選了表內的非整月原因，異動日期必填；沒選原因就清掉異動日期。
         // 只放行「舊資料列」：原因與本月狀態都沒動、原本沒填過日期、而且不是手動新增的列；其餘（含手動新增、改了原因或狀態）一律必填。
-        const reasonKnown = !!expectedStatusForReason(u.partial_month_reason);
+        const reasonKnown = reasonRequiresEventDate(u.partial_month_reason); // 跨店支援（C2）不要求也不存異動日期
         const legacyNoDate =
           !before.is_manually_added &&
           (u.partial_month_reason || null) === (before.partial_month_reason || null) &&

@@ -7,6 +7,7 @@
  * - 天數不滿月：有（對照表內的）原因時，狀態必須等於對應狀態。
  * - 天數滿月：允許 full_month＋原因（原因當註記，例如 1 號調入、月底最後一天離職），也允許對應狀態。
  * - 狀態不是整月在職、原因空白：允許（例如依異動自動產生的到職）。
+ * - 跨店支援（2026-12-13 C1～C3）：不論天數，狀態必須是 cross_store_support；不要求異動日期；選了該狀態而原因空白時畫面自動帶原因。
  * - 不在對照表內的原因（例如系統內部的「跨月更正保留」）不檢查。
  * - 兼職與手動新增人員沒有可靠的天數，改用「異動日期」（partial_month_event_date）判斷是否 1 號／月底；
  *   連異動日期都沒有時無法判斷，以使用者選的為準（只放行整月在職或對應狀態）。
@@ -23,9 +24,10 @@ export const REASON_STATUS_MAP: Readonly<Record<string, string>> = {
   留職停薪: 'leave_of_absence',
   '店長-雙': 'dual_store_manager',
   '代理店長-雙': 'dual_store_manager',
+  跨店支援: 'cross_store_support',
 };
 
-/** 畫面下拉選單用的八個原因（順序固定）。 */
+/** 畫面下拉選單用的九個原因（順序固定）。 */
 export const PARTIAL_MONTH_REASON_OPTIONS: readonly string[] = Object.keys(REASON_STATUS_MAP);
 
 /** 事件落在月初的原因：事件日是 1 號就等於整月都在這間店（入職、復職、調入、雙店長都是「從這天起」）。 */
@@ -33,6 +35,16 @@ const START_TYPE_REASONS: readonly string[] = ['入職', '復職', '調入店', 
 /** 事件落在月底的原因：事件日是月底最後一天才算整月（調出、離職都是「到這天為止」）。 */
 const END_TYPE_REASONS: readonly string[] = ['調出店', '離職'];
 // 留職停薪：從事件日起不在職，永遠不算整月。
+
+/** C1：這些原因不適用「滿月可整月在職」例外，狀態一律必須等於對應狀態。 */
+const NO_FULL_MONTH_EXCEPTION_REASONS: readonly string[] = ['跨店支援'];
+/** C2：這些原因不要求異動日期。 */
+const NO_EVENT_DATE_REASONS: readonly string[] = ['跨店支援'];
+/** C3：選了這個狀態且原因空白時，自動帶出的原因。 */
+const STATUS_DEFAULT_REASON: Readonly<Record<string, string>> = { cross_store_support: '跨店支援' };
+
+/** C2：說明欄 placeholder（選跨店支援時提示寫支援門市與天數）。 */
+export const CROSS_STORE_NOTES_PLACEHOLDER = '例如：支援 0019 華興 6 天';
 
 export type FullMonthJudgement = boolean | 'unknown';
 
@@ -83,9 +95,24 @@ export function suggestStatusForReason(reason: string | null | undefined): strin
   return expectedStatusForReason(reason);
 }
 
-/** X8：選了對照表內的原因就必須填異動日期。 */
+/**
+ * C3：本月狀態選了「跨店支援」而原因空白時，畫面自動帶出的原因；不需要帶（或原因已有值）回 null。
+ * 原因空白不算錯誤，這只是方便。
+ */
+export function suggestReasonForStatus(status: string | null | undefined, currentReason?: string | null): string | null {
+  if (cleanReason(currentReason)) return null;
+  return STATUS_DEFAULT_REASON[String(status ?? '').trim()] ?? null;
+}
+
+/** X8：選了對照表內的原因就必須填異動日期（C2：跨店支援例外，不要求）。 */
 export function reasonRequiresEventDate(reason: string | null | undefined): boolean {
-  return expectedStatusForReason(reason) !== null;
+  const r = cleanReason(reason);
+  return expectedStatusForReason(r) !== null && !NO_EVENT_DATE_REASONS.includes(r);
+}
+
+/** 說明欄 placeholder：跨店支援提示支援門市與天數，其他沿用呼叫端預設。 */
+export function notesPlaceholderForReason(reason: string | null | undefined, fallback: string): string {
+  return cleanReason(reason) === '跨店支援' ? CROSS_STORE_NOTES_PLACEHOLDER : fallback;
 }
 
 function daysInMonth(yearMonth: string | null | undefined): number | null {
@@ -163,15 +190,16 @@ export function checkReasonStatus(row: ReasonStatusRow): ReasonStatusIssue {
   if (status === expected) return { ok: true, expected, message: '' };
   const full = isFullMonthByDays(row);
   // 滿月、或無法判斷：整月在職加原因（原因當註記）也放行；明確不滿月：必須等於對應狀態
-  if (full !== false && status === 'full_month') return { ok: true, expected, message: '' };
+  if (!NO_FULL_MONTH_EXCEPTION_REASONS.includes(reason) && full !== false && status === 'full_month') return { ok: true, expected, message: '' };
   return bad;
 }
 
-/** X8：選了對照表內的原因卻沒有填異動日期（或日期不在本月）。 */
+/** X8：選了對照表內的原因卻沒有填異動日期（或日期不在本月）；跨店支援不檢查（C2）。 */
 export function checkEventDate(row: ReasonStatusRow): ReasonStatusIssue {
   const reason = cleanReason(row.partial_month_reason);
   const expected = expectedStatusForReason(reason);
   if (!expected) return { ok: true, expected: null, message: '' };
+  if (!reasonRequiresEventDate(reason)) return { ok: true, expected, message: '' };
   const raw = String(row.partial_month_event_date ?? '').slice(0, 10);
   if (!raw) return { ok: false, expected, message: `原因「${reason}」需要填寫異動日期` };
   const ym = String(row.year_month ?? '');

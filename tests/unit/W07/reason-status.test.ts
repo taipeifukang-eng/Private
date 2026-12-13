@@ -10,7 +10,10 @@ import {
   reasonEventDay,
   reasonRequiresEventDate,
   reasonStatusMismatches,
+  suggestReasonForStatus,
   suggestStatusForReason,
+  notesPlaceholderForReason,
+  CROSS_STORE_NOTES_PLACEHOLDER,
   withEventDatePrefix,
   type ReasonStatusRow,
 } from '@/lib/monthly-staff/reason-status';
@@ -24,12 +27,13 @@ const ft = (o: Partial<ReasonStatusRow>): ReasonStatusRow => ({ year_month: YM, 
 const pt = (o: Partial<ReasonStatusRow>): ReasonStatusRow => ({ year_month: YM, employment_type: 'part_time', ...o });
 
 describe('對照表', () => {
-  it('八個原因對應的狀態', () => {
+  it('九個原因對應的狀態（含跨店支援）', () => {
     expect(REASON_STATUS_MAP).toEqual({
       入職: 'new_hire', 復職: 'leave_return', 調入店: 'transferred_in', 調出店: 'transferred_out', 離職: 'resigned', 留職停薪: 'leave_of_absence',
-      '店長-雙': 'dual_store_manager', '代理店長-雙': 'dual_store_manager',
+      '店長-雙': 'dual_store_manager', '代理店長-雙': 'dual_store_manager', 跨店支援: 'cross_store_support',
     });
-    expect(PARTIAL_MONTH_REASON_OPTIONS).toHaveLength(8);
+    expect(PARTIAL_MONTH_REASON_OPTIONS).toHaveLength(9);
+    expect(PARTIAL_MONTH_REASON_OPTIONS[8]).toBe('跨店支援');
   });
   it('不在表內的原因（含系統內部原因、空白）不檢查', () => {
     for (const r of ['跨月更正保留', '其他', '', '  ', null, undefined]) {
@@ -57,8 +61,10 @@ describe('正職：原因 × 狀態 × 滿月矩陣', () => {
         expect(r.expected).toBe(expected);
         if (!r.ok) expect(r.message).toContain(`原因「${reason}」應搭配狀態`);
       });
-      it(`滿月：${reason} × ${status} → ${status === expected || status === 'full_month' ? '通過' : '擋下'}`, () => {
-        expect(checkReasonStatus(ft({ partial_month_reason: reason, monthly_status: status, work_days: 31 })).ok).toBe(status === expected || status === 'full_month');
+      // C1：跨店支援不適用「滿月可整月在職」例外，其他原因維持例外
+      const fullOk = status === expected || (status === 'full_month' && reason !== '跨店支援');
+      it(`滿月：${reason} × ${status} → ${fullOk ? '通過' : '擋下'}`, () => {
+        expect(checkReasonStatus(ft({ partial_month_reason: reason, monthly_status: status, work_days: 31 })).ok).toBe(fullOk);
       });
     }
   }
@@ -148,6 +154,7 @@ describe('X8 異動日期必填與說明開頭 MM/DD', () => {
   it('選了表內原因就必填，且須在本月內', () => {
     expect(reasonRequiresEventDate('離職')).toBe(true);
     expect(reasonRequiresEventDate('跨月更正保留')).toBe(false);
+    expect(reasonRequiresEventDate('跨店支援')).toBe(false); // C2：跨店支援例外
     expect(reasonRequiresEventDate('')).toBe(false);
     expect(checkEventDate(pt({ partial_month_reason: '離職' })).ok).toBe(false);
     expect(checkEventDate(pt({ partial_month_reason: '離職' })).message).toContain('異動日期');
@@ -164,6 +171,55 @@ describe('X8 異動日期必填與說明開頭 MM/DD', () => {
     expect(withEventDatePrefix('10/01到職', '2026-10-07')).toBe('10/07 到職');
     expect(withEventDatePrefix('  離職交接 ', '2026-10-31')).toBe('10/31 離職交接');
     expect(withEventDatePrefix('原說明', null)).toBe('原說明');
+  });
+});
+
+describe('非整月原因「跨店支援」（2026-12-13 C1～C3）', () => {
+  it('C1 原因與狀態對應：選了跨店支援，狀態一律必須是跨店支援，不論天數（正職、兼職、有無異動日期）', () => {
+    expect(expectedStatusForReason('跨店支援')).toBe('cross_store_support');
+    for (const days of [0, 1, 12, 30, 31, 40]) {
+      expect(checkReasonStatus(ft({ partial_month_reason: '跨店支援', monthly_status: 'cross_store_support', work_days: days })).ok, `${days} 天`).toBe(true);
+      const bad = checkReasonStatus(ft({ partial_month_reason: '跨店支援', monthly_status: 'full_month', work_days: days }));
+      expect(bad.ok, `${days} 天整月在職`).toBe(false);
+      expect(bad.expected).toBe('cross_store_support');
+      expect(bad.message).toContain('原因「跨店支援」應搭配狀態「跨店支援」');
+    }
+    for (const status of ALL_STATUSES.filter((x) => x !== 'cross_store_support')) {
+      expect(checkReasonStatus(ft({ partial_month_reason: '跨店支援', monthly_status: status, work_days: 31 })).ok, status).toBe(false);
+      expect(checkReasonStatus(pt({ partial_month_reason: '跨店支援', monthly_status: status })).ok, `兼職 ${status}`).toBe(false);
+    }
+    expect(checkReasonStatus(pt({ partial_month_reason: '跨店支援', monthly_status: 'cross_store_support' })).ok).toBe(true);
+    expect(checkReasonStatus(pt({ partial_month_reason: '跨店支援', monthly_status: 'full_month', partial_month_event_date: '2026-10-01' })).ok).toBe(false);
+  });
+  it('C1 送審前批次檢查會列出原因跨店支援卻選整月在職的列', () => {
+    const rows = [
+      { id: '1', employee_code: 'FK0001', employee_name: '甲', ...ft({ partial_month_reason: '跨店支援', monthly_status: 'full_month', work_days: 31 }) },
+      { id: '2', employee_code: 'FK0002', employee_name: '乙', ...ft({ partial_month_reason: '跨店支援', monthly_status: 'cross_store_support', work_days: 8 }) },
+    ];
+    expect(reasonStatusMismatches(rows).map((m) => [m.id, m.expected_status])).toEqual([['1', 'cross_store_support']]);
+  });
+  it('C2 不要求異動日期：沒填、填在本月、填在別月都不擋', () => {
+    expect(checkEventDate(ft({ partial_month_reason: '跨店支援' })).ok).toBe(true);
+    expect(checkEventDate(pt({ partial_month_reason: '跨店支援', partial_month_event_date: '2026-10-05' })).ok).toBe(true);
+    expect(checkEventDate(pt({ partial_month_reason: '跨店支援', partial_month_event_date: '2026-09-30' })).ok).toBe(true);
+    expect(checkEventDate(pt({ partial_month_reason: '離職' })).ok).toBe(false); // 其他原因仍必填
+  });
+  it('C2 說明欄 placeholder：選跨店支援提示支援門市與天數，其他原因沿用預設', () => {
+    expect(CROSS_STORE_NOTES_PLACEHOLDER).toBe('例如：支援 0019 華興 6 天');
+    expect(notesPlaceholderForReason('跨店支援', '預設')).toBe('例如：支援 0019 華興 6 天');
+    expect(notesPlaceholderForReason('入職', '預設')).toBe('預設');
+    expect(notesPlaceholderForReason('', '預設')).toBe('預設');
+  });
+  it('C3 狀態選跨店支援且原因空白：自動帶原因；原因已有值或其他狀態不動；空白原因不算錯誤', () => {
+    expect(suggestReasonForStatus('cross_store_support', '')).toBe('跨店支援');
+    expect(suggestReasonForStatus('cross_store_support', '  ')).toBe('跨店支援');
+    expect(suggestReasonForStatus('cross_store_support', null)).toBe('跨店支援');
+    expect(suggestReasonForStatus('cross_store_support')).toBe('跨店支援');
+    expect(suggestReasonForStatus('cross_store_support', '調入店')).toBeNull();
+    for (const s of ['full_month', 'new_hire', 'resigned', 'dual_store_manager', 'support_rotation', '', null, undefined]) expect(suggestReasonForStatus(s as any, ''), String(s)).toBeNull();
+    // 原因空白仍可存（不擋）
+    expect(checkReasonStatus(ft({ partial_month_reason: '', monthly_status: 'cross_store_support', work_days: 12 })).ok).toBe(true);
+    expect(checkEventDate(ft({ partial_month_reason: '', monthly_status: 'cross_store_support' })).ok).toBe(true);
   });
 });
 

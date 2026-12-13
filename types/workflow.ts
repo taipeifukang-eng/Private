@@ -167,7 +167,7 @@ export type StaffStatusReviewStatus = 'draft' | 'submitted' | 'confirmed';
 export type NewbieLevel = '未過階新人' | '一階新人' | '二階新人' | '未過階行政' | '過階行政';
 
 // 未上滿整月原因
-export type PartialMonthReason = '入職' | '復職' | '調入店' | '調出店' | '離職' | '留職停薪' | '店長-雙' | '代理店長-雙';
+export type PartialMonthReason = '入職' | '復職' | '調入店' | '調出店' | '離職' | '留職停薪' | '店長-雙' | '代理店長-雙' | '跨店支援';
 
 // 額外任務
 export type ExtraTask = '長照外務' | '診所業務';
@@ -397,7 +397,8 @@ export const PARTIAL_MONTH_REASON_OPTIONS: { value: PartialMonthReason; label: s
   { value: '離職', label: '離職' },
   { value: '留職停薪', label: '留職停薪' },
   { value: '店長-雙', label: '店長-雙' },
-  { value: '代理店長-雙', label: '代理店長-雙' }
+  { value: '代理店長-雙', label: '代理店長-雙' },
+  { value: '跨店支援', label: '跨店支援' }
 ];
 
 // 額外任務選項

@@ -11,6 +11,7 @@ import {
   checkEventDate,
   checkReasonStatus,
   expectedStatusForReason,
+  reasonRequiresEventDate,
   reasonStatusMismatches,
   withEventDatePrefix,
 } from '@/lib/monthly-staff/reason-status';
@@ -1562,9 +1563,9 @@ export async function updateStaffStatus(
         .maybeSingle();
       if (existing) {
         const merged: any = { ...existing, ...updates };
-        const reasonKnown = !!expectedStatusForReason(merged.partial_month_reason);
+        const reasonKnown = reasonRequiresEventDate(merged.partial_month_reason);
         if (!reasonKnown) {
-          // 沒有（或不在對照表內的）原因：異動日期不留
+          // 沒有、不在對照表內、或跨店支援（C2 不要求日期）的原因：異動日期不留
           if ('partial_month_reason' in updates) finalUpdates.partial_month_event_date = null;
         } else {
           const reasonChanged = 'partial_month_reason' in updates && updates.partial_month_reason !== existing.partial_month_reason;
@@ -2173,7 +2174,7 @@ export async function addManualEmployee(
     const manualReason = (employeeData.partial_month_reason || '').trim();
     let manualEventDate: string | null = null;
     if (manualReason && expectedStatusForReason(manualReason)) {
-      manualEventDate = employeeData.partial_month_event_date || null;
+      manualEventDate = reasonRequiresEventDate(manualReason) ? (employeeData.partial_month_event_date || null) : null; // 跨店支援不要求也不存異動日期
       const eventRow = {
         year_month: yearMonth,
         employment_type: employeeData.employment_type,

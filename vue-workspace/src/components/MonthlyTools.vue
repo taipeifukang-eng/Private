@@ -6,7 +6,7 @@ import Modal from './Modal.vue';
 import MonthlyQuarter from './MonthlyQuarter.vue';
 import { checkEmployeeId, employmentTypeForEmployeeId, isValidEmployeeId, EMPLOYMENT_TYPE_BY_CODE_LABEL } from '../../../lib/workspace/employee-id-rule';
 import ActivityPlan from './ActivityPlan.vue';
-import { checkEventDate, checkReasonStatus, expectedStatusForReason, withEventDatePrefix } from '../../../lib/monthly-staff/reason-status';
+import { checkEventDate, checkReasonStatus, expectedStatusForReason, notesPlaceholderForReason, reasonRequiresEventDate, suggestReasonForStatus, withEventDatePrefix } from '../../../lib/monthly-staff/reason-status';
 const quarterMode=ref<'quarterBonuses'|'quarterPerformance'|''>('');
 const quarterNumber=computed(()=>Math.ceil(Number(props.tab.month.slice(5))/3));
 const props = defineProps<{ tab: WorkTab; monthState: string; rows: any[]; options: any; revision: number; meta?: any; loadingRoster?: boolean; disabled: boolean; globalTarget?:HTMLElement; storeTarget?:HTMLElement }>();
@@ -105,10 +105,11 @@ async function search(index:number) {
 // 手動新增：非整月原因（8 種）、異動日期（選了原因就必填）、狀態與原因要對得上（規格第 1 節、R6、X8）。
 const manualRow = computed(()=>({year_month:props.tab.month,employment_type:isValidEmployeeId(form.value?.employee_code)?employmentTypeForEmployeeId(form.value.employee_code):'full_time',monthly_status:form.value?.monthly_status,partial_month_reason:form.value?.partial_month_reason,partial_month_event_date:form.value?.partial_month_event_date,work_days:Number(form.value?.work_days)}));
 const manualLast = computed(()=>props.tab.month+'-'+String(new Date(Number(props.tab.month.slice(0,4)),Number(props.tab.month.slice(5)),0).getDate()).padStart(2,'0'));
-const manualReasonKnown = computed(()=>!!expectedStatusForReason(form.value?.partial_month_reason));
+const manualReasonKnown = computed(()=>reasonRequiresEventDate(form.value?.partial_month_reason));
 const manualReasonIssue = computed(()=>mode.value==='manual'?checkReasonStatus(manualRow.value):{ok:true,message:''});
 const manualDateIssue = computed(()=>mode.value==='manual'&&manualReasonKnown.value?checkEventDate(manualRow.value):{ok:true,message:''});
-function onManualReason(){const s=expectedStatusForReason(form.value.partial_month_reason);if(s)form.value.monthly_status=s;else form.value.partial_month_event_date='';}
+function onManualReason(){const s=expectedStatusForReason(form.value.partial_month_reason);if(s)form.value.monthly_status=s;if(!reasonRequiresEventDate(form.value.partial_month_reason))form.value.partial_month_event_date='';}
+function onManualStatus(){const r=suggestReasonForStatus(form.value.monthly_status,form.value.partial_month_reason);if(r)form.value.partial_month_reason=r;}
 function onManualDate(){if(form.value.partial_month_event_date)form.value.notes=withEventDatePrefix(form.value.notes,form.value.partial_month_event_date);}
 const manualTypeText = computed(() => isValidEmployeeId(form.value?.employee_code) ? (employmentTypeForEmployeeId(form.value.employee_code)==='part_time' ? EMPLOYMENT_TYPE_BY_CODE_LABEL : '正職（依員編）') : '依員編判斷（請先填寫正確員編）');
 function choose(e:any) {
@@ -229,13 +230,13 @@ async function activity(r:any){const sequence=++openSequence;dialogLoading.value
      <div v-else-if="mode==='manual'" class="monthly-form-grid">
       <label>員工代號<input v-model="form.employee_code" required autocomplete="off" aria-label="員工代號" placeholder="FK1234／FKF12345／FKPT123" /><small>必填。格式：FK+4碼、FKF+5碼、FKPT+3碼數字</small></label><label>姓名<input v-model="form.employee_name" required maxlength="100" /></label><button type="button" @click="selectedIndex=0">搜尋既有人員</button>
       <label>職位<select v-model="form.position"><option v-for="p in options.positions" :value="p">{{p}}</option></select></label><p class="monthly-readonly" data-testid="manual-employment-type" aria-label="僱用類型">類型：{{manualTypeText}}</p>
-      <label>本月狀態<select v-model="form.monthly_status"><option v-for="s in options.statuses" :value="s.value">{{s.label}}</option></select></label>
+      <label>本月狀態<select v-model="form.monthly_status" @change="onManualStatus"><option v-for="s in options.statuses" :value="s.value">{{s.label}}</option></select></label>
       <label>非整月原因<select name="partial_month_reason" v-model="form.partial_month_reason" @change="onManualReason"><option value="">請選擇原因</option><option v-for="r in options.reasons" :value="r.value">{{r.label}}</option></select></label>
       <label v-if="manualReasonKnown">異動日期（必填）<input name="partial_month_event_date" type="date" :min="tab.month+'-01'" :max="manualLast" v-model="form.partial_month_event_date" @change="onManualDate" /></label>
       <p v-if="!manualReasonIssue.ok" class="field-error" role="alert" data-reason-status-error>{{manualReasonIssue.message}}</p><p v-if="!manualDateIssue.ok" class="field-error" role="alert" data-event-date-error>{{manualDateIssue.message}}</p>
       <label>階段<select v-model="form.newbie_level"><option value="">不適用</option><option v-for="s in options.levels" :value="s.value">{{s.label}}</option></select></label>
       <label>工作天數<input type="number" min="0" max="31" step="0.5" v-model.number="form.work_days" required /></label><label>工作時數<input type="number" min="0" max="744" step="0.5" v-model.number="form.work_hours" required /></label>
-      <label class="monthly-check"><input type="checkbox" v-model="form.is_pharmacist" /> 藥師</label><label>備註<input v-model="form.notes" maxlength="2000" /></label>
+      <label class="monthly-check"><input type="checkbox" v-model="form.is_pharmacist" /> 藥師</label><label>備註<input v-model="form.notes" maxlength="2000" :placeholder="notesPlaceholderForReason(form.partial_month_reason,'')" /></label>
      </div>
      <section v-if="selectedIndex>=0" class="monthly-picker"><label>搜尋員編或姓名<input v-model="query" @input="search(selectedIndex)" placeholder="輸入後顯示暫時候選名單" /></label><div class="monthly-candidates"><button v-for="e in candidates" type="button" @click="choose(e)">{{e.employee_code}} {{e.employee_name}}</button><p v-if="query&&!candidates.length">尚無搜尋結果</p></div><button type="button" @click="selectedIndex=-1">關閉搜尋</button></section>
     </fieldset>
