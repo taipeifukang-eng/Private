@@ -35,3 +35,11 @@ function textWorkbook(rows:string[][],name:string,widths:number[]) {
   const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,name);
   return XLSX.write(book,{type:'array',bookType:'xlsx'});
 }
+
+// 員工主檔健檢：匯出目前篩選後的清單（逐筆一列）。
+export function healthWorkbook(rows:Array<{item_label:string;employee_code:string;employee_name:string;store_label:string;detail:string;state:string;reason:string}>) {
+ return textWorkbook([
+  ['項目','員編','姓名','門市','說明','狀態','不再提醒原因'],
+  ...rows.map(r=>[r.item_label,r.employee_code,r.employee_name,r.store_label,r.detail,r.state,r.reason].map(x=>String(x??''))),
+ ],'主檔健檢',[30,14,16,28,70,18,40]);
+}

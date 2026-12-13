@@ -109,6 +109,19 @@ MARKER_TARGETS.push(
   { table: 'roles', column: 'code', pattern: 'mbi_test_%', action: 'report' },
 );
 
+// 員工主檔健檢（2026-12-13）：測試員編 FKF5####（格式正確）與 ZHBAD###（故意格式異常）；標記與批次更新紀錄、主檔、異動命中即刪，
+// 名單列用保留月份 2099-xx（劇本用的真實月份由測試自己整月清除，見 tests/support/eh-fixtures.ts 的 purgeRealMonth）。帳號 ehc-test-* 與角色 ehc_test_* 由 fixture 自行清除，這裡只回報孤兒。
+MARKER_TARGETS.push(
+  { table: 'employee_health_acks', column: 'employee_code', pattern: 'FKF5%', action: 'delete' },
+  { table: 'employee_health_acks', column: 'employee_code', pattern: 'ZHBAD%', action: 'delete' },
+  { table: 'employee_health_fix_log', column: 'employee_code', pattern: 'FKF5%', action: 'delete' },
+  { table: 'employee_movement_history', column: 'employee_code', pattern: 'FKF5%', action: 'delete' },
+  { table: 'store_employees', column: 'employee_code', pattern: 'FKF5%', action: 'delete' },
+  { table: 'store_employees', column: 'employee_code', pattern: 'ZHBAD%', action: 'delete' },
+  { table: 'profiles', column: 'email', pattern: 'ehc-test-%', action: 'report' },
+  { table: 'roles', column: 'code', pattern: 'ehc_test_%', action: 'report' },
+);
+
 /** 保留月份 2099-xx：測試門市的列屬單次 fixture，會被自動清除；非測試門市的列一律不動並中止（2026-11-02 裁定）。*/
 const RESERVED_MONTH_TABLES = [
   'monthly_store_summary',
