@@ -287,6 +287,11 @@ const initBusy = ref<string>("");
 const initError = ref("");
 const initResult = ref<any>(null);
 const initConfirm = ref<"" | "init_all_run" | "recompute_all_run">("");
+const initOpen = ref(false);
+function openInitAll() {
+  initOpen.value = true;
+  void loadRuns();
+}
 const initRuns = ref<any[]>([]);
 const initRunsError = ref("");
 const initRunDetail = ref<any>(null);
@@ -393,7 +398,7 @@ watch(
       <h1>每月人員狀態</h1>
       <p class="muted">查詢門市名冊、維護出勤並提交確認。</p>
     </div>
-    <div class="monthly-global-actions"><div ref="globalToolsTarget"/></div>
+    <div class="monthly-global-actions"><button v-if="canInitAll" type="button" data-testid="open-init-all" @click="openInitAll">全門市初始化</button><div ref="globalToolsTarget"/></div>
   </header>
   <section v-if="stats" class="monthly-stats" aria-label="本月門市統計">
     <div class="stat-card"><span>總門市數</span><strong data-stat="total">{{ stats.total }}</strong></div>
@@ -401,8 +406,8 @@ watch(
     <div class="stat-card"><span>已提交</span><strong data-stat="submitted">{{ stats.submitted }}</strong></div>
     <div class="stat-card"><span>待填寫</span><strong data-stat="pending">{{ stats.pending }}</strong></div>
   </section>
-  <section v-if="canInitAll" class="roster-panel init-all" data-testid="monthly-init-all" aria-label="全門市初始化">
-    <h2>全門市初始化</h2>
+  <Modal v-if="canInitAll && initOpen" title="全門市初始化" wide :busy="!!initBusy" @cancel="initOpen = false">
+  <div class="init-all" data-testid="monthly-init-all">
     <p class="muted">一次建立所有門市當月的人員名單：上月有名單的門市會複製過來，再套用當月的入職、離職、調店、升遷、留停與復職異動。名單要到「次月 1 號（台北時間）」之後才能建立，已建立的門市只會補漏掉的人，不會動既有資料。請先預覽，確認後再執行。</p>
     <form class="module-filters" @submit.prevent>
       <label>初始化年月<input type="month" v-model="initMonth" aria-label="初始化年月" :disabled="!!initBusy" required /></label>
@@ -479,7 +484,9 @@ watch(
         </tbody>
       </table>
     </TopScrollTable>
-  </section>
+    <div class="dialog-actions"><button type="button" data-testid="close-init-all" :disabled="!!initBusy" @click="initOpen = false">關閉</button></div>
+  </div>
+  </Modal>
   <div v-if="showTabs" class="store-tabs-bar">
     <div class="store-tabs" role="tablist" aria-label="門市狀態頁籤">
       <button

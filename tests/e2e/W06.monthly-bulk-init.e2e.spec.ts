@@ -115,9 +115,14 @@ test.describe('W06 全門市初始化劇本', () => {
     test.setTimeout(240_000);
     const { ctx, page, errors } = await pageForUser(browser, await hq.storageState(), testInfo);
     try {
+      if (SHOTS && !mobile) await page.setViewportSize({ width: 1920, height: 1080 });
       await openMonthly(page);
+      await expect(page.getByTestId('monthly-init-all'), '彈窗預設不開').toHaveCount(0);
+      await shot(page, '00-頁首按鈕');
+      await page.getByTestId('open-init-all').click();
       const block = page.getByTestId('monthly-init-all');
       await expect(block).toBeVisible();
+      await shot(page, '00b-彈窗開啟');
       await expect(block.getByRole('button', { name: '預覽初始化', exact: true })).toBeVisible();
       await expect(block.getByRole('button', { name: '全門市依異動重算', exact: true })).toBeVisible();
       await block.getByLabel('初始化年月').fill(cur);
@@ -154,6 +159,14 @@ test.describe('W06 全門市初始化劇本', () => {
       await expect(detail).toContainText('ZT01');
       await expect(detail).toContainText('ZT03');
       await shot(page, '03-歷史紀錄逐店結果');
+      // ESC 一次關一層：先關逐店結果，再關全門市初始化彈窗
+      await page.keyboard.press('Escape');
+      await expect(detail).toHaveCount(0);
+      await expect(block).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('monthly-init-all'), 'ESC 關閉彈窗').toHaveCount(0);
+      await page.getByTestId('open-init-all').click();
+      await expect(page.getByTestId('init-runs')).toContainText('全門市初始化');
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), '頁面層級水平溢出').toBeLessThanOrEqual(1);
     } finally {
       await ctx.close();
@@ -199,7 +212,7 @@ test.describe('W06 全門市初始化劇本', () => {
     const { ctx, page } = await pageForUser(browser, await sm.storageState(), testInfo);
     try {
       await openMonthly(page);
-      await expect(page.getByTestId('monthly-init-all'), '店長看不到全門市初始化區塊').toHaveCount(0);
+      await expect(page.getByTestId('open-init-all'), '店長看不到全門市初始化按鈕').toHaveCount(0);
       await query(page, cur);
       await expect(page.getByTestId('monthly-init-note')).toHaveText('每月名單由總部於次月 1 號統一建立。');
       await expect(page.getByRole('button', { name: /初始化本月人員/ })).toHaveCount(0);
@@ -297,7 +310,7 @@ test.describe('W06 全門市初始化劇本', () => {
     const { ctx, page } = await pageForUser(browser, await viewer.storageState(), testInfo);
     try {
       await openMonthly(page);
-      await expect(page.getByTestId('monthly-init-all')).toHaveCount(0);
+      await expect(page.getByTestId('open-init-all')).toHaveCount(0);
       await shot(page, '06-無權限者畫面');
     } finally {
       await ctx.close();
@@ -343,6 +356,7 @@ test.describe('W06 全門市初始化劇本', () => {
     const { ctx, page } = await pageForUser(browser, await hq.storageState(), testInfo);
     try {
       await openMonthly(page);
+      await page.getByTestId('open-init-all').click();
       const rows = page.getByTestId('init-runs').locator('tbody tr', { hasText: cur });
       await expect(rows).toHaveCount(4, { timeout: 30_000 }); // 3 次初始化＋1 次依異動重算
       await expect(page.getByTestId('init-runs')).toContainText('全門市依異動重算');
