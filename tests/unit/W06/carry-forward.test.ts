@@ -25,6 +25,10 @@ describe('每月初始化：從上月複製時的狀態（對齊 SQL workspace_r
     }
   });
 
+  it('跨店支援（狀態與原因「跨店支援」）不沿用：沿用成整月在職並清掉原因', () => {
+    expect(carryForwardMonthlyStatus({ monthly_status: 'cross_store_support', partial_month_reason: '跨店支援', partial_month_days: 12, partial_month_notes: '支援 0019 華興 12 天' })).toEqual(CLEAN);
+  });
+
   it('擔任雙店長連同原因沿用（天數與說明不沿用）', () => {
     for (const reason of ['店長-雙', '代理店長-雙']) {
       expect(carryForwardMonthlyStatus({ monthly_status: 'dual_store_manager', calculated_block: 3, partial_month_reason: reason, partial_month_days: 15, partial_month_notes: '02/10擔任雙店長' }))

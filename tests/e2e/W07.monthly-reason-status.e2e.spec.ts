@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { expect, test, type APIRequestContext } from '@playwright/test';
@@ -88,6 +89,35 @@ test('原因與狀態對應、異動日期、跨店支援（存檔規則）', as
     const re = await admin.post('/api/workspace/monthly', { data: { action: 'recompute', store: stores.ZT01, month } });
     expect(re.status(), await re.text()).toBe(200);
     expect(await dbRow(b.id)).toMatchObject({ monthly_status: 'cross_store_support', work_days: 12 });
+
+    // 非整月原因「跨店支援」（2026-12-13 C1、C2）：不要求異動日期；狀態必須是跨店支援，不論天數（滿月也一樣）；填了日期也不存
+    const noDateOk = await save(b.id, { monthly_status: 'cross_store_support', work_days: 12, partial_month_reason: '跨店支援', partial_month_notes: '支援 ZT02 12 天' });
+    expect(noDateOk.status(), await noDateOk.text()).toBe(200);
+    expect(await dbRow(b.id)).toMatchObject({ monthly_status: 'cross_store_support', partial_month_reason: '跨店支援', partial_month_notes: '支援 ZT02 12 天', calculated_block: 3 });
+    expect((await dbRow(b.id)).partial_month_event_date ?? null).toBeNull();
+    const withDate = await save(b.id, { monthly_status: 'cross_store_support', work_days: 12, partial_month_reason: '跨店支援', partial_month_event_date: day(5), partial_month_notes: '支援 ZT02 12 天' });
+    expect(withDate.status(), await withDate.text()).toBe(200);
+    expect((await dbRow(b.id)).partial_month_event_date ?? null).toBeNull();
+    expect(String((await dbRow(b.id)).partial_month_notes)).not.toMatch(/^\d\d\/\d\d/); // 沒有異動日期就不補 MM/DD
+    const fullDays = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
+    const fullBad = await save(b.id, { monthly_status: 'full_month', work_days: fullDays, partial_month_reason: '跨店支援' });
+    expect(fullBad.status(), await fullBad.text()).toBe(400); // 滿月也不能整月在職加跨店支援原因
+    expect(await fullBad.text()).toContain('跨店支援');
+    const partBad = await save(b.id, { monthly_status: 'full_month', work_days: 10, partial_month_reason: '跨店支援' });
+    expect(partBad.status()).toBe(400);
+    expect(await dbRow(b.id)).toMatchObject({ monthly_status: 'cross_store_support', partial_month_reason: '跨店支援' });
+    // 手動新增可帶跨店支援原因（不必填異動日期）
+    const manual = await admin.post('/api/workspace/monthly/tools', { data: { op: 'manual', store: stores.ZT01, month, requestId: randomUUID(), employee: { employee_name: 'E2E 手動跨店', employee_code: staffCode('W'), position: '專員', monthly_status: 'cross_store_support', work_days: 9, work_hours: 0, partial_month_reason: '跨店支援', partial_month_notes: '支援 ZT02 9 天' } } });
+    expect(manual.status(), await manual.text()).toBe(200);
+    const manualId = (await manual.json()).data.id as string;
+    await registerFixtureRows(stores.ZT01, month);
+    expect(await dbRow(manualId)).toMatchObject({ monthly_status: 'cross_store_support', partial_month_reason: '跨店支援', partial_month_notes: '支援 ZT02 9 天', is_manually_added: true, calculated_block: 3 });
+    expect((await dbRow(manualId)).partial_month_event_date ?? null).toBeNull();
+    // 手動新增：整月在職搭配跨店支援原因被擋；其他原因沒填日期仍被擋
+    const manualBad = await admin.post('/api/workspace/monthly/tools', { data: { op: 'manual', store: stores.ZT01, month, requestId: randomUUID(), employee: { employee_name: 'E2E 手動錯', employee_code: staffCode('V'), position: '專員', monthly_status: 'full_month', work_days: fullDays, work_hours: 0, partial_month_reason: '跨店支援' } } });
+    expect(manualBad.status()).toBe(400);
+    const manualNoEventDate = await admin.post('/api/workspace/monthly/tools', { data: { op: 'manual', store: stores.ZT01, month, requestId: randomUUID(), employee: { employee_name: 'E2E 手動缺日期', employee_code: staffCode('U'), position: '專員', monthly_status: 'new_hire', work_days: 9, work_hours: 0, partial_month_reason: '入職' } } });
+    expect(manualNoEventDate.status()).toBe(400);
   } finally {
     await admin.dispose();
   }
@@ -112,12 +142,22 @@ test('編輯頁：選非整月原因自動帶狀態、要填異動日期、不�
       const panel = page.locator('section.work-page:visible');
       await panel.locator('[name=work_days]').fill('20');
       const reason = panel.locator('[name=partial_month_reason]');
-      await expect(reason.locator('option')).toHaveCount(9); // 請選擇 + 8 個原因
+      await expect(reason.locator('option')).toHaveCount(10); // 請選擇 + 9 個原因（含跨店支援）
       await reason.selectOption('入職');
       await expect(panel.locator('[name=monthly_status]')).toHaveValue('new_hire');
       await expect(panel.locator('[name=partial_month_event_date]')).toBeVisible();
       await panel.locator('[name=monthly_status]').selectOption('full_month');
       await expect(panel.getByText(/應搭配狀態/)).toBeVisible();
+      // 選原因「跨店支援」：自動帶狀態、不出現異動日期欄、說明欄提示支援門市與天數
+      await reason.selectOption('跨店支援');
+      await expect(panel.locator('[name=monthly_status]')).toHaveValue('cross_store_support');
+      await expect(panel.locator('[name=partial_month_event_date]')).toHaveCount(0);
+      await expect(panel.locator('[name=partial_month_notes]')).toHaveAttribute('placeholder', '例如：支援 0019 華興 6 天');
+      // 本月狀態先選跨店支援、原因空白：自動帶出原因
+      await reason.selectOption('');
+      await panel.locator('[name=monthly_status]').selectOption('full_month');
+      await panel.locator('[name=monthly_status]').selectOption('cross_store_support');
+      await expect(reason).toHaveValue('跨店支援');
     } finally {
       await ctx.close();
     }

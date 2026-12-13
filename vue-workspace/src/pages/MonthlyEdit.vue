@@ -19,6 +19,9 @@ import {
   checkEventDate,
   checkReasonStatus,
   expectedStatusForReason,
+  reasonRequiresEventDate,
+  suggestReasonForStatus,
+  notesPlaceholderForReason,
   withEventDatePrefix,
 } from "../../../lib/monthly-staff/reason-status";
 import {
@@ -116,7 +119,8 @@ const positionChoices = computed<string[]>(() => {
 });
 const isPartialMonth = computed(() => form.value.monthly_status !== "full_month");
 // 規格第 1 節：非整月原因與本月狀態要對得上；沒對上時在欄位旁顯示紅字，存檔前也會擋下。
-const reasonKnown = computed(() => !!expectedStatusForReason(form.value.partial_month_reason));
+// 跨店支援（C2）不要求異動日期，所以日期欄與必填檢查都看 reasonRequiresEventDate。
+const reasonKnown = computed(() => reasonRequiresEventDate(form.value.partial_month_reason));
 function reasonRow() {
   const fullTimeDays = !supervisorDual.value && form.value.employment_type === "full_time";
   return {
@@ -152,6 +156,12 @@ function onReasonChange() {
   const expected = expectedStatusForReason(form.value.partial_month_reason);
   if (expected) form.value.monthly_status = expected;
   else form.value.partial_month_event_date = "";
+  if (!reasonRequiresEventDate(form.value.partial_month_reason)) form.value.partial_month_event_date = "";
+}
+// C3：本月狀態選「跨店支援」而原因空白時，自動帶原因（可改；原因空白不算錯誤）。
+function onStatusChange() {
+  const r = suggestReasonForStatus(form.value.monthly_status, form.value.partial_month_reason);
+  if (r) form.value.partial_month_reason = r;
 }
 // 填異動日期就自動把 MM/DD 寫進說明開頭（伺服器存檔時也會再補一次）。
 function onEventDateChange() {
@@ -341,7 +351,7 @@ onBeforeUnmount(() => {
               <option value="part_time">兼職</option>
             </select></label
           ><label
-            >本月狀態<select name="monthly_status" v-model="form.monthly_status">
+            >本月狀態<select name="monthly_status" v-model="form.monthly_status" @change="onStatusChange">
               <option v-for="s in options.statuses" :value="s.value">
                 {{ s.label }}
               </option>
@@ -427,7 +437,7 @@ onBeforeUnmount(() => {
               name="partial_month_notes"
               v-model="form.partial_month_notes"
               maxlength="1000"
-              placeholder="如有特殊情況請說明，例如：5/15 到職"
+              :placeholder="notesPlaceholderForReason(form.partial_month_reason, '如有特殊情況請說明，例如：5/15 到職')"
           /></label>
           <p
             v-if="!reasonStatusIssue.ok"

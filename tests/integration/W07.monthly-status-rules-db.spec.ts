@@ -19,7 +19,7 @@ const NOW_M2 = '2100-01-01T00:00:00+08:00';
 const k = (n: number) => w06Code('FKF', 70 + n);
 const c = {
   anchor: k(0), ret: k(1), fa: k(2), fb: k(3), ra: k(4), rb: k(5), pa: w06Code('FKPT', 70),
-  d1: k(6), d2: k(7), d3: k(8), d4: k(9), d5: k(10), d6: k(11), d7: k(12), d8: k(13), q: k(14), r: k(15),
+  d1: k(6), d2: k(7), d3: k(8), d4: k(9), d5: k(10), d6: k(11), d7: k(12), d8: k(13), q: k(14), r: k(15), xs: k(16),
 };
 const all = () => Object.values(c);
 const nm = (code: string) => `W7 ${code.slice(-4)}`;
@@ -302,13 +302,42 @@ test.describe('W07 名單函式新規則與雙店長（資料庫）', () => {
       await seedMaster(code, nm(code), z1.id);
       await onboard(code, z1);
     }
-    await seedRows(z1.id, M0, [{ code: c.anchor }, { code: q, monthly_status: 'cross_store_support', work_days: 20, partial_month_reason: '調入店' }, { code: r, monthly_status: 'cross_store_support', work_days: 15 }]);
-    await seedRows(z2.id, M0, [{ code: c.anchor }, { code: q, monthly_status: 'cross_store_support', work_days: 11, is_manually_added: true }, { code: r, monthly_status: 'cross_store_support', work_days: 15, is_manually_added: true }]);
+    await seedRows(z1.id, M0, [{ code: c.anchor }, { code: q, monthly_status: 'cross_store_support', work_days: 20, partial_month_reason: '跨店支援' }, { code: r, monthly_status: 'cross_store_support', work_days: 15, partial_month_reason: '跨店支援' }]);
+    await seedRows(z2.id, M0, [{ code: c.anchor }, { code: q, monthly_status: 'cross_store_support', work_days: 11, partial_month_reason: '跨店支援', is_manually_added: true }, { code: r, monthly_status: 'cross_store_support', work_days: 15, partial_month_reason: '跨店支援', is_manually_added: true }]);
     await initOk({ month: M1, store: z2.id, now: NOW_M1 });
     const { store } = await initOk({ month: M1, store: z1.id, now: NOW_M1 });
     expect(await rowOf(z1.id, M1, q)).toMatchObject({ monthly_status: 'full_month', partial_month_reason: null, partial_month_notes: null, work_days: 30 }); // 主店
     expect(await rowOf(z2.id, M1, q)).toBeUndefined(); // 支援店不列
     for (const st of [z1, z2]) expect(await rowOf(st.id, M1, r), `同天數 ${st.code}`).toMatchObject({ monthly_status: 'full_month', partial_month_reason: null, work_days: 30 });
     expect(store.reminders.dual_conflict).toEqual(expect.arrayContaining([expect.objectContaining({ code: r, note: expect.stringContaining('跨店支援') })]));
+  });
+
+  // ------------------------------------------------------------------ 非整月原因「跨店支援」（2026-12-13 C1～C3）
+  test('原因跨店支援：依異動重算不會清掉；手動新增（資料庫函式）不要求異動日期、也不自動補說明開頭 MM/DD；其他原因仍必填異動日期', async () => {
+    const p = c.xs;
+    await seedMaster(p, nm(p), z1.id);
+    await onboard(p, z1);
+    await seedRows(z1.id, M0, [{ code: c.anchor }, { code: p, monthly_status: 'cross_store_support', work_days: 12, partial_month_reason: '跨店支援', partial_month_notes: '支援 ZT02 18 天', is_manually_added: true }]);
+    await recompute(p, M0);
+    expect(await rowOf(z1.id, M0, p)).toMatchObject({ monthly_status: 'cross_store_support', partial_month_reason: '跨店支援', partial_month_notes: '支援 ZT02 18 天', partial_month_event_date: null, work_days: 12, calculated_block: 3 });
+
+    const add = (code: string, employee: Record<string, unknown>) =>
+      adminDb().rpc('workspace_add_monthly_employee', {
+        p_store: z2.id, p_month: M0, p_id: crypto.randomUUID(),
+        p_employee: { employee_name: nm(code), employee_code: code, position: '專員', employment_type: 'full_time', is_pharmacist: false, work_days: 12, work_hours: 0, ...employee },
+      });
+    const ok = await add(p, { monthly_status: 'cross_store_support', partial_month_reason: '跨店支援', partial_month_notes: '支援 ZT01 12 天', notes: '主店 ZT01' });
+    expect(ok.error?.message ?? null).toBeNull();
+    expect(await rowOf(z2.id, M0, p)).toMatchObject({ monthly_status: 'cross_store_support', partial_month_reason: '跨店支援', partial_month_notes: '支援 ZT01 12 天', notes: '主店 ZT01', partial_month_event_date: null, is_manually_added: true, calculated_block: 3 });
+    // 帶了異動日期也不存（跨店支援沒有異動日期）
+    const q = c.q;
+    const withDate = await add(q, { monthly_status: 'cross_store_support', partial_month_reason: '跨店支援', partial_month_event_date: '2099-10-05' });
+    expect(withDate.error?.message ?? null).toBeNull();
+    expect(await rowOf(z2.id, M0, q)).toMatchObject({ partial_month_reason: '跨店支援', partial_month_event_date: null });
+    // 其他原因照舊：沒填異動日期被拒；不在白名單的原因被拒
+    const r = c.r;
+    expect((await add(r, { monthly_status: 'new_hire', partial_month_reason: '入職' })).error?.message).toContain('event date required');
+    expect((await add(r, { monthly_status: 'cross_store_support', partial_month_reason: '跨店支援嗎' })).error?.message).toContain('invalid reason');
+    expect(await rowOf(z2.id, M0, r)).toBeUndefined();
   });
 });

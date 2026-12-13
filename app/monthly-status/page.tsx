@@ -46,7 +46,7 @@ import {
   SPECIAL_ROLE_OPTIONS
 } from '@/types/workflow';
 import { generateSingleItemBonusPDF } from '@/components/SingleItemBonusPDF';
-import { checkEventDate, checkReasonStatus, expectedStatusForReason, withEventDatePrefix } from '@/lib/monthly-staff/reason-status';
+import { checkEventDate, checkReasonStatus, expectedStatusForReason, notesPlaceholderForReason, reasonRequiresEventDate, suggestReasonForStatus, withEventDatePrefix } from '@/lib/monthly-staff/reason-status';
 import {
   calcMonthlyBonus,
   calcQuarterlyBonus,
@@ -3278,7 +3278,7 @@ function AddManualEmployeeModal({
         notes: notes || undefined,
         newbie_level: newbieLevel || undefined,
         partial_month_reason: partialMonthReason || undefined,
-        partial_month_event_date: expectedStatusForReason(partialMonthReason) ? (partialMonthEventDate || undefined) : undefined,
+        partial_month_event_date: reasonRequiresEventDate(partialMonthReason) ? (partialMonthEventDate || undefined) : undefined,
         partial_month_days: (employmentType === 'full_time' && workDays > 0) ? workDays : undefined,
         partial_month_notes: partialMonthNotes || undefined,
         extra_tasks: extraTasks.length > 0 ? extraTasks : undefined,
@@ -3524,7 +3524,13 @@ function AddManualEmployeeModal({
             </label>
             <select
               value={monthlyStatus}
-              onChange={(e) => setMonthlyStatus(e.target.value as MonthlyStatusType)}
+              onChange={(e) => {
+                const nextStatus = e.target.value as MonthlyStatusType;
+                setMonthlyStatus(nextStatus);
+                // C3：選「跨店支援」而原因空白時，自動帶原因（可改）
+                const autoReason = suggestReasonForStatus(nextStatus, partialMonthReason);
+                if (autoReason) setPartialMonthReason(autoReason as PartialMonthReason);
+              }}
               className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             >
               {MONTHLY_STATUS_OPTIONS.map(opt => (
@@ -3545,7 +3551,7 @@ function AddManualEmployeeModal({
                   // 選原因時自動帶出對應狀態（可再自行調整）
                   const suggested = expectedStatusForReason(next);
                   if (suggested) setMonthlyStatus(suggested as MonthlyStatusType);
-                  else setPartialMonthEventDate('');
+                  if (!reasonRequiresEventDate(next)) setPartialMonthEventDate('');
                 }}
                 className="w-full px-3 py-2 border border-yellow-300 rounded-lg focus:ring-2 focus:ring-yellow-500 focus:border-transparent"
               >
@@ -3557,7 +3563,7 @@ function AddManualEmployeeModal({
               {!reasonRuleCheck.ok && (
                 <p className="text-xs text-red-600">{reasonRuleCheck.message}，請調整後再新增</p>
               )}
-              {expectedStatusForReason(partialMonthReason) && (
+              {reasonRequiresEventDate(partialMonthReason) && (
                 <div>
                   <label className="block text-sm font-medium text-yellow-700 mb-1">異動日期 *</label>
                   <input
@@ -3578,7 +3584,7 @@ function AddManualEmployeeModal({
                 value={partialMonthNotes}
                 onChange={(e) => setPartialMonthNotes(e.target.value)}
                 className="w-full px-3 py-2 border border-yellow-300 rounded-lg focus:ring-2 focus:ring-yellow-500 focus:border-transparent"
-                placeholder="說明（如：5/15 到職）"
+                placeholder={notesPlaceholderForReason(partialMonthReason, '說明（如：5/15 到職）')}
               />
             </div>
           )}

@@ -15,7 +15,7 @@ import { activityDetailResponse, activityListResponse } from '@/lib/workspace/ac
 import { POST as importPerformance } from '@/app/api/import-performance/route';
 import { POST as importStats } from '@/app/api/import-store-stats/route';
 import { canDoMonthlyAction, monthlyActionBlockedMessage, summaryStatusToMonthly } from '@/lib/workspace/monthly-status-rules';
-import { checkEventDate, checkReasonStatus, expectedStatusForReason } from '@/lib/monthly-staff/reason-status';
+import { checkEventDate, checkReasonStatus, expectedStatusForReason, reasonRequiresEventDate } from '@/lib/monthly-staff/reason-status';
 import { MONTHLY_STATUS_OPTIONS, POSITION_OPTIONS, SPECIAL_ROLE_OPTIONS, NEWBIE_LEVEL_OPTIONS, ADMIN_LEVEL_OPTIONS } from '@/types/workflow';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -169,7 +169,7 @@ export async function POST(request: Request) {
         const reasonCheck = checkReasonStatus(eventRow); if (!reasonCheck.ok) throw new WorkspaceError(400,reasonCheck.message);
         if (typeof d.partial_month_notes === 'string' && d.partial_month_notes.length > 1000) throw new WorkspaceError(400,'說明最多 1000 字');
       }
-      const reasonFields = reason ? { partial_month_reason: reason, partial_month_event_date: d.partial_month_event_date, partial_month_notes: typeof d.partial_month_notes === 'string' ? d.partial_month_notes.trim() : '' } : {};
+      const reasonFields = reason ? { partial_month_reason: reason, partial_month_event_date: reasonRequiresEventDate(reason) ? d.partial_month_event_date : '', partial_month_notes: typeof d.partial_month_notes === 'string' ? d.partial_month_notes.trim() : '' } : {};
       const result = await ctx.admin.rpc('workspace_add_monthly_employee',{p_store:store,p_month:month,p_id:b.requestId,p_employee:{employee_name:d.employee_name.trim(),employee_code:employeeId.code,position:d.position,employment_type:employmentType,monthly_status:d.monthly_status,is_pharmacist:!!d.is_pharmacist,work_days:d.work_days,work_hours:d.work_hours,newbie_level:d.newbie_level || undefined,notes:String(d.notes||'').slice(0,2000),...reasonFields}});
       if (result.error) throw new WorkspaceError(/invalid reason|event date|invalid event date/.test(result.error.message)?400:409,result.error.message.includes('duplicated')?'此員工已在本月名冊，請編輯原有人員資料':/invalid reason|event date|invalid event date/.test(result.error.message)?'非整月原因或異動日期不正確':'新增未完成，請重新查詢月份狀態後再試');
       return respond({success:true,data:result.data});
