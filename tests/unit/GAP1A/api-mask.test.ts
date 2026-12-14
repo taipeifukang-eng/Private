@@ -57,7 +57,7 @@ describe('新版設備清單與詳情：沒有 asset_cost.view 就連金額鍵�
     for (const k of ASSET_COST_COLUMNS) expect(body.data[0], k).not.toHaveProperty(k);
     expect(deepHasCostKey(body)).toBe(false);
     expect(body.permissions.seeCost).toBe(false);
-    expect(costRpc.calls).toHaveLength(0);
+    expect(costRpc.calls.filter((c) => c.name === 'ga_ws_equipment_cost')).toHaveLength(0); // 第二批 E 組：清單另外呼叫 ga_ws_due_life_for（年限到期日），與金額無關
     for (const s of db.selects) for (const k of ASSET_COST_COLUMNS) expect(s, `${k} in ${s}`).not.toContain(k);
   });
   it('清單：有金額權限 → 呼叫 ga_ws_equipment_cost 合併三個金額欄', async () => {

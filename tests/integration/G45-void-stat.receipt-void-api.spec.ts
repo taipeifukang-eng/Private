@@ -363,7 +363,7 @@ test('驗入時直送門市建卡的品項不能作廢（RECEIPT_ASSET_CREATED�
   expect(r.body.error).toContain('報廢');
   expect((await dbReceipt(rc.id)).voided_at).toBeNull();
   expect(Number((await dbItem(itemId(po, 1))).received_qty)).toBe(2);
-  expect(((await db().from('ga_equipment').select('id,status').eq('source_purchase_order_id', po.id)).data || []).map((e: any) => e.status)).toEqual(['ACTIVE', 'ACTIVE']);
+  expect(((await db().from('ga_equipment').select('id,status').eq('source_purchase_order_id', po.id)).data || []).map((e: any) => e.status)).toEqual(['IN_STOCK', 'IN_STOCK']);
 });
 
 test('只登錄不入庫存的品項也能作廢（沒有庫存交易，只扣回驗入量）；多品項一張進貨整張作廢', async () => {

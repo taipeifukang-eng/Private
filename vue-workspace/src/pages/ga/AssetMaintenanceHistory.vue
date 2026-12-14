@@ -27,6 +27,7 @@ type Rec = {
   id: string; request_no: string; title: string; main_status: string; public_progress: string | null; created_at: string; completed_at: string | null;
   asset_id: string; asset_name: string | null; asset_code: string | null; store_code: string | null; store_name: string | null;
   work_order: { id: string; status: string; progress_stage: string | null; assignee_name?: string | null } | null;
+  actual_cost?: number; // 第二批 F 組：只有「看工單維修金額」權限者才有（已完成工單的實際費用）
 };
 type Sum = { asset_id: string; asset_name: string | null; asset_code: string | null; store_code: string | null; store_name: string | null; repair_count: number; open_count: number; last_reported_at: string | null };
 
@@ -49,6 +50,10 @@ const error = ref("");
 const latest = useLatest();
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 const showAssignee = ref(false);
+// 第二批 F 組：累計維修金額（只計已完成工單的實際對外費用，不含報價與領用料件）；沒有金額權限時伺服端不送。
+const seeCost = ref(false);
+const cumulativeCost = ref(0);
+const money = (n: number) => `NT$ ${Math.round(Number(n) || 0).toLocaleString("zh-TW")}`;
 
 async function load() {
   if (!allowed.value) return;
@@ -65,12 +70,14 @@ async function load() {
       if (to.value) q.set("to", to.value);
       if (assetId.value) q.set("assetId", assetId.value);
     }
-    const res = await api<{ data: any[]; total: number; permissions: { seeAssignee: boolean } }>(`general-affairs/asset-maintenance/${view.value}?` + q);
+    const res = await api<{ data: any[]; total: number; permissions: { seeAssignee: boolean; seeCost?: boolean }; cumulative_cost?: number }>(`general-affairs/asset-maintenance/${view.value}?` + q);
     if (!latest.isLatest(n)) return;
     if (view.value === "history") records.value = res.data;
     else summary.value = res.data;
     total.value = res.total;
     showAssignee.value = res.permissions.seeAssignee;
+    seeCost.value = !!res.permissions.seeCost && view.value === "history";
+    cumulativeCost.value = Number(res.cumulative_cost) || 0;
   } catch (e) {
     if (latest.isLatest(n)) {
       records.value = [];
@@ -124,12 +131,12 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : `目前�
       </template>
     </div>
     <p v-if="assetId && view === 'history'" class="chip" role="status">只看：{{ assetLabel || "指定" + noun }}<button type="button" @click="assetId = ''">清除</button></p>
-    <div class="list-meta"><span>共 {{ total }} 筆</span><span v-if="loading" role="status">載入中…</span></div>
+    <div class="list-meta"><span>共 {{ total }} 筆</span><span v-if="seeCost" data-testid="ah-cumulative">累計維修金額：<strong>{{ money(cumulativeCost) }}</strong>（已完成工單的實際對外費用；不含報價與領用料件）</span><span v-if="loading" role="status">載入中…</span></div>
 
     <template v-if="view === 'history'">
       <div class="table-scroll asset-table">
         <table>
-          <thead><tr><th>報修單</th><th>{{ noun }}</th><th>門市</th><th>需求單狀態</th><th>工單</th><th v-if="showAssignee">處理人</th><th>報修時間</th></tr></thead>
+          <thead><tr><th>報修單</th><th>{{ noun }}</th><th>門市</th><th>需求單狀態</th><th>工單</th><th v-if="showAssignee">處理人</th><th v-if="seeCost">實際金額</th><th>報修時間</th></tr></thead>
           <tbody>
             <tr v-for="r in records" :key="r.id">
               <td><strong>{{ r.title }}</strong><small class="sub">{{ r.request_no }}</small></td>
@@ -138,9 +145,10 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : `目前�
               <td><span class="tag" :class="'tone-' + tone(r.main_status)">{{ MAIN_STATUS[r.main_status] || r.main_status }}</span></td>
               <td>{{ r.work_order ? (WO_STATUS[r.work_order.status] || r.work_order.status) : "尚未派工" }}<small v-if="r.work_order?.progress_stage" class="sub">{{ r.work_order.progress_stage }}</small></td>
               <td v-if="showAssignee">{{ r.work_order?.assignee_name || "—" }}</td>
+              <td v-if="seeCost" data-testid="ah-cost">{{ r.actual_cost ? money(r.actual_cost) : "—" }}</td>
               <td>{{ formatDate(r.created_at) }}</td>
             </tr>
-            <tr v-if="!records.length && !loading"><td :colspan="showAssignee ? 7 : 6" class="empty">{{ emptyText }}</td></tr>
+            <tr v-if="!records.length && !loading"><td :colspan="(showAssignee ? 7 : 6) + (seeCost ? 1 : 0)" class="empty">{{ emptyText }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -149,6 +157,7 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : `目前�
           <div class="card-title"><strong>{{ r.title }}</strong><small>{{ r.request_no }}</small><small>{{ r.asset_name || "—" }}（{{ r.asset_code || "尚無編號" }}）</small><small>{{ storeText(r.store_code, r.store_name) }} · {{ formatDate(r.created_at) }}</small></div>
           <div class="card-tags"><span class="tag" :class="'tone-' + tone(r.main_status)">{{ MAIN_STATUS[r.main_status] || r.main_status }}</span><span class="muted">工單：{{ r.work_order ? (WO_STATUS[r.work_order.status] || r.work_order.status) : "尚未派工" }}</span></div>
           <small v-if="r.work_order?.assignee_name" class="muted">處理人：{{ r.work_order.assignee_name }}</small>
+          <small v-if="seeCost && r.actual_cost" class="muted">實際金額：{{ money(r.actual_cost) }}</small>
         </li>
         <li v-if="!records.length && !loading" class="empty">{{ emptyText }}</li>
       </ul>

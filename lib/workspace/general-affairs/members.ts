@@ -19,6 +19,16 @@ export async function isStoreMember(ctx: Context): Promise<boolean> {
   return !error && (data || []).length > 0;
 }
 
+/**
+ * 第二批 G：登入者是不是「待收貨」的確認人（門市名單的店長身分，或部門主管、部門收貨人）。用登入者自己的身分呼叫資料庫函式；沒有入口開關就不用查。
+ * 督導與區經理不算（確認收貨只給店長，超過 5 個工作天由總務代確認）。
+ */
+export async function isPoConfirmer(ctx: Context): Promise<boolean> {
+  if (!hasGaCenterSwitch(ctx)) return false;
+  const { data, error } = await (ctx.auth as any).rpc("ga_ws_po_is_confirmer");
+  return !error && data === true;
+}
+
 /** 登入者是否在門市名單（store_managers）上，任何身分都算（C12：庫存唯讀入口）。每次都查，不因角色或權限略過。 */
 export async function isRosterMember(ctx: Context): Promise<boolean> {
   const { data, error } = await (adminClient() as any).from("store_managers").select("id").eq("user_id", ctx.user.id).limit(1);

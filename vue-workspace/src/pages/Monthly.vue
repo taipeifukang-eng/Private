@@ -288,9 +288,25 @@ const initError = ref("");
 const initResult = ref<any>(null);
 const initConfirm = ref<"" | "init_all_run" | "recompute_all_run">("");
 const initOpen = ref(false);
+// 員工主檔健檢提示：摘要回 200（有 employees.health_check）才顯示；沒有權限就整段不出現。
+const healthOpenCount = ref<number | null>(null);
+async function loadHealthNote() {
+  healthOpenCount.value = null;
+  try {
+    healthOpenCount.value = (await api("employee-health?summary=1")).total_open;
+  } catch {
+    healthOpenCount.value = null;
+  }
+}
+function openHealth() {
+  const t = work.open("employees");
+  t.payload = { view: "health" };
+  initOpen.value = false;
+}
 function openInitAll() {
   initOpen.value = true;
   void loadRuns();
+  void loadHealthNote();
 }
 const initRuns = ref<any[]>([]);
 const initRunsError = ref("");
@@ -408,6 +424,7 @@ watch(
   </section>
   <Modal v-if="canInitAll && initOpen" title="全門市初始化" wide :busy="!!initBusy" @cancel="initOpen = false">
   <div class="init-all" data-testid="monthly-init-all">
+    <p v-if="healthOpenCount !== null" class="notice init-health" data-testid="init-all-health" role="status">員工主檔健檢還有 <strong data-testid="init-all-health-count">{{ healthOpenCount }}</strong> 項　<button type="button" data-testid="init-all-open-health" :disabled="!!initBusy" @click="openHealth">開啟主檔健檢</button></p>
     <p class="muted">一次建立所有門市當月的人員名單：上月有名單的門市會複製過來，再套用當月的入職、離職、調店、升遷、留停與復職異動。名單要到「次月 1 號（台北時間）」之後才能建立，已建立的門市只會補漏掉的人，不會動既有資料。請先預覽，確認後再執行。</p>
     <form class="module-filters" @submit.prevent>
       <label>初始化年月<input type="month" v-model="initMonth" aria-label="初始化年月" :disabled="!!initBusy" required /></label>

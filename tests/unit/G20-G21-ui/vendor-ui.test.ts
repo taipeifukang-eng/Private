@@ -200,7 +200,8 @@ describe('原始碼層級的畫面規則', () => {
   });
   it('工單進度表單：廠商下拉只給總務端且有更新權限者、只列合作中、留白不送 vendor_id（不清掉原廠商）', () => {
     const wo = read('vue-workspace/src/components/ga/WorkOrderDetail.vue');
-    expect(wo).toMatch(/<VendorSelect v-if="gaSide && ab\?\.can_save_progress"/);
+    // 第二批 F 組：沒有金額權限的人看不到廠商（連 vendor_id 都不送），所以只有看得到金額的人，或工單還沒指定廠商時才出現廠商下拉
+    expect(wo).toMatch(/<VendorSelect v-if="gaSide && ab\?\.can_save_progress && \(costSide \|\| !wo\.has_vendor\)"/);
     expect(wo).toMatch(/if \(form\.vendorId\) body\.vendor_id = form\.vendorId;/);
     const sel = read('vue-workspace/src/components/ga/VendorSelect.vue');
     expect(sel).toMatch(/v\.status === "active"/);

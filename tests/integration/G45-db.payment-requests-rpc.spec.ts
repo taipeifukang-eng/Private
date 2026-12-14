@@ -193,7 +193,8 @@ test('G45-db 權限矩陣：未登入、無權限、管理員 profile 都擋；�
   expect(clerk).toEqual(expect.arrayContaining(['general_affairs.purchase_payment.manage', 'general_affairs.vendor.view', 'general_affairs.inventory_transaction.manage', 'general_affairs.part.view', 'general_affairs.purchase_review.manage']));
   expect(clerk).not.toContain('general_affairs.purchase_payment.view');
   expect(await permsOf('vue_workspace_ga45_viewer')).toEqual(['general_affairs.purchase_payment.view', 'general_affairs.purchase_review.view', 'general_affairs.service_center.access']);
-  expect(await permsOf('vue_workspace_ga45_novendor')).toEqual(['general_affairs.purchase_payment.manage', 'general_affairs.purchase_review.view', 'general_affairs.service_center.access']);
+  // 第二批 F（補丁 124）：持有請款管理的角色另外補上工單金額的查看與填寫權限
+  expect(await permsOf('vue_workspace_ga45_novendor')).toEqual(['general_affairs.purchase_payment.manage', 'general_affairs.purchase_review.view', 'general_affairs.service_center.access', 'general_affairs.work_order_cost.manage', 'general_affairs.work_order_cost.view']);
   const all = ((await db().from('permissions').select('code').like('code', 'general_affairs.purchase_payment.%')).data || []) as any[];
   expect(all.map((x) => x.code).sort()).toEqual(['general_affairs.purchase_payment.manage', 'general_affairs.purchase_payment.view']);
 });

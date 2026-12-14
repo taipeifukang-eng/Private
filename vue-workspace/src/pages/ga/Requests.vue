@@ -8,6 +8,7 @@ import { useDebounced, useGaGuard, useLatest, useRefreshOnActivate } from "../..
 import { fmtTime } from "../../lib/ga-inventory-stock";
 import { reportedBackfilled, reportedDay, storeText, targetText, type RequestPerms, type RequestRow, type RequestStats } from "../../lib/ga-requests";
 import { REQUEST_STATUSES, REQUEST_STATUS_LABEL, REQUEST_TYPE_LABEL, ROUTE_LABEL } from "../../../../lib/workspace/general-affairs/request-rules";
+import { priorityLabel } from "../../../../lib/workspace/general-affairs/work-order-cost-rules";
 import type { WorkTab } from "../../stores";
 
 // G16 總務需求工作台：受理、駁回、補資料、取消、重新開啟、庫存出庫、採購評估（選進入採購時自動產生草稿採購單）、關聯採購單進度、逾期未確認標示與一鍵篩選。
@@ -140,7 +141,7 @@ void REQUEST_STATUSES;
         <thead><tr><th>單號</th><th>狀態</th><th>類型與標的</th><th>門市</th><th>處理方式</th><th>提出日／更新</th><th></th></tr></thead>
         <tbody>
           <tr v-for="r in rows" :key="r.id" data-testid="rq-row" :class="{ 'row-red': r.is_overdue_confirm }">
-            <td><strong>{{ r.request_no }}</strong><br />{{ r.title }}</td>
+            <td><strong>{{ r.request_no }}</strong><span v-if="r.priority && r.priority !== 'normal'" class="rq-pri" :class="{ hot: r.priority === 'urgent' }" data-testid="rq-priority" :title="r.urgent_reason || ''">{{ priorityLabel(r.priority) }}</span><br />{{ r.title }}<small v-if="r.priority === 'urgent' && r.urgent_reason" class="muted" data-testid="rq-urgent-reason"><br />緊急原因：{{ r.urgent_reason }}</small></td>
             <td>
               <span class="st" :data-status="r.main_status">{{ REQUEST_STATUS_LABEL[r.main_status] }}</span>
               <span v-if="r.is_overdue_confirm" class="flag" data-testid="row-overdue">逾期未確認</span>
@@ -158,7 +159,8 @@ void REQUEST_STATUSES;
     </div>
     <ul class="rq-cards" aria-label="需求單清單">
       <li v-for="r in rows" :key="r.id" class="rq-card" :class="{ 'row-red': r.is_overdue_confirm }" data-testid="rq-card">
-        <div class="card-head"><strong>{{ r.request_no }}</strong><span class="st" :data-status="r.main_status">{{ REQUEST_STATUS_LABEL[r.main_status] }}</span></div>
+        <div class="card-head"><strong>{{ r.request_no }}</strong><span class="st" :data-status="r.main_status">{{ REQUEST_STATUS_LABEL[r.main_status] }}</span><span v-if="r.priority && r.priority !== 'normal'" class="rq-pri" :class="{ hot: r.priority === 'urgent' }" data-testid="rq-card-priority">{{ priorityLabel(r.priority) }}</span></div>
+        <p v-if="r.priority === 'urgent' && r.urgent_reason" class="card-line muted">緊急原因：{{ r.urgent_reason }}</p>
         <p class="card-flags"><span v-if="r.is_overdue_confirm" class="flag" data-testid="row-overdue">逾期未確認</span><span v-if="r.store_reply_pending" class="flag soft">門市有新留言</span></p>
         <p class="card-line">{{ r.title }}</p>
         <p class="card-line muted">{{ REQUEST_TYPE_LABEL[r.request_type] }}　{{ storeText(r.store) }}　{{ targetText(r) }}</p>
@@ -201,6 +203,9 @@ void REQUEST_STATUSES;
 :root[data-theme="dark"] .flag { background: #4a1f1d; color: #f6b8b3; border-color: #7a3531; }
 :root[data-theme="dark"] .flag.soft { background: #4a3d16; color: #f4d98a; border-color: #6b5a24; }
 .row-red td { background: color-mix(in srgb, #d9534f 8%, transparent); }
+.rq-pri { display: inline-block; margin-left: 6px; border-radius: 10px; padding: 1px 9px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); background: var(--soft); }
+.rq-pri.hot { background: #fde7e5; color: #8c1d18; border-color: #e5a9a5; }
+:root[data-theme="dark"] .rq-pri.hot { background: #4a1f1d; color: #f6b8b3; border-color: #7a3531; }
 .rq-cards { display: none; list-style: none; margin: 0; padding: 0; gap: 12px; }
 .rq-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 12px; display: grid; gap: 6px; min-width: 0; }
 .rq-card.row-red { border-color: #d9a3a0; }

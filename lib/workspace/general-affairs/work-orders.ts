@@ -10,9 +10,12 @@ import { signPhotos, checkImages, uploadImages, removeUploaded, WO_BUCKET } from
 import {
   maskWorkOrderDetail, maskWorkOrderRow, parseExpected, parseListFilters, shapePrint, validateForceClose, validateIssuePart, validateProgressPayload, validateSupplement, workOrderAbilities,
 } from "./work-order-rules";
+import { validateSchedulePayload, workOrderCostAbilities } from "./work-order-cost-rules";
 import { GaError, body, dbError, must, respond, rpc, validated, type Context } from "./server";
 
 export const abilitiesOf = (ctx: Context) => workOrderAbilities(ctx.permissions, { isAdminProfile: !!ctx.isAdmin });
+/** 第二批 F 組：金額權限（看／填／轉請款）。門市、督導、只有工單更新者全部是 false。 */
+const costOf = (ctx: Context) => workOrderCostAbilities(ctx.permissions);
 const idOf = (v: string | undefined) => { if (!isUuid(v)) throw new GaError(400, "工單 id 格式錯誤"); return v as string; };
 const done = (r: { data: any }, status = 200) => respond({ data: r.data }, status);
 
@@ -34,6 +37,7 @@ export async function workOrdersApi(ctx: Context, request: NextRequest, rest: st
   }
   if (b === "print" && m === "GET") return print(ctx, id, new URL(request.url));
   if (b === "category" && m === "PATCH") return category(ctx, request, id);
+  if (b === "schedule" && (m === "PATCH" || m === "POST")) return schedule(ctx, request, id);
   if (m === "POST") {
     if (b === "progress") return transition(ctx, request, id, "SAVE_PROGRESS");
     if (b === "request-completion") return transition(ctx, request, id, "REQUEST_COMPLETION");
@@ -56,8 +60,9 @@ async function list(ctx: Context, url: URL) {
   const { page, pageSize } = parsePaging(url.searchParams, { pageSize: 20, max: 100 });
   const r = await rpc(ctx, "ga_ws_wo_list", { p_filters: filters, p_page: page, p_page_size: pageSize });
   const d = r.data || {};
-  const rows = ((d.rows as any[]) || []).map((row) => maskWorkOrderRow(row, ab.gaSide));
-  return respond({ data: rows, total: d.total ?? 0, meta: pagingMeta(page, pageSize, d.total ?? 0), focus_counts: d.focus_counts ?? {}, permissions: ab });
+  const cost = costOf(ctx);
+  const rows = ((d.rows as any[]) || []).map((row) => maskWorkOrderRow(row, ab.gaSide, cost.canView));
+  return respond({ data: rows, total: d.total ?? 0, meta: pagingMeta(page, pageSize, d.total ?? 0), focus_counts: d.focus_counts ?? {}, extra_counts: d.extra_counts ?? {}, permissions: { ...ab, cost } });
 }
 
 async function summary(ctx: Context, url: URL) {
@@ -75,8 +80,9 @@ async function detail(ctx: Context, id: string) {
   const d = r.data || {};
   const gaSide = !!d.ga_side;
   const photos = await signPhotos(d.attachments || [], d.legacy_photos || []);
-  const { attachments: _a, legacy_photos: _l, ...rest } = maskWorkOrderDetail(d, gaSide);
-  return respond({ data: { ...rest, photos }, page_abilities: ab });
+  const cost = costOf(ctx);
+  const { attachments: _a, legacy_photos: _l, ...rest } = maskWorkOrderDetail(d, gaSide, cost.canView && !!d.cost_side);
+  return respond({ data: { ...rest, photos }, page_abilities: { ...ab, cost } });
 }
 
 async function print(ctx: Context, id: string, url: URL) {
@@ -149,6 +155,15 @@ async function remove(ctx: Context, request: NextRequest, id: string) {
   if (!raw) raw = (await body(request)).expected_updated_at;
   const expected = validated(() => parseExpected(raw));
   return done(await rpc(ctx, "ga_ws_wo_delete", { p_id: id, p_expected_updated_at: expected }));
+}
+
+/** 急迫程度（總務端四級）與預計完工日：只有工單更新或管理權限；調降緊急、改預計完工日都會留紀錄。 */
+async function schedule(ctx: Context, request: NextRequest, id: string) {
+  const ab = abilitiesOf(ctx);
+  if (!ab.canUpdate) throw new GaError(403, ab.readOnlyReason || "沒有調整工單急迫程度與預計完工日的權限");
+  const b = await body(request);
+  const payload = validated(() => validateSchedulePayload(b));
+  return done(await rpc(ctx, "ga_ws_wo_schedule_set", { p_wo: id, p_payload: payload }));
 }
 
 async function category(ctx: Context, request: NextRequest, id: string) {

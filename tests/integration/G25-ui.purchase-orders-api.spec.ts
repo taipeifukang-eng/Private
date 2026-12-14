@@ -541,7 +541,7 @@ test('到貨直送門市（DIRECT_ASSET）：卡直接掛門市 ACTIVE、不入�
   expect(await dbBal(loc.id, partPrinter.id)).toBe(before);
   const eqs = ((await db().from('ga_equipment').select('*').eq('source_purchase_order_id', po.id)).data || []) as any[];
   expect(eqs).toHaveLength(2);
-  for (const e of eqs) expect(e).toMatchObject({ store_id: sid.VW001, status: 'ACTIVE', inventory_location_id: null, onboarding_status: 'NEEDS_EQUIPMENT_PHOTO', source_po_item_id: itemId(po, 1), serial_number: null });
+  for (const e of eqs) expect(e).toMatchObject({ store_id: sid.VW001, status: 'IN_STOCK', inventory_location_id: null, onboarding_status: 'NEEDS_EQUIPMENT_PHOTO', source_po_item_id: itemId(po, 1), serial_number: null });
   // 序號補填：該門市店長可以、別間門市店長不行、未登入 401、Origin 403、400
   const eq0 = eqs[0];
   const S = '/api/workspace/general-affairs/onboarding/serial';

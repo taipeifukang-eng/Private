@@ -4,6 +4,8 @@ import { api } from "../../api";
 import GaShell from "../../components/ga/GaShell.vue";
 import Modal from "../../components/Modal.vue";
 import PaymentRequestUtility from "../../components/ga/PaymentRequestUtility.vue";
+import WorkOrderPaymentEdit from "../../components/ga/WorkOrderPaymentEdit.vue";
+import PoUnconfirmedNotice from "../../components/ga/PoUnconfirmedNotice.vue";
 import AutoPayBox from "../../components/ga/AutoPayBox.vue";
 import PrintFieldsBox from "../../components/ga/PrintFieldsBox.vue";
 import PayeeBuyerFields from "../../components/ga/PayeeBuyerFields.vue";
@@ -43,6 +45,9 @@ const createKey = ref(newKey());
 // 建立：由列表帶 payload.source（UTILITY 或 PURCHASE，可隨時切換）；既有請款單：載入後依資料的來源判斷。
 const loadedUtility = ref(false);
 const isUtility = computed(() => loadedUtility.value || (!prId.value && (props.tab.payload as { source?: unknown } | undefined)?.source === "UTILITY"));
+// 第二批 F 組：工單維修費請款單（第三種來源）整頁交給 WorkOrderPaymentEdit（這裡只做來源切換，採購與水電流程完全不動）。
+const loadedWorkOrder = ref(false);
+const isWorkOrder = computed(() => loadedWorkOrder.value || (!prId.value && (props.tab.payload as { source?: unknown } | undefined)?.source === "WORK_ORDER"));
 
 type FormLine = {
   receipt_id: string; receipt_no: string; po_id: string; po_no: string; tax_rate: number; received_date: string; receipt_total: number; receipt_untaxed: number;
@@ -155,10 +160,11 @@ async function loadRequest() {
   const res = await api<{ data: PaymentRequest; permissions: PayAbilities }>(`general-affairs/payment-requests/${prId.value}`);
   abilities.value = res.permissions;
   if ((res.data as { source?: string }).source === "UTILITY") { loadedUtility.value = true; return; }
+  if ((res.data as { source?: string }).source === "WORK_ORDER") { loadedWorkOrder.value = true; return; }
   fillFrom(res.data);
 }
 async function loadCandidates() {
-  if (!editing.value || isUtility.value) return;
+  if (!editing.value || isUtility.value || isWorkOrder.value) return;
   candError.value = "";
   try {
     const q = new URLSearchParams({ pageSize: "20" });
@@ -407,6 +413,7 @@ function backToList() { openGaPage("ga-payment-requests"); work.remove([props.ta
 
 <template>
   <PaymentRequestUtility v-if="isUtility" :tab="tab" />
+  <WorkOrderPaymentEdit v-else-if="isWorkOrder" :tab="tab" />
   <template v-else>
   <header class="page-heading">
     <div>
@@ -426,6 +433,7 @@ function backToList() { openGaPage("ga-payment-requests"); work.remove([props.ta
     <p v-if="loading" role="status">載入中…</p>
     <p v-if="error" class="notice error pre" role="alert" data-testid="pe-error">{{ error }}</p>
     <p v-if="saved" class="notice success" role="status" data-testid="pe-saved">{{ saved }}</p>
+    <PoUnconfirmedNotice v-if="pr && pr.source !== 'UTILITY'" :request-id="pr.id" :version="pr.updated_at" />
     <p v-if="!loading && abilities && !canManage" class="notice" role="status" data-testid="pe-readonly">你只有查看權限，不能建立或處理請款單。</p>
     <p v-if="pr?.status === 'PAID'" class="notice" role="status" data-testid="pe-locked">已付款，內容鎖定，只能加備註或作廢。</p>
     <p v-if="pr?.status === 'VOID'" class="notice" role="status" data-testid="pe-void">已作廢（{{ timeText(pr.voided_at) }}，{{ pr.voided_by_name || "—" }}）：{{ pr.void_reason || "未填原因" }}。請款額度已釋放。</p>

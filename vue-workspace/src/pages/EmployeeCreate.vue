@@ -6,6 +6,8 @@ import Modal from '../components/Modal.vue';
 import {checkEmployeeId,isInternEmployeeId,employmentTypeForEmployeeId,normalizeEmployeeId,EMPLOYMENT_TYPE_BY_CODE_LABEL} from '../../../lib/workspace/employee-id-rule';
 const props=defineProps<{tab:WorkTab}>();
 const form=ref({employee_code:'',employee_name:'',current_position:'',start_date:'',birthday:'',staff_type:'store' as 'store'|'hq',org_unit_id:''});
+// 由「員工主檔健檢」開啟時帶入資料（payload.prefill）；基準值含帶入內容，所以不算已修改。
+const prefill=props.tab.payload?.prefill;if(prefill&&typeof prefill==='object'){for(const k of ['employee_code','employee_name','current_position','start_date'] as const)if(typeof prefill[k]==='string')form.value[k]=prefill[k];}
 const baseline=JSON.stringify(form.value),positions=ref<string[]>([]),orgUnits=ref<any[]>([]),loading=ref(true),allowed=ref(false),error=ref(''),done=ref(false),confirm=ref(false);
 let requestId='',pendingKey='';
 props.tab.submitOnly=true;
@@ -19,7 +21,7 @@ onMounted(load);onBeforeUnmount(()=>{delete props.tab.submitOnly;});
 </script>
 <template>
 <header class="page-heading"><div><p class="eyebrow">組織與門市 / 員工管理</p><h1>新增員工</h1><p>建立員工基本資料。</p></div></header>
-<p v-if="loading" role="status">正在載入…</p><p v-if="error" class="notice error" role="alert">{{error}}</p>
+<p v-if="tab.payload?.hint" class="notice" role="note" data-testid="employee-create-hint">{{tab.payload.hint}}</p><p v-if="loading" role="status">正在載入…</p><p v-if="error" class="notice error" role="alert">{{error}}</p>
 <button v-if="!loading&&!allowed" @click="load">重新載入權限</button><p v-if="!loading&&!allowed&&!error">目前沒有新增員工權限。</p>
 <p v-if="done" class="notice" role="status">已新增 {{form.employee_code}} {{form.employee_name}}。可關閉此頁；新增其他員工請回到「員工管理」點選「新增員工」。</p>
 <form v-if="allowed" @submit.prevent="review">

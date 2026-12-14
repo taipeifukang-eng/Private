@@ -80,7 +80,7 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : "目前�
     <div>
       <p class="eyebrow">總務服務中心 / {{ noun }}管理</p>
       <h1>{{ noun }}保固管理</h1>
-      <p class="muted">彙整{{ noun }}主檔的保固狀態、申請保固方式，以及已上傳的發票、單據、圖片與 PDF 文件。保固到期以台北時間計算，到期日當天結束才算過期。</p>
+      <p class="muted">彙整{{ noun }}主檔的保固狀態、申請保固方式，以及已上傳的發票、單據、圖片與 PDF 文件。保固到期以台北時間計算，到期日當天結束才算過期。<br />到期提醒看板不含已退役、已報廢設備，所以這裡的筆數可能比看板多。</p>
     </div>
   </header>
   <GaShell :tab="tab" :crumbs="['總務服務中心', `${noun}管理`, `${noun}保固管理`]">

@@ -16,6 +16,7 @@ const storeText = (w: any) => [w.store_code, w.store_name].filter(Boolean).join(
         <tr><th>門市</th><td>{{ storeText(data.work_order) }}</td><th>回報日期</th><td>{{ fmtTime(data.work_order.reported_at) }}</td></tr>
         <tr><th>聯絡窗口</th><td>{{ data.work_order.contact_name || "—" }}</td><th>聯絡電話</th><td>{{ data.work_order.contact_phone || "—" }}</td></tr>
         <tr><th>問題類型</th><td>{{ [data.work_order.issue_type, data.work_order.category_name].filter(Boolean).join(" / ") || "—" }}</td><th>優先順序</th><td>{{ PRIORITY_LABEL[data.work_order.priority] || data.work_order.priority }}</td></tr>
+        <tr><th>保固</th><td data-testid="sheet-warranty">{{ data.work_order.warranty_label || "—" }}</td><th>預計完工日</th><td data-testid="sheet-expected">{{ data.work_order.expected_done_date ? String(data.work_order.expected_done_date).slice(0, 10) : "—" }}</td></tr>
         <tr><th>標題</th><td colspan="3">{{ data.work_order.title }}</td></tr>
       </tbody>
     </table>

@@ -260,7 +260,7 @@ test('採購驗收建卡：到貨直接建設備 2 台，同批子編碼 001、0
     expect(Number(e.acquisition_amount_gross)).toBe(31500);
     expect(e.part_id).toBe(part.id);
     expect(e.asset_code, '卡號 = 品類 4 碼 + 取得日期 + 流水 3 碼').toMatch(/^GJQA\d{8}\d{3}$/);
-    expect(e.status, '直接送門市的卡是使用中').toBe('ACTIVE');
+    expect(e.status, '第二批 G：直送門市的卡先暫掛庫存中（待門市確認），確認後才是使用中').toBe('IN_STOCK');
   }
   // 總務建檔確認 → 會計在目錄看到
   const c = await callApi(ga, 'POST', 'property/confirm/confirm', { ids: eq.map((e) => e.id) });

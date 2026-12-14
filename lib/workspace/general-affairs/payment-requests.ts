@@ -20,11 +20,13 @@ import { isUuid, pagingMeta, parsePaging } from "./rules";
 import { UTILITY_BILL_MANAGE_LABEL } from "./utility-bill-rules";
 import { parseExpectedUpdatedAt } from "./vendor-rules";
 import { buyerTaxBlocked, buyerTaxChecksumMessage, buyerTaxChecksumOk } from "./buyer-company-rules";
+import { maskWorkOrderRequest, workOrderCostAbilities } from "./work-order-cost-rules";
 import { GaError, body, respond, rpc, validated, type Context } from "./server";
 
 // G46：請款能力加上水電話費請款的判斷（建立與送出需請款管理＋水電話網費管理；明細需水電檢視），欄位是原本能力的超集合。
-const abilitiesOf = (ctx: Context) => utilityPaymentAbilities(ctx.permissions);
-const shape = (row: any, ab: ReturnType<typeof abilitiesOf>, viewerId?: string | null) => maskUtilityRequest(maskRequest(row, ab.vendorVisible, viewerId), ab.billsVisible);
+// 第二批 F 組：woCost＝看得到工單維修金額（工單請款單的明細只給有這個權限者，資料庫函式已遮蔽，這裡再保險一次）。
+const abilitiesOf = (ctx: Context) => ({ ...utilityPaymentAbilities(ctx.permissions), woCost: workOrderCostAbilities(ctx.permissions).canView });
+const shape = (row: any, ab: ReturnType<typeof abilitiesOf>, viewerId?: string | null) => maskWorkOrderRequest(maskUtilityRequest(maskRequest(row, ab.vendorVisible, viewerId), ab.billsVisible), ab.woCost);
 function needView(ctx: Context, what = "查看請款單") {
   const ab = abilitiesOf(ctx);
   if (!ab.canView) throw new GaError(403, `沒有${what}的權限（需要請款檢視或管理權限）`);
@@ -116,7 +118,7 @@ async function list(ctx: Context, url: URL) {
   const total = Number(d.total) || 0;
   return respond({
     data: ((d.rows as any[]) || []).map((row) => shape(row, ab, ctx.user.id)),
-    total, meta: pagingMeta(page, pageSize, total), summary: d.summary ?? {}, global: r.global ?? {}, permissions: ab,
+    total, meta: pagingMeta(page, pageSize, total), summary: d.summary ?? {}, global: r.global ?? {}, permissions: { ...ab, wo: workOrderCostAbilities(ctx.permissions) }, // 第二批 F 組：工單維修費請款的權限旗標
   });
 }
 
@@ -125,7 +127,7 @@ async function detail(ctx: Context, id: string) {
   const r = await rpc(ctx, "ga_ws_pay_request_get", { p_id: id });
   // 紙本列印補充資料（建立人部門、門市簡稱、帳單備註）：專用函式還沒套用的環境讀不到就當沒有，列印頁會退回只用請款單上的欄位。
   const extra = await rpc(ctx, "ga_ws_pay_request_print_extra", { p_id: id }).then((x) => x.data ?? null).catch(() => null);
-  return respond({ data: shape(r.data || {}, ab, ctx.user.id), buyer: r.buyer ?? {}, print_extra: extra, permissions: { ...ab, canManage: ab.canManage && r.can_manage !== false } });
+  return respond({ data: shape(r.data || {}, ab, ctx.user.id), buyer: r.buyer ?? {}, print_extra: extra, permissions: { ...ab, canManage: ab.canManage && r.can_manage !== false, wo: workOrderCostAbilities(ctx.permissions) } });
 }
 
 /** 可請款的進貨與尚可請款額（建立頁挑選用）。需請款檢視，並需採購評估檢視（資料庫 PO_VIEW_REQUIRED）。 */

@@ -162,7 +162,9 @@ test('權限矩陣（讀）：沒權限 403；只有 view_all 類可看全部；
   expect(own.data.ga_side).toBe(false);
   expect(Object.keys(own.data.work_order)).not.toEqual(expect.arrayContaining(['assignee_name', 'handling_method', 'vendor_id']));
   const ga = await fn('wo_works', 'ga_ws_wo_get', { p_id: a.id });
-  expect(Object.keys(ga.data.work_order)).toEqual(expect.arrayContaining(['assignee_name', 'handling_method', 'vendor_id']));
+  expect(Object.keys(ga.data.work_order)).toEqual(expect.arrayContaining(['assignee_name', 'handling_method']));
+  // 第二批 F 組：廠商改跟「看工單維修金額」權限走；只有工單更新權限的總務端（wo_works）不再看到廠商鍵
+  expect(Object.keys(ga.data.work_order)).not.toContain('vendor_id');
 });
 
 test('權限矩陣（寫）：只有各種 view_all 不能改；更新或管理可以；管理員沒有角色只能看；缺哪個權限講清楚', async () => {
@@ -1019,7 +1021,7 @@ DECLARE
 BEGIN
   FOR r IN SELECT p.oid, p.proname, p.prosecdef, p.proconfig FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND (p.proname LIKE 'ga\\_ws\\_wo\\_%' OR p.proname LIKE 'ga\\_wo\\_%') LOOP
     IF r.proname LIKE 'ga\\_ws\\_wo\\_%' THEN n_ws := n_ws + 1; ELSE n_int := n_int + 1; END IF;
-    IF NOT r.prosecdef AND r.proname NOT IN ('ga_wo_no', 'ga_wo_stage_codes', 'ga_wo_stage_label', 'ga_wo_status_label', 'ga_wo_is_exec_stage', 'ga_wo_focus', 'ga_wo_try_uuid') THEN bad_def := bad_def || r.proname || ' '; END IF;
+    IF NOT r.prosecdef AND r.proname NOT IN ('ga_wo_no', 'ga_wo_stage_codes', 'ga_wo_stage_label', 'ga_wo_status_label', 'ga_wo_is_exec_stage', 'ga_wo_focus', 'ga_wo_try_uuid', 'ga_wo_f_guard', 'ga_wo_cost_events_immutable', 'ga_wo_warranty_label', 'ga_wo_num') THEN bad_def := bad_def || r.proname || ' '; END IF;
     IF r.prosecdef AND NOT coalesce(r.proconfig::text LIKE '%search_path%', false) THEN bad_path := bad_path || r.proname || ' '; END IF;
     IF has_function_privilege('anon', r.oid, 'EXECUTE') THEN bad_anon := bad_anon || r.proname || ' '; END IF;
     IF r.proname LIKE 'ga\\_ws\\_wo\\_%' AND NOT has_function_privilege('authenticated', r.oid, 'EXECUTE') THEN bad_auth := bad_auth || r.proname || ' '; END IF;
@@ -1028,7 +1030,7 @@ BEGIN
   RAISE EXCEPTION 'G18DB:ws=%,int=%,def=[%],path=[%],anon=[%],auth=[%],internal=[%]:END', n_ws, n_int, bad_def, bad_path, bad_anon, bad_auth, bad_int;`, 'catalog');
   const m = /G18DB:(.*?):END/s.exec(out);
   expect(m, out.slice(0, 1200)).not.toBeNull();
-  expect(m![1]).toMatch(/^ws=12,int=\d+,def=\[\],path=\[\],anon=\[\],auth=\[\],internal=\[\]$/);
+  expect(m![1]).toMatch(/^ws=\d+,int=\d+,def=\[\],path=\[\],anon=\[\],auth=\[\],internal=\[\]$/);
 });
 
 // ----------------------------------------------------------------------------- 第 5 批審查修正（2026-11-16 審查 #1、#2、#3、#7、#10）

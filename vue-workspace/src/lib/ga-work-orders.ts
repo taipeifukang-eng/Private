@@ -1,6 +1,8 @@
 // G18／G19 工單中心與跨部門維修頁：頁面用的型別與小工具（規則在 lib/workspace/general-affairs/work-order-rules.ts，伺服端與頁面共用同一份）。
 import { ApiError } from "../api";
 import { WO_FOCUS_KEYS, WO_STAGES, type WoFocus } from "../../../lib/workspace/general-affairs/work-order-rules";
+import type { CostState, PayLight, WarrantyState } from "../../../lib/workspace/general-affairs/work-order-cost-rules";
+import type { WoCost, WoCostAbilities, WoScheduleEvent } from "./ga-work-order-costs";
 
 export type WoRow = {
   id: string; wo_no: string; store_id: string; store_code: string; store_name: string; title: string; description: string | null;
@@ -11,7 +13,13 @@ export type WoRow = {
   equipment_name?: string | null; focus: WoFocus;
   accepted_at: string | null; completed_at: string | null; completion_requested_at: string | null; unresolved_reason: string | null;
   completion_method: string | null; completion_method_label: string | null; created_at: string; updated_at: string;
-  assignee_name?: string | null; handling_method?: string | null; vendor_id?: string | null;
+  assignee_name?: string | null; handling_method?: string | null;
+  // 第二批 F 組：門市也看得到的欄位（保固內外、預計完工日、逾期、緊急原因）；不含金額與廠商
+  expected_done_date?: string | null; is_overdue?: boolean; urgent_reason?: string | null; warranty_state?: WarrantyState; warranty_label?: string;
+  // 總務端（含沒有金額權限者）才有：是否已指派廠商的布林（不送廠商編號與名稱）
+  has_vendor?: boolean;
+  // 只有「看工單維修金額」權限者才有這些鍵（連鍵都不存在）
+  vendor_id?: string | null; vendor_name?: string | null; cost_state?: CostState; quote_total?: number; actual_total?: number; pay_light?: PayLight; cost_claim_locked?: boolean; over_quote?: boolean; cost_missing?: boolean;
 };
 export type WoTimelineItem = { kind: "update" | "event"; id: string; at: string; visibility: string; text: string | null; stage?: string | null; stage_label?: string | null; event_type?: string; by_name?: string | null; progress_date?: string | null };
 export type WoPart = { event_id: string; at: string; transaction_no: string | null; part_code: string | null; part_name: string | null; location_name: string | null; quantity: string | null; unit: string | null; reason: string | null; by_name: string | null; verified_quantity_base: number | null };
@@ -23,10 +31,14 @@ export type WoAbilitiesDb = {
   can_store_confirm: boolean; can_report_unresolved: boolean; store_use_request: boolean; can_reply_supplement: boolean; reply_supplement_use_request: boolean;
   can_reopen: boolean; reopen_note: string | null; can_print_internal: boolean; can_view_assignee: boolean;
 };
-export type WoDetail = { work_order: WoRow; timeline: WoTimelineItem[]; parts: WoPart[]; photos: WoPhotoView[]; abilities: WoAbilitiesDb; ga_side: boolean };
+export type WoDetail = {
+  work_order: WoRow; timeline: WoTimelineItem[]; parts: WoPart[]; photos: WoPhotoView[]; abilities: WoAbilitiesDb; ga_side: boolean;
+  cost_side?: boolean; cost_manage?: boolean; cost?: WoCost; schedule_events?: WoScheduleEvent[];
+};
 export type WoPageAbilities = {
   canEnter: boolean; canViewAll: boolean; canViewOwnOnly: boolean; gaSide: boolean; canPrintInternal: boolean; canUpdate: boolean; readOnly: boolean; readOnlyReason: string | null;
   canDeleteAny: boolean; canForceClose: boolean; canIssuePart: boolean; canCreateLegacy: boolean; canViewCategories: boolean; canEditCategories: boolean;
+  cost?: WoCostAbilities;
 };
 export type WoCategory = { id: string; name: string; sort_order: number; is_active: boolean; updated_at?: string };
 
@@ -38,6 +50,10 @@ export const PRIORITY_LABEL: Record<string, string> = { low: "低", normal: "一
 export const SUPPLEMENT_LABEL: Record<string, string> = {
   PHOTO_UNCLEAR: "照片不清楚", MISSING_PHOTO: "缺少照片", DESCRIPTION_INSUFFICIENT: "說明不足", RESOURCE_SELECTION_WRONG: "設備或設施選錯", QUANTITY_OR_SPEC_INSUFFICIENT: "數量或規格不足", OTHER: "其他",
 };
+/** 唯讀說明是否顯示：只有「能看全部、但不能改」的總務端才需要提醒缺哪個權限；只看自己門市的店長本來就只能看與做被允許的動作，不顯示。 */
+export function showReadOnlyNotice(gaSide: boolean, readOnly: boolean, reason: string | null | undefined): boolean {
+  return !!(gaSide && readOnly && reason);
+}
 /** 更新進度可選的階段：不含「待門市確認」（要按「送門市確認」）；有需求單時也不含「等待門市補充資料」（要按「補資料」）。 */
 export function selectableStages(linked: boolean) {
   return WO_STAGES.filter((s) => s.code !== "WAITING_STORE_CONFIRMATION" && !(linked && s.code === "WAITING_STORE_INFO"));

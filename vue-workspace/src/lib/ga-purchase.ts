@@ -20,6 +20,8 @@ export type PoItem = {
   id: string; line_no: number; part_id: string | null; part_name: string | null; part_code?: string | null; dpos_code?: string | null; item_name: string; spec: string | null; unit: string | null; quantity: number; quantity_base: number; base_unit: string | null;
   unit_price: number; line_amount: number; unit_price_gross?: number | null; line_gross?: number | null; request_id: string | null; request_no: string | null; fulfil_mode: "STOCK" | "DIRECT_ASSET" | "NO_STOCK"; target_store_id: string | null;
   target_store_name: string | null; needs_card?: boolean; over_request_reason: string | null; received_qty: number; dispatched_qty: number; notes: string | null;
+  /** 第二批 G：品項覆蓋的出貨對象（空＝沿用單頭）與實際出貨對象。 */
+  dest_type?: "WAREHOUSE" | "STORE" | "DEPARTMENT" | null; dest_store_id?: string | null; dest_unit_id?: string | null; effective_dest_type?: string | null; dest_label?: string | null;
 };
 export type PoAdjustment = { id: string; line_no: number; kind: "FREIGHT" | "DISCOUNT" | "COUPON" | "POINTS" | "OTHER"; label: string; amount: number; original_price: number | null; campaign_name: string | null; note: string | null; receipt_no?: string | null };
 export type PoPrepay = {
@@ -38,6 +40,9 @@ export type PoDetail = {
   // ga-improve-b1：計價方式（G2）、調整列（G3）、買受人抬頭（G11）、預付摘要（G1，有請款檢視權限且有預付單才有）
   price_mode?: "EXCL" | "INCL"; adjustments?: PoAdjustment[]; adjustment_total?: number; buyer_company_id?: string | null; buyer_company_name?: string | null; buyer_company_tax_id?: string | null;
   prepay?: PoPrepay | null;
+  /** 第二批 G：單頭預設出貨對象與各批到貨的門市／部門確認狀態。 */
+  dest_type?: "WAREHOUSE" | "STORE" | "DEPARTMENT"; dest_store_id?: string | null; dest_unit_id?: string | null; dest_label?: string | null;
+  confirmations?: Array<import("../../../lib/workspace/general-affairs/po-delivery-rules").DeliveryRow>;
 };
 /** 歷史價一筆（資料庫 ga_ws_po_price_history）：同時有未稅與含稅單價，含稅別與稅率是該單當時的。 */
 export type PriceHistoryRow = {
@@ -45,7 +50,12 @@ export type PriceHistoryRow = {
   price_mode?: "EXCL" | "INCL"; tax_rate?: number; quantity: number; unit: string | null; status: string;
 };
 /** 驗收建出的設備卡（資料庫 ga_po_receipt_data 的 equipment）：倉庫卡狀態 IN_STOCK，直送門市為 ACTIVE。 */
-export type ReceiptCard = { id: string; asset_code: string | null; name: string; serial_number: string | null; status?: string | null; inventory_location_id?: string | null; property_type?: string | null; property_no?: string | null };
+export type ReceiptCard = { id: string; asset_code: string | null; name: string; serial_number: string | null; status?: string | null; inventory_location_id?: string | null; property_type?: string | null; property_no?: string | null;
+  /** 第二批 G：直送門市／部門的卡，確認前 confirm_status 為 PENDING 或 REPORTED（暫掛庫存中）；舊卡與已確認的卡沒有這個欄位。 */
+  confirm_id?: string | null; confirm_status?: string | null };
+/** 卡狀態文字：待門市確認的卡（暫掛庫存中）顯示「待門市確認」，其餘用狀態表。 */
+export const cardStatusText = (c: { status?: string | null; confirm_status?: string | null }) =>
+  c.confirm_status === "PENDING" ? "待門市確認" : c.confirm_status === "REPORTED" ? "異常保留" : CARD_STATUS_TEXT[c.status || ""] || c.status || "";
 export type ReceiptView = {
   id: string; receipt_no: string; received_date: string; delivery_note_no: string | null; notes: string | null; created_at: string; created_by_name?: string | null;
   updated_at?: string; voided_at?: string | null; void_reason?: string | null;
@@ -62,6 +72,7 @@ export const FULFIL_TEXT: Record<string, string> = { STOCK: "入總部庫存", D
 export const EVENT_TEXT: Record<string, string> = {
   create: "建立草稿", update: "修改", submit: "送核准", withdraw: "撤回送簽", approve: "核准", reject: "駁回並退回草稿", revoke_approval: "撤回核准", place_order: "下訂",
   cancel: "取消", short_close: "短收結案", close: "結案", receive: "登錄到貨並驗入", receipt_void: "作廢進貨", dispatch: "配發為設備（舊單）", from_review: "由採購評估產生草稿", settings: "調整設定",
+  delivery_confirm: "門市／部門確認收貨", delivery_report: "回報收貨異常", delivery_proxy: "總務代確認收貨", delivery_release: "處理收貨異常",
 };
 export const eventText = (t: string) => EVENT_TEXT[t] || t;
 /** 設備卡狀態文字（驗收完成頁用；完整狀態表在設備卡頁）。 */

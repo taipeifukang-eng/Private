@@ -441,6 +441,8 @@
 
 ## 4. 第二批規格（決定已定稿；實作細節待第一批完成後再補）
 
+> **實作規格已補在第 5 節**（編號、資料模型、RPC、畫面、權限、劇本、檔案擁有權）；本節保持原文，措辭與現況不符處以第 5 節 5.0.2 為準。
+
 第二批各項的決定以問卷答案為準（全部照建議）。第二批開工前，由主迴圈根據第一批合併後的基準補寫「資料模型、檔案擁有權、補丁編號」（預留 123 起）。
 
 ### 4.1 E 組：統一到期提醒看板（項目 3）與年限到期日＋清冊（項目 4）
@@ -500,7 +502,427 @@
 
 ---
 
-## 5. 附：問卷 48 題回答對照（全部照建議）
+## 5. 第二批實作規格（E 到期看板與年限／F 工單金額轉請款／G 直送確認）
+
+狀態：**定稿（2026-12-09）**。依據：第 4 節決定、`ga-phase1b-survey-decisions.md`（第二批問卷 21 題全照建議、無補充）、2026-12-09 對 DEV 與程式的實際核對。第 1～3 節（跨組約定、檔案擁有權、共用檔規則）全部沿用，本節只補第二批專屬的部分；第 4 節保持原文，**與本節衝突時以本節為準**（尤其是 5.0.2 的措辭修正）。
+
+### 5.0 核對結果與跨組總則
+
+#### 5.0.1 編號與基準（已核對）
+
+| 項目 | 核對結果 |
+|---|---|
+| 正式區補丁號 | `m9-sql/` 實際最大號 **122**（119～122 為第一批），123／124／125 無人使用 |
+| DEV 遷移時間戳 | `supabase/workspace-dev/` 實際最大 `20261208130000`（另有 `20261208120500_ga_p1c_dev_cleanup`），E／F／G 的 `20261209100000`／`110000`／`120000` 不重複；各組若要第二支遷移（例如 dev 清理）用同組時間戳加 500（`20261209100500`） |
+| 第一批 | 已 commit（72f39887）；請款六狀態、使用單位、費用類別、成本遮罩、DPOS、請款燈號、閉店帳單都已在 DEV 落地，本批可直接依賴 |
+| 備份鍵前綴 | E=`ga_p1e:`、F=`ga_p1f:`、G=`ga_p1g:`（`ga_m7m8_function_backups`） |
+| 函式基準 | 一律用 DEV 當下 `pg_get_functiondef` 當基礎；**不要抄 121 檔頭的 md5**（那是 C 組替換前的值）。`ga_ws_home_summary`、`ga_hm_counts` 目前內含 `/* GAP1C */` 標記 |
+
+| 組 | 補丁 | DEV 遷移 | apply 腳本 | 正式區三件組 |
+|---|---|---|---|---|
+| E 到期看板與年限 | **123** `ga_p1e_due_board` | `20261209100000_ga_p1e_due_board(.rollback).sql` | `scripts/apply-workspace-ga-p1e-due-board-dev.cjs`（支援 `--rollback`） | `m9-sql/123_ga_p1e_due_board(.rollback／.verify).sql` |
+| F 工單金額轉請款 | **124** `ga_p1f_work_order_cost` | `20261209110000_ga_p1f_work_order_cost(.rollback).sql` | `scripts/apply-workspace-ga-p1f-work-order-cost-dev.cjs` | `m9-sql/124_ga_p1f_work_order_cost(.rollback／.verify).sql` |
+| G 直送確認收貨 | **125** `ga_p1g_direct_receive` | `20261209120000_ga_p1g_direct_receive(.rollback).sql` | `scripts/apply-workspace-ga-p1g-direct-receive-dev.cjs` | `m9-sql/125_ga_p1g_direct_receive(.rollback／.verify).sql` |
+
+- 套用順序 123 → 124 → 125；共用函式依 E→F→G 疊加（5.5）。DEV 與正式區都**不可跳號、不可亂序套**；125 的 verify 要檢查 123、124 已套用。
+- 三組都要在 `m9-sql/README.md` 檔尾與 `99-106_precheck.readonly.sql` 檔尾各附加自己段落（比照 119～122，標頭 `-- ==== 123（E 組）====`）；verify 每列一個檢查、`ok` 全 true、寫明列數。
+- 測試與夾具：單元 `tests/unit/GAP1E|GAP1F|GAP1G/`；整合 `tests/integration/GAP1E.due-board.spec.ts`、`GAP1F.work-order-cost.spec.ts`、`GAP1G.direct-receive.spec.ts`；夾具各組自有 `tests/support/gap1e-fixtures.ts`、`gap1f-fixtures.ts`、`gap1g-fixtures.ts`（第一批實際做法是各組自有夾具，修正 3.1 表「gap1-fixtures.ts」的說法）；第二批整合劇本 `tests/e2e/GAP1.phase1-batch2-journey.e2e.spec.ts`（比照第一批 `GAP1.phase1-batch1-journey.e2e.spec.ts`）。
+- **DEV 測試角色代碼**：第一批已用掉 `gap1_acct／adm／eqmgr／ful／fulc／ga／hr／nosw／sm／smc／sup`、`gap1a_test_*`、`gap1b_prop*`，且 `role-matrix.json` 目前沒有任何 `gap1_` 角色。第二批一律改用 **`gap1e_`／`gap1f_`／`gap1g_` 加用途後綴**（例如 `gap1f_store`、`gap1g_ga`），不得重用第一批的代碼；新增前仍要先查 `role-matrix.json` 與 `roles` 表。資料前綴 `GAP1E-`／`GAP1F-`／`GAP1G-`，測完只清自己的資料。
+- 新權限碼要同時登記在：權限表（遷移 INSERT `permissions`，比照 119）、`access.ts`、權限勾選頁與角色說明頁、`tests/fixtures/role-matrix.json`（見 5.4）。
+- 日期一律 `ga_po_today()`（台北時間），不用 `now()::date`；金額整數新台幣。
+- 舊版（M9 回退）一律不動、不能壞：新欄位全部加法；舊版沒有這三項功能，於回報註明「舊版不支援」。
+
+#### 5.0.2 第 4 節措辭與現況不符處（以本表為準）
+
+| 第 4 節原文 | 現況 | 本批定案寫法 |
+|---|---|---|
+| 4.1「已報廢／已除帳設備不進提醒」 | 設備狀態 CHECK 只有 `ACTIVE`、`TEMPORARILY_STOPPED`、`SPARE`、`RETIRED`、`IN_STOCK`、`SCRAPPED`，**沒有「已除帳」**；「借出」「維修中」也不是設備狀態（維修在工單） | 排除 **已退役（`RETIRED`）與已報廢（`SCRAPPED`）**，另排除 `deleted_at` 非空；`ACTIVE`、`TEMPORARILY_STOPPED`、`SPARE`、`IN_STOCK` 都算（問卷 e5「庫存中、閒置、借出、維修中仍算」的實際意思） |
+| 4.1「首頁 30 天內合約到期待辦改接新引擎，計數保持一致」 | 現行 `contract_due` 同時被首頁、廠商列表篩選 `contract_due`、選單徽章使用，頁面總筆數必須等於徽章（`home-rules.ts` 既有約定）；新看板會排除「已完成／不需處理」 | `ga_hm_counts.contract_due` 與廠商列表篩選**完全不動**；首頁新增三格（合約、保固、年限）改讀看板函式。上線初期（還沒有人標處理狀態）合約格數字必須等於舊 `contract_due`，這是等價測試；標了處理狀態之後兩者**刻意不同**（看板已排除），首頁合約格點進看板，不點進廠商列表 |
+| 4.2「已完工、有金額、尚未請款」 | 工單狀態只有 `UNACCEPTED`、`ACCEPTED`、`PROCESSING`、`COMPLETED`；`COMPLETED` 有兩種來源（`completion_method` = `STORE_CONFIRMED` 門市確認完成、`ADMIN_FORCE_CLOSED` 總務強制結案） | 「已完工」一律改寫為「**已完成**（門市確認完成或總務強制結案）」；門市有異議會退回「處理中」，退回後不可請款 |
+| 4.2「已轉請款的費用…請款單作廢或退回補件釋放」 | 第一批 1.2 定案：只有 `VOID` 釋放額度，退回補件仍占用；水電帳單的做法是「退回補件不再鎖定，但帳單仍掛在該請款單」 | 費用佔用到 **`VOID` 才釋放**（`RETURNED` 仍占用，與 `holdsQuota` 一致）；`DRAFT`、`RETURNED` 時費用不鎖定、可修改，但送簽與補完送回時要重跑金額快照比對；`PENDING_SIGN`、`SENT_TO_FINANCE`、`PAID` 鎖定 |
+| 4.2「維修累計金額只計已完工工單」 | 見上 | 只計 **已完成工單的實際（`ACTUAL`）費用**，含 f5 補填的舊工單；不含報價、不含領用庫存料件（f3） |
+| 4.2 wo4「維持四級」 | 需求單表沒有急迫程度欄，受理建立工單一律寫 `normal`；工單 `priority` 已是 `low/normal/high/urgent`；舊式回報（`ga_ws_wo_create_legacy`）已可送四級 | 需求單新增 `priority`、`urgent_reason`（`ga_ws_req_create` 與 `ga_ws_req_accept` 都要換，**問卷技術備註只列了受理**）；舊式回報加身分限制 |
+| 4.3 po6「店長（或同門市被授權的人）」 | 系統沒有授權機制 | 問卷 p3：只有該門市 `store_managers` 名單內的店長身分（含代理店長）；督導、區經理不可代按 |
+| 4.3「卡先建但標為待門市確認」 | 設備狀態不新增值（會波及十幾處判斷） | 用確認表 `ga_po_delivery_confirmations` 加旗標，卡暫掛 `IN_STOCK`，確認後轉 `ACTIVE` |
+| 4.3 po5「5 個工作天」 | 未定起算日 | 問卷 p5：到貨日的**次一個工作天起算**，第 5 個工作天結束後才可代確認；不自動代確認 |
+| 3.1 表「各組缺 helper 回報主迴圈」 | 第一批實際各組自有夾具檔 | 第二批同樣各組自有 `gap1e／f／g-fixtures.ts` |
+
+#### 5.0.3 跨組衝突裁決（固定規則）
+
+1. **首頁摘要 `ga_ws_home_summary`／`ga_hm_counts` 三組都不碰。** 各組把要加的段落規格寫在 5.5，由「首頁整合」階段依 E→F→G 一次疊加；第一批 `wo_store_rejected`、`open_work_orders`、待請款段（`pay_unclaimed`、`pay_submitted`、`pay_stale_draft`）計數不得變，等價測試要驗。
+2. **請款來源與事件類型 CHECK 歸 F**：`ga_payment_requests_source_check`、`ga_payment_requests_utility_check`、`ga_payment_request_events_type_check` 只有 F 改。事件 type 清單現況為 `create, update, submit, send_finance, return, resubmit, mark_paid, void, note, refresh_bank, set_dimensions, prepay_refund, cancel_auto_pay`（**要整條重建並全部保留，不只 `set_dimensions`**，漏掉 `prepay_refund`、`cancel_auto_pay` 會讓預付款與自動付款功能壞掉）。G 若需要新事件類型，向 F 提出，不自己改。
+3. **`PaymentRequestEdit.vue` 的提醒條歸 G，只加一段**；F 的工單請款用獨立元件 `WorkOrderPaymentEdit.vue`；兩者都用 `payment-request-rules.ts` 常數，不寫狀態字串。
+4. **C 組函式**（`ga_p1c_apply_dims`、`ga_p1c_check_dimensions`、`ga_p1c_snapshot_labels`）只有 F 在內附加「工單請款明細表」分支，不整函式改寫邏輯。
+5. **採購驗入函式**（`ga_ws_po_receive`、`ga_po_make_card`、`ga_po_items_apply`、`ga_po_check_ready`、`ga_po_data`、`ga_po_receipt_data`）只有 G 替換；F 不碰。`ga_pay_po_claimed`、`ga_pay_po_received` 無人修改。
+6. `GaCenter.vue`、`Organization.vue`、`PurchaseOrderEdit.vue`、`home-rules.ts`、`access.ts`、`role-matrix.json`、`nav.ts`、`router.ts`、`page-kinds.ts`、`workspace-pages.ts`、`workspace-page-meta.ts` 只在自己段落附加（3.2）。
+7. **`ga_equipment` 新增欄位必須在遷移最後呼叫 `ga_equipment_sync_select_grants()`**（A 組跨組規則，否則新欄位沒有讀取授權）：只有 G 會加（`confirm_id`）；E 不加設備欄位。
+8. 設備卡上有觸發器守護財產與年限欄位變更（`useful_life_years` 在守衛清單內），**E 不直接批次 UPDATE 設備卡**，只動品類預設值。
+
+---
+
+### 5.1 E 組：到期提醒看板與耐用年限（補丁 123）
+
+#### 5.1.1 決定摘要
+
+| 題號 | 定案 |
+|---|---|
+| due1～due7 | 沿用 4.1：四種處理狀態（待處理、處理中、已完成、不需處理＋原因）；總務標、店長只留備註；標完成後到期日改變視為新一筆；首頁摘要加獨立頁、不發 LINE；年限到期日＝取得日＋耐用年數；沒設年限不列看板、清冊另附清單；清冊不含取得金額 |
+| e1 | **不設逾期下限**，逾期的全部列出，直到總務標完成或不需處理；老舊項目可批次標「不需處理」並附原因 |
+| e2 | 三種提醒都在 **90 天內**進看板；頁籤已逾期／30／60／90 |
+| e3 | 由我們依常見品類提出建議年限，使用者確認後一次套用到**品類預設**（只填空值、不覆蓋已填）；建議表見 5.1.9，**未經使用者確認前遷移不套用** |
+| e4 | 一台一列，可勾選多筆批次標示處理狀態 |
+| e5 | 排除已退役、已報廢；庫存中、備用、暫停、使用中仍算（見 5.0.2） |
+| e6 | 首頁分三格：合約到期、保固到期、年限到期，各自顯示數字，點進新頁並帶入對應來源 |
+
+#### 5.1.2 資料模型（遷移 `20261209100000_ga_p1e_due_board.sql`）
+
+- **不改既有欄位**：`ga_equipment.useful_life_years`、`ga_item_categories.default_useful_life_years`（皆 `numeric(4,1)`，已存在）、`ga_equipment.has_warranty／warranty_end_date`、`ga_vendors.contract_end_date／contract_required／status`。
+- 設備取品類路徑：`ga_equipment.part_id → ga_parts.item_category_id → ga_item_categories`。**有效耐用年數 ＝ `COALESCE(設備.useful_life_years, 品類.default_useful_life_years)`，0 視同未設**。
+- **年限到期日 ＝ `取得日（purchased_at）＋ round(有效年數 × 12)` 個月**。SQL 用 `(purchased_at + make_interval(months => round(年*12)::int))::date`（月底自動收斂，例如 1/31＋1 個月＝2/28 或 2/29）；TS 鏡像函式 `lifeDueDate()` 要做同樣的月底收斂，並以單元測試比對（含 0.5 年、1.5 年、閏年二月底）。
+- 新表 `ga_due_reminder_states`（處理狀態；`id`、`source`、`ref_id uuid`、`due_date date`、`status`、`reason`、`note`、`handled_by`、`handled_at`、建立與更新審計欄位）
+  - `source` CHECK：`VENDOR_CONTRACT`、`EQUIPMENT_WARRANTY`、`EQUIPMENT_LIFE`；`status` CHECK：`PENDING`、`IN_PROGRESS`、`DONE`、`NOT_NEEDED`；`NOT_NEEDED` 必須有 `reason`（CHECK）。
+  - **`UNIQUE (source, ref_id, due_date)`**（due3：到期日改變即新一筆，天然成立）。沒有列＝待處理。
+  - `ref_id` 不加外鍵（來源是兩種表）；RPC 驗證來源存在。
+- 新表 `ga_due_reminder_notes`（店長與總務的備註，只增不改；`source`、`ref_id`、`due_date`、`store_id`（可空）、`note`、`created_by`、`created_at`）：店長只能寫這張，**不碰狀態表**。
+- 新表 `ga_due_reminder_events`（狀態變更紀錄，只增不改，觸發器擋 UPDATE／DELETE）：誰、何時、舊→新狀態、原因。
+- RLS：三張表只開 SECURITY DEFINER RPC 讀寫，`REVOKE ALL` 給 `anon`／`authenticated`，不建直接讀取政策。
+- **共用計算函式 `ga_due_items(p_horizon_days integer DEFAULT 90)`**（STABLE、SECURITY DEFINER；技術備註寫的 `ga_due_items_v` 改成函式，因為需要帶參數與身分判斷）：回傳 `source、ref_id、due_date、days_left、title、sub、store_id、store_label、category_label、handled_status、note_count`。看板、清冊、首頁摘要三處**只呼叫它**，不得另寫第二套條件。
+  - 合約：`status='active' AND contract_required AND contract_end_date IS NOT NULL AND contract_end_date <= ga_po_today() + 90`。為了與現行 `ga_vd_contract_due`（30 天）保持同一語意，新增 `ga_vd_contract_due_within(status, required, end, days)` 並讓 30 天口徑與舊函式逐筆一致；**舊 `ga_vd_contract_due` 不替換**。
+  - 保固：`has_warranty AND warranty_end_date IS NOT NULL AND status NOT IN ('RETIRED','SCRAPPED') AND deleted_at IS NULL AND warranty_end_date <= ga_po_today() + 90`。`has_warranty` 為真但沒填到期日者歸入「保固日未填」附表，不進看板（與 `warrantyState` 的 `missing` 一致）。
+  - 年限：有效年數 > 0 且 `purchased_at` 非空、狀態同上、到期日 ≤ 今天＋90。
+  - 分界：**到期日當天不算逾期**（`days_left = 到期日 − 台北今天`，`< 0` 才逾期），與 `warrantyState` 相同；頁籤 `overdue`（<0）、`d30`（0～30）、`d60`（31～60）、`d90`（61～90），同一筆只出現在一個頁籤。
+  - 抽成共用常數 `DUE_HORIZON_DAYS = 90`、`DUE_TABS`，保固 30 天沿用 `asset-fields.ts` 的 `WARRANTY_EXPIRING_DAYS`（保固管理頁「即將到期」＝看板 `d30`，兩邊分界一致）。
+- 「未設年限（資料不全）」函式 `ga_due_life_unset()`：非終態設備中，有效年數為空或 0（原因 `NO_LIFE`），或有年數但沒有取得日（原因 `NO_PURCHASED_AT`），一列標明缺哪欄。
+- **索引**：`ga_equipment (warranty_end_date)` 部分索引（`has_warranty AND warranty_end_date IS NOT NULL AND status NOT IN ('RETIRED','SCRAPPED') AND deleted_at IS NULL`）、`ga_equipment (purchased_at)` 部分索引（`purchased_at IS NOT NULL` 且同樣狀態條件）；`ga_vendors` 的合約條件筆數小，不另建。開工先確認 `ga_equipment.deleted_at` 欄位存在與現行索引，避免重複。
+
+#### 5.1.3 RPC 與 API
+
+| RPC（SECURITY DEFINER，內部驗權） | 用途 | 權限 |
+|---|---|---|
+| `ga_ws_due_board(p_filters jsonb, p_page, p_page_size)` | 看板列表（來源、頁籤、門市、關鍵字、處理狀態、排序依到期日由近到遠） | `due_board.view`＋來源權限（見 5.1.5） |
+| `ga_ws_due_summary()` | 首頁三格與頁籤計數（含逾期＋30 天內合計） | 同上 |
+| `ga_ws_due_set_status(p_items jsonb, p_status, p_reason, p_note)` | 批次標處理狀態（上限 200 筆，逐筆各自成敗、回報略過原因；不因一筆失敗整批回滾，比照 C 組批次送財會） | `due_board.manage` |
+| `ga_ws_due_note_add(p_source, p_ref_id, p_due_date, p_note)` | 加備註 | 總務或該門市店長（`store_managers` 名單） |
+| `ga_ws_due_roster(p_filters jsonb)` | 清冊資料（含「未設年限」附表） | `due_board.view` |
+| `ga_ws_due_life_defaults_set(p_items jsonb)` | 批次填品類預設耐用年數（只填空值；`p_overwrite=true` 才覆蓋，且寫備份） | `item_master.manage` |
+
+- API：`lib/workspace/general-affairs/due-board.ts`（`dueBoardApi`）、`due-board-rules.ts`（常數、`lifeDueDate`、頁籤判斷、篩選驗證，純函式，Vue／API／單元測試共用）；在 `router.ts` 附加 `case "due-board"`。路徑：`GET due-board`、`GET due-board/summary`、`GET due-board/roster`（`?format=xlsx`）、`POST due-board/status`、`POST due-board/note`、`GET due-board/unset`、`POST due-board/life-defaults`。
+- 清冊 Excel 用 `xlsx-writer.ts`，欄位固定為 due7：財編、品號、名稱、品類、使用單位、保管人、位置、取得日、耐用年數、年限到期日、剩餘天數、狀態、處理狀態；**不含任何取得金額**（成本資訊，另受 `asset_cost.view` 管制；清冊函式不得 SELECT 金額欄，因為第一批已撤銷該欄位讀取權，用到會直接報錯）；套用 CSV 防公式注入；另有「未設年限」工作表。清冊預設範圍＝看板範圍（已逾期＋90 天內），可改到期日區間。
+- 設備列表（`Equipment.vue`）：加「年限到期日」唯讀欄與「即將到期」篩選。實作走 `ga_ws_due_life_for(p_ids uuid[])` 取當頁年限到期日；篩選用 `ga_ws_due_equipment_ids(range)` 回傳符合的設備 id 再接 `.in("id", …)`（上限 5000，超過回「範圍太大，請先選門市」）。`assets.ts` 屬 A 組檔案，E 只在其「篩選」段落附加一個參數。
+
+#### 5.1.4 畫面
+
+- 新頁 `vue-workspace/src/pages/ga/DueBoard.vue`「到期提醒」：上方三個來源分頁（合約、保固、年限）＋頁籤（已逾期／30／60／90 天內，各顯示數量）；一台一列、可勾選多筆，批次工具列「標處理中／已完成／不需處理（要填原因）」；每列顯示來源、名稱、門市、到期日、剩餘天數（逾期顯示「逾期 N 天」）、處理狀態、備註數；列內「備註」彈窗。店長看不到批次工具列與狀態按鈕，只有「留備註」。
+- 年限分頁頂端加「未設年限（資料不全）N 台」連結，點開清單並標示缺哪欄、可匯出。清冊匯出按鈕在頁面右上（有 `view` 才出現）。
+- 看板頁說明文字寫明：已退役、已報廢不列入；到期日當天結束才算逾期；續約或展延保固後（到期日改變）會重新提醒。
+- 元件：`components/ga/DueStatusDialog.vue`（批次標狀態，原因欄）、`DueNoteDialog.vue`、`DueLifeDefaultsDialog.vue`（`ItemMaster.vue` 只加一顆「批次填預設耐用年數」按鈕）；前端 API 包 `vue-workspace/src/lib/ga-due-board.ts`。
+- 手機寬度可用（卡片式列），列表分頁每頁 20 筆。
+- 保固管理頁（`AssetWarranties.vue`）**不改篩選**，只在說明加一行「到期提醒看板不含已退役、已報廢設備」（該頁統計卡現況**不排除**終態設備，所以兩邊數字可能不同，這是已知差異）。
+
+#### 5.1.5 權限與可見範圍
+
+- 新增權限碼 `general_affairs.due_board.view`（看到期提醒）、`general_affairs.due_board.manage`（標示處理狀態）。登記位置見 5.4。
+- 來源權限疊加：合約來源需 `vendor.view` 或 `vendor.manage`；保固與年限來源需 `equipment.view`／`equipment.manage`（或下列店長路徑）。沒有某來源權限者，該來源不回資料、頁籤不出現。
+- **店長路徑**：具 `store_managers` 名單身分且 `service_center.access` 開啟者，可看**自己門市**的保固與年限提醒、可留備註，**不看廠商合約、不能標狀態**（標狀態回 403 `DUE_MANAGE_REQUIRED`）。店長是否另勾 `due_board.view` 不影響：店長路徑不需要勾。
+- 遷移補權限：`due_board.view` 補給目前持有 `vendor.view／manage` 或 `equipment.view／manage` 的角色；`due_board.manage` 補給持有 `vendor.manage` 或 `equipment.manage` 的角色（總務、工務）；督導、人資主管唯讀只給 view。**正式區補丁 123 附「套用時會被勾到的角色清單」唯讀查詢，讓使用者確認**（比照 119）；套用前提醒同日確認各角色已勾入口開關（`service_center.access`）。
+- `has_permission` 正式區語意（不檢查 `roles.is_active`）要另做等價測試。
+
+#### 5.1.6 首頁摘要段落規格（交給首頁整合階段，E 組不碰函式）
+
+- `ga_hm_counts` 新增三個鍵 `due_contract`、`due_warranty`、`due_life`：各 = `ga_due_items()` 中該來源、狀態為待處理或處理中、**已逾期＋30 天內**的筆數（口徑與舊首頁「30 天內到期（含已過期）」一致，tab=d30 以內）；有 `due_board.view` 且有該來源權限才出現該鍵。
+- `ga_ws_home_summary` 以三個項目取代原 `contract_due` 項目（key `due_contract`／`due_warranty`／`due_life`，標籤「合約到期」「保固到期」「年限到期」，`menu` 為新選單鍵 `due_board`，`top` 取最近 5 筆）；**`ga_hm_counts.contract_due` 鍵本身保留**（廠商選單徽章與廠商列表篩選用）。
+- `home-rules.ts`：`HOME_ITEM_KEYS` 加三鍵、`HOME_ITEMS` 加三項（`kind: "ga-due-board"`，`payload: { source, range: "within30" }`，頁面帶入後顯示已逾期＋30 天內）、`BADGE_MENUS` 加 `due_board`、`ATTENTION.contractDueDays` 維持 30。
+- 等價測試：在沒有任何處理狀態紀錄時 `due_contract` ＝舊 `contract_due`；`due_warranty` 與「保固管理頁（扣除退役與報廢）已過保＋30 天內到期」相等。
+
+#### 5.1.7 測試與劇本
+
+- 單元 `tests/unit/GAP1E/`：`lifeDueDate`（月底收斂、0.5 年、閏年）、頁籤分界（當天不逾期、30／31／60／61／90／91 天）、有效年數（單件優先、品類預設、0 視為未設）、狀態機與原因必填、sql 檔與回滾對稱、`ga_vd_contract_due_within(…,30)` 與舊函式條件文字一致、日期只用 `ga_po_today()`（掃 sql 不得有 `now()::date`）。
+- 整合 `GAP1E.due-board.spec.ts`：總務標完成後消失；店長只能留備註、標狀態被 403；店長只看自己門市、看不到合約；續約改到期日後重新出現；**首頁合約格等價**（無處理紀錄時等於舊 `contract_due`）；已退役與已報廢不列、庫存中與備用要列；缺取得日與缺年限出現在「未設年限」並標明缺哪欄；批次標 200 筆含失敗略過；清冊不含金額欄（含用無 `asset_cost.view` 與有該權限兩種身分）；`has_permission` 正式區語意等價；`ga_due_items` 大量資料（5000 台設備）效能量測。
+- 劇本見 5.6。
+
+#### 5.1.8 風險
+
+- 期初匯入的大批設備缺耐用年數：上線初期「未設年限」會很多（這是預期，不是錯）；e3 的品類預設套用後才會有大量年限提醒，**套用前先預估會立刻變成「已逾期」的台數**並讓使用者看（寫進補丁說明）。
+- 不設逾期下限（e1）：上線第一天可能有很多逾期項目，總務需要批次標「不需處理」；批次上限 200 筆，必要時多次操作。
+- 計算在資料庫端、有部分索引；清冊與看板同一函式，避免數字不一致。
+- 保固管理頁統計不排除終態設備，與看板差異要在說明寫清楚（5.1.4）。
+- 設備列表「即將到期」篩選靠 id 清單，範圍太大會被擋；若日後需要，再改成資料庫端的篩選函式。
+
+#### 5.1.9 建議耐用年數（e3，待使用者確認；確認前不套用）
+
+品類預設只在 `default_useful_life_years IS NULL` 時填入，**已填者（例如管理分類 01 的 3 年）一律不動**；套用清單寫在遷移的獨立區塊並記錄被填的品類 id（供 rollback 精準還原）。以下為依常見耐用年數的概略建議，**實際品類以 DEV 當下清單為準**（管理分類 07 設施的品類在第二批整併才新增，開工時查出完整清單再補）：
+
+| 管理分類 | 品類 | 建議年數 | 備註 |
+|---|---|---|---|
+| 01 電腦與電器 | 現況已有 3 年預設 | 不動 | 冰箱、收銀機、印表機實際壽命常超過 3 年，**需使用者決定是否另行調整這幾項**（不屬「只填空值」） |
+| 02 小型用具 | 藥盤、藥匙、收納盒、垃圾桶 | 3 | 釘書機、剪刀屬易耗小物，建議不設 |
+| 03 文具耗材、04 線材、06 鑰匙與章 | 全部 | 不設 | 耗材與易耗品不進年限看板 |
+| 05 活動用品 | 拱門 | 5 | 其餘不設 |
+| 07 設施 | 招牌 | 5 | 具體清單開工時補 |
+| 07 設施 | 空調 | 8 | 同上 |
+| 07 設施 | 櫃台 | 10 | 同上 |
+| 07 設施 | 裝修 | 5 | 同上 |
+
+#### 5.1.10 檔案擁有權（E）
+
+DB：`20261209100000_ga_p1e_due_board(.rollback).sql`、`scripts/apply-workspace-ga-p1e-due-board-dev.cjs`、`m9-sql/123_*`。程式：`lib/workspace/general-affairs/due-board.ts`、`due-board-rules.ts`；`vue-workspace/src/pages/ga/DueBoard.vue`、`components/ga/DueStatusDialog.vue`、`DueNoteDialog.vue`、`DueLifeDefaultsDialog.vue`、`vue-workspace/src/lib/ga-due-board.ts`；測試 `tests/unit/GAP1E/`、`tests/integration/GAP1E.*`、`tests/support/gap1e-fixtures.ts`。共用檔附加：`GaCenter.vue`（選單項）、`Equipment.vue`（年限到期日欄與篩選，只加）、`ItemMaster.vue`（一顆按鈕）、`assets.ts`（篩選參數，只加）、`router.ts`、`page-kinds.ts`、`nav.ts`、`workspace-pages.ts`、`workspace-page-meta.ts`、`access.ts`、`role-matrix.json`。
+
+---
+
+### 5.2 F 組：工單維修金額與轉請款（補丁 124）
+
+#### 5.2.1 決定摘要
+
+| 題號 | 定案 |
+|---|---|
+| wo1～wo8 | 沿用 4.2：報價與實際兩欄、多筆費用明細、保固內預設 0（勾選＋原因才可非 0）、維持四級（門市只能一般／緊急）、預計完工日與逾期標紅、同廠商＋同請款單位才合併、買受人沿用水電預設、門市看保固內外與預計完工日但不看金額與廠商 |
+| f1 | **門市確認完成或總務強制結案後（狀態 `COMPLETED`）才可請款** |
+| f2 | 實際金額高於報價：**必填一句原因**，不擋、不需核准 |
+| f3 | 領用庫存料件**不算**維修金額；維修金額只記對外費用（廠商工資、外購零件），領用料件只顯示數量 |
+| f4 | 門市選「緊急」必填原因；總務可調降並留紀錄 |
+| f5 | 上線前已完成的舊工單：可補填金額供統計，**不開放轉請款** |
+| f6 | 總務結案時沒填實際金額：不擋結案，列入「待補金額」提醒，補完才可轉請款；保固內預設 0 視為已填；明確「無對外費用」也視為已填 |
+
+#### 5.2.2 資料模型（遷移 `20261209110000_ga_p1f_work_order_cost.sql`）
+
+- **工單表是 `maintenance_requests`（無金額欄）**，新增欄位（加法）：`expected_done_date date`（預計完工日，總務受理後填）、`urgent_reason text`、`priority_changed_by／priority_changed_at`、`cost_claim_locked boolean NOT NULL DEFAULT false`（f5：舊工單不可請款）。
+  - 遷移時把「當下 `status='COMPLETED'`」的工單設 `cost_claim_locked = true`；若日後該工單被門市退回而離開 `COMPLETED`，觸發器清除旗標（重新完成視為新完成，可請款）。
+- **需求單**（`ga_service_requests`）新增 `priority text NOT NULL DEFAULT 'normal'`（CHECK 四級）與 `urgent_reason text`；`ga_ws_req_create` 帶入、`ga_ws_req_accept` 建立工單時帶入（`urgent_reason` 同步）。舊資料回填 `normal`。
+- 新表 `ga_work_order_cost_heads`（每張工單一列，懶建立）：`wo_id PK`、`actual_status`（`UNFILLED`／`FILLED`／`NO_COST`）、`over_quote_reason`、`warranty_charge boolean`（保固內仍收費）、`warranty_charge_reason`、`quote_total`、`actual_total`（彙總快取，觸發器維護）、審計欄位。
+- 新表 `ga_work_order_fees`（費用明細）：`id`、`wo_id`、`kind`（`QUOTE`／`ACTUAL`）、`line_no`、`vendor_id` 與廠商名稱快照、`item_name`、`amount_untaxed`、`tax_amount`、`amount_total`（皆 `numeric(14,0)`，CHECK `未稅＋稅額＝總額`、`總額 > 0`）、備註、審計欄位。**一筆費用整筆請款**（不做部分請款）。
+- 新表 `ga_work_order_cost_events`（只增不改，觸發器擋 UPDATE／DELETE）：`event_type`（`fee_add／fee_update／fee_delete／no_cost／over_quote_reason／warranty_charge／priority_change／expected_date／pay_link／pay_release／legacy_backfill`）、操作人、時間、metadata（金額與廠商只在這張表，**不得寫入需求單時間軸事件 `ga_rq_event` 的 metadata**）。
+- 新表 `ga_payment_request_wo_lines`（請款明細，比照 `ga_payment_request_bill_lines`）：`pr_id`、`line_no`、`fee_id`、`active`、`claim_total`、`wo_id`、`wo_no`、`store_id`、`vendor_id`、`item_name`，加上 C 組的 `usage_unit_type／usage_unit_id／usage_unit_label／usage_note／expense_category_id`；`UNIQUE (pr_id, line_no)`；**部分唯一索引 `(fee_id) WHERE active`**；`VOID` 時 `active=false`（比照水電帳單）。
+- **防重複與鎖定**：觸發器 `ga_wo_fee_lock_check`（擋改刪被 `PENDING_SIGN`／`SENT_TO_FINANCE`／`PAID` 請款單占用的費用）；函式 `ga_wo_fee_claimed(p_fee uuid)`（非 `VOID` 請款單占用的金額，語意與 `holdsQuota` 一致）。`ga_pay_po_claimed` 不動。
+  - 送簽與補完送回時：檢查每列 `claim_total = 費用目前 amount_total`（金額快照比對，比照水電），不符擋下並提示重新整理明細。
+- **保固內外三態**：函式 `ga_wo_warranty_state(p_wo uuid)` 回 `IN`（保固內）／`OUT`（保固外）／`UNKNOWN`（無法判斷）。以工單「提出日（台北日期）」對比工單所綁設備的 `warranty_end_date`（設備由 `ga_service_requests.equipment_id` 取得；舊式回報沒有設備、設備 `has_warranty` 為真但沒填日期、沒有保固資料者一律 `UNKNOWN`）。畫面 `UNKNOWN` 顯示「無法判斷」，**不可寫成「已過保」**。
+- **請款表約束（歸 F）**：`ga_payment_requests_source_check` 擴為 `('PURCHASE','UTILITY','WORK_ORDER')`；`ga_payment_requests_utility_check` 擴一個分支 `source='WORK_ORDER' AND bill_month IS NULL AND auto_mark_paid=false`；事件 type CHECK 整條重建並保留現有全部 13 種（見 5.0.3），必要時加 `wo_link`。**順序：先擴 CHECK、再建明細表與寫資料**。
+- 回填：既有工單 `priority` 不動；既有請款單與明細筆數、金額、額度占用不變（verify 核對）。
+- RLS：新表一律 `REVOKE ALL` 給 `anon`／`authenticated`，只開 SECURITY DEFINER RPC（資料庫層就擋，門市身分直接查表拿不到）。
+
+#### 5.2.3 RPC 與 API
+
+| 類別 | 函式 | 動作 |
+|---|---|---|
+| 金額（新） | `ga_ws_wo_fee_list／save／delete(p_wo, …)`、`ga_ws_wo_cost_set(p_wo, p_payload)`（標 `NO_COST`、超報價原因、保固內仍收費與原因） | `work_order_cost.manage`；寫事件；工單離開 `COMPLETED` 之外也可填報價 |
+| 舊工單補填（新） | `ga_ws_wo_cost_backfill(p_wo, …)` | `cost_claim_locked=true` 的舊工單可補金額、事件 `legacy_backfill`，不開放轉請款 |
+| 請款（新） | `ga_ws_wo_claimable_list(p_filters)`、`ga_ws_wo_payment_preview(p_fee_ids)`（依廠商＋買受人自動分組預覽）、`ga_ws_wo_payment_create(p_payload)`（每組一張請款單，沿用水電「自動依買受人拆單並預覽」） | `work_order_cost.view`＋`purchase_payment.manage` |
+| 需整函式替換（備份＋md5 守衛，鍵 `ga_p1f:`） | `ga_ws_wo_list／get／print／transition／create_legacy`、`ga_wo_row`、`ga_ws_req_create`、`ga_ws_req_accept`、`ga_ws_asset_maintenance_history`、`ga_ws_pay_request_create／get／list／action`、`ga_pay_apply_lines`、`ga_pay_check_live`、`ga_p1c_apply_dims／check_dimensions／snapshot_labels`（只加分支） | 一律以 DEV 最新 `pg_get_functiondef` 為基礎；其中 `ga_ws_req_create`、`ga_wo_row`、`ga_ws_asset_maintenance_history` 在第二批整併（`20261207140000_ga_b2_facility_merge`）與 S2 已被重新定義過，**不可用最早的 b4／b5 遷移當基礎** |
+
+- **成本遮罩（資料庫層）**：新函式 `ga_wo_cost_side(p_uid)`＝持有 `general_affairs.work_order_cost.view` 或 `.manage`（正式區 `has_permission` 語意），**獨立於 `ga_wo_ga_side`**（該函式只代表「總務端可看內部內容」，不可拿來決定金額）。門市與只有 `work_order.*` 權限的人，在 `ga_ws_wo_list`／`get`／`ga_wo_row`／`print`、時間軸事件、設備維修履歷（累計維修金額）、匯出、首頁清單頂端項目、需求單 API 都**不回金額與廠商欄位（連 key 都不存在）**；門市看得到「保固內／保固外／無法判斷」、預計完工日、請款以外的進度。
+  - 範圍清單（逐一測試）：`ga_ws_wo_list`、`ga_ws_wo_get`、`ga_wo_row`、`ga_ws_wo_print` 與列印元件、`ga_wo_event` 與 `ga_rq_event` metadata、`ga_ws_asset_maintenance_history`、需求單 `requests.ts` API、`work-orders.ts` API、工單匯出（若有）、首頁 `wo_*` 項目的 `top` 欄位、LINE／通知內文（本期不做 LINE）。
+- **維修累計金額**：`ga_ws_asset_maintenance_history` 加 `cumulative_cost`（只計已完成工單的 `ACTUAL` 費用，f3、f5 影響見 5.0.2），**只有 `work_order_cost.view` 者才回此鍵**。
+- **請款來源整合**：`ga_ws_pay_request_create／get／list／action` 與 `ga_pay_apply_lines`、`ga_pay_check_live` 增加 `WORK_ORDER` 分支（讀 `ga_payment_request_wo_lines`），其他來源邏輯不改；請款單列表、時間軸、列印（`PaymentRequestPrint.vue`）要能顯示工單請款（單號、廠商、使用單位、費用類別預設「維修」）。
+- **跨部門維修**：工單 `store_id` 為總部據點時，使用單位允許 `DEPARTMENT` 手選（沿用 C 組選項函式 `ga_ws_pay_usage_units`）。閉店門市工單仍可請款並標「已閉店」（D 組約定）。
+- API：`lib/workspace/general-affairs/work-order-costs.ts`（新檔；成本專用，不塞進 `work-orders.ts`）、`work-order-cost-rules.ts`（純函式：保固三態、金額驗證、超報價原因規則、可請款判斷、分組規則）；`work-orders.ts` 與 `requests.ts` 只改回傳遮罩；在 `router.ts` 附加 `work-order-costs` 路徑。`payment-request-rules.ts` 的 `defaultExpenseCategoryCode` 擴成含 `WORK_ORDER`（預設 `REPAIR` 維修）。
+- **急迫程度**：舊式回報 `ga_ws_wo_create_legacy` 的 `priority` 驗證加身分判斷（門市身分只能 `normal`／`urgent`，總務端四級）；`urgent` 一律必填 `urgent_reason`；總務調降（urgent→其他）寫 `priority_change` 事件。緊急置頂：`ga_ws_wo_list` 排序最前面加 `CASE WHEN priority='urgent' AND status<>'COMPLETED' THEN 0 ELSE 1 END`，已結案不置頂；四級在篩選、排序、列印（`work-order-rules.ts` 的 `WO_PRIORITIES`）逐處檢查。
+- **預計完工日與逾期**：`expected_done_date < ga_po_today() AND status <> 'COMPLETED'` 為逾期，工單中心標紅；不發 LINE。
+
+#### 5.2.4 畫面
+
+- 工單詳情（`WorkOrderDetail.vue`）加「維修費用」區塊（有 `work_order_cost.view` 才出現）：報價與實際兩個分頁、多筆明細（廠商、項目、未稅、稅額、總額）、合計、保固內外標籤（`保固內／保固外／無法判斷`）；實際高於報價出現「超過報價，請寫一句原因」；保固內預設 0，勾「保固內仍收費」才可填非 0並要原因；「無對外費用」按鈕；領用料件只列名稱與數量、不列金額；舊工單顯示「上線前完成，可補金額供統計，不可轉請款」。
+- 工單列表（`WorkOrderCenter.vue`）：加請款燈號欄（未請款／已進請款單／已付款／部分；多筆明細含部分）、「待補金額」篩選、預計完工日（逾期標紅）、緊急置頂標紅；門市端看不到金額、廠商與請款燈號。
+- 需求單送單畫面（門市）加「急迫程度」（一般／緊急）與緊急原因；總務受理與工單詳情可調整四級、填預計完工日。
+- 請款頁第三種來源「工單維修費」：新增獨立元件 `components/ga/WorkOrderPaymentEdit.vue`（選工單費用、依廠商＋請款單位分組預覽、每列選使用單位與費用類別、買受人預設帶門市預設買受人、找不到帶公司預設、可手改、送出後抬頭凍結），**不塞進 `PaymentRequestEdit.vue`**；`PaymentRequests.vue` 的「新增請款單」選單與來源篩選加一項。
+- 設備維修履歷（`AssetMaintenanceHistory.vue`）加「累計維修金額」（有權限者）。
+- 首頁待辦段落規格見 5.5。
+- 手機寬度可用；金額一律整數新台幣千分位顯示。
+
+#### 5.2.5 權限
+
+- 新增 `general_affairs.work_order_cost.view`（看工單維修金額與廠商）、`general_affairs.work_order_cost.manage`（填寫工單維修金額）；**不與 `asset_cost.view` 混用**。轉請款另需 `purchase_payment.manage`（建立請款單）。
+- 遷移補給：持有 `work_order.manage` 或 `purchase_payment.manage` 的角色（總務、請款承辦）補 view 與 manage；**不補** 店長、督導、只有 `work_order.view/update` 者。正式區補丁 124 附「套用時會被勾到的角色清單」唯讀查詢，讓使用者確認（比照 119）。
+- 正式區 `has_permission` 語意（不檢查 `roles.is_active`）要做等價測試。
+
+#### 5.2.6 測試與劇本
+
+- 單元 `tests/unit/GAP1F/`：保固三態（提出日對比、缺保固日、舊式回報）、金額 CHECK（未稅＋稅額＝總額）、超報價原因、保固內非 0 規則、可請款判斷（`COMPLETED`、非舊工單、有實際費用或 `NO_COST` 不可請、已被占用不可再請）、分組規則（廠商＋買受人）、急迫程度身分限制、sql 檔與回滾對稱、事件 CHECK 保留全部既有類型（掃 sql 比對 13 種）。
+- 整合 `GAP1F.work-order-cost.spec.ts`：**反向測試**（門市身分打每支 RPC 與 API 都拿不到金額與廠商，連 key 都沒有；直接以門市 JWT 查新表被拒）；督導與只有 `work_order.*` 的人同樣拿不到；總務與請款承辦拿得到；防重複（同一費用不能進兩張非作廢請款單，作廢後釋放，退回補件仍占用）；金額快照不符擋送簽；舊工單補金額可統計但轉請款被擋；結案未填金額不擋、進「待補金額」；請款單／明細／額度占用在遷移前後筆數與金額相等；第一批回歸（六狀態、使用單位、費用類別、成本遮罩、閉店帳單、首頁待請款）。
+- 劇本見 5.6。
+
+#### 5.2.7 風險
+
+- 請款明細原本只綁採購單、進貨單、發票，新來源要改守衛觸發器與額度防重複，屬跨模組大改：`ga_ws_pay_request_*` 與 `ga_pay_*` 共約 10 支函式要換，且 C 組的 40 個函式剛改過，**開工第一件事重新取 DEV 最新定義**並跑 `G45-pay`、`G46`、`GAAUTOPAY`、`GAP1C` 回歸。
+- 事件 type CHECK 漏保留 `prepay_refund`／`cancel_auto_pay` 會讓預付款與自動付款壞掉（5.0.3）。
+- 遮罩範圍很廣，任何一個漏掉就是旁門：用「遮罩點清單＋逐項測試」降低；時間軸 metadata 與列印最容易漏。
+- 保固內外只是提示：舊設備缺保固日會常顯示「無法判斷」，要在手冊說明。
+- 問卷 f1 與舊工單：上線當天所有已完成舊工單都是 `cost_claim_locked`，總務可能誤以為壞了——畫面要寫明原因。
+- 四級優先順序在篩選、排序、列印的現況要逐處檢查（`WO_PRIORITIES`）。
+- LINE 通知本期不做。
+
+#### 5.2.8 檔案擁有權（F）
+
+DB：`20261209110000_ga_p1f_work_order_cost(.rollback).sql`、`scripts/apply-workspace-ga-p1f-work-order-cost-dev.cjs`、`m9-sql/124_*`。程式：`lib/workspace/general-affairs/work-order-costs.ts`、`work-order-cost-rules.ts`（新檔）、`work-orders.ts`、`work-order-rules.ts`、`requests.ts`、`request-rules.ts`（遮罩與急迫程度）、`payment-requests.ts`、`payment-request-rules.ts`（只加 `WORK_ORDER` 來源與預設類別）；`vue-workspace/src/pages/ga/WorkOrderCenter.vue`、`Requests.vue`、`ReportCreate.vue`／`MyReports.vue`（急迫程度，只加）、`AssetMaintenanceHistory.vue`、`PaymentRequests.vue`（來源選單，只加）、`components/ga/WorkOrderPaymentEdit.vue`、`WorkOrderDetail.vue`、`WorkOrderPrint.vue`、`WorkOrderSheet.vue`、`WorkOrderCreate.vue`；`vue-workspace/src/lib/ga-work-orders.ts`、`ga-payments.ts`（只加來源）；測試 `tests/unit/GAP1F/`、`tests/integration/GAP1F.*`、`tests/support/gap1f-fixtures.ts`。共用檔附加：`access.ts`、`role-matrix.json`、`router.ts`。**`PaymentRequestEdit.vue` F 不碰。**
+
+---
+
+### 5.3 G 組：採購直送門市／部門確認收貨與代確認（補丁 125）
+
+#### 5.3.1 決定摘要
+
+| 題號 | 定案 |
+|---|---|
+| po1～po7 | 沿用 4.3：單頭有預設出貨對象、品項可覆蓋；先建卡標待確認；請款不擋只提醒；每次到貨一筆、可批次確認；工作天依組織年曆；最小版確認（確認收貨／回報異常）、系統內待辦不發 LINE；部門由主管確認並可指定代理人或收貨人 |
+| p1 | 待門市確認期間，這批新卡**只能列印貼標籤**；轉移、報廢、盤點、需求單出庫全擋（每一處都要守衛與測試） |
+| p2 | **不追溯**：上線前已建好的舊卡一律視為已確認，不進待辦，只管新單 |
+| p3 | 確認收貨只有該門市名單內的店長身分（含代理店長）；督導、區經理不能代按，需要時走總務代確認 |
+| p4 | 回報異常：卡標為「異常保留」，**暫停 5 工作天倒數**，總務處理完再放行或退貨；不自動改驗入數量 |
+| p5 | 5 工作天從總務登錄到貨日的**次一個工作天起算**，第 5 個工作天結束後才可代確認；總務手動按、系統不自動代確認；分批到貨每筆各算 |
+| p6 | 店長首頁待辦顯示「待收貨 N 筆」並有手機可用清單頁（只給單號、品名、數量、到貨日、剩餘工作天，**不顯示金額與廠商**）；已閉店門市的待收貨不排進店長待辦，只由總務代確認 |
+
+#### 5.3.2 資料模型（遷移 `20261209120000_ga_p1g_direct_receive.sql`）
+
+- **出貨對象欄位**：`ga_purchase_orders` 與 `ga_purchase_order_items` 各加 `dest_type`（`WAREHOUSE`／`STORE`／`DEPARTMENT`）、`dest_store_id`、`dest_unit_id`（`organization_units.id`）。單頭預設 `WAREHOUSE`；**品項 `dest_type` 為 NULL＝沿用單頭**。舊直送品項（`DIRECT_ASSET`＋`target_store_id`）回填 `dest_type='STORE'`、`dest_store_id=target_store_id`；`fulfil_mode`、`target_store_id` 舊欄位保留相容。
+- **既有 CHECK 會擋部門對象**：`ga_purchase_order_items_direct_store_check` 規定 `DIRECT_ASSET` 必須有 `target_store_id`，要放寬為「有 `target_store_id` 或有 `dest_unit_id`（`DEPARTMENT`）」（加法放寬，舊資料不受影響）。舊版 Next 若讀 `target_store_id`，部門對象為 NULL，**舊版不支援部門對象**（回報註明）。
+- **確認表** `ga_po_delivery_confirmations`：`id`、`po_id`、`receipt_id`（到貨批次）、`dest_type`、`dest_store_id`、`dest_unit_id`、`status`（`PENDING`／`CONFIRMED`／`REPORTED`／`PROXY_CONFIRMED`）、`arrived_on date`（總務登錄到貨日）、`due_on date`（第 5 個工作天，登錄時算好；`REPORTED` 期間凍結）、`confirmed_by／confirmed_at／confirm_note`、`report_text／reported_by／reported_at`、`proxy_by／proxy_at／proxy_reason`、`released_at／released_by／release_action`（異常處理結果 `RELEASE`／`RETURN`）、審計欄位。每次到貨每個對象一筆（po1、po4）。
+- **設備卡掛勾**：`ga_equipment.confirm_id uuid`（指向確認表；**遷移最後呼叫 `ga_equipment_sync_select_grants()`**）。待確認卡暫掛 `IN_STOCK`；確認後轉 `ACTIVE`、`confirm_id` 保留供追溯。**不在 `ga_equipment.status` 加新值**。「待確認」判斷函式 `ga_card_pending_confirm(p_equipment_id uuid)`＝其 `confirm_id` 指向的確認表狀態為 `PENDING` 或 `REPORTED`。
+- **舊卡視為已確認（p2）**：舊卡 `confirm_id` 為 NULL＝已確認；遷移不補任何列。
+- **組織收貨人**：`organization_manager_assignments.manager_role` 的 CHECK（現為 `manager／deputy_manager／acting_manager`）新增 `receiver`；組織維護走 RPC（operation `managers`，現有函式內也寫死這三種，要同步換 `workspace_organization_mutate` 內的驗證）。部門確認人順序：**主管或副主管 → 代理人或收貨人 → 總務代確認**（沒指定回到主管；都沒有才走總務代確認）。
+  - **開工前必查**：`manager_role` 有哪些讀取點把「有 assignment」當成「是主管」（已知：`access.ts`、`pickers.ts`、`navigation.ts`、`app/api/organization/units`、`app/api/workspace/organization`、`OrgChartNode.vue`、`DepartmentDetail.vue`）。凡語意是「主管」的查詢要明確 `manager_role IN ('manager','deputy_manager','acting_manager')`，否則收貨人會被誤當主管。若查出會影響簽核或權限判斷且不易收斂，**改用獨立小表 `ga_dept_receivers(unit_id, user_id, …)`**（總務領域內），並在回報說明取捨。
+- **工作天函式** `ga_workdays_between(p_from date, p_to date)` 與 `ga_add_workdays(p_from date, p_n integer)`：週一至週五，扣除 `organization_calendar_holidays` 中「已發布」匯入（`organization_calendar_holiday_imports.status='published'`）的 `national_holiday`、`substitute_holiday`；`makeup_workday`（補班日）算上班（含週六日）。該年度沒有已發布匯入時，退回只扣週六日並回傳 `calendar_missing` 旗標（畫面提醒；**上線前提醒總務匯入 2027 年假日**）。到期日 `due_on`＝到貨日次一個工作天起算的第 5 個工作天（當天結束後才可代確認，即 `ga_po_today() > due_on` 才可）。
+- 異常暫停（p4）：`REPORTED` 期間 `due_on` 不倒數、不可代確認；總務處理後「放行」（轉為 `PENDING` 並**重新計算 `due_on`** 為放行日次一工作天起算 5 工作天）或「退貨」（卡報廢草稿流程沿用現行既有退貨與更正驗入做法，不新增）。
+- RLS：確認表只開 SECURITY DEFINER RPC；店長端回傳欄位不含 `unit_price`、廠商（成本遮罩 4 約定）。
+
+#### 5.3.3 RPC 與 API
+
+| 類別 | 函式 | 動作 |
+|---|---|---|
+| 新增 | `ga_ws_po_confirm_list(p_filters)`（總務端全部、店長端自己門市、部門確認人自己部門）、`ga_ws_po_confirm(p_ids uuid[], p_note)`（可批次勾選，逐筆各自成敗）、`ga_ws_po_confirm_report(p_id, p_text)`（說明必填）、`ga_ws_po_confirm_proxy(p_ids, p_reason)`（總務代確認，原因必填，條件：超過 `due_on` 且非 `REPORTED`）、`ga_ws_po_confirm_release(p_id, p_action, p_note)`（總務處理異常） | 確認：店長名單身分（`store_managers`，開工核對該表是否混入督導或區經理，必要時另判角色）或部門確認人；代確認與放行：`purchase_review.manage`（沿用現行驗入權限，**不新增權限碼**） |
+| 新增 | `ga_ws_home_receive_count()`（店長首頁「待收貨 N 筆」，閉店門市不計） | 店長名單身分 |
+| 整函式替換（備份＋md5 守衛，鍵 `ga_p1g:`） | `ga_ws_po_receive`（**保留 `ga_ib1_receive_ext` 掛勾**）、`ga_po_make_card`（現在只收門市，要支援部門對象與確認旗標）、`ga_po_items_apply`、`ga_po_check_ready`、`ga_po_data`、`ga_po_receipt_data`；組織的 `workspace_organization_mutate`（收貨人角色驗證）；`ga_ws_req_card_issue` 與需求單出庫相關函式（待確認卡不得被選） | 以 DEV 最新定義為基礎；`ga_ws_po_receive` 已在 S2、B2 重新定義過，不可用早期遷移 |
+| 守衛（p1） | `ga_assert_card_confirmed(p_ids uuid[], p_action text)`：待確認卡拒絕「轉移、報廢、盤點核准、需求單選卡出庫、交接」，回 409 `CARD_PENDING_CONFIRM`（白話：「這批設備還在等門市確認收貨，確認後才能使用」）；**只允許列印貼標籤** | **守衛優先放在動作資料表的 BEFORE INSERT／UPDATE 觸發器**（候選：`ga_asset_transfers`、`ga_equipment_scrap_orders`、`ga_card_issue_items`、`ga_stocktake_items`、`ga_handover_items`／`ga_custody_handover_items`，開工逐一核對實際表名與欄位），一處守衛涵蓋所有 RPC 路徑；RPC 內再補友善錯誤訊息。每一處守衛各一個測試 |
+
+- API：`lib/workspace/general-affairs/po-delivery.ts`（新檔）、`po-delivery-rules.ts`（純函式：確認人身分判斷、狀態機、`due_on` 計算呼叫、剩餘工作天、守衛動作清單）、`workdays-rules.ts`（TS 鏡像並與 SQL 比對）；`purchase-orders.ts` 與 `po-card.ts` 附加對象欄位；在 `router.ts` 附加 `po-delivery` 路徑。
+- **閉店門市**：待收貨不排進店長待辦（`ga_ws_home_receive_count` 排除 `stores.is_active=false`），只有總務清單可見並代確認。
+
+#### 5.3.4 畫面
+
+- 採購單編輯（`PurchaseOrderEdit.vue`，只在自己段落附加）：單頭「預設出貨對象」（總部倉庫／總部部門／指定門市），品項「覆蓋出貨對象」；選部門時顯示該部門的確認人（主管、代理人／收貨人），沒有人時提示「會走總務代確認」。
+- 驗入（`PoReceiptDialog.vue`）：登錄到貨時預覽「將建立 N 筆待確認、各自到期日」；`calendar_missing` 時提醒「該年度假日尚未匯入，目前只扣週六日」。
+- **總務端**：新頁 `PoDeliveryConfirmations.vue`「待門市確認」清單（狀態、對象、到貨日、剩餘工作天、異常保留標示）、「總務代確認（原因必填）」「處理異常（放行／退貨）」；採購單詳情顯示各批確認狀態。
+- **店長端**：店長首頁待辦「待收貨 N 筆」→ 手機可用的 `PoReceiveList.vue`（單號、品名、數量、到貨日、剩餘工作天，可勾選多筆批次「確認收貨」＋備註，或單筆「回報異常」必填說明；**不顯示金額與廠商**）。總務代確認後門市端顯示「總務代確認」。
+- 請款頁（`PaymentRequestEdit.vue`）：**G 只加一段提醒條**「這張請款單包含門市尚未確認收貨的採購」，**不擋送簽**（po3）；提醒條條件由 `ga_pay_request_json` 之外的獨立函式 `ga_pay_po_unconfirmed(p_pr uuid)` 提供，不改請款函式（避免與 F 衝突）；不寫狀態字串。
+- 貼標籤：待確認卡在標籤頁仍可印（p1），並標示「待門市確認」。
+
+#### 5.3.5 權限
+
+- **不新增權限碼**。確認收貨：以名單身分判斷（店長：`store_managers`；部門：組織主管或收貨人指派），仍需入口開關 `service_center.access`；代確認、放行異常、看全部待確認清單：`general_affairs.purchase_review.manage`（看：`purchase_review.view`）。
+- 上線前提醒：店長要看到「待收貨」必須已勾 `service_center.access`（正式區目前都不勾，見記憶 `ga-center-master-switch`），並列入補丁 125 的 README 段落。
+
+#### 5.3.6 測試與劇本
+
+- 單元 `tests/unit/GAP1G/`：工作天（跨年、補班週六、假日遇週末、補假、未匯入退回週六日並回旗標、到貨日當天不算）、`due_on` 計算與異常暫停與放行重算、確認人身分判斷（店長含代理店長、督導與區經理不可、部門主管→代理人→總務代確認）、狀態機、守衛動作清單、sql 檔與回滾對稱。
+- 整合 `GAP1G.direct-receive.spec.ts`：登錄到貨建待確認卡（暫掛 `IN_STOCK`）；店長確認後轉 `ACTIVE`；回報異常後暫停倒數、總務放行再倒數；超過 5 工作天總務代確認（原因必填、操作紀錄、門市端顯示「總務代確認」）、未超過被擋；督導與區經理按確認被擋；**待確認卡對轉移、報廢、盤點核准、需求單選卡出庫、交接逐一被擋，只有列印貼標籤可用**；舊卡（`confirm_id` 為 NULL）不受影響；閉店門市待收貨不進店長待辦；店長端回傳不含 `unit_price` 與廠商；批次確認含失敗略過；請款含未確認採購時只提醒不擋；部門對象建卡（`use_department_id`）；`has_permission` 正式區語意等價。
+- **必須重跑第一、二批既有測試**：GAB2（`GAB2.po-receive-card`、`card-issue`、`req-card-issue`）、GAIMA、G25、G26、G16、GAC2、`M9-GAJ` 印表機劇本（總部庫存再配發不受影響）、GAP1A～GAP1D。
+- 劇本見 5.6。
+
+#### 5.3.7 風險
+
+- 驗入即建卡流程已上線並有大量測試（GAB2、GAIMA 系列）：`ga_ws_po_receive`／`ga_po_make_card` 改動最容易回歸，保留 `ga_ib1_receive_ext` 掛勾，總部倉庫的單必須與現行行為逐筆相同。
+- 守衛要覆蓋所有動作路徑，用資料表觸發器可降低漏守衛的機率，但要確認觸發器錯誤能被各 RPC 轉成友善訊息，不變成 500。
+- `manager_role` 新增 `receiver` 可能被其他程式誤當主管（5.3.2 必查項）；備案是獨立小表。
+- 組織年曆每年要有人匯入並發布；未匯入時只扣週六日會讓倒數偏短，畫面與補丁說明要提醒（上線前匯入 2027 年）。
+- `store_managers` 若混有督導或區經理（管多間店），必須另判，否則違反 p3。
+- 設備卡新增欄位必須同步授權（`ga_equipment_sync_select_grants()`），否則 PostgREST 讀取報錯。
+- 與 F 共用請款相關檔案：G 只加提醒條與獨立函式，不碰請款函式。
+
+#### 5.3.8 檔案擁有權（G）
+
+DB：`20261209120000_ga_p1g_direct_receive(.rollback).sql`、`scripts/apply-workspace-ga-p1g-direct-receive-dev.cjs`、`m9-sql/125_*`。程式：`lib/workspace/general-affairs/po-delivery.ts`、`po-delivery-rules.ts`、`workdays-rules.ts`（新檔）、`purchase-orders.ts`、`purchase-order-rules.ts`、`po-card.ts`、`po-card-rules.ts`、`purchase-receipt-rules.ts`（對象欄位與守衛，B 組已改過，先重讀再改）、`stocktakes.ts`／`transfers.ts`／`equipment-scraps.ts`（只加友善訊息，不改邏輯）；`vue-workspace/src/pages/ga/PoDeliveryConfirmations.vue`、`PoReceiveList.vue`、`PurchaseOrderEdit.vue`（出貨對象段落，只加）、`PaymentRequestEdit.vue`（**只加提醒條一段**）、`components/ga/PoReceiptDialog.vue`、`PoDetailDialog.vue`（確認狀態，請款狀態字串用 C 常數）；`vue-workspace/src/pages/Organization.vue`、`DepartmentDetail.vue`（收貨人指派，只加）；`vue-workspace/src/lib/ga-purchase.ts`、`ga-po-delivery.ts`（新）；測試 `tests/unit/GAP1G/`、`tests/integration/GAP1G.*`、`tests/support/gap1g-fixtures.ts`。共用檔附加：`GaCenter.vue`（店長首頁待辦入口與選單）、`access.ts`、`role-matrix.json`、`router.ts`、`page-kinds.ts`、`nav.ts`、`workspace-pages.ts`、`workspace-page-meta.ts`。
+
+---
+
+### 5.4 檔案擁有權總表與跨組重疊點
+
+| 檔案／物件 | 擁有者 | 其他組怎麼做 |
+|---|---|---|
+| `ga_payment_requests_source_check`、`ga_payment_requests_utility_check`、`ga_payment_request_events_type_check` | **F** | G 需要新事件類型向 F 提出 |
+| `ga_p1c_apply_dims／check_dimensions／snapshot_labels` | F（只附加分支） | E、G 不碰 |
+| `ga_ws_pay_request_create／get／list／action`、`ga_pay_apply_lines`、`ga_pay_check_live` | F（第二批唯一替換者） | G 的未確認提醒走獨立函式 `ga_pay_po_unconfirmed` |
+| `ga_ws_po_receive`、`ga_po_make_card`、`ga_po_items_apply`、`ga_po_check_ready`、`ga_po_data`、`ga_po_receipt_data` | **G** | F、E 不碰 |
+| `ga_ws_req_create`、`ga_ws_req_accept`、`ga_wo_row`、`ga_ws_wo_*`、`ga_ws_asset_maintenance_history` | **F** | E、G 不碰 |
+| `ga_hm_counts`、`ga_ws_home_summary` | **首頁整合階段**（三組都不碰） | 見 5.5 |
+| `ga_vd_contract_due` | 無人修改（新增並列函式 `ga_vd_contract_due_within`，E 擁有） | — |
+| `PaymentRequestEdit.vue` | 原 C；**G 只加一段提醒條**；F 不碰（用獨立元件） | 都用 `payment-request-rules.ts` 常數 |
+| `PaymentRequests.vue` | 原 C；F 只加來源選單與篩選項 | |
+| `PurchaseOrderEdit.vue`、`PoReceiptDialog.vue`、`PoDetailDialog.vue` | B（已完成）；G 只在自己段落附加 | 先重讀再改，Edit 失敗再重讀 |
+| `Equipment.vue`、`assets.ts` | A（已完成）；E 只加年限欄與篩選參數 | 跑 GAP1A 回歸 |
+| `ItemMaster.vue`、`AssetWarranties.vue` | 原擁有者；E 各只加一顆按鈕／一行說明 | |
+| `GaCenter.vue`、`Organization.vue`、`DepartmentDetail.vue`、`home-rules.ts`、`access.ts`、`role-matrix.json`、`nav.ts`、`router.ts`、`page-kinds.ts`、`workspace-pages.ts`、`workspace-page-meta.ts` | 共用 | 三組只在自己段落附加（3.2）；`home-rules.ts` 本階段三組都不改，由首頁整合統一 |
+| `m9-sql/README.md`、`99-106_precheck.readonly.sql` | 共用 | 各組在檔尾附加「123（E 組）」「124（F 組）」「125（G 組）」段落 |
+| 手冊（`docs/vue-workspace/manuals/ga-stocktake/**`） | 共用 | 見 5.7 |
+
+**權限碼登記位置**（E、F 各自新增，G 不新增）：遷移 INSERT `permissions`（`module/feature/code/action/description`，比照 119）、`lib/workspace/general-affairs/access.ts`（比照 `assetCostView`）、權限勾選頁與角色說明頁、`tests/fixtures/role-matrix.json`（有 `admin` 等角色清單的各處附加，比照 `asset_cost.view`）。
+
+### 5.5 共用函式合版順序與首頁摘要規格（給首頁整合階段）
+
+- 順序固定 **E → F → G**：首頁整合階段取 DEV 當下 `pg_get_functiondef`（含 `/* GAP1C */` 版）為基礎，一次替換 `ga_hm_counts` 與 `ga_ws_home_summary`，依序疊加三組段落，**不得分三次各自替換**。備份鍵用 `ga_p1h:`（首頁整合），md5 守衛同時接受第一批的現行值。
+- 等價測試（必做）：第一批已落地的 `pay_unclaimed`、`pay_submitted`、`pay_stale_draft`、`wo_store_rejected`、`open_work_orders` 計數與 `top` 不變；`contract_due` 鍵與徽章不變。
+- **E 段落**：`due_contract`、`due_warranty`、`due_life` 三項取代首頁的 `contract_due` 項目（細節見 5.1.6）。
+- **F 段落**（需 `work_order_cost.view`＋對應來源權限才出現，門市身分不出現）：
+  - `wo_overdue`「逾期未完工工單」：`expected_done_date < ga_po_today() AND status <> 'COMPLETED'`；有 `work_order.manage` 或 `work_order.update` 者可見；點進工單中心帶 `attention=overdue`。
+  - `wo_cost_missing`「待補金額工單」：`COMPLETED`、非 `cost_claim_locked`、`actual_status='UNFILLED'`（保固內預設 0 與 `NO_COST` 不算）；需 `work_order_cost.manage`。
+  - `wo_pay_pending`「待轉請款工單」：`COMPLETED`、非舊工單、有 `ACTUAL` 費用且未被非 `VOID` 請款單占滿；需 `work_order_cost.view` 與 `purchase_payment.manage`。
+  - `home-rules.ts` 加三鍵與 `WORK_ORDER_ATTENTION` 擴充；工單中心篩選 `attention` 擴充 `overdue`（現只接受 `store_rejected`）。
+- **G 段落**：
+  - 店長首頁：`store_receive`「待收貨」＝ `ga_ws_home_receive_count()`（該店長名單內、`PENDING` 且非閉店門市）；現行 `ga_ws_home_summary` 是權限驅動、沒有店長專屬段落，要新增**名單身分判斷**路徑（比照 `store_wait`）。
+  - 總務首頁：`receive_proxy_due`「可代確認」＝ `PENDING` 且 `ga_po_today() > due_on`；`receive_reported`「異常保留待處理」＝ `REPORTED`；需 `purchase_review.manage`。
+- 每項回傳格式同現有：`{ key, label, menu, count, top }`，`top` 取最近 5 筆，**F、G 的 `top` 不得含金額與廠商**。
+
+### 5.6 驗收劇本大綱（多角色走到結案；逐條先與使用者討論後再實作）
+
+共通：三組各自劇本檔在各組整合測試內；最後整合劇本 `tests/e2e/GAP1.phase1-batch2-journey.e2e.spec.ts`＋**第一批回歸**（`GAP1.phase1-batch1-journey` 全條重跑）。角色用 `gap1e_／gap1f_／gap1g_` 前綴（5.0.1），資料前綴 `GAP1E-／GAP1F-／GAP1G-`，結束只清自己的資料；其他組同時在 DEV 跑，整合測試失敗先單獨重跑一次再判斷；正式區劇本需另行授權，本批只在 DEV。
+
+**E：到期提醒**
+1. 準備：總務（`gap1e_ga`）建一筆 20 天後到期的廠商合約、一台 25 天後保固到期的設備、一台取得日加耐用年數剛好 60 天後到期的設備、一台已退役設備、一台只有年限沒有取得日的設備。
+2. 總務開看板：三個來源各看到對應項目（已退役者不在）；年限來源頂端「未設年限」含缺取得日那台並標明缺哪欄；首頁三格數字與看板一致，合約格與舊算法一致。
+3. 店長（`gap1e_store`）：只看到自己門市設備的保固與年限、看不到廠商合約；留備註成功；按標完成被 403。
+4. 總務勾選多筆批次標「處理中」→「已完成」；標一筆「不需處理」不填原因被擋、填原因成功；已完成者從看板消失、首頁數字下降。
+5. 總務把已完成的合約續約（改到期日）→ 看板重新出現一筆；匯出清冊 Excel：欄位符合 due7、不含任何金額欄、有「未設年限」工作表。
+6. 督導（`gap1e_sup`，唯讀）：看得到、不能標；結束清除。
+
+**F：工單金額轉請款（含反向劇本）**
+1. 店長送需求單選「緊急」不寫原因被擋、寫原因成功；總務受理，調降為「高」並留紀錄；填預計完工日；工單中心置頂標紅（調降後不再標紅）。
+2. 總務填報價（廠商＋項目＋含稅別）、完工後填實際金額高於報價 → 被要求寫原因；門市確認完成（狀態 `COMPLETED`）。
+3. 請款承辦（`gap1f_acct`）開「工單維修費」請款：選多張工單費用 → 預覽依廠商＋買受人自動分組 → 每列選使用單位與費用類別（預設「維修」）→ 建立草稿 → 送簽 → 送財會 → 會計標已付款；工單燈號依序變「已進請款單」「已付款」，設備維修履歷累計金額更新。
+4. 防重複：同一費用再選被擋；另一張請款單作廢後釋放；退回補件期間仍占用；退回補件後改了費用金額，補完送回被「金額不符」擋下並要求重新整理。
+5. 舊工單（上線前完成）補填金額：統計累計金額增加，但轉請款被擋；總務結案一張沒填金額的工單 → 不擋、出現在「待補金額」；補完才可轉請款。
+6. 保固：保固內工單金額預設 0，填非 0 未勾「仍收費」被擋；舊式回報無設備的工單顯示「無法判斷」。
+7. **反向劇本（門市看不到金額與廠商）**：店長（`gap1f_store`）、督導、只有 `work_order.view/update` 的人，打工單列表／詳情／列印／時間軸／設備維修履歷／需求單 API／匯出，全部沒有金額與廠商欄位（連 key 都沒有）；直接以其 JWT 查新表被拒；請款承辦與總務拿得到。
+8. 閉店門市的工單仍可請款並標「已閉店」；結束清除；跑第一批回歸（六狀態、使用單位、成本遮罩、閉店帳單、首頁待請款數字）。
+
+**G：直送確認**
+1. 總務（`gap1g_ga`）建採購單：單頭預設「指定門市」，其中一個品項覆蓋為「總部部門」，下訂。
+2. 總務登錄到貨（分兩次到貨）：建出兩批待確認卡（暫掛 `IN_STOCK`），各自到期日；待確認卡嘗試轉移、報廢、盤點核准、需求單選卡出庫全被擋，只有列印貼標籤可用。
+3. 店長（`gap1g_store`）首頁看到「待收貨 N 筆」→ 手機清單（無金額與廠商）→ 批次勾選確認收貨；卡轉為使用中。督導與區經理嘗試確認被擋。
+4. 另一批店長「回報異常」（必填說明）→ 卡「異常保留」、倒數暫停；總務處理異常後放行（重新倒數）。
+5. 部門品項：部門主管（或組織設定的代理人／收貨人）確認；沒指定代理人時回到主管；再讓一批超過第 5 個工作天（用資料調整到貨日）→ 總務代確認（原因必填）→ 門市端顯示「總務代確認」；未超過者代確認被擋。
+6. 請款含未確認採購時顯示提醒但可送簽；閉店門市的待收貨不進店長待辦、總務可代確認；舊卡（上線前建立）不進待辦。
+7. 結案：所有確認完成、採購單結案；結束清除；重跑 GAB2、GAIMA、G25、G26、G16、GAC2、印表機劇本與第一批回歸。
+
+**整合劇本**：總務建採購單直送門市→登錄到貨→店長確認→（設備保固在看板出現，總務標處理中）→該設備報修工單→金額與請款走完→付款；全程介面看不到舊用語、第一批功能（六狀態、成本遮罩、使用單位）不受影響。
+
+### 5.7 手冊與教學
+
+- 沿用記憶規則：**每個流程只放一個範例，不同對象（水／電、各門市）不重複整套截圖，文字帶過差異**；各組只在手冊自己章節附加文字，**截圖與 PDF 最後由主迴圈統一重拍**（避免三組反覆重拍）。
+- 總務版手冊（`docs/vue-workspace/manuals/ga-stocktake/ga/index.html`，目前章節到 18「正式區上線時的權限設定」）在第 18 章之後新增，不重排既有章節：
+  - **19 到期提醒與耐用年限**（E）：範例＝一台設備保固 60 天後到期的完整處理（看板→標處理中→已完成）；文字帶過合約與年限來源、批次標示、備註、未設年限清單、清冊匯出、品類預設耐用年數。
+  - **20 工單維修金額與轉請款**（F）：範例＝一張工單從填報價、實際金額（含超報價原因）、門市確認到轉成請款單送簽；文字帶過保固內外、舊工單補填、待補金額、急迫程度與緊急置頂、預計完工日。
+  - **21 採購直送門市確認收貨**（G）：範例＝一張直送門市的採購單從登錄到貨到店長確認；文字帶過部門與代理人、回報異常、5 工作天代確認、年曆匯入提醒。
+  - 第 18 章的權限設定補三行：新權限 `due_board.view／manage`、`work_order_cost.view／manage`，以及「店長需勾入口開關才看得到待收貨」。
+- 店長手機說明（`store/index.html`）：加「確認收貨」一個範例（含回報異常一句話）。人資主管版手冊：只加一行說明到期提醒唯讀可看。
+- 各手冊章節同步更新目錄；PDF 由重拍腳本（`scripts/manuals/ga-stocktake`）統一產出。
+
+### 5.8 開工前必查清單（各組第一件事）
+
+1. 重取 DEV 最新 `pg_get_functiondef`（尤其 `ga_ws_req_create`、`ga_wo_row`、`ga_ws_asset_maintenance_history`、`ga_ws_po_receive`、`ga_po_make_card` 在整併第二批與 S2 之後已不同於最早遷移）；用 `/* GAP1C */` 版當基礎。
+2. 確認 `m9-sql` 最大號仍是 122、`supabase/workspace-dev` 最大時間戳仍是 `20261208130000`，再用自己的號碼。
+3. 查 `role-matrix.json` 與 `roles` 表避免角色代碼撞名（5.0.1）。
+4. E：確認 `ga_equipment.deleted_at`、現行索引與 DEV 品類清單（含管理分類 07）；F：確認 `ga_service_requests.equipment_id`、舊式回報建立路徑；G：確認 `store_managers` 內容、`organization_manager_assignments` 的讀取點、各動作資料表實際名稱、DEV 是否已匯入 2027 年假日。
+5. 不連正式區、不讀 `.env.m9-prod.local`；正式區補丁只寫不套。
+
+---
+
+## 6. 附：問卷 48 題回答對照（全部照建議；第二批 21 題見 `ga-phase1b-survey-decisions.md`）
 
 | 組 | 題號與選項 |
 |---|---|

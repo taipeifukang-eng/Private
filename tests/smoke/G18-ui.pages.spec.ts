@@ -117,7 +117,7 @@ test('G18.smoke 門市店長（回報＋查看自己門市）：能開工單中�
     await expect(page.getByTestId('act-store-confirm').locator('visible=true')).toBeVisible();
     await expect(page.getByTestId('act-unresolved').locator('visible=true')).toBeVisible();
     for (const id of ['wo-assignee', 'wo-parts-block', 'act-force-close', 'act-progress', 'act-issue-part', 'act-delete']) await expect(page.getByTestId(id).locator('visible=true'), id).toHaveCount(0);
-    await expect(page.getByTestId('wo-readonly').locator('visible=true')).toBeVisible();
+    await expect(page.getByTestId('wo-readonly').locator('visible=true')).toHaveCount(0); // 店長只看自己門市，不顯示唯讀橫幅
     expect(await noPageOverflow(page)).toBe(true);
     expect(errors).toEqual([]);
     const body = await page.evaluate(async (u) => (await (await fetch(u)).text()), `${API}/work-orders/${woIds.confirm}`);

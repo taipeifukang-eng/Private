@@ -1,0 +1,4 @@
+-- 補丁 149 還原：刪除補上的主檔
+BEGIN;
+DELETE FROM public.store_employees WHERE id='14900000-0000-4000-8000-000000001509';
+COMMIT;

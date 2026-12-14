@@ -69,6 +69,13 @@ export function selectableCompanies(rows: BuyerCompany[], currentId?: string | n
   return rows.filter((r) => r.is_active || (!!currentId && r.id === currentId));
 }
 
+/** 買受人下拉的第一個空值選項文字：有預設公司就說沿用它；沒有預設公司時說明空值會沿用請款設定的抬頭（空值送出為 null）。 */
+export function buyerBlankLabel(rows: BuyerCompany[]): string {
+  const d = defaultCompany(rows);
+  if (d) return `（沿用預設公司：${d.name}）`;
+  return rows.some((r) => r.is_active) ? "（未指定，沿用請款設定的抬頭）" : "（沿用請款設定的抬頭）";
+}
+
 /** 請款單列印與詳情的抬頭：送出後用快照；草稿用所選公司；都沒有再用設定值（舊單 fallback，行為同改版前）。 */
 export function resolveBuyer(input: {
   snapshot?: { title?: string | null; tax_id?: string | null } | null;

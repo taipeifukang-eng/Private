@@ -139,6 +139,11 @@ export const WORKSPACE_PAGE_META: Record<WorkTabKind, PageMeta> = {
   "ga-handover-sign": meta("點收簽名", ["gaHandoverSign"]),
   "ga-custody-handovers": meta("人員設備交接單", ["gaHandoverRead"]),
   "ga-custody-holding": meta("總務暫管清單", ["gaHandoverRead"]),
+  // 第二批 E 組：到期提醒看板
+  "ga-due-board": meta("到期提醒", ["gaDueBoard"]),
+  // 第二批 G：採購直送門市／部門確認收貨
+  "ga-po-delivery": meta("待門市確認", ["gaPoDelivery"]),
+  "ga-po-receive": meta("待收貨", ["gaPoReceive"]),
   // 第 5 批 G18／G19：工單中心與跨部門維修頁（總務組）。
   "ga-work-orders": meta("工單中心", ["gaWorkOrders"]),
   "cross-dept-maintenance": meta("總務組維修", ["gaCrossDeptMaintenance"]),

@@ -23,6 +23,7 @@ const vendorEntry = computed(() => VENDOR_KINDS.map((k) => ported.value.find((i)
 const hasLegacy = computed(() => flat((session.data?.gaNavigation || []).flatMap((g) => g.items)).some((i) => !i.kind && !i.children?.length));
 
 const summary = ref<HomeSummary | null>(null);
+// 第二批首頁整合：到期提醒三格、工單三項、收貨確認三項（待收貨、可代確認、異常保留）都由 ga_ws_home_summary 一併回傳，與徽章同一組數字。
 const loading = ref(false);
 const error = ref("");
 const latest = useLatest();
@@ -47,7 +48,9 @@ const onChanged = () => { clearTimeout(soon); soon = setTimeout(() => void load(
 onMounted(() => { void load(); window.addEventListener("ga-data-changed", onChanged); });
 onBeforeUnmount(() => { clearTimeout(soon); window.removeEventListener("ga-data-changed", onChanged); });
 useRefreshOnActivate(props.tab, load);
-const items = computed(() => summary.value?.items || []);
+// 收貨確認三項（待收貨、可代確認、異常保留）沒有待辦時不列出（店長大多數時候沒有待收貨，維持原本「沒有才不顯示」的畫面）；其餘項目有權限就列，0 也顯示。
+const HIDE_WHEN_ZERO: readonly string[] = ["store_receive", "receive_proxy_due", "receive_reported"];
+const items = computed(() => (summary.value?.items || []).filter((i) => i.count > 0 || !HIDE_WHEN_ZERO.includes(i.key)));
 const open = (key: keyof typeof HOME_ITEMS) => { const d = HOME_ITEMS[key]; openGaAttention(d.kind, d.payload); };
 const inv = computed(() => summary.value?.inventory || null);
 </script>

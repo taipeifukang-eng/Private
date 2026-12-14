@@ -28,6 +28,9 @@ const prId = computed(() => props.tab.recordId || "");
 const lines = computed(() => pr.value?.lines || []);
 // G46 水電話費請款單：明細改列「門市、費用類型、帳單月份、電號／水號／用戶號碼、金額」；沒有採購單、進貨單、發票、未稅、稅額。
 const utility = computed(() => isUtilityRequest(pr.value));
+// 第二批 F 組：工單維修費請款單（明細＝工單費用；沒有金額權限者沒有明細，只印筆數與合計）
+const woReq = computed(() => pr.value?.source === "WORK_ORDER");
+const woLines = computed(() => (pr.value?.wo_lines || []).filter((l) => l.active !== false));
 // ga-improve-b1：預付款單標題加「（預付款）」並列出採購單號；同仁代墊顯示付款對象（同仁）與匯款帳戶（沒有帳務權限只露末四碼）；抬頭用請款單送出時的快照或所選公司。
 const prepay = computed(() => pr.value?.pay_kind === "PREPAY");
 const employee = computed(() => pr.value?.payee_type === "EMPLOYEE");
@@ -161,6 +164,7 @@ function back() { if (pr.value) openGaPage("ga-payment-request-edit", pr.value.i
           <tr><th>{{ utility ? "繳費單位" : "廠商" }}</th><td data-testid="pp-vendor">{{ pr.vendor_name_snapshot }}</td><th>建立日期</th><td>{{ dateText(pr.created_at) }}</td></tr>
           <tr v-if="prepay"><th>採購單</th><td data-testid="pp-prepay-po">{{ pr.prepay_po_no || (pr.po_nos || [])[0] || "—" }}</td><th>類型</th><td>預付款</td></tr>
           <tr v-if="employee" data-testid="pp-payee-row"><th>付款對象</th><td colspan="3"><span data-testid="pp-payee">同仁代墊：{{ payeeName(pr) }}</span><template v-if="pr.payee_account_masked">　匯款帳戶末四碼 {{ pr.payee_account_last4 || "—" }}</template><template v-else-if="payeeAccount.bank_account"><br /><span data-testid="pp-payee-account">{{ payeeBankText(pr.payee_account_snapshot) }}</span></template><template v-else><br />（同仁尚未登錄匯款帳戶）</template></td></tr>
+          <tr v-if="woReq"><th>來源</th><td data-testid="pp-source">工單維修費</td><th>筆數</th><td data-testid="pp-wo-count">{{ pr.line_count ?? woLines.length }}</td></tr>
           <tr v-if="utility"><th>來源</th><td data-testid="pp-source">水電話費</td><th>帳單月份</th><td data-testid="pp-bill-month">{{ String(pr.bill_month || "").slice(0, 7) }}</td></tr>
           <template v-if="!pr.vendor_masked">
             <tr data-testid="pp-secret"><th>統一編號</th><td>{{ pr.vendor_tax_id_snapshot || "—" }}</td><th>預計付款日</th><td>{{ dateText(pr.expected_pay_date) || "—" }}</td></tr>
@@ -176,6 +180,18 @@ function back() { if (pr.value) openGaPage("ga-payment-request-edit", pr.value.i
           <tr v-if="pr.bills_masked" data-testid="pp-bills-masked"><td :colspan="UTILITY_PRINT_HEADERS.length + 3">明細已遮蔽（需要水電帳單檢視權限），本請款單共 {{ pr.bill_count ?? 0 }} 張帳單。</td></tr>
         </tbody>
         <tfoot><tr><td :colspan="UTILITY_PRINT_HEADERS.length">合計</td><td class="r" data-testid="pp-total">{{ money(pr.amount_total) }}</td><td colspan="2"></td></tr></tfoot>
+      </table>
+      <table v-else-if="woReq" class="pp-lines" data-testid="pp-lines">
+        <thead><tr><th>#</th><th>工單</th><th>項目</th><th class="r">未稅</th><th class="r">稅額</th><th class="r">請款金額</th><th>使用單位</th><th>費用類別</th></tr></thead>
+        <tbody>
+          <tr v-for="l in woLines" :key="l.id" data-testid="pp-line">
+            <td>{{ l.line_no }}</td><td>{{ l.wo_no }}<template v-if="l.wo_title">　{{ l.wo_title }}</template></td><td>{{ l.item_name }}</td>
+            <td class="r">{{ money(l.claim_untaxed) }}</td><td class="r">{{ money(l.claim_tax) }}</td><td class="r">{{ money(l.claim_total) }}</td>
+            <td data-testid="pp-line-unit">{{ l.usage_unit_label || "—" }}<template v-if="l.usage_note">（{{ l.usage_note }}）</template></td><td data-testid="pp-line-cat">{{ l.expense_category_name || "—" }}</td>
+          </tr>
+          <tr v-if="pr.wo_lines_masked" data-testid="pp-wo-masked"><td colspan="8">明細已遮蔽（需要「看工單維修金額」權限），本請款單共 {{ pr.line_count ?? 0 }} 筆工單費用。</td></tr>
+        </tbody>
+        <tfoot><tr><td colspan="3">合計</td><td class="r">{{ money(pr.amount_untaxed) }}</td><td class="r" data-testid="pp-tax">{{ money(pr.tax_amount) }}</td><td class="r" data-testid="pp-total">{{ money(pr.amount_total) }}</td><td colspan="2"></td></tr></tfoot>
       </table>
       <table v-else-if="prepay" class="pp-lines" data-testid="pp-lines">
         <thead><tr><th>項目</th><th>採購單</th><th class="r">未稅</th><th class="r">稅額</th><th class="r">預付金額</th></tr></thead>

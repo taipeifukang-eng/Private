@@ -28,7 +28,7 @@ import { dbCan, gaFlags, isStoreManagerRole } from "@/lib/workspace/general-affa
 import { gaNavigation } from "@/lib/workspace/general-affairs/nav";
 import { activeFallbacks } from "@/lib/workspace/page-fallbacks";
 import { environmentName, evaluateGate } from "@/lib/workspace/site-gate";
-import { isRosterMember, isStoreMember } from "@/lib/workspace/general-affairs/members";
+import { isPoConfirmer, isRosterMember, isStoreMember } from "@/lib/workspace/general-affairs/members";
 export const dynamic = "force-dynamic";
 export async function GET() {
   try {
@@ -82,6 +82,7 @@ export async function GET() {
     const monthlyExport = canOpenMonthlyExport(await loadExportAccess(ctx));
     const gaStoreMember = await isStoreMember(ctx);
     const gaRosterMember = await isRosterMember(ctx);
+    const gaPoConfirmer = await isPoConfirmer(ctx);
     const clinicSelfpay = await clinicMenuVisible(ctx);
     // M9 N2：切回舊版的頁面（每次請求都讀資料庫，不快取；讀不到視為沒有）。
     const pageFallbacks = await activeFallbacks(ctx.admin);
@@ -140,9 +141,9 @@ export async function GET() {
         campaignView,
         editCampaigns: ctx.has(...CAMPAIGN_EDIT_CODES),
         // M7/M8 總務：入口與頁面旗標（has 含管理員後備；API 另以資料庫語意把關）
-        ...gaFlags(ctx.has, isStoreManagerRole(ctx.roleCodes), gaStoreMember, gaRosterMember, (...codes: string[]) => dbCan(ctx.permissions, ...codes)),
+        ...gaFlags(ctx.has, isStoreManagerRole(ctx.roleCodes), gaStoreMember, gaRosterMember, (...codes: string[]) => dbCan(ctx.permissions, ...codes), gaPoConfirmer),
       },
-      gaNavigation: gaNavigation({ has: ctx.has, permissions: ctx.permissions as any, roleCodes: ctx.roleCodes, isAdmin: ctx.isAdmin, storeMember: gaStoreMember, rosterMember: gaRosterMember }),
+      gaNavigation: gaNavigation({ has: ctx.has, permissions: ctx.permissions as any, roleCodes: ctx.roleCodes, isAdmin: ctx.isAdmin, storeMember: gaStoreMember, rosterMember: gaRosterMember, poConfirmer: gaPoConfirmer }),
       stores: Array.from(stores.values()),
       environment: environmentName(process.env),
       integrated: process.env.WORKSPACE_USE_EXISTING_SESSION === "true",

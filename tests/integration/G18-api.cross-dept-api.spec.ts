@@ -87,12 +87,12 @@ test('G19.integration.create：新增舊式回報（標題、說明、最多 5 �
   // 成功：2 張照片
   const k1 = key();
   const title = m7Name(`CD-OK-${(seq += 1)}`);
-  const ok = await report('wo_cross_store_a', [png('p1.png'), png('p2.png')], { title, idempotency_key: k1, priority: 'high', contact_name: '店長甲', contact_phone: '0912' });
+  const ok = await report('wo_cross_store_a', [png('p1.png'), png('p2.png')], { title, idempotency_key: k1, priority: 'urgent', urgent_reason: '冷藏設備停擺', contact_name: '店長甲', contact_phone: '0912' });
   expect(ok.status(), await ok.text()).toBe(201);
   const body = await ok.json();
   expect(body.replay).toBe(false);
   const w = await woRow(body.data.id);
-  expect(w).toMatchObject({ title, store_id: sid.VW001, status: 'UNACCEPTED', priority: 'high', reported_by: users.wo_cross_store_a.id, contact_name: '店長甲', ga_service_request_id: null });
+  expect(w).toMatchObject({ title, store_id: sid.VW001, status: 'UNACCEPTED', priority: 'urgent', reported_by: users.wo_cross_store_a.id, contact_name: '店長甲', ga_service_request_id: null });
   const atts = await attsOf(w.id);
   expect(atts).toHaveLength(2);
   expect(atts.every((a) => a.resource_type === 'MAINTENANCE_REQUEST' && a.storage_path.startsWith(`maintenance_request/${w.id}/`) && a.deleted_at === null)).toBe(true);

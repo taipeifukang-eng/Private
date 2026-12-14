@@ -132,6 +132,9 @@ async function seedFlow({ env, db, storeId, loc, accounts }) {
   po3 = await approveAndOrder(po3);
   const r3 = await recv(po3, [{ po_item_id: itemOf(po3, 1), delivered_qty: 2 }, { po_item_id: itemOf(po3, 2), delivered_qty: 1 }]);
   console.log(`採購單三 ${po3.po_no} 直送門市：建卡 ${r3.cards_created} 張（列帳／列管）`);
+  // 第二批 G：直送門市的卡先標「待門市確認」（暫掛庫存中）。示範資料直接視為店長已確認，後面的盤點示範才會納入這些卡。
+  ok(await db.from('ga_po_delivery_confirmations').update({ status: 'CONFIRMED', confirmed_at: new Date().toISOString() }).eq('po_id', po3.id), '示範資料確認收貨');
+  ok(await db.from('ga_equipment').update({ status: 'ACTIVE' }).eq('source_purchase_order_id', po3.id).eq('status', 'IN_STOCK'), '示範設備卡轉使用中');
 
   // 需求單 + 選卡出庫
   const sm = accounts.sm;

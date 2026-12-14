@@ -8,13 +8,15 @@ import InventoryPicker from "./InventoryPicker.vue";
 import VendorSelect from "./VendorSelect.vue";
 import { vendorDisplayName } from "../../lib/ga-vendors";
 import WorkOrderPrint from "./WorkOrderPrint.vue";
+import WorkOrderCostPanel from "./WorkOrderCostPanel.vue";
+import WorkOrderSchedule from "./WorkOrderSchedule.vue";
 import { fmtTime } from "../../lib/ga-inventory-stock";
 import { openGaPage } from "../../lib/ga";
 import { useSession } from "../../stores";
 import { newKey } from "../../lib/ga-requests";
 import type { PreparedFile } from "../../lib/upload";
 import {
-  EVENT_LABEL, PRIORITY_LABEL, QUICK_PROGRESS, SUPPLEMENT_LABEL, isStaleWo, selectableStages, storeLabel,
+  EVENT_LABEL, PRIORITY_LABEL, QUICK_PROGRESS, SUPPLEMENT_LABEL, isStaleWo, selectableStages, showReadOnlyNotice, storeLabel,
   type WoCategory, type WoDetail, type WoPageAbilities,
 } from "../../lib/ga-work-orders";
 import { WO_STAGES } from "../../../../lib/workspace/general-affairs/work-order-rules";
@@ -37,9 +39,10 @@ const wo = computed(() => data.value?.work_order || null);
 const ab = computed(() => data.value?.abilities || null);
 const linked = computed(() => !!wo.value?.ga_service_request_id);
 const gaSide = computed(() => !!data.value?.ga_side);
-// 目前綁定的廠商名稱（只有總務端看得到；名稱附（已停用）／（暫停））。
+// 目前綁定的廠商名稱：第二批 F 組起，廠商跟著「看工單維修金額」權限走（沒有這個權限，連 vendor_id 都不會送來）；名稱附（已停用）／（暫停）。
 const vendorName = ref("");
-watch(() => [gaSide.value, wo.value?.vendor_id] as const, async ([side, id]) => {
+const costSide = computed(() => !!data.value?.cost_side);
+watch(() => [costSide.value, wo.value?.vendor_id] as const, async ([side, id]) => {
   vendorName.value = "";
   if (!side || !id) return;
   try {
@@ -47,10 +50,13 @@ watch(() => [gaSide.value, wo.value?.vendor_id] as const, async ([side, id]) => 
     const v = res.data.find((x) => x.id === id);
     if (v) vendorName.value = vendorDisplayName(v.name, v.status);
   } catch {
-    vendorName.value = "";
+    vendorName.value = wo.value?.vendor_name || "";
   }
 }, { immediate: true });
-const vendorLabel = computed(() => (wo.value?.vendor_id ? vendorName.value || "（已指定，名稱讀取中）" : "—"));
+const vendorLabel = computed(() => (wo.value?.vendor_id ? vendorName.value || wo.value?.vendor_name || "（已指定，名稱讀取中）" : "—"));
+const cost = computed(() => data.value?.cost || null);
+function costUpdated(c: NonNullable<typeof cost.value>) { if (data.value) data.value = { ...data.value, cost: c }; }
+const expectedText = computed(() => (wo.value?.expected_done_date ? String(wo.value.expected_done_date).slice(0, 10) : ""));
 const isReporter = computed(() => !!wo.value?.reported_by && wo.value.reported_by === session.data?.user.id);
 
 async function load(keepNotice = false) {
@@ -264,25 +270,30 @@ const requestStatusText = computed(() => (wo.value?.request_status ? REQUEST_STA
 
       <p v-if="notice" class="notice success" role="status" data-testid="wo-notice">{{ notice }}</p>
       <p v-if="stale" class="notice" role="alert" data-testid="wo-stale">這張工單剛被其他人更新過。<button type="button" data-testid="wo-reload" @click="pending = ''; load()">重新載入最新內容</button></p>
-      <p v-if="ab.read_only && ab.read_only_reason" class="notice" role="status" data-testid="wo-readonly">{{ ab.read_only_reason }}</p>
+      <p v-if="ab && showReadOnlyNotice(gaSide, ab.read_only, ab.read_only_reason)" class="notice" role="status" data-testid="wo-readonly">{{ ab.read_only_reason }}</p>
       <p class="wod-next" data-testid="wo-next-step"><strong>下一步</strong>　{{ nextStep }}</p>
 
       <dl class="wod-grid">
         <div><dt>門市</dt><dd>{{ storeLabel(wo) }}</dd></div>
         <div><dt>回報人</dt><dd>{{ wo.reporter_name || "—" }}　{{ fmtTime(wo.reported_at) }}</dd></div>
         <div><dt>聯絡窗口</dt><dd>{{ [wo.contact_name, wo.contact_phone].filter(Boolean).join(" ") || "—" }}</dd></div>
-        <div><dt>優先順序</dt><dd>{{ PRIORITY_LABEL[wo.priority] || wo.priority }}</dd></div>
+        <div><dt>優先順序</dt><dd data-testid="wo-priority" :class="{ urgent: wo.priority === 'urgent' }">{{ PRIORITY_LABEL[wo.priority] || wo.priority }}<template v-if="wo.priority === 'urgent' && wo.urgent_reason">（{{ wo.urgent_reason }}）</template></dd></div>
+        <div v-if="wo.warranty_label"><dt>保固</dt><dd data-testid="wo-warranty">{{ wo.warranty_label }}</dd></div>
+        <div v-if="expectedText"><dt>預計完工日</dt><dd data-testid="wo-expected" :class="{ late: wo.is_overdue }">{{ expectedText }}<template v-if="wo.is_overdue">（已逾期）</template></dd></div>
         <div><dt>問題類型／分類</dt><dd>{{ [wo.issue_type, wo.category_name].filter(Boolean).join(" / ") || "—" }}</dd></div>
         <div v-if="wo.equipment_name"><dt>設備</dt><dd>{{ wo.equipment_name }}</dd></div>
         <div v-if="linked"><dt>需求單</dt><dd><span data-testid="wo-request-no">{{ wo.request_no }}</span>（{{ requestStatusText }}）<button v-if="gaSide" type="button" data-testid="wo-goto-request" @click="gotoRequest">前往需求單</button></dd></div>
         <div v-if="gaSide"><dt>處理人</dt><dd data-testid="wo-assignee">{{ wo.assignee_name || "—" }}</dd></div>
         <div v-if="gaSide"><dt>處理方式</dt><dd>{{ wo.handling_method || "—" }}</dd></div>
-        <div v-if="gaSide"><dt>廠商</dt><dd data-testid="wo-vendor">{{ vendorLabel }}</dd></div>
+        <div v-if="costSide"><dt>廠商</dt><dd data-testid="wo-vendor">{{ vendorLabel }}</dd></div>
+        <div v-else-if="gaSide"><dt>廠商</dt><dd data-testid="wo-vendor-hint">{{ wo.has_vendor ? "已指派廠商（廠商資料僅限有金額權限者查看）" : "尚未指派廠商" }}</dd></div>
         <div v-if="wo.unresolved_reason"><dt>門市反映的問題</dt><dd>{{ wo.unresolved_reason }}</dd></div>
       </dl>
       <p class="wod-desc">{{ wo.description || "（沒有說明）" }}</p>
       <p v-if="linked && wo.request_public_progress" class="wod-public" data-testid="wo-request-progress">需求單公開進度：{{ wo.request_public_progress }}</p>
 
+      <WorkOrderSchedule v-if="gaSide" :wo="wo" :can-edit="!ab.read_only" :events="data?.schedule_events || []" @saved="emit('changed'); load(true)" />
+      <WorkOrderCostPanel v-if="costSide && cost" :work-order-id="wo.id" :cost="cost" :can-manage="!!data?.cost_manage" :wo-status="wo.status" :default-vendor-id="wo.vendor_id" @updated="costUpdated" @changed="emit('changed')" />
       <section class="wod-block" data-testid="wo-actions-block">
         <h3>處理動作</h3>
         <div class="wod-actions">
@@ -367,7 +378,8 @@ const requestStatusText = computed(() => (wo.value?.request_status ? REQUEST_STA
           <label>進度日期（選填）<input v-model="form.date" type="date" data-testid="f-date" /></label>
           <label>承辦人（選填，留白＝不修改{{ wo.assignee_name ? "；目前：" + wo.assignee_name : "" }}）<input v-model="form.assignee" maxlength="100" data-testid="f-assignee" /></label>
           <label>處理方式（選填，留白＝不修改{{ wo.handling_method ? "；目前：" + wo.handling_method : "" }}）<input v-model="form.method" maxlength="500" data-testid="f-method" /></label>
-          <VendorSelect v-if="gaSide && ab?.can_save_progress" v-model="form.vendorId" :current-id="wo.vendor_id" :disabled="busy" testid="f-vendor" />
+          <VendorSelect v-if="gaSide && ab?.can_save_progress && (costSide || !wo.has_vendor)" v-model="form.vendorId" :current-id="wo.vendor_id" :disabled="busy" testid="f-vendor" />
+          <p v-else-if="gaSide && ab?.can_save_progress" class="muted" data-testid="f-vendor-hint">這張工單已指派廠商；廠商資料僅限有金額權限者查看與更換。</p>
           <UploadPicker v-model="progressPhotos" images-only :max="5" label="附進度照片（選填）" :disabled="busy" @busy="photosBusy = $event" />
         </template>
         <template v-else-if="pending === 'completion'">
@@ -434,6 +446,8 @@ const requestStatusText = computed(() => (wo.value?.request_status ? REQUEST_STA
 .wod-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 16px; margin: 0; }
 .wod-grid dt { font-size: 12px; color: var(--muted); }
 .wod-grid dd { margin: 0; overflow-wrap: anywhere; }
+.wod-grid dd.urgent, .wod-grid dd.late { color: #8c1d18; font-weight: 600; }
+:root[data-theme="dark"] .wod-grid dd.urgent, :root[data-theme="dark"] .wod-grid dd.late { color: #f6b8b3; }
 .wod-desc { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .wod-public { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .wod-block { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; min-width: 0; }

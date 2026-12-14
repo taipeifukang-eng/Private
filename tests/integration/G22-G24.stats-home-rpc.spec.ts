@@ -64,6 +64,9 @@ test.afterAll(async () => {
 // ================================================================ 九項計數與徽章
 const ALL_KEYS: Array<keyof Counts> = ['request_intake', 'bill_overdue', 'contract_due', 'transfer_overdue', 'store_wait', 'po_pending', 'po_overdue', 'wo_store_rejected', 'onboarding_review'];
 /** 每個帳號應該看到哪幾項（沒有權限的鍵不會出現）。 */
+// 第二批首頁整合（補丁 147）新增的九個鍵；本檔驗的是第一批既有鍵與合計，新鍵由 GAP1H.home-integration 驗。
+const NEW_HOME_KEYS = ['due_contract', 'due_warranty', 'due_life', 'wo_overdue', 'wo_cost_missing', 'wo_pay_pending', 'store_receive', 'receive_proxy_due', 'receive_reported'];
+const oldKeysOf = <T>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).filter(([k]) => !NEW_HOME_KEYS.includes(k))) as Record<string, T>;
 const EXPECTED_KEYS: Record<string, Array<keyof Counts>> = {
   ga_all: ['request_intake', 'bill_overdue', 'contract_due', 'transfer_overdue', 'po_overdue', 'wo_store_rejected', 'onboarding_review'],
   approver: ['po_pending', 'po_overdue'],
@@ -107,10 +110,13 @@ test('權限矩陣：每項只對有權限者回傳（沒有權限的鍵不出�
   for (const [who, keys] of Object.entries(EXPECTED_KEYS)) {
     const r = await fn(who as Ga6Key, 'ga_ws_home_badges');
     expect(r.ok, `${who} ${JSON.stringify(r)}`).toBe(true);
-    expect(Object.keys(r.data.items).sort(), `${who} items`).toEqual([...keys].sort());
+    expect(Object.keys(oldKeysOf(r.data.items)).sort(), `${who} items`).toEqual([...keys].sort());
     const s = await fn(who as Ga6Key, 'ga_ws_home_summary');
     expect(s.ok, `${who} summary`).toBe(true);
-    expect(s.data.items.map((i: any) => i.key).sort(), `${who} summary items`).toEqual([...keys].sort());
+    // 有到期提醒的合約格（due_contract）者，首頁清單的舊 contract_due 項目被取代（數字等價，另由 GAP1E／GAP1H 驗）；徽章 items 仍保留 contract_due
+    const sk = (s.data.items as any[]).map((i) => i.key);
+    const expSummary = keys.filter((k) => !(k === 'contract_due' && sk.includes('due_contract')));
+    expect(sk.filter((k: string) => !NEW_HOME_KEYS.includes(k)).sort(), `${who} summary items`).toEqual([...expSummary].sort());
   }
   const anon = anonClient();
   for (const name of ['ga_ws_home_badges', 'ga_ws_home_summary']) {
@@ -132,7 +138,8 @@ test('徽章結構：items 為九項、menu 各選單合計（採購單選單是
   expect(b.menu.purchase_approvals).toBe(b.items.po_pending);
   expect(b.total).toBe(b.items.po_pending + b.items.po_overdue);
   const g = (await fn('ga_all', 'ga_ws_home_badges')).data;
-  expect(g.total).toBe(Object.values(g.items as Record<string, number>).reduce((a, n) => a + n, 0));
+  // 有到期提醒的合約格（due_contract）時，舊的 contract_due 項目被取代，合計不重複計入
+  expect(g.total).toBe(Object.entries(g.items as Record<string, number>).reduce((a, [k, n]) => a + (k === 'contract_due' && 'due_contract' in g.items ? 0 : n), 0));
   const s = (await fn('ga_all', 'ga_ws_home_summary')).data;
   expect(s.total).toBe(g.total);
   for (const it of s.items) {

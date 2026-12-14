@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { api } from "../../api";
 import { errorText } from "../../lib/ga-payments";
-import { selectableCompanies, type BuyerCompany } from "../../../../lib/workspace/general-affairs/buyer-company-rules";
+import { buyerBlankLabel, selectableCompanies, type BuyerCompany } from "../../../../lib/workspace/general-affairs/buyer-company-rules";
 
 // ga-improve-b1 G4／G11：請款單草稿的「付款對象」（廠商或同仁代墊）與「買受人抬頭」。採購、預付與水電請款單共用。
 // 付款對象選同仁時，從在職同仁清單挑選（只顯示姓名、員編、部門與是否已登錄匯款帳戶，不含帳戶內容）；廠商仍記在請款單上。
@@ -22,7 +22,6 @@ const error = ref("");
 const pickerOpen = ref(false);
 const showPayeeBlock = computed(() => props.showPayee !== false);
 const companyOptions = computed(() => selectableCompanies(props.companies, props.buyerCompanyId || null));
-const defaultCompany = computed(() => props.companies.find((c) => c.is_default && c.is_active) || null);
 let timer: ReturnType<typeof setTimeout> | null = null;
 async function search() {
   loading.value = true;
@@ -82,7 +81,7 @@ function togglePicker() {
     </fieldset>
     <label v-if="showBuyer !== false" class="pbf-buyer">買受人抬頭
       <select :value="buyerCompanyId" :disabled="!editing" :data-testid="prefix + '-buyer'" @change="emit('update:buyerCompanyId', ($event.target as HTMLSelectElement).value); emit('change')">
-        <option value="">{{ defaultCompany ? `（沿用預設公司：${defaultCompany.name}）` : "（沿用請款設定的抬頭）" }}</option>
+        <option value="">{{ buyerBlankLabel(companies) }}</option>
         <option v-for="c in companyOptions" :key="c.id" :value="c.id">{{ c.name }}（{{ c.tax_id }}）{{ c.is_active ? "" : "【已停用】" }}</option>
       </select>
     </label>

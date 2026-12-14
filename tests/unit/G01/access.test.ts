@@ -62,7 +62,8 @@ describe('G01 入口旗標', () => {
 describe('權限語意：導覽用應用層後備，API 用資料庫語意', () => {
   it('舊式管理員（profiles.role=admin 沒掛角色）：導覽與旗標全開，但資料庫語意沒有任何權限', () => {
     const a = access([], { profileRole: 'admin' });
-    expect(Object.values(gaFlags(a.has, false)).every(Boolean)).toBe(true);
+    // 待收貨（gaPoReceive）是身分旗標（店長名單或部門確認人），管理員後備不適用，所以不在「全開」之內。
+    expect(Object.entries(gaFlags(a.has, false)).filter(([k]) => k !== 'gaPoReceive').every(([, v]) => v)).toBe(true);
     expect(dbCan(a.permissions, 'general_affairs.part.manage')).toBe(false);
   });
   it('舊分類權限碼（設備／設施／料件分類、型號範本）已從 GA 常數移除', async () => {
@@ -109,6 +110,6 @@ describe('G01 側欄：沿用舊版分組與權限顯示', () => {
     expect(flatten(nav(a)).filter((i) => i.disabled)).toEqual([]);
   });
   it('頁面對照表涵蓋第 1 批九個頁面與第 2 批設備清冊、新增設備', () => {
-    expect(Object.keys(GA_PAGE_BY_HREF)).toHaveLength(29); // 整併第二批拿掉 9 個（三種分類、適用料件設定、兩種型號範本、新增設施、設施保固、設施維修紀錄）； 第 4.5 批再加 2 個（進貨發票、請款單）；第 6 批 G22 再加 2 個（合作紀錄、採購分析）；第 6 批 G23 再加 2 個（水電網費帳單、費用報表）；第 6 批 G20／G21 再加 3 個（廠商資料、服務分類、服務區域）；第 5 批 G18 再加 1 個（工單中心）；第 4 批 G25 再加 2 個（採購單、待簽核採購單 ?view=approvals 完整 href）；第 4 批 G14 至 G17 再加 4 個（新增需求、我的追蹤、需求工作台、料件處理中心）；第 2 批 G08／G09 再加 6 個（設施清冊、新增設施、設備與設施保固頁、維修紀錄），G10 再加設備 QR 標籤列印，第 3 批 G11 加庫存位置、G12 加庫存總覽與庫存流水兩個 href，G13 加調撥與收貨
+    expect(Object.keys(GA_PAGE_BY_HREF)).toHaveLength(31); // 整併第二批拿掉 9 個（三種分類、適用料件設定、兩種型號範本、新增設施、設施保固、設施維修紀錄）； 第 4.5 批再加 2 個（進貨發票、請款單）；第 6 批 G22 再加 2 個（合作紀錄、採購分析）；第 6 批 G23 再加 2 個（水電網費帳單、費用報表）；第 6 批 G20／G21 再加 3 個（廠商資料、服務分類、服務區域）；第 5 批 G18 再加 1 個（工單中心）；第 4 批 G25 再加 2 個（採購單、待簽核採購單 ?view=approvals 完整 href）；第 4 批 G14 至 G17 再加 4 個（新增需求、我的追蹤、需求工作台、料件處理中心）；第 2 批 G08／G09 再加 6 個（設施清冊、新增設施、設備與設施保固頁、維修紀錄），G10 再加設備 QR 標籤列印，第 3 批 G11 加庫存位置、G12 加庫存總覽與庫存流水兩個 href，G13 加調撥與收貨
   });
 });

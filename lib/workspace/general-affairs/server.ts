@@ -29,6 +29,8 @@ export function dbError(error: any): GaError {
   if (/PERMISSION_DENIED/.test(raw)) return new GaError(403, raw.replace(/^[A-Z0-9_]+:\s*/, "") || "沒有權限執行這個操作");
   const message = raw.replace(/^[A-Z0-9_]+:\s*/, "");
   if (/^OPEN_TRANSFER:/.test(raw)) return new GaError(409, message, { code: "OPEN_TRANSFER" });
+  // 第二批 G：待門市確認收貨的設備卡不能轉移、報廢、盤點、出庫、交接（只能列印貼標籤）。
+  if (/^CARD_PENDING_CONFIRM:/.test(raw)) return new GaError(409, message, { code: "CARD_PENDING_CONFIRM" });
   // ga-s2 F4：設備報廢守門觸發器（不能直接改成報廢；進行中的報廢單擋轉移、恢復與刪除）。
   if (/^SCRAP_ORDER_REQUIRED:/.test(raw)) return new GaError(409, message, { code: "SCRAP_ORDER_REQUIRED" });
   if (/^SCRAP_IN_PROGRESS:/.test(raw)) return new GaError(409, message, { code: "SCRAP_IN_PROGRESS" });

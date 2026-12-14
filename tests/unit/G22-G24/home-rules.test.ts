@@ -18,9 +18,9 @@ const ROOT = path.resolve(__dirname, '..', '..', '..');
 const SQL = fs.readFileSync(path.join(ROOT, 'supabase/workspace-dev/20261118120000_m7m8_b6_stats_home.sql'), 'utf8');
 const has = (set: string[]) => (...codes: string[]) => codes.some((c) => set.includes(c));
 
-describe('徽章十二項（原九項加第 4.5 批待請款、待付款，驗收追加逾期草稿）與權限對照', () => {
-  it('十二項鍵齊全且各自有名稱、選單、權限、頁面 kind；kind 都是登錄過的頁面', () => {
-    expect(HOME_ITEM_KEYS).toHaveLength(12);
+describe('徽章二十一項（原九項加第 4.5 批待請款、待付款、逾期草稿，再加第二批首頁整合九項）與權限對照', () => {
+  it('二十一項鍵齊全且各自有名稱、選單、權限、頁面 kind；kind 都是登錄過的頁面', () => {
+    expect(HOME_ITEM_KEYS).toHaveLength(21);
     for (const k of HOME_ITEM_KEYS) {
       const d = HOME_ITEMS[k];
       expect(d.label, k).toBeTruthy();
@@ -35,7 +35,7 @@ describe('徽章十二項（原九項加第 4.5 批待請款、待付款，驗�
     const kinds = BADGE_MENUS.map((m) => BADGE_MENU_KIND[m]);
     expect(new Set(kinds).size).toBe(kinds.length);
     const hrefKinds = new Set(Object.values(GA_PAGE_BY_HREF).map((p) => p.kind));
-    for (const k of kinds) expect(hrefKinds.has(k) || ['ga-my-reports', 'ga-requests', 'ga-work-orders', 'ga-inventory-transfers', 'ga-onboarding-review', 'ga-purchase-approvals'].includes(k), k).toBe(true);
+    for (const k of kinds) expect(hrefKinds.has(k) || ['ga-my-reports', 'ga-requests', 'ga-work-orders', 'ga-inventory-transfers', 'ga-onboarding-review', 'ga-purchase-approvals', 'ga-due-board'].includes(k), k).toBe(true);
   });
   it('點進去的頁面與篩選：需求單、我的追蹤待辦帶 attention；帳單帶 overdue；廠商帶 contract_due；工單帶 store_rejected；採購單選單是聯集（attention）', () => {
     expect(HOME_ITEMS.request_intake.payload).toEqual({ attention: '1' });
@@ -83,7 +83,9 @@ describe('99+ 與首頁合計', () => {
   it('首頁合計＝各項加總（缺項當 0、不重複加採購單選單的聯集）', () => {
     expect(homeTotal({})).toBe(0);
     expect(homeTotal({ request_intake: 3, bill_overdue: 2, po_pending: 1, po_overdue: 4, po_menu: 5 })).toBe(10);
-    expect(homeTotal(Object.fromEntries(HOME_ITEM_KEYS.map((k) => [k, 11])))).toBe(132);
+    expect(homeTotal(Object.fromEntries(HOME_ITEM_KEYS.map((k) => [k, 11])))).toBe(220); // 21 項各 11，有 due_contract 時 contract_due 被取代不重複計入
+    expect(homeTotal({ contract_due: 4, due_contract: 4, due_warranty: 1 })).toBe(5);
+    expect(homeTotal({ contract_due: 4 })).toBe(4);
     expect(homeTotal({ pay_unclaimed: 2, pay_submitted: 3 })).toBe(5);
   });
 });
@@ -94,6 +96,8 @@ describe('attention 參數與參數驗證', () => {
     expect(attentionOn('true')).toBe(true);
     for (const v of ['0', 'false', '', 'yes', null, undefined]) expect(attentionOn(v as string)).toBe(false);
     expect(workOrderAttention('store_rejected')).toBe('store_rejected');
+    expect(workOrderAttention('overdue')).toBe('overdue');
+    expect(workOrderAttention('cost_missing')).toBe('cost_missing');
     expect(workOrderAttention('x')).toBeNull();
     expect(parseListFilters(new URLSearchParams('attention=store_rejected')).focus).toBe('store_rejected');
     expect(() => parseListFilters(new URLSearchParams('attention=bogus'))).toThrow();
@@ -137,7 +141,7 @@ describe('導覽、頁面與 API 權限常數一致', () => {
     // 權限碼寫在 ga_hm_counts 本身，或它呼叫的判斷函式（帳單 ga_ub_can_view、廠商 ga_vd_can_view、採購 ga_po_can_view）
     const read = (n: string) => fs.readFileSync(path.join(ROOT, 'supabase/workspace-dev', n), 'utf8');
     const body = SQL.slice(SQL.indexOf('CREATE OR REPLACE FUNCTION public.ga_hm_counts'), SQL.indexOf('CREATE OR REPLACE FUNCTION public.ga_ws_home_badges'))
-      + read('20261119150000_m7m8_b45_functions.sql') + read('20261119160000_m7m8_b45_analysis.sql') + read('20261118110000_m7m8_b6_utility_bills.sql') + read('20261118100000_m7m8_b6_vendor_rpc.sql') + read('20261112110000_m7m8_b4_purchase_orders.sql');
+      + read('20261119150000_m7m8_b45_functions.sql') + read('20261119160000_m7m8_b45_analysis.sql') + read('20261209100000_ga_p1e_due_board.sql') + read('20261209110000_ga_p1f_work_order_cost.sql') + read('20261209120000_ga_p1g_direct_receive.sql') + read('20261118110000_m7m8_b6_utility_bills.sql') + read('20261118100000_m7m8_b6_vendor_rpc.sql') + read('20261112110000_m7m8_b4_purchase_orders.sql');
     for (const k of HOME_ITEM_KEYS) for (const p of HOME_ITEMS[k].perms) expect(body, `${k} ${p}`).toContain(p);
   });
 });

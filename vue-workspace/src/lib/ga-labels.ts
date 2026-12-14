@@ -5,7 +5,9 @@ export type LabelItem = { id: string; type: "EQUIPMENT" | "FACILITY"; name: stri
   /** 品類標籤規格 BIG 大標／SMALL 小標／NONE 存放處標籤；沒有（尚未指定品類的舊設備）維持舊式 60 x 25 mm。 */
   labelSpec?: string | null;
   /** 財產編號（只印在大標上）、品類名稱、放置處文字（存放處標籤與大標用）。 */
-  propertyNo?: string | null; categoryName?: string | null; place?: string };
+  propertyNo?: string | null; categoryName?: string | null; place?: string;
+  /** 設備卡還在等門市確認收貨（只能印標籤；畫面標「待門市確認」，不印在標籤上）。 */
+  pendingConfirm?: boolean };
 
 export const EXCLUDE_TEXT: Record<string, string> = {
   SCRAPPED: "已報廢，QR 已作廢", RETIRED: "已退役，QR 已作廢", DELETED: "已刪除，QR 已作廢", REVOKED: "QR 已作廢", NO_TOKEN: "沒有 QR 代碼", NOT_FOUND: "找不到這筆資料",

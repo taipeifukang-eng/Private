@@ -50,6 +50,8 @@ const GA_CAPABILITY: Record<string, string> = {
   'ga-handover-sign': 'gaHandoverSign',
   'ga-custody-handovers': 'gaHandoverRead',
   'ga-custody-holding': 'gaHandoverRead',
+  'ga-due-board': 'gaDueBoard', // 第二批 E 組
+  'ga-po-delivery': 'gaPoDelivery', 'ga-po-receive': 'gaPoReceive', // 第二批 G 組
   'ga-vendors': 'gaVendors', 'ga-vendor-categories': 'gaVendorCategories', 'ga-vendor-regions': 'gaVendorRegions', // 第 6 批 G20／G21
   'ga-vendor-stats': 'gaVendorStats', 'ga-purchase-analysis': 'gaPurchaseAnalysis', // 第 6 批 G22
   'ga-utility-bills': 'gaUtilityBills', 'ga-utility-bills-report': 'gaUtilityBills', // 第 6 批 G23
@@ -142,6 +144,8 @@ const LEGACY_TITLES: Record<string, string> = {
   'ga-handover-sign': '點收簽名',
   'ga-custody-handovers': '人員設備交接單',
   'ga-custody-holding': '總務暫管清單',
+  'ga-due-board': '到期提醒', // 第二批 E 組
+  'ga-po-delivery': '待門市確認', 'ga-po-receive': '待收貨', // 第二批 G 組
   'ga-vendors': '廠商資料', 'ga-vendor-categories': '服務分類', 'ga-vendor-regions': '服務區域', // 第 6 批 G20／G21
   'ga-vendor-stats': '合作紀錄', 'ga-purchase-analysis': '採購分析', // 第 6 批 G22
   'ga-utility-bills': '水電電話網路費', 'ga-utility-bills-report': '費用報表', // 第 6 批 G23

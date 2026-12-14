@@ -124,7 +124,7 @@ test('到貨直送門市（DIRECT_ASSET）：卡直接掛門市、狀態使用�
   expect(r.ok, JSON.stringify(r)).toBe(true);
   const cards = await cardsOf(po.id);
   expect(cards).toHaveLength(2);
-  for (const c of cards) expect(c).toMatchObject({ status: 'ACTIVE', store_id: sid.ZT01, inventory_location_id: null, part_id: card1.id });
+  for (const c of cards) expect(c).toMatchObject({ status: 'IN_STOCK', store_id: sid.ZT01, inventory_location_id: null, part_id: card1.id });
   // 建單：03 品號低單價（不建卡）選直送 → DIRECT_NOT_CARD；單價達門檻（含稅 ≥ 20,000）就可以直送
   const bad = await fn('purchaser', 'ga_ws_po_create', { p_header: header(), p_items: [line(n1, 1, 300, { fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.ZT01 })], p_create_key: key() });
   expect([bad.status, bad.code]).toEqual([422, 'DIRECT_NOT_CARD']);
@@ -161,7 +161,7 @@ test('序號：可帶可空；筆數不可超過卡數；同品號重複擋；�
   expect(await cardsOf(direct.id)).toHaveLength(0);
   const withSer = await recv(direct, [{ po_item_id: itemId(direct), delivered_qty: 1, serials: [`SER-${tag}`] }]);
   expect(withSer.ok, JSON.stringify(withSer)).toBe(true);
-  expect((await cardsOf(direct.id))[0]).toMatchObject({ status: 'ACTIVE', store_id: sid.ZT01, serial_number: `SER-${tag}` });
+  expect((await cardsOf(direct.id))[0]).toMatchObject({ status: 'IN_STOCK' /* 第二批 G：直送卡先待門市確認 */, store_id: sid.ZT01, serial_number: `SER-${tag}` });
   const stock = await ordered([line(serPart, 1, 500)]);
   const stockR = await recv(stock, [{ po_item_id: itemId(stock), delivered_qty: 1 }]);
   expect(stockR.ok, JSON.stringify(stockR)).toBe(true);

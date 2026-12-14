@@ -31,7 +31,7 @@ const textOf = (it: any) => {
   if (props.kind === "vendor") return it.alias ? `${it.name}（${it.alias}）` : it.name;
   if (props.kind === "part") return `${it.name}${it.part_code ? "（" + it.part_code + "）" : ""}`;
   if (props.kind === "location") return `${it.name}${it.code ? "（" + it.code + "）" : ""}`;
-  return `${it.short_name || it.store_name}（${it.store_code}）`;
+  return `${it.short_name || it.store_name}${it.store_code ? "（" + it.store_code + "）" : ""}`;
 };
 const sub = (it: any) => {
   if (props.kind === "vendor") return [it.tax_id ? "統編 " + it.tax_id : "", it.payment_terms || ""].filter(Boolean).join("　");

@@ -336,8 +336,23 @@ export const MAX_ITEMS = 50;
 export type PoItemInput = {
   part_id: string | null; item_name: string | null; spec: string | null; unit: string | null; quantity: number; unit_price: number; request_id: string | null;
   fulfil_mode: FulfilMode; target_store_id: string | null; over_request_reason: string | null; notes: string | null;
+  /** 第二批 G：品項覆蓋的出貨對象（空＝沿用單頭預設）。 */
+  dest_type?: "WAREHOUSE" | "STORE" | "DEPARTMENT" | null; dest_store_id?: string | null; dest_unit_id?: string | null;
 };
-const ITEM_FIELDS = ["part_id", "item_name", "spec", "unit", "quantity", "unit_price", "request_id", "fulfil_mode", "target_store_id", "over_request_reason", "notes"] as const;
+const ITEM_FIELDS = ["part_id", "item_name", "spec", "unit", "quantity", "unit_price", "request_id", "fulfil_mode", "target_store_id", "over_request_reason", "notes", "dest_type", "dest_store_id", "dest_unit_id"] as const;
+const DEST_TYPES_IN = ["WAREHOUSE", "STORE", "DEPARTMENT"] as const;
+type DestIn = (typeof DEST_TYPES_IN)[number];
+function destOf(r: Record<string, unknown>, label: string): { type: DestIn | null; store: string | null; unit: string | null } {
+  const raw = text(r.dest_type).toUpperCase();
+  if (!raw || raw === "INHERIT") return { type: null, store: null, unit: null };
+  if (!(DEST_TYPES_IN as readonly string[]).includes(raw)) throw new Error(`${label}的出貨對象只能是總部倉庫、總部部門或指定門市`);
+  const type = raw as DestIn;
+  const store = uuidOrNull(r.dest_store_id, `${label}的出貨門市`);
+  const unit = uuidOrNull(r.dest_unit_id, `${label}的出貨部門`);
+  if (type === "STORE" && !store) throw new Error(`${label}要送往門市，請選擇門市`);
+  if (type === "DEPARTMENT" && !unit) throw new Error(`${label}要送往總部部門，請選擇部門`);
+  return { type, store: type === "STORE" ? store : null, unit: type === "DEPARTMENT" ? unit : null };
+}
 
 function uuidOrNull(v: unknown, label: string): string | null {
   const s = text(v);
@@ -372,12 +387,16 @@ export function validateItems(input: unknown): PoItemInput[] {
     if (unit && unit.length > 20) throw new Error(`第 ${n} 項單位不可超過 20 字`);
     const quantity = num(r.quantity, `第 ${n} 項數量`, false);
     const price = hasKey(r, "unit_price") && text(r.unit_price) !== "" ? num(r.unit_price, `第 ${n} 項單價`, true) : 0;
-    const mode = (text(r.fulfil_mode).toUpperCase() || (part ? "STOCK" : "NO_STOCK")) as FulfilMode;
+    let mode = (text(r.fulfil_mode).toUpperCase() || (part ? "STOCK" : "NO_STOCK")) as FulfilMode;
     if (!(FULFIL_MODES as readonly string[]).includes(mode)) throw new Error(`第 ${n} 項的處理方式錯誤`);
+    // 第二批 G：品項自己指定出貨對象時，處理方式由對象決定（倉庫＝入總部庫存；門市或部門＝到貨直送）。
+    const dest = destOf(r, `第 ${n} 項`);
+    if (dest.type && mode !== "NO_STOCK") mode = dest.type === "WAREHOUSE" ? "STOCK" : "DIRECT_ASSET";
     if ((mode === "STOCK" || mode === "DIRECT_ASSET") && !part) throw new Error(`第 ${n} 項要${FULFIL_LABEL[mode]}，必須選擇商品主檔的品號（只有「只登錄到貨」的品項，例如運費、安裝費，可以只填自由品名）`);
     const store = uuidOrNull(r.target_store_id, `第 ${n} 項的門市`);
     if (mode === "DIRECT_ASSET") {
-      if (!store) throw new Error(`第 ${n} 項要到貨直送門市，請選擇送往的門市`);
+      // 沒指定對象也沒填門市：必須明確標「沿用單頭」（dest_type = INHERIT），由資料庫確認單頭有設定預設出貨對象。
+      if (!store && !dest.type && text(r.dest_type).toUpperCase() !== "INHERIT") throw new Error(`第 ${n} 項要到貨直送門市，請選擇送往的門市`);
       if (!Number.isInteger(quantity) && !part) throw new Error(`第 ${n} 項要到貨直送門市，數量必須是整數`);
     }
     const over = text(r.over_request_reason) || null;
@@ -386,14 +405,15 @@ export function validateItems(input: unknown): PoItemInput[] {
     if (notes && notes.length > 500) throw new Error(`第 ${n} 項備註不可超過 500 字`);
     return {
       part_id: part, item_name: name, spec, unit, quantity, unit_price: price, request_id: uuidOrNull(r.request_id, `第 ${n} 項的需求單`), fulfil_mode: mode,
-      target_store_id: mode === "DIRECT_ASSET" ? store : null,
+      target_store_id: mode === "DIRECT_ASSET" ? (dest.type === "STORE" ? dest.store : dest.type ? null : store) : null,
       over_request_reason: over, notes,
+      dest_type: mode === "NO_STOCK" ? null : dest.type, dest_store_id: mode === "NO_STOCK" ? null : dest.store, dest_unit_id: mode === "NO_STOCK" ? null : dest.unit,
     };
   });
 }
 
-export type PoHeaderInput = Partial<{ vendor_id: string | null; receiving_location_id: string | null; expected_delivery_date: string | null; notes: string | null; price_mode: PriceMode; buyer_company_id: string | null; adjustments: AdjustmentInput[] }>;
-const HEADER_FIELDS = ["vendor_id", "receiving_location_id", "expected_delivery_date", "notes", "price_mode", "buyer_company_id", "adjustments"] as const;
+export type PoHeaderInput = Partial<{ dest_type: DestIn; dest_store_id: string | null; dest_unit_id: string | null; vendor_id: string | null; receiving_location_id: string | null; expected_delivery_date: string | null; notes: string | null; price_mode: PriceMode; buyer_company_id: string | null; adjustments: AdjustmentInput[] }>;
+const HEADER_FIELDS = ["dest_type", "dest_store_id", "dest_unit_id", "vendor_id", "receiving_location_id", "expected_delivery_date", "notes", "price_mode", "buyer_company_id", "adjustments"] as const;
 /** 表頭只收出現的鍵（出現且空白代表清空）；預計到貨日必須是有效日期。 */
 export function validateHeader(input: unknown): PoHeaderInput {
   if (input == null) return {};
@@ -401,6 +421,12 @@ export function validateHeader(input: unknown): PoHeaderInput {
   const raw = input as Record<string, unknown>;
   for (const k of Object.keys(raw)) if (!(HEADER_FIELDS as readonly string[]).includes(k)) throw new Error(`不支援的欄位：${k}`);
   const out: PoHeaderInput = {};
+  if (hasKey(raw, "dest_type")) {
+    const d = destOf({ ...raw, dest_type: text(raw.dest_type) || "WAREHOUSE" }, "預設出貨對象");
+    out.dest_type = d.type as DestIn;
+    out.dest_store_id = d.store;
+    out.dest_unit_id = d.unit;
+  }
   if (hasKey(raw, "vendor_id")) out.vendor_id = uuidOrNull(raw.vendor_id, "供應商");
   if (hasKey(raw, "receiving_location_id")) out.receiving_location_id = uuidOrNull(raw.receiving_location_id, "收貨位置");
   if (hasKey(raw, "expected_delivery_date")) {

@@ -422,9 +422,13 @@
           "gaStocktakeApprove": true,
           "gaHandover": true,
           "gaHandoverRead": true,
+          "gaDueBoard": true,
+          "gaDueBoardManage": true,
           "gaHandoverManage": true,
           "gaHandoverSign": true,
-          "gaCustodyView": true
+          "gaCustodyView": true,
+          "gaPoDelivery": true,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/activity-management",
@@ -463,7 +467,7 @@
           "/store/relationship-members",
           "/supervisor-management-log"
         ],
-        "permissionCount": 259
+        "permissionCount": 263
       }
     },
     {
@@ -551,7 +555,8 @@
         "task.template.view",
         "task.view_archived",
         "task.view_own",
-        "user.user.view"
+        "user.user.view",
+        "general_affairs.due_board.view"
       ],
       "stores": [],
       "expected": {
@@ -649,9 +654,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": true,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": true,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/activity-management",
@@ -679,7 +688,7 @@
           "/store/relationship-members",
           "/supervisor-management-log"
         ],
-        "permissionCount": 76
+        "permissionCount": 77
       }
     },
     {
@@ -827,9 +836,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/activity-management",
@@ -987,9 +1000,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/activity-management",
@@ -1155,9 +1172,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/activity-management",
@@ -1310,9 +1331,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": true,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": true
         },
         "navigationHrefs": [
           "/dashboard",
@@ -1463,9 +1488,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": true,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": true
         },
         "navigationHrefs": [
           "/dashboard",
@@ -1596,9 +1625,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/pharmacist-management",
@@ -1741,9 +1774,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/dashboard",
@@ -1817,7 +1854,11 @@
         "task.my_tasks.submit",
         "task.my_tasks.view",
         "task.view_own",
-        "general_affairs.asset_cost.view"
+        "general_affairs.asset_cost.view",
+        "general_affairs.due_board.view",
+        "general_affairs.due_board.manage",
+        "general_affairs.work_order_cost.view",
+        "general_affairs.work_order_cost.manage"
       ],
       "stores": [],
       "expected": {
@@ -1915,9 +1956,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": true,
+          "gaDueBoardManage": true,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": true,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/cross-dept/maintenance",
@@ -1928,7 +1973,7 @@
           "/my-tasks",
           "/organization/calendar"
         ],
-        "permissionCount": 53
+        "permissionCount": 57
       }
     },
     {
@@ -1952,7 +1997,9 @@
         "home.bonus_detail.view_own",
         "task.my_tasks.submit",
         "task.my_tasks.view",
-        "task.view_own"
+        "task.view_own",
+        "general_affairs.due_board.view",
+        "general_affairs.due_board.manage"
       ],
       "stores": [],
       "expected": {
@@ -2050,9 +2097,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": true,
+          "gaDueBoardManage": true,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/dashboard",
@@ -2060,7 +2111,7 @@
           "/my-tasks",
           "/organization/calendar"
         ],
-        "permissionCount": 11
+        "permissionCount": 13
       }
     },
     {
@@ -2175,9 +2226,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/dashboard",
@@ -2293,9 +2348,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -2414,9 +2473,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -2538,9 +2601,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -2661,9 +2728,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -2781,9 +2852,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/stores",
@@ -2905,9 +2980,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/stores",
@@ -3027,9 +3106,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/stores",
@@ -3148,9 +3231,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/inspection",
@@ -3273,9 +3360,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/inspection",
@@ -3395,9 +3486,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/inspection",
@@ -3516,9 +3611,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/activity-management",
@@ -3640,9 +3739,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/activity-management",
@@ -3763,9 +3866,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/activity-management",
@@ -3886,9 +3993,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/my-tasks",
@@ -4010,9 +4121,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/my-tasks",
@@ -4133,9 +4248,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/my-tasks",
@@ -4254,9 +4373,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/organization/calendar",
@@ -4376,9 +4499,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/organization/calendar",
@@ -4498,9 +4625,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/organization/calendar",
@@ -4621,9 +4752,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/roles",
@@ -4748,9 +4883,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/roles",
@@ -4874,9 +5013,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/roles",
@@ -4996,9 +5139,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/users",
@@ -5120,9 +5267,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/users",
@@ -5242,9 +5393,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/users",
@@ -5366,9 +5521,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/departments",
@@ -5495,9 +5654,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/departments",
@@ -5618,9 +5781,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/pharmacist-management",
@@ -5742,9 +5909,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/pharmacist-management",
@@ -5864,9 +6035,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/monthly-status",
@@ -5989,9 +6164,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/monthly-status",
@@ -6111,9 +6290,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/performance",
@@ -6235,9 +6418,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/performance",
@@ -6356,9 +6543,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/employee-purchases",
@@ -6478,9 +6669,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/employee-purchases",
@@ -6600,9 +6795,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/inventory",
@@ -6724,9 +6923,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/inventory",
@@ -6847,9 +7050,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/inventory",
@@ -6968,9 +7175,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -7089,9 +7300,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -7210,9 +7425,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -7330,9 +7549,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -7451,9 +7674,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/store-managers",
@@ -7574,9 +7801,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -7596,7 +7827,8 @@
       "jobTitle": "總務廠商view",
       "systemRoles": [],
       "permissions": [
-        "general_affairs.vendor.view"
+        "general_affairs.vendor.view",
+        "general_affairs.due_board.view"
       ],
       "stores": [],
       "expected": {
@@ -7694,15 +7926,19 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": true,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/general-affairs",
           "/organization/calendar"
         ],
-        "permissionCount": 1
+        "permissionCount": 2
       }
     },
     {
@@ -7718,7 +7954,9 @@
       "systemRoles": [],
       "permissions": [
         "general_affairs.vendor.manage",
-        "general_affairs.vendor.view"
+        "general_affairs.vendor.view",
+        "general_affairs.due_board.view",
+        "general_affairs.due_board.manage"
       ],
       "stores": [],
       "expected": {
@@ -7816,15 +8054,19 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": true,
+          "gaDueBoardManage": true,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/general-affairs",
           "/organization/calendar"
         ],
-        "permissionCount": 2
+        "permissionCount": 4
       }
     },
     {
@@ -7935,9 +8177,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/promotion-management",
@@ -8054,9 +8300,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/employee-management",
@@ -8174,9 +8424,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/admin/promotion-management",
@@ -8293,9 +8547,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -8366,7 +8624,11 @@
         "task.my_tasks.submit",
         "task.my_tasks.view",
         "task.view_own",
-        "general_affairs.asset_cost.view"
+        "general_affairs.asset_cost.view",
+        "general_affairs.due_board.view",
+        "general_affairs.due_board.manage",
+        "general_affairs.work_order_cost.view",
+        "general_affairs.work_order_cost.manage"
       ],
       "stores": [],
       "expected": {
@@ -8464,9 +8726,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": true,
+          "gaDueBoardManage": true,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": true,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/cross-dept/maintenance",
@@ -8477,7 +8743,7 @@
           "/my-tasks",
           "/organization/calendar"
         ],
-        "permissionCount": 53
+        "permissionCount": 57
       }
     },
     {
@@ -8614,9 +8880,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": true,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": true
         },
         "navigationHrefs": [
           "/dashboard",
@@ -8742,9 +9012,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -8864,9 +9138,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -8985,9 +9263,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -9107,9 +9389,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -9130,7 +9416,8 @@
       "jobTitle": "總務設備view",
       "systemRoles": [],
       "permissions": [
-        "general_affairs.equipment.view"
+        "general_affairs.equipment.view",
+        "general_affairs.due_board.view"
       ],
       "stores": [],
       "expected": {
@@ -9228,15 +9515,19 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": true,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/general-affairs",
           "/organization/calendar"
         ],
-        "permissionCount": 1
+        "permissionCount": 2
       }
     },
     {
@@ -9253,7 +9544,9 @@
       "permissions": [
         "general_affairs.equipment.manage",
         "general_affairs.equipment.view",
-        "general_affairs.asset_cost.view"
+        "general_affairs.asset_cost.view",
+        "general_affairs.due_board.view",
+        "general_affairs.due_board.manage"
       ],
       "stores": [],
       "expected": {
@@ -9351,15 +9644,19 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": true,
+          "gaDueBoardManage": true,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/general-affairs",
           "/organization/calendar"
         ],
-        "permissionCount": 3
+        "permissionCount": 5
       }
     },
     {
@@ -9471,9 +9768,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -9592,9 +9893,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -9711,9 +10016,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -9831,9 +10140,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -9864,7 +10177,8 @@
         "general_affairs.request.manage",
         "general_affairs.request.view_all",
         "general_affairs.service_center.access",
-        "general_affairs.vendor.view"
+        "general_affairs.vendor.view",
+        "general_affairs.due_board.view"
       ],
       "stores": [],
       "expected": {
@@ -9962,16 +10276,20 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": true,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": true,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/general-affairs",
           "/general-affairs/inventory",
           "/organization/calendar"
         ],
-        "permissionCount": 13
+        "permissionCount": 14
       }
     },
     {
@@ -10084,9 +10402,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": true,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -10203,9 +10525,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": true,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/organization/calendar"
@@ -10321,9 +10647,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": false,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/general-affairs",
@@ -10442,9 +10772,13 @@
           "gaStocktakeApprove": false,
           "gaHandover": false,
           "gaHandoverRead": false,
+          "gaDueBoard": false,
+          "gaDueBoardManage": false,
           "gaHandoverManage": false,
           "gaHandoverSign": false,
-          "gaCustodyView": false
+          "gaCustodyView": false,
+          "gaPoDelivery": true,
+          "gaPoReceive": false
         },
         "navigationHrefs": [
           "/general-affairs",

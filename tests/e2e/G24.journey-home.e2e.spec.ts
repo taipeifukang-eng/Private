@@ -77,7 +77,6 @@ test('總務：首頁七項數字等於資料庫；逐一點進去列表總筆�
     const targets: Array<[keyof typeof exp, string, (n: number) => string, string?]> = [
       ['request_intake', 'rq-total', (n) => `共 ${n} 張`],
       ['bill_overdue', 'bill-total', (n) => `共 ${n} 筆`],
-      ['contract_due', 'vendor-total', (n) => `共 ${n} 家`],
       ['transfer_overdue', 'tr-total', (n) => `共 ${n} 張`],
       ['po_overdue', 'po-total', (n) => `共 ${n} 張`],
       ['wo_store_rejected', 'wob-total', (n) => `共 ${n} 張`],
@@ -88,6 +87,12 @@ test('總務：首頁七項數字等於資料庫；逐一點進去列表總筆�
       await clickHomeCard(page, key);
       await expect(page.getByTestId(tid).locator('visible=true'), `${key} 列表總筆數`).toHaveText(fmt(exp[key]), { timeout: 20_000 });
     }
+    // 第二批首頁整合（補丁 147）：有到期提醒權限者，合約格改由「合約到期」取代；沒人標處理狀態時數字與舊 contract_due 等價，點進去開到期提醒頁。
+    await openGaCenter(page);
+    await expect(page.locator('[data-testid="home-count-contract_due"]:visible')).toHaveCount(0);
+    await expect(home(page, 'due_contract'), '首頁 due_contract').toHaveText(String(exp.contract_due), { timeout: 20_000 });
+    await clickHomeCard(page, 'due_contract');
+    await expect(visibleHeading(page, '到期提醒')).toBeVisible({ timeout: 20_000 });
     // 貼標複核頁沒有 testid：用文字
     await openGaCenter(page);
     await expect(home(page, 'onboarding_review')).toHaveText(String(exp.onboarding_review));
@@ -98,8 +103,12 @@ test('總務：首頁七項數字等於資料庫；逐一點進去列表總筆�
     for (const k of ['po_pending', 'store_wait']) await expect(page.locator(`[data-testid="home-item-${k}"]:visible`)).toHaveCount(0);
     // 首頁合計＝七項加總
     await openGaCenter(page);
-    const total = exp.request_intake + exp.bill_overdue + exp.contract_due + exp.transfer_overdue + exp.po_overdue + exp.wo_store_rejected + exp.onboarding_review;
-    await expect(page.locator('[data-testid="home-total"]:visible')).toHaveText(total > 99 ? '99+' : String(total));
+    // 首頁合計＝畫面上所有項目數字加總（含第二批新增項目；合約格只算一次）
+    await expect.poll(async () => {
+      const sum = (await page.locator('[data-testid^="home-count-"]:visible').allTextContents()).reduce((a, s) => a + (Number(s.trim()) || 0), 0);
+      const shown = ((await page.locator('[data-testid="home-total"]:visible').first().textContent()) || '').trim();
+      return sum > 0 && shown === (sum > 99 ? '99+' : String(sum));
+    }, { message: '首頁合計＝畫面上各項數字加總', timeout: 15_000 }).toBe(true);
     expect(await noPageOverflow(page)).toBe(true);
     expect(noConsole(errors)).toEqual([]);
   } finally {
