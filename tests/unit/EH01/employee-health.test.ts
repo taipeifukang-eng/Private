@@ -121,10 +121,10 @@ describe('遷移檔案成對、可重複執行、只動 DEV', () => {
     expect(rb.match(/DROP TABLE IF EXISTS/g)).toHaveLength(2);
     expect(read(`${P151}.verify.sql`)).toMatch(/只有 SELECT|唯讀/);
   });
-  it('README 最後一段標明 150、151 尚未套用到正式區', () => {
+  it('README 150、151 段落標明已套用到正式區', () => {
     const readme = read('docs/vue-workspace/parity-plan/m9-sql/README.md');
     const tail = readme.slice(readme.lastIndexOf('## 150、151'));
-    expect(tail).toMatch(/正式區尚未套用/);
+    expect(tail).toMatch(/已套用到正式區/);
     expect(tail).toMatch(/150_employee_health_permission\.sql/);
     expect(tail).toMatch(/151_employee_health\.sql/);
   });
