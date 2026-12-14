@@ -135,6 +135,8 @@ export const FEATURE_NAMES: Record<string, string> = {
   handover: '交接作業', // general_affairs.handover.*
   custody: '保管設備', // general_affairs.custody.view
   asset_cost: '設備與財產金額', // general_affairs.asset_cost.view（第一期 A 組，補丁 119）
+  due_board: '到期提醒', // general_affairs.due_board.view／manage（第二批 E 組，補丁 123）
+  work_order_cost: '工單維修金額', // general_affairs.work_order_cost.view／manage（第二批 F 組，補丁 124）
   equipment_trip: '設備出勤紀錄', export: '報表匯出', export_download: '匯出檔案下載',
   export_meal: '膳食費匯出', export_stores: '門市資料匯出', export_support: '支援資料匯出',
   facility: '設施管理',

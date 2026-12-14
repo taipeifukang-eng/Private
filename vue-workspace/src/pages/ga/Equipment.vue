@@ -18,6 +18,7 @@ import {
   validateEquipmentForm, WARRANTY_CLAIM_METHODS, WARRANTY_FILTER_OPTIONS, type EquipmentForm,
 } from "../../lib/ga-assets";
 import { SCRAP_STATUS_LABEL } from "../../lib/ga-scraps";
+import { LIFE_DUE_FILTERS, LIFE_DUE_FILTER_LABELS, daysLeftText } from "../../lib/ga-due-board";
 import { handoverWaitText, transferStatusLabel } from "../../lib/ga-transfers";
 import { openGaPage, useDebounced, useGaGuard, useLatest } from "../../lib/ga";
 import { useSession, type WorkTab } from "../../stores";
@@ -51,6 +52,11 @@ const mgmtCode = ref(String(props.tab.payload?.mgmtCode || (props.tab.kind === "
 const facilityView = computed(() => mgmtCode.value === "07");
 const status = ref("");
 const warranty = ref("");
+// 第二批 E 組：年限到期日（取得日＋耐用年數，唯讀）與「年限到期」篩選；只給設備查看／管理，伺服端不給的人這欄是空的。
+const lifeDue = ref("");
+const canLife = computed(() => !!session.data?.capabilities?.gaEquipmentWarranties);
+const lifeText = (a: Asset) => (a.life_due_date ? `${a.life_due_date}（${daysLeftText(Number(a.life_days_left))}）` : a.life_state === "no_purchased_at" ? "缺取得日" : a.life_state === "no_life" ? "未設年限" : "—");
+const lifeTone = (a: Asset) => (a.life_due_date ? (Number(a.life_days_left) < 0 ? "red" : Number(a.life_days_left) <= 30 ? "amber" : "slate") : "slate");
 const onboarding = ref("");
 const loading = ref(false);
 const error = ref("");
@@ -71,6 +77,7 @@ async function load() {
     if (mgmtCode.value) q.set("mgmtCode", mgmtCode.value);
     if (status.value) q.set("status", status.value);
     if (warranty.value) q.set("warranty", warranty.value);
+    if (lifeDue.value) q.set("lifeDue", lifeDue.value);
     if (onboarding.value) q.set("onboardingStatus", onboarding.value);
     const res = await api<{ data: Asset[]; total: number; stats: typeof stats.value; permissions: { manage: boolean; seeFull: boolean; facilityOnly?: boolean } }>("general-affairs/equipment?" + q);
     if (!latest.isLatest(n)) return;
@@ -89,7 +96,7 @@ async function load() {
     if (latest.isLatest(n)) loading.value = false;
   }
 }
-watch([debounced, storeId, categoryId, mgmtCode, status, warranty, onboarding], () => { page.value = 1; load(); });
+watch([debounced, storeId, categoryId, mgmtCode, status, warranty, onboarding, lifeDue], () => { page.value = 1; load(); });
 watch(page, load);
 onMounted(load);
 
@@ -311,7 +318,7 @@ const holderLabel = (a: Asset) => (a.store ? storeLabel(a.store) : [a.custody?.u
 const propertyKind = (a: Asset) => (a.property_type === "LEDGER" ? "列帳" : a.property_type === "CONTROL" ? "列管" : "");
 const propertyTag = (a: Asset) => (a.property_no ? `財產 ${a.property_no}` : "");
 const where = (a: Asset) => [a.area, a.location_detail].filter(Boolean).join(" / ") || "—";
-const emptyText = computed(() => (error.value ? "資料載入失敗" : search.value.trim() || storeId.value || categoryId.value || status.value || warranty.value || onboarding.value ? "找不到符合的設備" : facilityView.value ? "還沒有設施" : "還沒有設備"));
+const emptyText = computed(() => (error.value ? "資料載入失敗" : search.value.trim() || storeId.value || categoryId.value || status.value || warranty.value || onboarding.value || lifeDue.value ? "找不到符合的設備" : facilityView.value ? "還沒有設施" : "還沒有設備"));
 </script>
 
 <template>
@@ -338,13 +345,14 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
       <label>管理分類<select v-model="mgmtCode" aria-label="管理分類"><option value="">全部設備卡</option><option value="07">只看設施（07）</option></select></label>
       <label>狀態<select v-model="status"><option value="">全部</option><option v-for="(label, value) in EQUIPMENT_STATUS_LABEL" :key="value" :value="value">{{ label }}</option></select></label>
       <label>保固<select v-model="warranty"><option v-for="o in WARRANTY_FILTER_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option></select></label>
+      <label v-if="canLife && seeFull">年限到期<select v-model="lifeDue" data-testid="eq-life-filter"><option value="">全部</option><option v-for="o in LIFE_DUE_FILTERS" :key="o" :value="o">{{ LIFE_DUE_FILTER_LABELS[o] }}</option></select></label>
       <label>貼標進度<select v-model="onboarding"><option value="">全部</option><option v-for="s in ONBOARDING_STATUSES" :key="s" :value="s">{{ ONBOARDING_LABEL[s].equipment }}</option></select></label>
     </div>
     <div class="list-meta"><span>共 {{ total }} 筆</span><span v-if="loading" role="status">載入中…</span></div>
 
     <div class="table-scroll asset-table">
       <table>
-        <thead><tr><th>{{ facilityView ? "設施" : "設備" }}</th><th>門市</th><th>位置</th><th>狀態</th><th>保固</th><th>貼標進度</th><th>操作</th></tr></thead>
+        <thead><tr><th>{{ facilityView ? "設施" : "設備" }}</th><th>門市</th><th>位置</th><th>狀態</th><th>保固</th><th v-if="canLife && seeFull">年限到期日</th><th>貼標進度</th><th>操作</th></tr></thead>
         <tbody>
           <tr v-for="a in rows" :key="a.id">
             <td class="who"><img v-if="a.thumbnail_url" :src="a.thumbnail_url" alt="" /><span class="who-text"><strong>{{ a.name }}</strong><small>{{ a.asset_code || "尚無設備卡號" }}<template v-if="seeFull && (a.brand || a.model)"> · {{ [a.brand, a.model].filter(Boolean).join(" ") }}</template></small><small v-if="seeFull && (propertyTag(a) || a.part?.part_code)" data-testid="eq-row-property">{{ [a.part?.part_code ? `品號 ${a.part.part_code}` : "", propertyTag(a), propertyKind(a)].filter(Boolean).join(" · ") }}</small></span></td>
@@ -352,10 +360,11 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
             <td>{{ where(a) }}</td>
             <td><span class="state-text" :class="{ done: a.status === 'ACTIVE' }">{{ EQUIPMENT_STATUS_LABEL[a.status] || a.status }}</span></td>
             <td><span class="tag" :class="'tone-' + a.warranty.tone">{{ a.warranty.label }}</span></td>
+            <td v-if="canLife && seeFull" data-testid="eq-life-due"><span class="tag" :class="'tone-' + lifeTone(a)">{{ lifeText(a) }}</span></td>
             <td><span class="muted">{{ ONBOARDING_LABEL[a.onboarding_status as keyof typeof ONBOARDING_LABEL]?.equipment || a.onboarding_status }}</span></td>
             <td><button type="button" class="row-btn" @click="openDetail(a)">查看</button></td>
           </tr>
-          <tr v-if="!rows.length && !loading"><td colspan="7" class="empty">{{ emptyText }}</td></tr>
+          <tr v-if="!rows.length && !loading"><td :colspan="canLife && seeFull ? 8 : 7" class="empty">{{ emptyText }}</td></tr>
         </tbody>
       </table>
     </div>
@@ -365,7 +374,7 @@ const emptyText = computed(() => (error.value ? "資料載入失敗" : search.va
           <img v-if="a.thumbnail_url" :src="a.thumbnail_url" alt="" />
           <div class="card-title"><strong>{{ a.name }}</strong><small>{{ a.asset_code || "尚無設備卡號" }}<template v-if="seeFull && a.property_no"> · {{ propertyTag(a) }} · {{ propertyKind(a) }}</template></small><small>{{ holderLabel(a) }} · {{ where(a) }}</small></div>
         </div>
-        <div class="card-tags"><span class="state-text" :class="{ done: a.status === 'ACTIVE' }">{{ EQUIPMENT_STATUS_LABEL[a.status] || a.status }}</span><span class="tag" :class="'tone-' + a.warranty.tone">{{ a.warranty.label }}</span></div>
+        <div class="card-tags"><span class="state-text" :class="{ done: a.status === 'ACTIVE' }">{{ EQUIPMENT_STATUS_LABEL[a.status] || a.status }}</span><span class="tag" :class="'tone-' + a.warranty.tone">{{ a.warranty.label }}</span><span v-if="canLife && seeFull && a.life_due_date" class="tag" :class="'tone-' + lifeTone(a)">年限 {{ lifeText(a) }}</span></div>
         <button type="button" class="card-btn" :aria-label="`查看 ${a.name}`" @click="openDetail(a)">查看詳情</button>
       </li>
       <li v-if="!rows.length && !loading" class="empty">{{ emptyText }}</li>

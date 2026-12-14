@@ -113,11 +113,14 @@ test('採購分析 API：採購評估檢視／管理者 200（含 meta 分頁）
   for (const q of ['yearMonth=2038-13', 'yearMonth=2038', 'month=abc']) expect((await get('ga_all', `/purchase-analysis?${q}`)).status, q).toBe(400);
 });
 
+// 第二批首頁整合（補丁 147）新增的九個鍵；本檔驗第一批既有鍵，新鍵由 GAP1H.home-integration 驗。
+const NEW_HOME_KEYS = ['due_contract', 'due_warranty', 'due_life', 'wo_overdue', 'wo_cost_missing', 'wo_pay_pending', 'store_receive', 'receive_proxy_due', 'receive_reported'];
+const oldKeysOf = <T>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).filter(([k]) => !NEW_HOME_KEYS.includes(k))) as Record<string, T>;
 test('首頁與徽章 API：只回呼叫者有權看的項目；沒有權限的人拿到空清單（不是 403）；回應不含帳務機密欄位', async () => {
   const exp = await oracle([st.VW001.id], await transferDays());
   const g = await get('ga_all', '/home/badges');
   expect(g.status, g.text).toBe(200);
-  expect(Object.keys(g.body.data.items).sort()).toEqual(['bill_overdue', 'contract_due', 'onboarding_review', 'po_overdue', 'request_intake', 'transfer_overdue', 'wo_store_rejected']);
+  expect(Object.keys(oldKeysOf(g.body.data.items)).sort()).toEqual(['bill_overdue', 'contract_due', 'onboarding_review', 'po_overdue', 'request_intake', 'transfer_overdue', 'wo_store_rejected']);
   expect(g.body.data.items.request_intake).toBe(exp.request_intake);
   const s = await get('ga_all', '/home/summary');
   expect(s.status, s.text).toBe(200);
@@ -127,11 +130,11 @@ test('首頁與徽章 API：只回呼叫者有權看的項目；沒有權限的�
   for (const who of ['coop_only', 'cat_only', 'nobody', 'admin', 'store_mgr']) {
     const r = await get(who, '/home/badges');
     expect(r.status, `${who} ${r.text}`).toBe(200);
-    expect(r.body.data.items, who).toEqual({});
-    expect(r.body.data.total).toBe(0);
+    expect(oldKeysOf(r.body.data.items), who).toEqual({});
+    expect(r.body.data.total).toBe(Object.entries(r.body.data.items as Record<string, number>).reduce((a, [, n]) => a + n, 0));
     const h = await get(who, '/home/summary');
     expect(h.status, who).toBe(200);
-    expect(h.body.data.items).toEqual([]);
+    expect(h.body.data.items.filter((i: any) => !NEW_HOME_KEYS.includes(i.key))).toEqual([]);
   }
   expect((await get('store_req', '/home/badges')).body.data.items.store_wait).toBe(exp.store_wait);
   // 店長只算自己門市：另一間門市（VW002）那張待確認的需求單不算

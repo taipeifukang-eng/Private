@@ -154,6 +154,10 @@ export const WORKSPACE_DETAIL_KINDS = [
   "ga-handover-sign",
   "ga-custody-handovers",
   "ga-custody-holding",
+  "ga-due-board",
+  // 第二批 G：採購直送門市／部門確認收貨（總務清單與店長手機待收貨）。
+  "ga-po-delivery",
+  "ga-po-receive",
   // M9 F01S：系統管理員的「頁面回舊版設定」（由角色權限管理頁的按鈕開啟，不在選單出現）。
   "page-fallbacks",
 ] as const;

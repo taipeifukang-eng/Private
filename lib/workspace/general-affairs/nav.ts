@@ -55,6 +55,9 @@ export const GA_PAGE_BY_HREF: Record<string, { kind: WorkTabKind; flag: keyof Ga
   // 第 4.5 批：進貨發票（舊版沒有這頁，網址是新版自訂）。
   "/general-affairs/purchase-invoices": { kind: "ga-purchase-invoices", flag: "gaPurchaseInvoices" },
   "/general-affairs/payment-requests": { kind: "ga-payment-requests", flag: "gaPaymentRequests" },
+  // 第二批 G：採購直送門市／部門確認收貨（舊版沒有；網址是新版自訂）。
+  "/general-affairs/po-delivery": { kind: "ga-po-delivery", flag: "gaPoDelivery" },
+  "/general-affairs/po-receive": { kind: "ga-po-receive", flag: "gaPoReceive" },
 };
 
 export type GaNavInput = {
@@ -66,6 +69,8 @@ export type GaNavInput = {
   storeMember?: boolean;
   /** 門市名單任何身分（G11 庫存位置唯讀入口）。 */
   rosterMember?: boolean;
+  /** 第二批 G：待收貨確認人（店長名單的 store_manager、部門主管或收貨人）。 */
+  poConfirmer?: boolean;
 };
 
 /** 舊 hooks/useNavbarPermissions.ts 的 canAccessGeneralAffairs* 旗標（同一套條件）。 */
@@ -167,7 +172,7 @@ export function gaNavigation(input: GaNavInput): GaNavGroup[] {
     permissionFlags: legacyNavFlags(input),
     isAdminLike: input.isAdmin,
   });
-  const flags = gaFlags(input.has, isStoreManagerRole(input.roleCodes), !!input.storeMember, !!input.rosterMember, (...codes) => codes.some((c) => (input.permissions as any)?.has?.(c)));
+  const flags = gaFlags(input.has, isStoreManagerRole(input.roleCodes), !!input.storeMember, !!input.rosterMember, (...codes) => codes.some((c) => (input.permissions as any)?.has?.(c)), !!input.poConfirmer);
   // 只憑門市名單身分（督導、區經理）進中心的人（2026-11-11 驗收決定 A）：沒有店長角色、沒有任何總務權限，也不是管理員。
   // 舊側欄的項目只要沒設旗標就會對任何進得了中心的人顯示（需求工作台、料件處理中心、盤點等），這些對他們都是點了被擋的壞入口，
   // 所以只留已移植且旗標為 true 的新版頁面（庫存總覽、調撥、庫存位置、自己門市的清冊等），不留舊網址外連與停用說明。
@@ -234,6 +239,9 @@ export function gaNavigation(input: GaNavInput): GaNavGroup[] {
   if (flags.gaPurchaseApprovals && !present.has("ga-purchase-approvals")) ensure("operations", "作業管理", { id: "purchase-approvals-new", label: "待簽核採購單", href: "/general-affairs/purchase-orders?view=approvals", kind: "ga-purchase-approvals" });
   // 第 4.5 批：進貨發票（舊版沒有發票、請款、付款功能）；補在「作業管理」，入口用資料庫語意（請款檢視或管理）。
   if (flags.gaPurchaseInvoices && !present.has("ga-purchase-invoices")) ensure("operations", "作業管理", { id: "purchase-invoices-new", label: "進貨發票", href: "/general-affairs/purchase-invoices", kind: "ga-purchase-invoices" });
+  // 第二批 G：待門市確認（總務）與待收貨（店長、部門確認人，手機可用）。
+  if (flags.gaPoDelivery && !present.has("ga-po-delivery")) ensure("operations", "作業管理", { id: "po-delivery-new", label: "待門市確認", href: "/general-affairs/po-delivery", kind: "ga-po-delivery" });
+  if (flags.gaPoReceive && !present.has("ga-po-receive")) ensure("operations", "作業管理", { id: "po-receive-new", label: "待收貨", href: "/general-affairs/po-receive", kind: "ga-po-receive" });
   if (flags.gaPaymentRequests && !present.has("ga-payment-requests")) ensure("operations", "作業管理", { id: "payment-requests-new", label: "請款單", href: "/general-affairs/payment-requests", kind: "ga-payment-requests" });
   if (flags.gaOnboardingTasks) extra.push({ id: "onboarding-tasks", label: "貼標待辦", kind: "ga-onboarding-tasks" });
   if (flags.gaOnboardingReview) extra.push({ id: "onboarding-review", label: "貼標複核", kind: "ga-onboarding-review" });
@@ -249,6 +257,8 @@ export function gaNavigation(input: GaNavInput): GaNavGroup[] {
   if (flags.gaHandover) ensure("handover", "交接作業", { id: "handovers", label: "店長交接單", kind: "ga-handovers" });
   if (flags.gaHandoverRead) ensure("handover", "交接作業", { id: "custody-handovers", label: "人員設備交接單", kind: "ga-custody-handovers" });
   if (flags.gaHandoverRead) ensure("handover", "交接作業", { id: "custody-holding", label: "總務暫管清單", kind: "ga-custody-holding" });
+  // 第二批 E 組：到期提醒（舊版沒有）；補在「作業管理」。
+  if (flags.gaDueBoard) ensure("operations", "作業管理", { id: "due-board", label: "到期提醒", kind: "ga-due-board" });
   if (extra.length) {
     const target = out.find((g) => g.id === "assets-inventory");
     if (target) target.items.push(...extra);

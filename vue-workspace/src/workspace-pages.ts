@@ -94,6 +94,9 @@ import HandoverDetail from "./pages/ga/HandoverDetail.vue";
 import HandoverSign from "./pages/ga/HandoverSign.vue";
 import CustodyHandovers from "./pages/ga/CustodyHandovers.vue";
 import CustodyHolding from "./pages/ga/CustodyHolding.vue";
+import DueBoard from "./pages/ga/DueBoard.vue";
+import PoDeliveryConfirmations from "./pages/ga/PoDeliveryConfirmations.vue";
+import PoReceiveList from "./pages/ga/PoReceiveList.vue";
 import InventoryLocations from "./pages/ga/InventoryLocations.vue";
 import GaInventory from "./pages/ga/GaInventory.vue";
 import InventoryTransfers from "./pages/ga/InventoryTransfers.vue";
@@ -248,6 +251,9 @@ const components: Record<WorkTabKind, Component> = {
   "ga-handover-sign": HandoverSign,
   "ga-custody-handovers": CustodyHandovers,
   "ga-custody-holding": CustodyHolding,
+  "ga-due-board": DueBoard,
+  "ga-po-delivery": PoDeliveryConfirmations,
+  "ga-po-receive": PoReceiveList,
   "ga-work-orders": WorkOrderCenter,
   "ga-vendors": Vendors,
   "ga-vendor-categories": VendorCategories,

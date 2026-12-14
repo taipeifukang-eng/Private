@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { api } from "../../api";
 import Modal from "../Modal.vue";
 import PoPicker from "./PoPicker.vue";
 import { FULFIL_TEXT, newKey, num, orderedDay, taipeiToday, type PoDetail, type Receiving } from "../../lib/ga-purchase";
+import { previewReceive, type ReceivePreview } from "../../lib/ga-po-delivery";
 import type { CardPreview } from "../../../../lib/workspace/general-affairs/po-card-rules";
 import { duplicateSerials, MAX_CARDS_PER_RECEIPT, receiptLineProblem } from "../../../../lib/workspace/general-affairs/purchase-receipt-rules";
 
@@ -60,6 +61,28 @@ function problem(l: Line): string {
   return "";
 }
 const picked = computed(() => lines.filter((l) => l.on));
+// 第二批 G：直送門市／部門的品項登錄後會建「待確認」，這裡先預覽會建幾筆、各自到期日；年曆沒匯入時提醒只扣週六日。
+const preview = ref<ReceivePreview | null>(null);
+let previewTimer: ReturnType<typeof setTimeout> | null = null;
+let previewSeq = 0;
+const NUM4 = /^\d+(\.\d{1,4})?$/;
+const hasDirect = computed(() => picked.value.some((l) => info(l.po_item_id).fulfil_mode === "DIRECT_ASSET"));
+function refreshPreview() {
+  if (previewTimer) clearTimeout(previewTimer);
+  if (!hasDirect.value) { preview.value = null; return; }
+  const seq = ++previewSeq;
+  previewTimer = setTimeout(async () => {
+    try {
+      const ls = picked.value
+        .filter((l) => info(l.po_item_id).fulfil_mode === "DIRECT_ASSET" && NUM4.test(l.delivered.trim()) && Number(l.delivered) > 0)
+        .map((l) => ({ po_item_id: l.po_item_id, delivered_qty: l.delivered.trim(), accepted_qty: NUM4.test(l.accepted.trim()) ? l.accepted.trim() : null }));
+      const r = ls.length ? await previewReceive(props.order.id, header.received_date, ls) : null;
+      if (seq === previewSeq) preview.value = r;
+    } catch { if (seq === previewSeq) preview.value = null; }
+  }, 400);
+}
+watch(() => [header.received_date, picked.value.map((l) => l.po_item_id + ":" + l.delivered + ":" + l.accepted).join("|")], refreshPreview, { immediate: true });
+onBeforeUnmount(() => { if (previewTimer) clearTimeout(previewTimer); });
 async function submit() {
   if (busy.value) return;
   error.value = "";
@@ -96,7 +119,7 @@ async function submit() {
 <template>
   <Modal :title="`登錄到貨　${order.po_no}`" :busy="busy" wide @cancel="emit('close')">
     <form class="rc" data-testid="receipt-form" @submit.prevent="submit">
-      <p class="muted">登錄到貨的同時就是驗入：不建卡的入庫品項會立刻增加總部倉庫存；要建設備卡的品項（例如印表機、電腦）驗入即建卡，每個一張，入庫的卡掛在收貨倉庫、狀態「庫存中」。到貨量不能超過剩餘可收量；有破損或拒收要填原因，分批到貨不用填。</p>
+      <p class="muted">登錄到貨的同時就是驗入：不建卡的入庫品項會立刻增加總部倉庫存；要建設備卡的品項（例如印表機、電腦）驗入即建卡，每個一張，入庫的卡掛在收貨倉庫、狀態「庫存中」；直送門市或部門的卡會先建好、標「待門市確認」，等店長（或部門主管）確認收貨才變使用中。到貨量不能超過剩餘可收量；有破損或拒收要填原因，分批到貨不用填。</p>
       <p v-if="pendingAdj.length" class="notice" role="status" data-testid="rc-adj-note">本次進貨單會併入調整列：{{ adjText }}（若本次品項金額加調整列合計不大於 0，會延後到下一張進貨單）。</p>
       <p v-if="prepayBalance > 0" class="notice" role="status" data-testid="rc-prepay-note">這張採購單還有預付款餘額 NT$ {{ prepayBalance.toLocaleString("en-US") }}，驗入後系統會自動核銷在這張進貨單上，之後一般請款只請差額。</p>
       <div class="rc-head">
@@ -104,13 +127,20 @@ async function submit() {
         <label>廠商送貨單號（選填）<input v-model="header.delivery_note_no" maxlength="60" data-testid="rc-note-no" /></label>
         <label class="grow">備註（選填）<input v-model="header.notes" maxlength="500" data-testid="rc-notes" /></label>
       </div>
+      <div v-if="preview && preview.groups.length" class="notice" role="status" data-testid="rc-confirm-preview">
+        <p><strong>將建立 {{ preview.groups.length }} 筆「待門市確認」</strong>（每次到貨、每個出貨對象一筆；到貨日次一個工作天起算 5 個工作天，超過後總務才可代確認）：</p>
+        <ul>
+          <li v-for="g in preview.groups" :key="g.dest_type + g.dest_label" data-testid="rc-confirm-group">{{ g.dest_label }}：{{ g.card_count }} 張設備卡，確認期限 {{ g.due_on }}</li>
+        </ul>
+        <p v-if="preview.calendar_missing" class="field-error" data-testid="rc-calendar-missing">該年度的假日年曆還沒匯入發布，目前只扣週六日，到期日可能偏早；請先請總務到組織行事曆匯入假日。</p>
+      </div>
       <ul class="rc-lines" aria-label="到貨品項">
         <li v-for="(l, idx) in lines" :key="l.po_item_id" class="rc-line" :class="{ off: !l.on }" data-testid="rc-line">
           <label class="rc-pick"><input v-model="l.on" type="checkbox" :data-testid="'rc-on-' + idx" /> <strong>{{ info(l.po_item_id).item_name }}</strong></label>
           <p class="muted">{{ FULFIL_TEXT[info(l.po_item_id).fulfil_mode] }}；訂購 {{ num(info(l.po_item_id).quantity) }} {{ info(l.po_item_id).unit }}，已驗入 {{ num(info(l.po_item_id).received_qty) }}，剩餘可收 <strong data-testid="rc-remaining">{{ num(info(l.po_item_id).remaining_qty) }}</strong></p>
           <p v-if="cardPreview?.[l.po_item_id] && info(l.po_item_id).fulfil_mode !== 'NO_STOCK'" class="muted" :data-testid="'rc-card-hint-' + idx">{{ cardPreview[l.po_item_id].text }}</p>
           <template v-if="l.on">
-            <p v-if="needsCard(l.po_item_id)" class="muted" :data-testid="'rc-card-count-' + idx">驗入後預計建立 <strong>{{ cardCount(l) }}</strong> 張設備卡{{ info(l.po_item_id).fulfil_mode === 'DIRECT_ASSET' ? '（直接掛送往的門市，狀態使用中）' : '（掛收貨倉庫，狀態庫存中，貼標後再由需求單選卡出庫）' }}。</p>
+            <p v-if="needsCard(l.po_item_id)" class="muted" :data-testid="'rc-card-count-' + idx">驗入後預計建立 <strong>{{ cardCount(l) }}</strong> 張設備卡{{ info(l.po_item_id).fulfil_mode === 'DIRECT_ASSET' ? '（掛送往的門市或部門，先標「待門市確認」，確認後才變使用中）' : '（掛收貨倉庫，狀態庫存中，貼標後再由需求單選卡出庫）' }}。</p>
             <div class="rc-nums">
               <label>到貨量<input v-model="l.delivered" inputmode="decimal" :data-testid="'rc-delivered-' + idx" @input="onDelivered(l)" /></label>
               <label>驗入量（破損拒收的不算）<input v-model="l.accepted" inputmode="decimal" :data-testid="'rc-accepted-' + idx" /></label>

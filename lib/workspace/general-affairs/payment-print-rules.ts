@@ -95,6 +95,8 @@ type ExtraIn = {
   creator?: { name?: string | null; department?: string | null } | null;
   bill_lines?: Array<{ line_id: string; store_short_name?: string | null; store_name?: string | null; notes?: string | null }> | null;
 } | null;
+// 第二批 F 組：工單維修費請款單的明細（沒有金額權限者沒有這個欄位，改印張數與合計）。
+type WoLineIn = { line_no?: number; wo_no?: string | null; item_name?: string | null; claim_untaxed?: number | string | null; active?: boolean | null; usage_unit_label?: string | null; usage_note?: string | null; expense_category_name?: string | null };
 export type PrintPr = {
   pr_no?: string | null; source?: string | null; bill_month?: string | null; expected_pay_date?: string | null; created_at?: string | null;
   applicant_name?: string | null; applicant_dept?: string | null; attach_docs?: string | null; reason_override?: string | null;
@@ -104,6 +106,7 @@ export type PrintPr = {
   tax_amount?: number | string | null; amount_untaxed?: number | string | null; amount_total?: number | string | null; created_by_name?: string | null;
   buyer_title_snapshot?: string | null; pay_kind?: string | null; prepay_po_no?: string | null; po_nos?: string[] | null;
   lines?: PurchaseLineIn[] | null; bill_lines?: BillLineIn[] | null; bills_masked?: boolean; bill_count?: number | null;
+  wo_lines?: WoLineIn[] | null; wo_lines_masked?: boolean; line_count?: number | null;
 };
 /** key＝列的穩定識別（水電＝門市 id、採購＝採購單號）；補的空白列 key 是空字串。unit＝印出的使用單位（覆寫優先）、defaultUnit＝系統預設。 */
 export type PaperRow = { no: number | null; key: string; unit: string; defaultUnit: string; reason: string; amount: number | null; order: string };
@@ -178,6 +181,22 @@ function utilityRows(pr: PrintPr, extra: ExtraIn, override: string): PaperRow[] 
   return rows;
 }
 
+/** 工單維修費：同一個使用單位一列（事由＝工單號＋項目摘要＋費用類別；金額＝未稅合計，稅額在下方另列，與採購相同）。 */
+function workOrderRows(pr: PrintPr, override: string): PaperRow[] {
+  const lines = (pr.wo_lines || []).filter((l) => l.active !== false).slice().sort((a, b) => (a.line_no ?? 0) - (b.line_no ?? 0));
+  const groups = new Map<string, WoLineIn[]>();
+  for (const l of lines) groups.set(clean(l.usage_unit_label), [...(groups.get(clean(l.usage_unit_label)) || []), l]);
+  const rows: PaperRow[] = [];
+  for (const [label, g] of Array.from(groups.entries())) {
+    const nos = uniq(g.map((l) => clean(l.wo_no)).filter(Boolean));
+    const names = uniq(g.map((l) => clean(l.item_name)).filter(Boolean));
+    const summary = names.length > 2 ? `${names.slice(0, 2).join("、")}等 ${names.length} 項` : names.join("、");
+    const def = structuredUnit(g);
+    rows.push({ no: null, key: `w:${label}`, unit: def, defaultUnit: def, reason: override || withCategory(`維修費 ${[nos.join("、"), summary].filter(Boolean).join(" ")}`.trim(), g), amount: g.reduce((s, l) => s + num(l.claim_untaxed), 0), order: nos[0] || "" });
+  }
+  return rows;
+}
+
 function purchaseRows(pr: PrintPr, override: string): PaperRow[] {
   const lines = (pr.lines || []).slice().sort((a, b) => (a.line_no ?? 0) - (b.line_no ?? 0));
   if (!lines.length) {
@@ -202,7 +221,10 @@ function purchaseRows(pr: PrintPr, override: string): PaperRow[] {
 export function buildPaperPrint(pr: PrintPr, extra: ExtraIn, buyerTitle?: string | null): PaperPrint {
   const utility = pr.source === "UTILITY";
   const override = clean(pr.reason_override);
-  let data = utility ? utilityRows(pr, extra, override) : purchaseRows(pr, override);
+  const workOrder = pr.source === "WORK_ORDER";
+  let data = utility ? utilityRows(pr, extra, override) : workOrder ? workOrderRows(pr, override) : purchaseRows(pr, override);
+  // 工單維修費：沒有金額權限看不到明細，整張合成一列，只印筆數與合計。
+  if (workOrder && !data.length && pr.wo_lines_masked) data = [{ no: null, key: "_masked", unit: "", defaultUnit: "", reason: override || `工單維修費（共 ${pr.line_count ?? 0} 筆）`, amount: num(pr.amount_untaxed), order: "" }];
   // 沒有水電檢視權限看不到帳單明細：整張合成一列，只印張數與合計，不洩漏門市與電號。
   if (utility && !data.length && pr.bills_masked) data = [{ no: null, key: "_masked", unit: "", defaultUnit: "", reason: override || `${rocMonthLabel(pr.bill_month)}水電話費（共 ${pr.bill_count ?? 0} 張帳單）`, amount: num(pr.amount_total), order: "" }];
   const units = pr.print_units && typeof pr.print_units === "object" ? pr.print_units : {};

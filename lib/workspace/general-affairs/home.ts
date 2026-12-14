@@ -3,11 +3,11 @@
 // 進入條件：任何一個總務入口旗標為 true（服務中心入口，或只持採購核准等單項權限也看得到採購單頁與導覽）；完全沒有總務入口的人 403。徽章只回數字（單一 RPC，給導覽每 5 分鐘輕量更新）；首頁另含前 5 筆、KPI、庫存提醒。
 import { NextRequest } from "next/server";
 import { dbCan, gaFlags, isStoreManagerRole } from "./access";
-import { isRosterMember, isStoreMember } from "./members";
+import { isPoConfirmer, isRosterMember, isStoreMember } from "./members";
 import { GaError, respond, rpc, type Context } from "./server";
 
 async function needCenter(ctx: Context) {
-  const flags = gaFlags(ctx.has, isStoreManagerRole(ctx.roleCodes), await isStoreMember(ctx), await isRosterMember(ctx), (...codes) => dbCan(ctx.permissions, ...codes));
+  const flags = gaFlags(ctx.has, isStoreManagerRole(ctx.roleCodes), await isStoreMember(ctx), await isRosterMember(ctx), (...codes) => dbCan(ctx.permissions, ...codes), await isPoConfirmer(ctx));
   if (!Object.values(flags).some(Boolean)) throw new GaError(403, "沒有總務服務中心的權限");
 }
 

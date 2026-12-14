@@ -135,6 +135,10 @@ export type Session = {
     gaHandoverSign: boolean;
     gaCustodyView: boolean;
     gaHandoverRead: boolean;
+    gaDueBoard: boolean;
+    gaDueBoardManage: boolean;
+    gaPoDelivery: boolean;
+    gaPoReceive: boolean;
   };
   /** 總務服務中心側欄（照舊版分組與權限顯示）；沒有任何可見項目時為空陣列。 */
   gaNavigation?: GaNavGroup[];

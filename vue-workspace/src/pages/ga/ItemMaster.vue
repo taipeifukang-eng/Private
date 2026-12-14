@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { api, ApiError } from "../../api";
 import Modal from "../../components/Modal.vue";
+import DueLifeDefaultsDialog from "../../components/ga/DueLifeDefaultsDialog.vue";
 import GaShell from "../../components/ga/GaShell.vue";
 import { useDebounced, useGaGuard } from "../../lib/ga";
 import { useSession, type WorkTab } from "../../stores";
@@ -29,6 +30,8 @@ const mgmtFilter = ref("");
 const search = ref("");
 const debounced = useDebounced(search, 250);
 const statusFilter = ref("active");
+// 第二批 E 組：批次填品類預設耐用年數（到期提醒的年限來源）
+const lifeDialog = ref(false);
 
 const mgmtName = (code: string) => mgmts.value.find((m) => m.code === code)?.name || code;
 const className = (code: string | null) => (code ? `${code} ${ASSET_CLASSES.find((c) => c.code === code)?.name || ""}`.trim() : "—");
@@ -180,11 +183,12 @@ const life = (c: Cat) => (c.default_useful_life_years === null || c.default_usef
       <h1>商品主檔設定</h1>
       <p class="muted">管理分類（只能改名稱）與品類。品號 = 管理分類 2 碼 + 品類英文碼 4 碼 + 規格流水 3 碼，例如 01MONI001。</p>
     </div>
-    <button v-if="canManage" class="primary" data-testid="im-create" @click="askCreate">新增品類</button>
+    <div v-if="canManage" class="head-actions"><button type="button" data-testid="im-life-defaults" @click="lifeDialog = true">批次填預設耐用年數</button><button class="primary" data-testid="im-create" @click="askCreate">新增品類</button></div>
   </header>
   <GaShell :tab="tab" :crumbs="['總務服務中心', '商品與財產', '商品主檔設定']">
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <p v-if="notice" class="notice success" role="status" data-testid="im-notice">{{ notice }}</p>
+    <DueLifeDefaultsDialog v-if="lifeDialog" @close="lifeDialog = false" @saved="(n: number) => { notice = `已更新 ${n} 個品類的預設耐用年數`; void load(); }" />
     <p v-if="allowed && !canManage && !loading && !error" class="notice" role="status">你目前只有查看權限，不能修改管理分類與品類。</p>
 
     <section class="im-box" aria-label="管理分類">
@@ -297,6 +301,7 @@ const life = (c: Cat) => (c.default_useful_life_years === null || c.default_usef
 </template>
 
 <style scoped>
+.head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .im-box { margin-bottom: 22px; display: grid; gap: 10px; }
 .im-box h2 { font-size: 16px; margin: 0; }
 .mgmt-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }

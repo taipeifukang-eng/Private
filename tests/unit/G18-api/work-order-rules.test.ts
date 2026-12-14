@@ -320,7 +320,9 @@ describe('G18.unit 輸入驗證（有填才更新）', () => {
     expect(() => validateLegacyReport({ ...ok, priority: 'asap' })).toThrow('優先順序錯誤');
     expect(() => validateLegacyReport({ ...ok, idempotency_key: '' })).toThrow('防重複識別碼');
     expect(() => validateLegacyReport({ ...ok, category_id: 'bad' })).toThrow('分類識別碼格式錯誤');
-    expect(validateLegacyReport({ ...ok, priority: 'URGENT' }).priority).toBe('urgent');
+    // 第二批 F 組：緊急必填一句原因
+    expect(() => validateLegacyReport({ ...ok, priority: 'URGENT' })).toThrow('必須寫一句原因');
+    expect(validateLegacyReport({ ...ok, priority: 'URGENT', urgent_reason: ' 漏水 ' })).toMatchObject({ priority: 'urgent', urgent_reason: '漏水' });
   });
 });
 

@@ -209,3 +209,144 @@ UNION ALL SELECT 'count', '請款單總筆數｜金額合計（轉換前後必�
 UNION ALL SELECT 'count', '水電帳單被請款單自動標已繳的筆數 paid_by_pr_id（轉換前後必須相等）', (SELECT count(*)::text FROM public.ga_utility_bills WHERE paid_by_pr_id IS NOT NULL), '資訊', true
 UNION ALL SELECT 'count', '預付款請款單筆數（送出後的預付款餘額範圍改為待送簽、已送財會、已付款）', (SELECT count(*)::text FROM public.ga_payment_requests WHERE pay_kind = 'PREPAY'), '資訊', true
 UNION ALL SELECT 'count', '已設定付款日、待自動付款的 SUBMITTED 單（套用後要先推進到已送財會才會自動付款）', (SELECT count(*)::text FROM public.ga_payment_requests WHERE status = 'SUBMITTED' AND NOT auto_pay_off), '資訊', true;
+
+-- ==== 123（E 組：到期提醒看板與耐用年限）套用前唯讀核對（只有 SELECT；本區塊是獨立的一句查詢，與上面的核對分開執行，同樣用 BEGIN READ ONLY … ROLLBACK 包起來）====
+-- 123 沒有替換任何既有函式，所以沒有 md5 版本清單；這裡核對前置、確認尚未套用，並列出「套用時會被勾到的角色」與上線初期的資料量，讓使用者先看過。
+--   ① 會被勾到的角色（看＝持有廠商或設備查看／管理；標＝持有廠商或設備管理；admin 一律勾）：請確認名單合理；套用前提醒同日確認各角色已勾入口開關（service_center.access）。
+--   ② 「套用建議年限後會立刻變成已逾期的台數」：預估若依 5.1.9 建議值（02 藥盤／藥匙／收納盒／垃圾桶 3 年、05 拱門 5 年；只計目前沒有任何年數的設備）填入品類預設，會有幾台立刻逾期。建議值預設不套用，使用者確認後才套。
+SELECT 'prereq' AS kind, '123 前置：設備、廠商、品類、品號表與年限／合約欄位存在' AS item, '-' AS actual, '存在' AS expect,
+       to_regclass('public.ga_equipment') IS NOT NULL AND to_regclass('public.ga_vendors') IS NOT NULL AND to_regclass('public.ga_item_categories') IS NOT NULL AND to_regclass('public.ga_parts') IS NOT NULL
+       AND (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND ((table_name = 'ga_equipment' AND column_name IN ('deleted_at', 'useful_life_years', 'purchased_at', 'has_warranty', 'warranty_end_date', 'part_id'))
+            OR (table_name = 'ga_vendors' AND column_name IN ('contract_end_date', 'contract_required', 'status')) OR (table_name = 'ga_item_categories' AND column_name = 'default_useful_life_years'))) = 10 AS ok
+UNION ALL SELECT 'prereq', '123 前置：ga_po_today、ga_vd_contract_due、ga_vd_can_view／manage、ga_rq_err／catch 存在', '-', '存在',
+       to_regprocedure('public.ga_po_today()') IS NOT NULL AND to_regprocedure('public.ga_vd_contract_due(text,boolean,date)') IS NOT NULL AND to_regprocedure('public.ga_vd_can_view(uuid)') IS NOT NULL
+       AND to_regprocedure('public.ga_vd_can_manage(uuid)') IS NOT NULL AND to_regprocedure('public.ga_rq_err(integer,text,text,jsonb)') IS NOT NULL AND to_regprocedure('public.ga_rq_catch(text,text)') IS NOT NULL
+UNION ALL SELECT 'prereq', '123 前置：舊 ga_vd_contract_due 仍是 30 天（本補丁不替換它）', '-', '含 + 30',
+       COALESCE((SELECT position('+ 30' IN prosrc) > 0 FROM pg_proc WHERE oid = to_regprocedure('public.ga_vd_contract_due(text,boolean,date)')), false)
+UNION ALL SELECT 'prereq', '123 前置：商品主檔管理權限碼 item_master.manage 與入口開關 service_center.access 存在（批次填預設年數與店長路徑用）', '-', '存在',
+       (SELECT count(*) FROM public.permissions WHERE code IN ('general_affairs.item_master.manage', 'general_affairs.service_center.access')) = 2
+UNION ALL SELECT 'prereq', '123 前置：設備金額欄位仍鎖住（121 之前的 119 已套用；清冊函式不讀金額）', '-', '登入者讀不到 purchase_amount',
+       NOT has_column_privilege('authenticated', 'public.ga_equipment', 'purchase_amount', 'SELECT')
+UNION ALL SELECT 'notyet', '123 尚未套用：沒有 due_board 權限與四張新表', (SELECT count(*)::text FROM public.permissions WHERE code LIKE 'general_affairs.due_board.%') || '／' || (SELECT count(*)::text FROM unnest(ARRAY['public.ga_due_reminder_states', 'public.ga_due_reminder_notes', 'public.ga_due_reminder_events', 'public.ga_due_life_default_log']) t WHERE to_regclass(t) IS NOT NULL), '0／0',
+       NOT EXISTS (SELECT 1 FROM public.permissions WHERE code LIKE 'general_affairs.due_board.%') AND to_regclass('public.ga_due_reminder_states') IS NULL
+UNION ALL SELECT 'count', '套用時會被勾到「看到期提醒」的角色（admin 與持有廠商或設備查看／管理）', COALESCE((SELECT string_agg(r.code, '、' ORDER BY r.code) FROM public.roles r WHERE r.code = 'admin' OR EXISTS (SELECT 1 FROM public.role_permissions rp JOIN public.permissions p ON p.id = rp.permission_id WHERE rp.role_id = r.id AND rp.is_allowed AND p.code IN ('general_affairs.vendor.view', 'general_affairs.vendor.manage', 'general_affairs.equipment.view', 'general_affairs.equipment.manage'))), '（沒有）'), '請使用者確認', true
+UNION ALL SELECT 'count', '套用時會被勾到「標示處理狀態」的角色（admin 與持有廠商或設備管理）', COALESCE((SELECT string_agg(r.code, '、' ORDER BY r.code) FROM public.roles r WHERE r.code = 'admin' OR EXISTS (SELECT 1 FROM public.role_permissions rp JOIN public.permissions p ON p.id = rp.permission_id WHERE rp.role_id = r.id AND rp.is_allowed AND p.code IN ('general_affairs.vendor.manage', 'general_affairs.equipment.manage'))), '（沒有）'), '請使用者確認', true
+UNION ALL SELECT 'count', '現行首頁「30 天內到期合約」筆數（上線初期新看板的合約格必須等於它）', (SELECT count(*)::text FROM public.ga_vendors v WHERE public.ga_vd_contract_due(v.status, v.contract_required, v.contract_end_date)), '資訊', true
+UNION ALL SELECT 'count', '合約已逾期筆數（不設下限，上線第一天都會在看板）', (SELECT count(*)::text FROM public.ga_vendors v WHERE v.status = 'active' AND COALESCE(v.contract_required, false) AND v.contract_end_date IS NOT NULL AND v.contract_end_date < public.ga_po_today()), '資訊', true
+UNION ALL SELECT 'count', '設備狀況（未退役未報廢｜有保固日｜有取得日｜單件已填年數｜已逾期的保固）', (SELECT count(*) || '｜' || count(*) FILTER (WHERE has_warranty AND warranty_end_date IS NOT NULL) || '｜' || count(*) FILTER (WHERE purchased_at IS NOT NULL) || '｜' || count(*) FILTER (WHERE COALESCE(useful_life_years, 0) > 0) || '｜' || count(*) FILTER (WHERE has_warranty AND warranty_end_date < public.ga_po_today()) FROM public.ga_equipment WHERE deleted_at IS NULL AND status NOT IN ('RETIRED', 'SCRAPPED')), '資訊', true
+UNION ALL SELECT 'count', '目前已能算出年限到期日的設備數（有取得日，且單件或品類有年數）｜其中已逾期｜90 天內到期', (SELECT count(*) FILTER (WHERE d.due IS NOT NULL) || '｜' || count(*) FILTER (WHERE d.due < public.ga_po_today()) || '｜' || count(*) FILTER (WHERE d.due >= public.ga_po_today() AND d.due <= public.ga_po_today() + 90)
+       FROM public.ga_equipment e LEFT JOIN public.ga_parts p ON p.id = e.part_id LEFT JOIN public.ga_item_categories c ON c.id = p.item_category_id
+       CROSS JOIN LATERAL (SELECT (CASE WHEN e.purchased_at IS NOT NULL AND NULLIF(COALESCE(e.useful_life_years, c.default_useful_life_years), 0) IS NOT NULL
+                                        THEN (e.purchased_at + make_interval(months => round(NULLIF(COALESCE(e.useful_life_years, c.default_useful_life_years), 0) * 12)::integer))::date END) AS due) d
+       WHERE e.deleted_at IS NULL AND e.status NOT IN ('RETIRED', 'SCRAPPED')), '資訊', true
+UNION ALL SELECT 'count', '「未設年限」台數（沒有年數｜有年數但沒取得日）：上線初期會很多，屬預期', (SELECT count(*) FILTER (WHERE y IS NULL) || '｜' || count(*) FILTER (WHERE y IS NOT NULL AND purchased_at IS NULL)
+       FROM (SELECT e.purchased_at, NULLIF(COALESCE(e.useful_life_years, c.default_useful_life_years), 0) AS y FROM public.ga_equipment e LEFT JOIN public.ga_parts p ON p.id = e.part_id LEFT JOIN public.ga_item_categories c ON c.id = p.item_category_id
+              WHERE e.deleted_at IS NULL AND e.status NOT IN ('RETIRED', 'SCRAPPED')) x), '資訊', true
+UNION ALL SELECT 'count', '預估：依建議年限填入品類預設後，會立刻變成「已逾期」的設備台數（只計目前沒有任何年數的設備；建議值預設不套用）', (SELECT count(*)::text
+       FROM public.ga_equipment e JOIN public.ga_parts p ON p.id = e.part_id JOIN public.ga_item_categories c ON c.id = p.item_category_id
+       JOIN (VALUES ('02', 'TRAY', 3::numeric), ('02', 'SPON', 3::numeric), ('02', 'BOXS', 3::numeric), ('02', 'BINS', 3::numeric), ('05', 'ARCH', 5::numeric)) AS s(mgmt, code, yrs) ON s.mgmt = c.mgmt_code AND s.code = c.code
+       WHERE e.deleted_at IS NULL AND e.status NOT IN ('RETIRED', 'SCRAPPED') AND c.default_useful_life_years IS NULL AND COALESCE(e.useful_life_years, 0) = 0 AND e.purchased_at IS NOT NULL
+         AND (e.purchased_at + make_interval(months => round(s.yrs * 12)::integer))::date < public.ga_po_today()), '資訊（請使用者看過再決定是否套用）', true
+UNION ALL SELECT 'count', '品類預設耐用年數現況（已填／未填／總數）與已填的品類（01 電腦與電器、07 設施已有 3 年，建議值不覆蓋）', (SELECT count(*) FILTER (WHERE default_useful_life_years IS NOT NULL) || '／' || count(*) FILTER (WHERE default_useful_life_years IS NULL) || '／' || count(*) FROM public.ga_item_categories WHERE is_active), '資訊', true;
+
+-- ==== 124（F 組：工單維修金額與轉請款）套用前唯讀核對（只有 SELECT；本區塊是獨立的一句查詢，與上面的核對分開執行，同樣用 BEGIN READ ONLY … ROLLBACK 包起來）====
+-- 預期：「前置」列 ok 全 true；「尚未套用」列 ok 全 true（套用後會變 false，那是「已套用」不是錯誤，改看 124 verify）；「會被勾到」「不會被勾到」只是名單，ok 恆為 true，請使用者逐一確認。
+-- 「md5」列：19 個被替換函式的現行本文 md5（去掉 CR 後再算）必須等於 DEV 傾印值（expect 欄）；整函式與局部替換一律守衛，不符就會讓補丁整支中止（不會改任何東西）。
+-- 「基準」列：套用前的請款單筆數與金額、已完成工單數，套用後（verify 資訊列）用來核對「既有資料沒被動到」。
+WITH fn(nm, sig, expect, whole) AS (VALUES
+ ('ga_wo_row', 'public.ga_wo_row(uuid,boolean)', '21ca34d465d780922102e06e03c086c7', true),
+ ('ga_ws_wo_list', 'public.ga_ws_wo_list(jsonb,integer,integer)', '58e934aaede463dd505cb6271b2ccdf6', true),
+ ('ga_ws_wo_get', 'public.ga_ws_wo_get(uuid)', 'cdfdf5029068df41917a2c2239478578', true),
+ ('ga_ws_wo_create_legacy', 'public.ga_ws_wo_create_legacy(jsonb,text)', 'f0cd323245e248787329950e7961c3df', true),
+ ('ga_ws_req_create', 'public.ga_ws_req_create(jsonb,text)', 'a162c0b63661e482e1fd2c16b9f6d437', true),
+ ('ga_ws_req_accept', 'public.ga_ws_req_accept(uuid,timestamp with time zone,text,text,uuid,text,text)', 'c220d4b5314930882e4109eabf43d993', true),
+ ('ga_ws_asset_maintenance_history', 'public.ga_ws_asset_maintenance_history(text,uuid,uuid,text,text,date,date,integer,integer)', '20c7af460812d2c55a0d2d4e43f52771', true),
+ ('ga_ws_pay_request_update', 'public.ga_ws_pay_request_update(uuid,jsonb,timestamp with time zone)', '98e06aa3ec10ad57d17e0db777038273', true),
+ ('ga_ws_pay_request_action', 'public.ga_ws_pay_request_action(uuid,text,jsonb,text,timestamp with time zone)', '9b65bc0dbb8387d6b62366afc4ee8ef5', true),
+ ('ga_ws_pay_request_list', 'public.ga_ws_pay_request_list(jsonb,integer,integer)', '8788059f238a4a159beb979945d570a7', true),
+ ('ga_pay_request_json', 'public.ga_pay_request_json(uuid,boolean,boolean,boolean)', '9494ece97c00f9facdc0e777217ca897', true),
+ ('ga_p1c_apply_dims', 'public.ga_p1c_apply_dims(uuid,jsonb,boolean)', '4720cdae5f9d14ef61803b3636aeef8f', true),
+ ('ga_p1c_check_dimensions', 'public.ga_p1c_check_dimensions(uuid)', '8174af44d0a8e3011538b6102c0062ea', true),
+ ('ga_p1c_snapshot_labels', 'public.ga_p1c_snapshot_labels(uuid)', '20efec2bfcb2cc413a0f599a5afc25c7', true),
+ ('ga_p1c_stash_dims', 'public.ga_p1c_stash_dims(uuid)', '625d2af0dbcae5a094dceb91d9daf31c', true),
+ ('ga_p1c_req_unit_labels', 'public.ga_p1c_req_unit_labels(uuid)', '01187f3caada27e16c4307e09578c21d', true),
+ ('ga_p1c_req_category_names', 'public.ga_p1c_req_category_names(uuid)', 'aa3222cf3a7c7b7c614f01884db1efe0', true),
+ ('ga_p1c_dim_filter_ok', 'public.ga_p1c_dim_filter_ok(uuid,jsonb)', '626700aa4ef6d2c44ec95f90ae58925f', true),
+ ('ga_pay_lines_source_guard', 'public.ga_pay_lines_source_guard()', '013f2c5a891b20fe7edccc281205a21d', true)
+)
+SELECT 'md5' AS kind, '前置：' || nm AS item,
+       COALESCE((SELECT md5(replace(pg_get_functiondef(to_regprocedure(sig)), E'\r', ''))), 'MISSING') AS actual, expect,
+       CASE WHEN to_regprocedure(sig) IS NULL THEN false WHEN whole THEN md5(replace(pg_get_functiondef(to_regprocedure(sig)), E'\r', '')) = expect ELSE true END AS ok
+  FROM fn
+UNION ALL SELECT 'prereq', '前置：第一批 119～122 已套用（費用類別表、水電請款明細表、C 組使用單位函式、六狀態）', '-', '存在',
+       to_regclass('public.ga_expense_categories') IS NOT NULL AND to_regclass('public.ga_payment_request_bill_lines') IS NOT NULL AND to_regprocedure('public.ga_p1c_check_dimensions(uuid)') IS NOT NULL
+       AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.ga_payment_requests'::regclass AND conname = 'ga_payment_requests_status_check' AND pg_get_constraintdef(oid) LIKE '%PENDING_SIGN%')
+UNION ALL SELECT 'prereq', '前置：費用類別有「維修」（REPAIR）', (SELECT count(*)::text FROM public.ga_expense_categories WHERE code = 'REPAIR'), '1', EXISTS (SELECT 1 FROM public.ga_expense_categories WHERE code = 'REPAIR')
+UNION ALL SELECT 'prereq', '前置：買受人預設函式、函式備份表存在', '-', '存在', to_regprocedure('public.ga_ib1_buyer_default_id()') IS NOT NULL AND to_regprocedure('public.ga_ub_store_buyer(uuid)') IS NOT NULL AND to_regclass('public.ga_m7m8_function_backups') IS NOT NULL
+UNION ALL SELECT 'prereq', '前置：請款事件類型約束仍是現有 13 種（本補丁不動它）', '-', '13 種', (SELECT pg_get_constraintdef(oid) LIKE '%''create''%' AND pg_get_constraintdef(oid) LIKE '%''update''%' AND pg_get_constraintdef(oid) LIKE '%''submit''%' AND pg_get_constraintdef(oid) LIKE '%''send_finance''%' AND pg_get_constraintdef(oid) LIKE '%''return''%' AND pg_get_constraintdef(oid) LIKE '%''resubmit''%' AND pg_get_constraintdef(oid) LIKE '%''mark_paid''%' AND pg_get_constraintdef(oid) LIKE '%''void''%' AND pg_get_constraintdef(oid) LIKE '%''note''%' AND pg_get_constraintdef(oid) LIKE '%''refresh_bank''%' AND pg_get_constraintdef(oid) LIKE '%''set_dimensions''%' AND pg_get_constraintdef(oid) LIKE '%''prepay_refund''%' AND pg_get_constraintdef(oid) LIKE '%''cancel_auto_pay''%' FROM pg_constraint WHERE conrelid = 'public.ga_payment_request_events'::regclass AND conname = 'ga_payment_request_events_type_check')
+UNION ALL SELECT 'notyet', '尚未套用：權限碼 work_order_cost 還不存在', (SELECT count(*)::text FROM public.permissions WHERE code LIKE 'general_affairs.work_order_cost.%'), '0', NOT EXISTS (SELECT 1 FROM public.permissions WHERE code LIKE 'general_affairs.work_order_cost.%')
+UNION ALL SELECT 'notyet', '尚未套用：四張新表與五個新欄位還不存在', (SELECT count(*)::text FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname IN ('ga_work_order_cost_heads', 'ga_work_order_fees', 'ga_work_order_cost_events', 'ga_payment_request_wo_lines')), '0',
+       NOT EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname IN ('ga_work_order_cost_heads', 'ga_work_order_fees', 'ga_work_order_cost_events', 'ga_payment_request_wo_lines')) AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'maintenance_requests' AND column_name IN ('expected_done_date', 'cost_claim_locked'))
+UNION ALL SELECT 'grant', '會被勾到：admin 角色（' || (SELECT count(*)::text FROM public.roles WHERE code = 'admin') || ' 個）', (SELECT COALESCE(string_agg(code::text, ','), '') FROM public.roles WHERE code = 'admin'), '-', true
+UNION ALL SELECT 'grant', '會被勾到：持有 work_order.manage 或 purchase_payment.manage 的角色（請確認就是總務與請款承辦）',
+       (SELECT COALESCE(string_agg(DISTINCT r.code::text, ',' ORDER BY r.code::text), '') FROM public.roles r JOIN public.role_permissions rp ON rp.role_id = r.id AND rp.is_allowed JOIN public.permissions p ON p.id = rp.permission_id AND p.code IN ('general_affairs.work_order.manage', 'general_affairs.purchase_payment.manage') WHERE r.code <> 'admin'), '請使用者確認', true
+UNION ALL SELECT 'nogrant', '不會被勾到：持有 work_order.update／view_all／view_own_store 或 purchase_payment.view 但沒有上述 manage 的角色（店長、督導、只讀會計；要看金額的請自行補勾）',
+       (SELECT COALESCE(string_agg(DISTINCT r.code::text, ',' ORDER BY r.code::text), '') FROM public.roles r JOIN public.role_permissions rp ON rp.role_id = r.id AND rp.is_allowed JOIN public.permissions p ON p.id = rp.permission_id AND p.code IN ('general_affairs.work_order.update', 'general_affairs.work_order.view_all', 'general_affairs.work_order.view_own_store', 'general_affairs.purchase_payment.view')
+         WHERE r.code <> 'admin' AND NOT EXISTS (SELECT 1 FROM public.role_permissions rp2 JOIN public.permissions p2 ON p2.id = rp2.permission_id WHERE rp2.role_id = r.id AND rp2.is_allowed AND p2.code IN ('general_affairs.work_order.manage', 'general_affairs.purchase_payment.manage'))), '請使用者確認', true
+UNION ALL SELECT 'count', '基準：已完成工單數（套用後全部標為舊工單，只能補金額、不能轉請款）', (SELECT count(*)::text FROM public.maintenance_requests WHERE status = 'COMPLETED'), '-', true
+UNION ALL SELECT 'count', '基準：各來源請款單筆數與金額（套用前後應相同）', (SELECT COALESCE(string_agg(source || ' ' || n || ' 張 ' || total, '；' ORDER BY source), '無') FROM (SELECT source, count(*) AS n, COALESCE(sum(amount_total), 0) AS total FROM public.ga_payment_requests GROUP BY source) s), '-', true
+UNION ALL SELECT 'count', '基準：工單總數與已有承辦廠商的工單數（廠商欄位原本在總務端，套用後改跟金額權限走）', (SELECT count(*)::text || ' ／ ' || count(*) FILTER (WHERE vendor_id IS NOT NULL)::text FROM public.maintenance_requests), '-', true;
+
+-- 【順序註記】118 先於 125 套用：10 參數版 ga_po_make_card 已被 118 改寫（不再寫 category_id），現行 md5 會是 b3134fca…（本核對的 ok 與 125 的 md5 守衛都接受 0ed2ec94…／b3134fca…）。
+-- ==== 125（G 組：採購直送門市／部門確認收貨＋總務代確認）套用前唯讀核對（只有 SELECT；本區塊是獨立的一句查詢，與上面的核對分開執行，同樣用 BEGIN READ ONLY … ROLLBACK 包起來）====
+-- 預期：「md5」列 12 個被替換函式的現行本文 md5（去掉 CR 後）必須等於 expect（DEV 前一版）；不符補丁整支中止，不會改任何東西。「前置」列 ok 全 true；「尚未套用」列 ok 全 true（套用後會變 false，那是已套用，改看 125 verify）。
+-- 「info」列：直送品項數（舊單會回填成指定門市）、門市名單的店長數與其中有「進入總務服務中心」開關的帳號數（沒勾的店長套用後看不到待收貨，請先決定哪些店長要勾）、已發布的假日年曆年度（沒有今年與明年請先匯入）。
+WITH fn(nm, sig, expect) AS (VALUES
+ ('ga_ws_po_receive', 'public.ga_ws_po_receive(uuid,jsonb,jsonb,text)', '47076bf69ef85292bd18b522d0226ccf'),
+ ('ga_po_make_card', 'public.ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid)', '0ed2ec94f3fe252f2261070ea41a6e42'),
+ ('ga_po_items_apply', 'public.ga_po_items_apply(uuid,jsonb)', '41cfc546deb8c244aae9653432ae029e'),
+ ('ga_po_header_apply', 'public.ga_po_header_apply(uuid,jsonb)', '25f9fa14bf4feec2c8c97a1f77101c33'),
+ ('ga_po_check_ready', 'public.ga_po_check_ready(uuid)', 'ae4341da3ce57deae4549253c1f25d88'),
+ ('ga_po_data', 'public.ga_po_data(uuid)', 'c41bc25e1c5ebbf8d73f481de7635a55'),
+ ('ga_po_receipt_data', 'public.ga_po_receipt_data(uuid)', '463d50c2471ba506dd41fa894237bdff'),
+ ('ga_ws_transfer_create', 'public.ga_ws_transfer_create(text,uuid,uuid,text,text,text,uuid,uuid,uuid)', 'afe6f1d2a47e218e4815b4d1c7447c67'),
+ ('ga_scrap_equipment_problem', 'public.ga_scrap_equipment_problem(uuid,uuid)', 'd2f4f214ceb2ee71b97e16b31273d0a2'),
+ ('ga_ws_stocktake_create', 'public.ga_ws_stocktake_create(jsonb)', 'c6c821865519f75b63304e5b9dc8fcc5'),
+ ('ga_ws_handover_create', 'public.ga_ws_handover_create(uuid,uuid,uuid,text)', '6492715cf3cd1d7d843582c062ec4a04'),
+ ('ga_p1c_line_dims', 'public.ga_p1c_line_dims(text,uuid,text,uuid,text,jsonb,uuid)', '6287267ca2eb957cfb29b1ef9c858f4a')
+)
+SELECT 'md5' AS kind, '前置：' || nm AS item, COALESCE((SELECT md5(replace(prosrc, E'\r', '')) FROM pg_proc WHERE oid = to_regprocedure(sig)), 'MISSING') AS actual, expect,
+       COALESCE((SELECT md5(replace(prosrc, E'\r', '')) = expect OR (nm = 'ga_po_make_card' AND md5(replace(prosrc, E'\r', '')) = 'b3134fcad471df475767943e059331eb') FROM pg_proc WHERE oid = to_regprocedure(sig)), false) AS ok
+  FROM fn
+UNION ALL SELECT 'prereq', '前置：123（E 組）與 124（F 組）已套用', '-', '存在', to_regclass('public.ga_due_reminder_states') IS NOT NULL AND to_regclass('public.ga_work_order_fees') IS NOT NULL
+UNION ALL SELECT 'prereq', '前置：採購單、進貨單、設備卡、組織年曆、門市名單、組織主管指派、請款明細、函式備份表存在', '-', '存在',
+       to_regclass('public.ga_purchase_orders') IS NOT NULL AND to_regclass('public.ga_purchase_receipts') IS NOT NULL AND to_regclass('public.ga_equipment') IS NOT NULL AND to_regclass('public.organization_calendar_holidays') IS NOT NULL
+       AND to_regclass('public.organization_calendar_holiday_imports') IS NOT NULL AND to_regclass('public.store_managers') IS NOT NULL AND to_regclass('public.organization_manager_assignments') IS NOT NULL
+       AND to_regclass('public.ga_payment_request_lines') IS NOT NULL AND to_regclass('public.ga_m7m8_function_backups') IS NOT NULL
+UNION ALL SELECT 'prereq', '前置：舊 10 參數的 ga_po_make_card 存在（本補丁會換成 12 參數）', '-', '存在', to_regprocedure('public.ga_po_make_card(uuid,uuid,uuid,text,date,numeric,uuid,uuid,uuid,uuid)') IS NOT NULL
+UNION ALL SELECT 'notyet', '尚未套用：確認表、部門收貨人表、設備卡 confirm_id、出貨對象欄位都還不存在', (SELECT count(*)::text FROM information_schema.columns WHERE table_schema = 'public' AND column_name IN ('confirm_id', 'dest_type') AND table_name IN ('ga_equipment', 'ga_purchase_orders', 'ga_purchase_order_items')), '0',
+       to_regclass('public.ga_po_delivery_confirmations') IS NULL AND to_regclass('public.ga_dept_receivers') IS NULL
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND column_name IN ('confirm_id', 'dest_type') AND table_name IN ('ga_equipment', 'ga_purchase_orders', 'ga_purchase_order_items'))
+UNION ALL SELECT 'info', '直送品項筆數（套用後回填成指定門市；沒有送往部門的舊單）', (SELECT count(*)::text FROM public.ga_purchase_order_items WHERE fulfil_mode = 'DIRECT_ASSET'), '-', true
+UNION ALL SELECT 'info', '門市名單的店長身分筆數／有「進入總務服務中心」開關的店長帳號數（沒勾的店長看不到待收貨）', (SELECT count(*)::text FROM public.store_managers WHERE role_type = 'store_manager') || '／'
+       || (SELECT count(DISTINCT m.user_id)::text FROM public.store_managers m JOIN public.user_roles ur ON ur.user_id = m.user_id AND ur.is_active JOIN public.role_permissions rp ON rp.role_id = ur.role_id AND rp.is_allowed JOIN public.permissions p ON p.id = rp.permission_id
+            WHERE m.role_type = 'store_manager' AND p.code = 'general_affairs.service_center.access'), '-', true
+UNION ALL SELECT 'info', '已發布假日年曆的年度（沒有今年與明年請先到組織行事曆匯入並發布，否則 5 個工作天只扣週六日）', COALESCE((SELECT string_agg(calendar_year::text, '、' ORDER BY calendar_year) FROM public.organization_calendar_holiday_imports WHERE status = 'published'), '（沒有）'), '-', true
+UNION ALL SELECT 'info', '持有採購評估管理（可代確認、放行異常）的角色（請確認就是總務）', (SELECT COALESCE(string_agg(DISTINCT r.code::text, ',' ORDER BY r.code::text), '') FROM public.roles r JOIN public.role_permissions rp ON rp.role_id = r.id AND rp.is_allowed JOIN public.permissions p ON p.id = rp.permission_id WHERE p.code = 'general_affairs.purchase_review.manage'), '-', true;
+
+-- ==== 147（第二批首頁整合：到期提醒、工單、收貨確認三組一次疊加）套用前唯讀核對（只有 SELECT；獨立一句查詢，同樣用 BEGIN READ ONLY … ROLLBACK 包起來）====
+-- 預期：「md5」列 3 支首頁函式的現行本文 md5（去掉 CR 後）必須等於 expect（第一批 GAP1C 版本，即補丁 121 寫入的版本）；不符補丁整支中止、不會改任何東西。「前置」列 ok 全 true（須先套用 123、124、125）。「尚未套用」ok 為 true（套用後變 false 屬正常，改看 147 verify）。
+WITH fn(nm, sig, expect) AS (VALUES
+ ('ga_hm_counts', 'public.ga_hm_counts()', '3925e012e1f55eb33de6fd7f63548eff'),
+ ('ga_ws_home_summary', 'public.ga_ws_home_summary()', '3be7801c7ae0f7e12afc393fd794e1ec'),
+ ('ga_ws_home_badges', 'public.ga_ws_home_badges()', '91217bdcd421a1e5d4fd75b8934708bf')
+)
+SELECT 'md5' AS kind, '前置：' || nm AS item, COALESCE((SELECT md5(replace(prosrc, E'\r', '')) FROM pg_proc WHERE oid = to_regprocedure(sig)), 'MISSING') AS actual, expect,
+       COALESCE((SELECT md5(replace(prosrc, E'\r', '')) = expect FROM pg_proc WHERE oid = to_regprocedure(sig)), false) AS ok
+  FROM fn
+UNION ALL SELECT 'prereq', '前置：123（E）、124（F）、125（G）的函式都已存在', '-', '11 個',
+       (SELECT count(*) = 11 FROM unnest(ARRAY['public.ga_due_scope()', 'public.ga_due_items(integer)', 'public.ga_wo_can_update(uuid)', 'public.ga_wo_cost_manage(uuid)', 'public.ga_wo_cost_side(uuid)', 'public.ga_wo_cost_state(uuid)',
+         'public.ga_wo_claimable_rows(uuid[],uuid,uuid,text,integer)', 'public.ga_pay_can_manage(uuid)', 'public.ga_po_is_confirmer(uuid)', 'public.ga_ws_home_receive_count()', 'public.ga_po_today()']) s WHERE to_regprocedure(s) IS NOT NULL)
+UNION ALL SELECT 'notyet', '尚未套用：三支函式都還沒有 GAP1H 標記', (SELECT count(*)::text FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN ('ga_hm_counts', 'ga_ws_home_summary', 'ga_ws_home_badges') AND position('GAP1H' IN prosrc) > 0), '0',
+       NOT EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN ('ga_hm_counts', 'ga_ws_home_summary', 'ga_ws_home_badges') AND position('GAP1H' IN prosrc) > 0)
+UNION ALL SELECT 'info', '函式備份表裡已有的 ga_p1h: 備份（0 表示第一次套用）', (SELECT count(*)::text FROM public.ga_m7m8_function_backups WHERE name LIKE 'ga_p1h:%'), '-', true;

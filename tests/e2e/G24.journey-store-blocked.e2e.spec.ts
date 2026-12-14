@@ -69,6 +69,7 @@ test('店長：側欄沒有廠商、水電網費、合作紀錄、採購分析�
     for (const l of ['廠商資料', '服務分類', '服務區域', '合作紀錄', '採購分析', '水電電話網路費', '帳單列表', '費用報表', '採購單', '工單中心', '總務需求工作台']) expect(labels, `不應看到 ${l}`).not.toContain(l);
     await closeSide(page);
     await expect(page.locator('[data-testid="home-count-store_wait"]:visible')).toHaveText(String(exp.store_wait));
+    // 店長同時是收貨確認人，但沒有待收貨時首頁不列「待收貨」（第二批首頁整合）：仍然只有一項
     await expect(page.locator('[data-testid="home-items"] > li:visible')).toHaveCount(1);
     await expect(page.locator('[data-testid="home-total"]:visible')).toHaveText(String(exp.store_wait));
     await expect(page.locator('[data-testid="home-inventory"]:visible')).toHaveCount(0);

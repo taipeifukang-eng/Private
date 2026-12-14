@@ -5,6 +5,7 @@ import GaShell from "../../components/ga/GaShell.vue";
 import PoPicker from "../../components/ga/PoPicker.vue";
 import { openGaPage, useGaGuard } from "../../lib/ga";
 import { FULFIL_TEXT, dateText, money, newKey, num, type PoDetail } from "../../lib/ga-purchase";
+import { confirmersText, loadConfirmers, loadUnits, type Confirmers, type UnitOption } from "../../lib/ga-po-delivery";
 // 歷史價要比單價，保留 2 位小數（共用的 money() 會四捨五入成整數）
 const money2 = (v: number | string | null | undefined) => "$" + Number(v ?? 0).toLocaleString("zh-TW", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 import { ADJ_KIND_LABELS, ADJ_KINDS, EQUIPMENT_PURCHASE_HINT, MAX_ADJUSTMENTS, PRICE_MODE_LABELS, computeTotalsV2, historyPrices, needsApproval, validateHeader, validateItems, type AdjKind, type PriceMode } from "../../../../lib/workspace/general-affairs/purchase-order-rules";
@@ -22,6 +23,8 @@ const work = useWorkspace();
 type Item = {
   key: string; mode: "part" | "free"; part: any | null; part_id: string; item_name: string; spec: string; unit: string; quantity: string; unit_price: string;
   fulfil_mode: "STOCK" | "DIRECT_ASSET" | "NO_STOCK"; target_store_id: string; store: any | null;
+  /** 第二批 G：直送時的出貨對象（沿用單頭預設／指定門市／總部部門）；有動過才不會被單頭預設連動。 */
+  dest: "INHERIT" | "STORE" | "DEPARTMENT"; dest_unit_id: string; destTouched: boolean;
   over_request_reason: string; notes: string; request_id: string; request_no: string; history: any[] | null;
   /** 商品主檔：料件的單位與品類資訊（預計建卡提示用；自由品名或沒指定品類為 null）。 */
   info: PartInfoLite | null;
@@ -32,7 +35,7 @@ type Adj = { key: string; kind: AdjKind; label: string; amount: string; original
 const blankAdj = (kind: AdjKind = "FREIGHT"): Adj => ({ key: newKey(), kind, label: "", amount: "", original_price: "", campaign_name: "", note: "", receipt_no: "" });
 const NEGATIVE_KINDS: readonly AdjKind[] = ["DISCOUNT", "COUPON", "POINTS"];
 const blank = (): Item => ({
-  key: newKey(), mode: "part", part: null, part_id: "", item_name: "", spec: "", unit: "", quantity: "1", unit_price: "", fulfil_mode: "STOCK", target_store_id: "", store: null,
+  key: newKey(), mode: "part", part: null, part_id: "", item_name: "", spec: "", unit: "", quantity: "1", unit_price: "", fulfil_mode: "STOCK", target_store_id: "", store: null, dest: form.dest_type !== "WAREHOUSE" ? "INHERIT" : "STORE", dest_unit_id: "", destTouched: false,
   over_request_reason: "", notes: "", request_id: "", request_no: "", history: null, info: null,
 });
 const poId = computed(() => props.tab.recordId || "");
@@ -40,7 +43,36 @@ const poId = computed(() => props.tab.recordId || "");
 const equipmentHint = EQUIPMENT_PURCHASE_HINT;
 const showEquipmentHint = (it: Item) => it.fulfil_mode === "NO_STOCK" && (!!it.request_id || !!detail.value?.source_request_id);
 const detail = ref<PoDetail | null>(null);
-const form = reactive({ vendor_id: "", vendor: null as any, receiving_location_id: "", location: null as any, expected_delivery_date: "", notes: "" });
+const form = reactive({ vendor_id: "", vendor: null as any, receiving_location_id: "", location: null as any, expected_delivery_date: "", notes: "",
+  /** 第二批 G：預設出貨對象（總部倉庫／總部部門／指定門市），品項可個別覆蓋。 */
+  dest_type: "WAREHOUSE" as "WAREHOUSE" | "STORE" | "DEPARTMENT", dest_store_id: "", dest_store: null as any, dest_unit_id: "" });
+const units = ref<UnitOption[]>([]);
+const confirmers = ref<Confirmers | null>(null);
+const confirmersLine = computed(() => confirmersText(confirmers.value));
+const headerDestLabel = computed(() => form.dest_type === "STORE" ? (form.dest_store ? (form.dest_store.short_name || form.dest_store.store_name) : "指定門市") : form.dest_type === "DEPARTMENT" ? (units.value.find((u) => u.id === form.dest_unit_id)?.name || "總部部門") : "總部倉庫");
+async function onUnit(id: string) {
+  form.dest_unit_id = id;
+  confirmers.value = null;
+  if (id) { try { confirmers.value = await loadConfirmers(id); } catch { confirmers.value = null; } }
+  dirty();
+}
+function onDestType() {
+  if (form.dest_type !== "STORE") { form.dest_store_id = ""; form.dest_store = null; }
+  if (form.dest_type !== "DEPARTMENT") { form.dest_unit_id = ""; confirmers.value = null; }
+  normalizeInherit();
+  dirty();
+}
+/** 沒動過出貨對象的品項跟著單頭預設走：單頭是門市或部門，要建卡的料件品項就沿用單頭（直送）；單頭改回總部倉庫就回到入總部庫存。 */
+function normalizeInherit() {
+  for (const it of items.value) {
+    if (it.destTouched || it.mode !== "part" || it.fulfil_mode === "NO_STOCK") continue;
+    if (form.dest_type !== "WAREHOUSE" && hint(it)?.needs_card) { it.fulfil_mode = "DIRECT_ASSET"; it.dest = "INHERIT"; }
+    else if (form.dest_type === "WAREHOUSE" && it.dest === "INHERIT") { it.fulfil_mode = "STOCK"; it.dest = "STORE"; }
+    else if (form.dest_type !== "WAREHOUSE" && it.fulfil_mode === "DIRECT_ASSET" && !hint(it)?.needs_card && it.dest === "INHERIT") it.fulfil_mode = "STOCK";
+  }
+}
+function onItemDest(it: Item) { it.destTouched = true; dirty(); }
+function onItemMode(it: Item) { it.destTouched = true; if (it.fulfil_mode === "DIRECT_ASSET" && form.dest_type !== "WAREHOUSE") it.dest = "INHERIT"; dirty(); }
 const items = ref<Item[]>([blank()]);
 const priceMode = ref<PriceMode>("EXCL");
 const buyerCompanyId = ref("");
@@ -71,6 +103,7 @@ onMounted(async () => {
     settings.tax_rate = Number(st.data.tax_rate);
     settings.approval_threshold = Number(st.data.approval_threshold);
     settings.approval_enabled = !!st.data.approval_enabled;
+    loadUnits().then((u) => { units.value = u; }).catch(() => { units.value = []; });
     const ps = await api<{ data: { thresholds: PropertyThresholds } }>("general-affairs/purchase-orders/options?type=property-settings").catch(() => null);
     if (ps?.data?.thresholds) thresholds.value = ps.data.thresholds;
     companies.value = (await api<{ data: BuyerCompany[] }>("general-affairs/buyer-companies").catch(() => ({ data: [] as BuyerCompany[] }))).data;
@@ -97,6 +130,12 @@ function fill(d: PoDetail) {
   form.location = d.receiving_location_id ? { id: d.receiving_location_id, name: d.receiving_location_name || "（位置）", code: null } : null;
   form.expected_delivery_date = dateText(d.expected_delivery_date);
   form.notes = d.notes || "";
+  form.dest_type = d.dest_type || "WAREHOUSE";
+  form.dest_store_id = d.dest_type === "STORE" ? d.dest_store_id || "" : "";
+  form.dest_store = form.dest_store_id ? { id: form.dest_store_id, store_name: d.dest_label || "（門市）", store_code: "" } : null;
+  form.dest_unit_id = d.dest_type === "DEPARTMENT" ? d.dest_unit_id || "" : "";
+  confirmers.value = null;
+  if (form.dest_unit_id) loadConfirmers(form.dest_unit_id).then((c) => { confirmers.value = c; }).catch(() => { confirmers.value = null; });
   priceMode.value = d.price_mode === "INCL" ? "INCL" : "EXCL";
   buyerCompanyId.value = d.buyer_company_id || "";
   adjustments.value = (d.adjustments || []).map((a) => ({
@@ -107,7 +146,9 @@ function fill(d: PoDetail) {
     ? d.items.map((i) => ({
         key: i.id, mode: i.part_id ? "part" : "free", part: i.part_id ? { id: i.part_id, name: i.part_name || i.item_name, part_code: i.part_code ?? null, dpos_code: i.dpos_code ?? null } : null, part_id: i.part_id || "", item_name: i.item_name, spec: i.spec || "", unit: i.unit || "",
         quantity: String(i.quantity), unit_price: String(d.price_mode === "INCL" && i.unit_price_gross != null ? i.unit_price_gross : i.unit_price), fulfil_mode: i.fulfil_mode, target_store_id: i.target_store_id || "",
-        store: i.target_store_id ? { id: i.target_store_id, store_name: i.target_store_name || "（門市）", store_code: "" } : null, over_request_reason: i.over_request_reason || "", notes: i.notes || "",
+        store: i.target_store_id ? { id: i.target_store_id, store_name: i.target_store_name || "（門市）", store_code: "" } : null,
+        dest: (i.dest_type === "DEPARTMENT" ? "DEPARTMENT" : i.dest_type === "STORE" ? "STORE" : i.fulfil_mode === "DIRECT_ASSET" ? "INHERIT" : "STORE") as Item["dest"], dest_unit_id: i.dest_type === "DEPARTMENT" ? i.dest_unit_id || "" : "",
+        destTouched: !!i.dest_type, over_request_reason: i.over_request_reason || "", notes: i.notes || "",
         request_id: i.request_id || "", request_no: i.request_no || "", history: null, info: i.part_id ? cardParts.value[i.part_id] ?? null : null,
       }))
     : [blank()];
@@ -122,6 +163,7 @@ async function onPart(it: Item, p: any | null) {
   if (!it.item_name) it.item_name = p.name;
   it.unit = p.purchase_unit || p.base_unit || it.unit;
   if (it.fulfil_mode === "NO_STOCK") it.fulfil_mode = "STOCK";
+  normalizeInherit();
   try {
     const res = await api<{ data: any[] }>(`general-affairs/purchase-orders/price-history?partId=${p.id}`);
     it.history = res.data;
@@ -168,9 +210,19 @@ const opt = (v: string) => (v.trim() ? v.trim() : undefined);
 function itemsPayload() {
   return items.value.map((i) => ({
     part_id: i.mode === "part" ? opt(i.part_id) : undefined, item_name: opt(i.item_name), spec: opt(i.spec), unit: opt(i.unit), quantity: i.quantity, unit_price: i.unit_price === "" ? 0 : i.unit_price,
-    request_id: opt(i.request_id), fulfil_mode: i.fulfil_mode, target_store_id: i.fulfil_mode === "DIRECT_ASSET" ? opt(i.target_store_id) : undefined,
+    request_id: opt(i.request_id), fulfil_mode: i.fulfil_mode, ...destPayload(i),
     over_request_reason: opt(i.over_request_reason), notes: opt(i.notes),
   }));
+}
+/** 出貨對象欄位：直送＝沿用單頭／指定門市／指定部門；入總部庫存但單頭預設是門市或部門時，明確標總部倉庫（覆蓋單頭）。 */
+function destPayload(i: Item): Record<string, string | undefined> {
+  if (i.fulfil_mode === "DIRECT_ASSET") {
+    if (i.dest === "INHERIT") return { dest_type: "INHERIT" };
+    if (i.dest === "DEPARTMENT") return { dest_type: "DEPARTMENT", dest_unit_id: opt(i.dest_unit_id) };
+    return { dest_type: "STORE", dest_store_id: opt(i.target_store_id) };
+  }
+  if (i.fulfil_mode === "STOCK" && form.dest_type !== "WAREHOUSE") return { dest_type: "WAREHOUSE" };
+  return {};
 }
 function addAdj(kind: AdjKind) { adjustments.value.push(blankAdj(kind)); props.tab.dirty = true; }
 function removeAdj(i: number) { adjustments.value.splice(i, 1); props.tab.dirty = true; }
@@ -199,6 +251,7 @@ const totals = computed(() => {
 });
 const needsApprove = computed(() => needsApproval(totals.value.total_amount, settings.approval_threshold, settings.approval_enabled));
 const headerPayload = () => ({
+  dest_type: form.dest_type, dest_store_id: form.dest_type === "STORE" ? form.dest_store_id || null : null, dest_unit_id: form.dest_type === "DEPARTMENT" ? form.dest_unit_id || null : null,
   vendor_id: form.vendor_id || null, receiving_location_id: form.receiving_location_id || null, expected_delivery_date: form.expected_delivery_date || null, notes: form.notes || null,
   price_mode: priceMode.value, buyer_company_id: buyerCompanyId.value || null, adjustments: adjustmentsPayload(),
 });
@@ -209,6 +262,7 @@ async function save() {
   saved.value = null;
   if (poId.value && !detail.value) { error.value = "採購單還沒有載入完成，請按「重新載入」"; return; }
   if (!notesOnly.value) {
+    normalizeInherit();
     const blocked = items.value.map((it, idx) => blockMsg(it, idx)).filter(Boolean);
     if (blocked.length) { error.value = blocked.join("\n"); return; }
   }
@@ -299,6 +353,26 @@ const overRequired = (i: Item) => !!i.request_id;
         <label>備註<textarea v-model="form.notes" rows="2" maxlength="1000" :disabled="cannotEdit" data-testid="pe-notes" @input="dirty" /></label>
       </section>
 
+      <section class="pe-box" data-testid="pe-dest">
+        <h2>預設出貨對象</h2>
+        <label>到貨後預設送到哪裡
+          <select v-model="form.dest_type" :disabled="readOnlyBody" data-testid="pe-dest-type" @change="onDestType">
+            <option value="WAREHOUSE">總部倉庫（預設）</option>
+            <option value="DEPARTMENT">總部部門</option>
+            <option value="STORE">指定門市</option>
+          </select>
+        </label>
+        <PoPicker v-if="form.dest_type === 'STORE'" v-model="form.dest_store_id" kind="store" label="送往門市" required testid="pe-dest-store" :disabled="readOnlyBody" :initial="form.dest_store" @pick="dirty" />
+        <label v-if="form.dest_type === 'DEPARTMENT'">送往部門
+          <select :value="form.dest_unit_id" :disabled="readOnlyBody" data-testid="pe-dest-unit" @change="onUnit(($event.target as HTMLSelectElement).value)">
+            <option value="">（請選擇部門）</option>
+            <option v-for="u in units" :key="u.id" :value="u.id">{{ u.name }}</option>
+          </select>
+        </label>
+        <p v-if="form.dest_type === 'DEPARTMENT' && form.dest_unit_id" class="muted" data-testid="pe-dest-confirmers">確認收貨的人：{{ confirmersLine || "讀取中…" }}</p>
+        <p class="muted">送到門市或部門的品項（要建設備卡的），總務登錄到貨後會先建好設備卡並標「待門市確認」，等該門市店長（或部門主管、收貨人）按「確認收貨」才轉成使用中；5 個工作天沒人確認，總務可代確認。每個品項可以個別改送別處。</p>
+      </section>
+
       <section class="pe-box">
         <h2>品項</h2>
         <ul class="pe-items" aria-label="採購品項">
@@ -324,7 +398,7 @@ const overRequired = (i: Item) => !!i.request_id;
               <p v-else class="muted" data-testid="pe-history-empty">這個料件還沒有已下訂的採購紀錄。</p>
             </div>
             <label>到貨後怎麼處理
-              <select v-model="it.fulfil_mode" :disabled="readOnlyBody" :data-testid="'pe-mode-' + idx" @change="dirty">
+              <select v-model="it.fulfil_mode" :disabled="readOnlyBody" :data-testid="'pe-mode-' + idx" @change="onItemMode(it)">
                 <option v-if="it.mode === 'part' || it.fulfil_mode === 'STOCK'" value="STOCK">{{ FULFIL_TEXT.STOCK }}（預設）</option>
                 <option v-if="it.mode === 'part' || it.fulfil_mode === 'DIRECT_ASSET'" value="DIRECT_ASSET">{{ FULFIL_TEXT.DIRECT_ASSET }}</option>
                 <option value="NO_STOCK">{{ FULFIL_TEXT.NO_STOCK }}（不入庫、不建設備）</option>
@@ -336,7 +410,21 @@ const overRequired = (i: Item) => !!i.request_id;
             <p v-if="blockMsg(it, idx)" class="notice error" role="alert" :data-testid="'pe-card-block-' + idx">{{ blockMsg(it, idx) }}</p>
             <p v-if="showEquipmentHint(it)" class="notice warn" role="note" :data-testid="'pe-equipment-hint-' + idx">{{ equipmentHint }}</p>
             <template v-if="it.fulfil_mode === 'DIRECT_ASSET'">
-              <PoPicker v-model="it.target_store_id" kind="store" label="送往門市" required :testid="'pe-store-' + idx" :disabled="readOnlyBody" :initial="it.store" @pick="dirty" />
+              <label>出貨對象
+                <select v-model="it.dest" :disabled="readOnlyBody" :data-testid="'pe-item-dest-' + idx" @change="onItemDest(it)">
+                  <option v-if="form.dest_type !== 'WAREHOUSE'" value="INHERIT">沿用單頭預設（{{ headerDestLabel }}）</option>
+                  <option value="STORE">指定門市</option>
+                  <option value="DEPARTMENT">總部部門</option>
+                </select>
+              </label>
+              <PoPicker v-if="it.dest === 'STORE'" v-model="it.target_store_id" kind="store" label="送往門市" required :testid="'pe-store-' + idx" :disabled="readOnlyBody" :initial="it.store" @pick="dirty" />
+              <label v-else-if="it.dest === 'DEPARTMENT'">送往部門
+                <select v-model="it.dest_unit_id" :disabled="readOnlyBody" :data-testid="'pe-item-unit-' + idx" @change="dirty">
+                  <option value="">（請選擇部門）</option>
+                  <option v-for="u in units" :key="u.id" :value="u.id">{{ u.name }}</option>
+                </select>
+              </label>
+              <p v-if="it.dest === 'INHERIT' && form.dest_type === 'DEPARTMENT' && confirmers" class="muted" :data-testid="'pe-item-confirmers-' + idx">確認收貨的人：{{ confirmersLine }}</p>
             </template>
             <label v-if="overRequired(it)">超過需求量的原因（需求單 {{ it.request_no }}，超過才必填）<input v-model="it.over_request_reason" maxlength="200" :disabled="readOnlyBody" :data-testid="'pe-over-' + idx" @input="dirty" /></label>
             <label>品項備註<input v-model="it.notes" maxlength="500" :disabled="readOnlyBody" :data-testid="'pe-item-notes-' + idx" @input="dirty" /></label>

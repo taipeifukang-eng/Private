@@ -25,8 +25,8 @@ const VENV = 'general_affairs.vendor.view';
 
 describe('來源', () => {
   it('來源名稱與標籤、沒有來源的舊資料當採購', () => {
-    expect(PR_SOURCES).toEqual(['PURCHASE', 'UTILITY']);
-    expect(PR_SOURCE_LABELS).toEqual({ PURCHASE: '採購', UTILITY: '水電話費' });
+    expect(PR_SOURCES).toEqual(['PURCHASE', 'UTILITY', 'WORK_ORDER']); // 第二批 F 組新增第三種來源
+    expect(PR_SOURCE_LABELS).toEqual({ PURCHASE: '採購', UTILITY: '水電話費', WORK_ORDER: '工單維修費' });
     expect(sourceOf({})).toBe('PURCHASE');
     expect(sourceOf({ source: 'UTILITY' })).toBe('UTILITY');
     expect(sourceOf({ source: 'x' })).toBe('PURCHASE');

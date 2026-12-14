@@ -65,7 +65,10 @@ export type UtilityCandidates = {
   month: string; no_payee_count: number; bills_masked: boolean; payees?: UtilityPayeeRow[]; vendor?: { id: string; name: string; status: string };
   bill_count?: number; eligible_count?: number; eligible_amount?: number; bills?: UtilityCandidateBill[]; groups?: UtilityBuyerGroup[];
 };
+// 第二批 F 組：工單維修費請款（第三種來源）的權限旗標與明細（沒有金額權限者沒有 wo_lines，改回 wo_lines_masked）
+export type { WoPayLine } from "./ga-work-order-costs";
 export type UtilityAbilities = {
+  wo?: { canView: boolean; canManage: boolean; canClaim: boolean; claimMissing: string[] };
   canView: boolean; canManage: boolean; vendorVisible: boolean; canPickReceipts: boolean; billsVisible: boolean; billManage: boolean; canCreateUtility: boolean; missingForCreate: string[];
 };
 export type PaymentRequest = {
@@ -80,8 +83,9 @@ export type PaymentRequest = {
   usage_unit_labels?: string[]; expense_category_names?: string[];
   lines?: PrLine[]; events?: PrEvent[];
   // G46 水電話費請款（採購單沒有這些欄位或是預設值）
-  source?: "PURCHASE" | "UTILITY"; bill_month?: string | null; auto_mark_paid?: boolean; bill_count?: number; bills_masked?: boolean; bill_lines?: UtilityBillLine[];
+  source?: "PURCHASE" | "UTILITY" | "WORK_ORDER"; bill_month?: string | null; auto_mark_paid?: boolean; bill_count?: number; bills_masked?: boolean; bill_lines?: UtilityBillLine[];
   auto_marked_count?: number; auto_reverted_count?: number;
+  wo_nos?: string[]; wo_count?: number; wo_lines?: import("./ga-work-order-costs").WoPayLine[]; wo_lines_masked?: boolean;
   // 拆單：同一批一次建立的其他請款單
   split_batch_key?: string | null; split_siblings?: UtilitySplitSibling[];
   // ga-improve-b1：預付款（G1）、付款方式（G4）、同仁代墊（G4）、買受人抬頭（G11）；舊資料都是預設值（一般請款、廠商、沒有抬頭）。

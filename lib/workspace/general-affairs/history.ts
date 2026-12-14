@@ -6,6 +6,7 @@ import { NextRequest } from "next/server";
 import { adminClient } from "../server";
 import { dbCan, GA } from "./access";
 import { isUuid } from "./rules";
+import { stripHistoryCost, workOrderCostAbilities } from "./work-order-cost-rules";
 import { GaError, respond, rpc, type Context } from "./server";
 import { hasGaCenterSwitch } from "./members";
 
@@ -75,7 +76,10 @@ export async function maintenanceApi(ctx: Context, request: NextRequest, rest: s
       p_from: from || null, p_to: to || null, p_limit: pageSize, p_offset: offset,
     });
     const total = Number(r.data.total || 0);
-    return respond({ data: r.data.rows || [], total, meta: meta(page, pageSize, total), permissions: { seeAll, seeAssignee: seeAll } });
+    // 第二批 F 組：累計維修金額（只計已完成工單的實際費用）只給「看工單維修金額」權限者；資料庫函式已不送，這裡再移除一次。
+    const cost = workOrderCostAbilities(ctx.permissions);
+    const shaped = stripHistoryCost(r.data, cost.canView);
+    return respond({ data: shaped.rows || [], total, meta: meta(page, pageSize, total), permissions: { seeAll, seeAssignee: seeAll, seeCost: cost.canView }, ...(cost.canView ? { cumulative_cost: Number(r.data.cumulative_cost) || 0 } : {}) });
   }
   if (head === "summary") {
     const type = typeOf(p.get("type"), true);

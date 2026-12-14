@@ -370,7 +370,11 @@ test('採購、到貨、貼標：草稿改成直接建設備並下訂；D2 第�
   expect(po1.status).toBe('RECEIVED');
   const eqs = ((await db.from('ga_equipment').select('*').eq('source_purchase_order_id', po1.id).order('asset_code')).data || []) as any[];
   expect(eqs).toHaveLength(2);
-  for (const e of eqs) expect(e).toMatchObject({ store_id: sid.VW001, part_id: part16.id, status: 'ACTIVE', onboarding_status: 'NEEDS_EQUIPMENT_PHOTO', source_request_id: shared.reqId, vendor_id: vendor.id, serial_number: null });
+  for (const e of eqs) expect(e).toMatchObject({ store_id: sid.VW001, part_id: part16.id, status: 'IN_STOCK', onboarding_status: 'NEEDS_EQUIPMENT_PHOTO', source_request_id: shared.reqId, vendor_id: vendor.id, serial_number: null });
+  // 第二批 G：直送門市的卡先標「待門市確認」（暫掛庫存中）。這個劇本的重點是貼標與複核，所以這裡直接視為店長已確認收貨（確認流程另有 GAP1G 劇本）。
+  expect(eqs.every((e) => !!e.confirm_id)).toBe(true);
+  for (const cid of new Set(eqs.map((e) => e.confirm_id))) await db.from('ga_po_delivery_confirmations').update({ status: 'CONFIRMED', confirmed_at: new Date().toISOString() }).eq('id', cid);
+  await db.from('ga_equipment').update({ status: 'ACTIVE' }).in('id', eqs.map((e) => e.id));
   // ---- 5. 店長（手機）收到貼標待辦，兩台各拍兩張照片
   const png = () => makePng({ width: 120, height: 80, inkPixels: 20 });
   const store = await open(browser, 'store');

@@ -8,11 +8,13 @@ import { PR_UNPAID_FILTER } from "./payment-request-rules";
 /** 九項待辦的鍵（與 ga_hm_counts 回傳的鍵相同）。 */
 export const HOME_ITEM_KEYS = [
   "request_intake", "bill_overdue", "contract_due", "transfer_overdue", "store_wait", "po_pending", "po_overdue", "wo_store_rejected", "onboarding_review", "pay_unclaimed", "pay_submitted", "pay_stale_draft",
+  // 第二批首頁整合（補丁 147）：到期提醒三格（有到期提醒權限者取代 contract_due）、工單三項、收貨確認三項。
+  "due_contract", "due_warranty", "due_life", "wo_overdue", "wo_cost_missing", "wo_pay_pending", "store_receive", "receive_proxy_due", "receive_reported",
 ] as const;
 export type HomeItemKey = (typeof HOME_ITEM_KEYS)[number];
 
 /** 選單徽章的位置（ga_ws_home_badges 回傳的 menu 鍵）。 */
-export const BADGE_MENUS = ["requests", "my_reports", "purchase_orders", "purchase_approvals", "work_orders", "vendors", "utility_bills", "transfers", "onboarding", "payment_requests"] as const;
+export const BADGE_MENUS = ["requests", "my_reports", "purchase_orders", "purchase_approvals", "work_orders", "vendors", "utility_bills", "transfers", "onboarding", "payment_requests", "due_board", "po_receive", "po_delivery"] as const;
 export type BadgeMenu = (typeof BADGE_MENUS)[number];
 
 export type HomeItemDef = {
@@ -42,12 +44,25 @@ export const HOME_ITEMS: Record<HomeItemKey, HomeItemDef> = {
   pay_submitted: { label: "待付款請款單", menu: "payment_requests", perms: [GA + "purchase_payment.view", GA + "purchase_payment.manage"], kind: "ga-payment-requests", payload: { status: PR_UNPAID_FILTER } },
   // 驗收追加 F7：請款草稿逾 14 天未送出（ga_pay_stale_draft_ids）；點進去的列表帶 stale_draft 篩選；導覽徽章維持待付款口徑，不併入。
   pay_stale_draft: { label: "逾 14 天未送出的請款草稿", menu: "payment_requests", perms: [GA + "purchase_payment.view", GA + "purchase_payment.manage"], kind: "ga-payment-requests", payload: { stale_draft: "true" } },
+  // 第二批 E：到期提醒三格（待處理與處理中、逾期＋30 天內；點進到期提醒頁並帶來源，頁籤與首頁數字一致）。需到期提醒檢視／管理，另需該來源權限（廠商或設備），由資料庫判斷。
+  due_contract: { label: "合約到期", menu: "due_board", perms: [GA + "due_board.view", GA + "due_board.manage"], kind: "ga-due-board", payload: { source: "VENDOR_CONTRACT", range: "within30" } },
+  due_warranty: { label: "保固到期", menu: "due_board", perms: [GA + "due_board.view", GA + "due_board.manage"], kind: "ga-due-board", payload: { source: "EQUIPMENT_WARRANTY", range: "within30" } },
+  due_life: { label: "年限到期", menu: "due_board", perms: [GA + "due_board.view", GA + "due_board.manage"], kind: "ga-due-board", payload: { source: "EQUIPMENT_LIFE", range: "within30" } },
+  // 第二批 F：工單三項。逾期未完工給能更新工單者；待補金額與待轉請款要看得到工單維修金額（待轉請款另需請款管理，由資料庫判斷）；top 不含金額與廠商。
+  wo_overdue: { label: "逾期未完工工單", menu: "work_orders", perms: [GA + "work_order.update", GA + "work_order.manage"], kind: "ga-work-orders", payload: { attention: "overdue" } },
+  wo_cost_missing: { label: "待補金額工單", menu: "work_orders", perms: [GA + "work_order_cost.manage"], kind: "ga-work-orders", payload: { attention: "cost_missing" } },
+  wo_pay_pending: { label: "待轉請款工單", menu: "payment_requests", perms: [GA + "work_order_cost.view", GA + "work_order_cost.manage"], kind: "ga-payment-request-edit", payload: { source: "WORK_ORDER" } },
+  // 第二批 G：待收貨（店長與部門確認人，需入口開關）、可代確認與異常保留（採購評估管理）；數字取自 ga_ws_home_receive_count。
+  store_receive: { label: "待收貨", menu: "po_receive", perms: [GA + "service_center.access"], kind: "ga-po-receive" },
+  receive_proxy_due: { label: "可代確認（超過 5 個工作天）", menu: "po_delivery", perms: [GA + "purchase_review.manage"], kind: "ga-po-delivery" },
+  receive_reported: { label: "異常保留待處理", menu: "po_delivery", perms: [GA + "purchase_review.manage"], kind: "ga-po-delivery" },
 };
 
 /** 每個選單鍵對應的頁面 kind（側欄項目以 kind 比對）。 */
 export const BADGE_MENU_KIND: Record<BadgeMenu, WorkTabKind> = {
   requests: "ga-requests", my_reports: "ga-my-reports", purchase_orders: "ga-purchase-orders", purchase_approvals: "ga-purchase-approvals", work_orders: "ga-work-orders",
   vendors: "ga-vendors", utility_bills: "ga-utility-bills", transfers: "ga-inventory-transfers", onboarding: "ga-onboarding-review", payment_requests: "ga-payment-requests",
+  due_board: "ga-due-board", po_receive: "ga-po-receive", po_delivery: "ga-po-delivery",
 };
 /** 選單點進去的篩選：採購單選單是待核准與逾期的聯集（依呼叫者有的權限各自成立）。 */
 export const MENU_PAYLOAD: Partial<Record<BadgeMenu, Record<string, unknown>>> = {
@@ -69,8 +84,10 @@ export const ATTENTION = {
 
 /** 列表的 attention 參數：1 或 true 才算開啟。 */
 export const attentionOn = (v: string | null | undefined) => v === "1" || v === "true";
-/** 工單 attention 參數只接受 store_rejected。 */
-export const workOrderAttention = (v: string | null | undefined): "store_rejected" | null => (v === "store_rejected" ? "store_rejected" : null);
+/** 工單 attention 參數只接受 store_rejected、overdue（逾期未完工）、cost_missing（待補金額，列表端另需金額權限）。 */
+export const WORK_ORDER_ATTENTION = ["store_rejected", "overdue", "cost_missing"] as const;
+export type WorkOrderAttention = (typeof WORK_ORDER_ATTENTION)[number];
+export const workOrderAttention = (v: string | null | undefined): WorkOrderAttention | null => ((WORK_ORDER_ATTENTION as readonly string[]).includes(v ?? "") ? (v as WorkOrderAttention) : null);
 
 /** 徽章顯示：0 不顯示、最多 99+。 */
 export function capBadge(n: number | null | undefined): string {
@@ -81,7 +98,9 @@ export function capBadge(n: number | null | undefined): string {
 
 /** 首頁合計：各項加總（po_menu 是聯集，不重複加；待請款與待付款是第 4.5 批新增的兩項）。 */
 export function homeTotal(items: Partial<Record<string, number>>): number {
-  return HOME_ITEM_KEYS.reduce((sum, k) => sum + (Number(items[k]) || 0), 0);
+  // 有到期提醒的合約格（due_contract）時，舊的 contract_due 已被取代，不重複計入（與資料庫合計一致）。
+  const replaced = items.due_contract !== undefined;
+  return HOME_ITEM_KEYS.reduce((sum, k) => sum + (replaced && k === "contract_due" ? 0 : Number(items[k]) || 0), 0);
 }
 
 // ---------------------------------------------------------------- 績效與採購分析參數

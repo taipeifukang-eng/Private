@@ -16,6 +16,8 @@ export type RequestRow = {
   /** F1 實際提出日（YYYY-MM-DD；沒補登＝建單當天）；與 created_at 的台北日期不同就是「補登」 */
   reported_on: string;
   created_at: string; updated_at: string; created_by_name?: string | null;
+  // 第二批 F 組：急迫程度（門市一般／緊急，總務四級）與緊急原因
+  priority?: "low" | "normal" | "high" | "urgent"; urgent_reason?: string | null;
   internal_note?: string | null; cancel_reason?: string | null; reopened_count?: number; waiting_confirm_since?: string | null;
   store?: { id: string; store_code: string; store_name: string; short_name: string | null } | null;
   equipment?: { id: string; name: string; asset_code: string | null } | null;

@@ -31,9 +31,9 @@ export function legacyStatus(old: string): PrStatus | null {
 export const PR_STATUS_TONES: Record<PrStatus, "neutral" | "info" | "accent" | "warn" | "success" | "muted"> = { DRAFT: "neutral", PENDING_SIGN: "info", SENT_TO_FINANCE: "accent", RETURNED: "warn", PAID: "success", VOID: "muted" };
 
 // G46 請款單來源：採購（既有）或水電話費（水電網費帳單請款）。沒有來源的舊資料一律是採購。細節規則在 utility-payment-rules.ts。
-export const PR_SOURCES = ["PURCHASE", "UTILITY"] as const;
+export const PR_SOURCES = ["PURCHASE", "UTILITY", "WORK_ORDER"] as const;
 export type PrSource = (typeof PR_SOURCES)[number];
-export const PR_SOURCE_LABELS: Record<PrSource, string> = { PURCHASE: "採購", UTILITY: "水電話費" };
+export const PR_SOURCE_LABELS: Record<PrSource, string> = { PURCHASE: "採購", UTILITY: "水電話費", WORK_ORDER: "工單維修費" };
 
 export const PR_ACTIONS = ["submit", "send_finance", "return", "resubmit", "mark_paid", "void", "note", "refresh_bank", "set_dimensions"] as const;
 export type PrAction = (typeof PR_ACTIONS)[number];
@@ -211,8 +211,9 @@ export const USAGE_NOTE_MAX = 40;
 /** 費用類別系統預設代碼（穩定鍵；改名只改顯示）。 */
 export const EXPENSE_CATEGORY_CODES = ["RENT", "WATER", "ELECTRIC", "GAS", "TELECOM", "EQUIPMENT", "REPAIR", "SUPPLIES", "OTHER"] as const;
 /** 水電帳單依費用類型自動帶入的類別代碼；採購預設「設備採購」。與資料庫 ga_p1c_line_dims 一致。 */
-export function defaultExpenseCategoryCode(source: "PURCHASE" | "UTILITY", expenseType?: string | null): string | null {
+export function defaultExpenseCategoryCode(source: "PURCHASE" | "UTILITY" | "WORK_ORDER", expenseType?: string | null): string | null {
   if (source === "PURCHASE") return "EQUIPMENT";
+  if (source === "WORK_ORDER") return "REPAIR"; // 第二批 F 組：工單維修費預設「維修」
   switch (expenseType) {
     case "WATER": return "WATER";
     case "ELECTRICITY": return "ELECTRIC";
@@ -434,7 +435,7 @@ export function parseRequestFilters(p: URLSearchParams) {
   }
   const source = (p.get("source") || "").trim().toUpperCase();
   if (source) {
-    if (!(PR_SOURCES as readonly string[]).includes(source)) throw new Error("來源篩選值錯誤（採購或水電話費）");
+    if (!(PR_SOURCES as readonly string[]).includes(source)) throw new Error("來源篩選值錯誤（採購、水電話費或工單維修費）");
     f.source = source;
   }
   const payee = (p.get("payeeType") || p.get("payee_type") || "").trim().toUpperCase();

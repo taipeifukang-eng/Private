@@ -5,6 +5,7 @@ import GaShell from "../../components/ga/GaShell.vue";
 import ResourceAttachmentPanel from "../../components/ga/ResourceAttachmentPanel.vue";
 import { openGaPage, useDebounced, useGaGuard } from "../../lib/ga";
 import { newKey } from "../../lib/ga-requests";
+import { allowedPriorities, priorityLabel, URGENT_REASON_HINT } from "../../../../lib/workspace/general-affairs/work-order-cost-rules";
 import { RESOURCE_LABEL } from "../../../../lib/workspace/general-affairs/request-rules";
 import { backdateRange, validateReportedOn } from "../../../../lib/workspace/general-affairs/backdate-rules";
 import { useSession, type WorkTab } from "../../stores";
@@ -23,6 +24,8 @@ const type = ref<"REPAIR" | "PURCHASE_SUPPLEMENT">("REPAIR");
 const f = reactive({
   storeId: "", repairKind: "EQUIPMENT" as "EQUIPMENT" | "UNKNOWN", targetId: "", resourceType: "PART", partId: "", title: "", description: "", impact: "", workaround: "",
   contactName: "", contactPhone: "", quantity: "", unit: "", spec: "", reportedOn: "",
+  // 第二批 F 組：急迫程度（門市只能一般／緊急，緊急必填原因；總務端四級）
+  priority: "normal", urgentReason: "",
 });
 // F1 實際提出日（補登用，選填）：可選範圍是今天往前 60 天（台北）；沒填＝今天。伺服端與資料庫再檢查一次。
 const reportedRange = backdateRange();
@@ -42,6 +45,7 @@ const created = ref<{ id: string; request_no: string } | null>(null);
 let key = newKey();
 
 const anyStore = computed(() => !!session.data?.capabilities?.gaRequests);
+const priorityOptions = computed(() => allowedPriorities(anyStore.value).map((p) => ({ value: p, label: priorityLabel(p) })));
 
 async function loadStores() {
   loadingStores.value = true;
@@ -118,6 +122,7 @@ function validate() {
   if (!f.title.trim()) fieldErrors.title = "請填寫需求標題";
   try { validateReportedOn(f.reportedOn); } catch (e) { fieldErrors.reportedOn = (e as Error).message; }
   if (f.description.trim().length < 5) fieldErrors.description = "請填寫較完整的需求說明（至少 5 個字）";
+  if (f.priority === "urgent" && !f.urgentReason.trim()) fieldErrors.urgentReason = URGENT_REASON_HINT;
   if (type.value === "PURCHASE_SUPPLEMENT") {
     if (!(Number(f.quantity) > 0)) fieldErrors.quantity = "請填寫希望數量（大於 0）";
     if (f.resourceType === "PART" && !f.partId) fieldErrors.part = "請選擇要補充的料件";
@@ -138,6 +143,8 @@ async function submit() {
       temporary_workaround: f.workaround.trim() || undefined, contact_name: f.contactName.trim() || undefined, contact_phone: f.contactPhone.trim() || undefined, idempotency_key: key,
     };
     if (f.reportedOn.trim()) payload.reported_on = f.reportedOn.trim();
+    payload.priority = f.priority;
+    if (f.priority === "urgent") payload.urgent_reason = f.urgentReason.trim();
     if (repair) {
       if (f.repairKind !== "UNKNOWN") { payload.resource_type = "EQUIPMENT"; payload.equipment_id = f.targetId; }
     } else {
@@ -158,7 +165,7 @@ async function submit() {
 function another() {
   created.value = null;
   key = newKey();
-  Object.assign(f, { targetId: "", partId: "", title: "", description: "", impact: "", workaround: "", quantity: "", unit: "", spec: "", reportedOn: "" });
+  Object.assign(f, { targetId: "", partId: "", title: "", description: "", impact: "", workaround: "", quantity: "", unit: "", spec: "", reportedOn: "", priority: "normal", urgentReason: "" });
   prefillNote.value = "";
   prefillLabel.value = "";
 }
@@ -225,6 +232,8 @@ const PURCHASE_RESOURCES = ["PART", "GENERAL_SUPPLY", "OTHER_PURCHASE"] as const
       </template>
 
       <label>需求標題<input v-model="f.title" maxlength="120" placeholder="例：櫃台上方漏水" data-testid="f-title" /><small v-if="fieldErrors.title" class="field-error" role="alert">{{ fieldErrors.title }}</small></label>
+      <label>急迫程度<select v-model="f.priority" data-testid="f-priority"><option v-for="p in priorityOptions" :key="p.value" :value="p.value">{{ p.label }}</option></select><small class="muted">{{ anyStore ? "總務可選低、一般、高、緊急。" : "一般：照順序處理；緊急：設備停擺、漏水、影響營業等，要寫一句原因，總務會優先看。" }}</small></label>
+      <label v-if="f.priority === 'urgent'">緊急原因（必填，一句話）<input v-model="f.urgentReason" maxlength="200" data-testid="f-urgent-reason" /><small v-if="fieldErrors.urgentReason" class="field-error" role="alert">{{ fieldErrors.urgentReason }}</small></label>
       <label>詳細說明<textarea v-model="f.description" rows="4" maxlength="2000" placeholder="發生什麼事、從什麼時候開始" data-testid="f-description" /><small v-if="fieldErrors.description" class="field-error" role="alert">{{ fieldErrors.description }}</small></label>
       <label>對營運的影響（選填）<textarea v-model="f.impact" rows="2" maxlength="1000" /></label>
       <label v-if="type === 'REPAIR'">暫時的處理方式（選填）<textarea v-model="f.workaround" rows="2" maxlength="1000" /></label>

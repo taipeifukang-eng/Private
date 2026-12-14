@@ -38,6 +38,12 @@ export const GA = {
   custodyView: "general_affairs.custody.view",
   /** 第一期 A 組（補丁 119）：看設備與財產的購入／取得金額。沒有這個權限，設備清冊、詳情、財產目錄、匯出與列印都由伺服器不送出金額欄位。 */
   assetCostView: "general_affairs.asset_cost.view",
+  /** 第二批 E 組（補丁 123）：到期提醒看板（合約、保固、年限）。看＝看板與清冊；管理＝標示處理狀態（店長只能留備註，不需要這兩個碼）。 */
+  dueBoardView: "general_affairs.due_board.view",
+  dueBoardManage: "general_affairs.due_board.manage",
+  /** 第二批 F 組（補丁 124）：看／填工單維修金額與廠商。門市、督導、只有工單更新者沒有；轉請款另需請款管理權限。 */
+  workOrderCostView: "general_affairs.work_order_cost.view",
+  workOrderCostManage: "general_affairs.work_order_cost.manage",
 } as const;
 
 /** 2026-12-04 商品主檔與財產編號的新權限碼（規格第 8 節），權限勾選頁與角色說明用同一份。 */
@@ -52,6 +58,12 @@ export const GA_HANDOVER_VIEW_CODES: readonly string[] = [GA.handoverView];
 
 /** 2026-12-08 新增的「看設備與財產購入／取得金額」權限（補丁 119）。它不是服務中心入口碼：只有這個權限進不了總務服務中心。 */
 export const GA_ASSET_COST_CODES: readonly string[] = [GA.assetCostView];
+
+/** 2026-12-09 新增的到期提醒權限（補丁 123）。它們不是服務中心入口碼：只有這兩個權限進不了總務服務中心。 */
+export const GA_DUE_BOARD_CODES: readonly string[] = [GA.dueBoardView, GA.dueBoardManage];
+
+/** 2026-12-09 新增的工單維修金額權限（補丁 124）。它們不是服務中心入口碼：只有這兩個權限進不了總務服務中心。 */
+export const GA_WORK_ORDER_COST_CODES: readonly string[] = [GA.workOrderCostView, GA.workOrderCostManage];
 
 /** 服務中心首頁入口（與舊 Navbar 的 GA 首頁項目相同的條件，再加上店長與維修／工單／廠商類權限）。 */
 export const GA_CENTER_CODES: readonly string[] = [
@@ -152,6 +164,12 @@ export type GaFlags = {
   gaHandoverSign: boolean;
   gaCustodyView: boolean;
   gaHandoverRead: boolean;
+  /** 第二批 G：總務的「待門市確認」清單（看全部、代確認、處理異常；採購評估檢視或管理，資料庫語意）；店長與部門確認人的手機「待收貨」清單（要「進入總務服務中心」開關＋確認人身分）。 */
+  gaPoDelivery: boolean;
+  gaPoReceive: boolean;
+  /** 第二批 E 組：到期提醒頁（看板權限加上任一來源權限，或店長路徑：名單內門市＋服務中心入口，只看自己門市的保固與年限）、標示處理狀態。 */
+  gaDueBoard: boolean;
+  gaDueBoardManage: boolean;
 };
 
 export function isStoreManagerRole(roleCodes: { has(code: string): boolean }) {
@@ -162,7 +180,7 @@ export function isStoreManagerRole(roleCodes: { has(code: string): boolean }) {
 /** storeMember：名單內任何身分（store_managers）；只影響第 2 批的設備清冊與貼標待辦入口，第 1 批旗標維持只認角色代碼。 */
 /** rosterMember：門市名單（store_managers）任何身分，G11 庫存位置唯讀入口用（C12：店長、督導、區經理）。 */
 /** dbHas：資料庫語意（沒有管理員後備），採購單入口用——採購單 API 只認資料庫權限，管理員沒勾也會被 403，入口不能比 API 寬。預設同 has。 */
-export function gaFlags(has: HasFn, storeManagerRole: boolean, storeMemberRaw = false, rosterMemberRaw = false, dbHas: HasFn = has): GaFlags {
+export function gaFlags(has: HasFn, storeManagerRole: boolean, storeMemberRaw = false, rosterMemberRaw = false, dbHas: HasFn = has, poConfirmerRaw = false): GaFlags {
   // 2026-12-01 入口總開關：店長角色、門市名單身分（店長、督導、區經理）的唯讀功能，都要有「進入總務服務中心」才放行；
   // 沒勾的人選單、頁面、API 一律看不到（角色權限頁的勾選才算數）。
   const centerSwitch = has(GA.serviceAccess);
@@ -236,6 +254,11 @@ export function gaFlags(has: HasFn, storeManagerRole: boolean, storeMemberRaw = 
     gaHandoverManage: dbHas(GA.handoverManage),
     gaHandoverSign: dbHas(GA.handoverSign),
     gaCustodyView: dbHas(GA.custodyView),
+    // 第二批 G：確認收貨入口。總務清單用採購評估檢視／管理；店長與部門確認人要入口總開關（沒勾看不到待收貨），身分由資料庫判斷（店長名單的 store_manager、部門主管或收貨人）。
+    gaPoDelivery: dbHas("general_affairs.purchase_review.view", "general_affairs.purchase_review.manage"),
+    gaPoReceive: poConfirmerRaw && centerSwitch,
+    gaDueBoard: rosterMember || (dbHas(GA.dueBoardView, GA.dueBoardManage) && dbHas(GA.equipmentView, GA.equipmentManage, "general_affairs.vendor.view", "general_affairs.vendor.manage")),
+    gaDueBoardManage: dbHas(GA.dueBoardManage) && dbHas(GA.equipmentManage, "general_affairs.vendor.manage"),
     gaInventoryTransfers: rosterMember || has("general_affairs.inventory_transfer.view", "general_affairs.inventory_transfer.manage", "general_affairs.inventory_transaction.view", "general_affairs.inventory_transaction.manage", "general_affairs.inventory_balance.view"),
   };
 }

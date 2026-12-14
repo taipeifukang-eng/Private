@@ -5,6 +5,7 @@
 import { NextRequest } from "next/server";
 import QRCode from "qrcode";
 import { adminClient } from "../server";
+import { isCardPendingConfirm } from "./po-delivery-rules";
 import { dbCan, GA } from "./access";
 import { ASSET_TABLE, ASSET_TYPE, type AssetKind } from "./asset-fields";
 import { applyLabelLimit, getQrBaseUrl, labelExclusion, labelWatermark, qrUrlFor, QR_LABEL_LIMIT, QrUrlError } from "./qr-url";
@@ -37,15 +38,15 @@ function kindOf(value: string | null): { kind: AssetKind; facility: boolean } {
 
 /** 設備標籤的新欄位：品類標籤規格（大標／小標／存放處）、財產編號、放置處（庫存位置或使用單位＋位置說明）。沒有料件或品類的舊設備回 null，列印版面維持舊式。 */
 async function equipmentLabelExtras(admin: any, ids: string[]) {
-  const out = new Map<string, { labelSpec: string | null; propertyNo: string | null; propertyType: string | null; categoryName: string | null; place: string }>();
+  const out = new Map<string, { labelSpec: string | null; propertyNo: string | null; propertyType: string | null; categoryName: string | null; place: string; pendingConfirm: boolean }>();
   for (let i = 0; i < ids.length; i += 100) {
-    const rows = ((await must(admin.from("ga_equipment").select("id,property_no,property_type,store_id,area,location_detail,ga_inventory_locations(name),organization_units(name),ga_parts(ga_item_categories(label_spec,name))").in("id", ids.slice(i, i + 100)))) as any[]) || [];
+    const rows = ((await must(admin.from("ga_equipment").select("id,property_no,property_type,store_id,area,location_detail,ga_inventory_locations(name),organization_units(name),ga_parts(ga_item_categories(label_spec,name)),ga_po_delivery_confirmations(status,release_action)").in("id", ids.slice(i, i + 100)))) as any[]) || [];
     for (const r of rows) {
       const cat = r.ga_parts?.ga_item_categories || null;
       const kind = r.store_id ? "STORE" : r.organization_units ? "DEPARTMENT" : "WAREHOUSE";
       const base = kind === "WAREHOUSE" ? r.ga_inventory_locations?.name : kind === "DEPARTMENT" ? r.organization_units?.name : null;
       const detail = placeText(kind === "WAREHOUSE" ? "DEPARTMENT" : kind, null, r.location_detail, r.area);
-      out.set(r.id, { labelSpec: cat?.label_spec ?? null, propertyNo: r.property_no ?? null, propertyType: r.property_type ?? null, categoryName: cat?.name ?? null, place: [base, detail].filter(Boolean).join(" ") });
+      out.set(r.id, { labelSpec: cat?.label_spec ?? null, propertyNo: r.property_no ?? null, propertyType: r.property_type ?? null, categoryName: cat?.name ?? null, place: [base, detail].filter(Boolean).join(" "), pendingConfirm: isCardPendingConfirm(r.ga_po_delivery_confirmations) });
     }
   }
   return out;
@@ -149,6 +150,7 @@ async function labels(ctx: Context, url: URL) {
         qrUrl, svg, warnings: assetCode ? [] : ["NO_CODE"],
         labelSpec: (extras.get(r.id)?.labelSpec ?? null) as string | null, propertyNo: (extras.get(r.id)?.propertyNo ?? null) as string | null,
         categoryName: (extras.get(r.id)?.categoryName ?? null) as string | null, place: (extras.get(r.id)?.place ?? "") as string,
+        pendingConfirm: extras.get(r.id)?.pendingConfirm ?? false,
       };
     }),
   );

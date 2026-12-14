@@ -16,6 +16,7 @@ import {
 import { FILTERS_BOOL, isUuid, orIlike, pagingMeta, parsePaging } from "./rules";
 import { GaError, body, dbError, must, respond, rpc, validated, type Context } from "./server";
 import { fetchVendorOptions } from "./vendors";
+import { validatePriorityPayload } from "./work-order-cost-rules";
 import { ATTENTION, attentionOn } from "./home-rules";
 
 export const RQ = {
@@ -28,7 +29,7 @@ export const RQ = {
 } as const;
 export const PR = { view: "general_affairs.purchase_review.view", manage: "general_affairs.purchase_review.manage", txn: "general_affairs.inventory_transaction.manage", approve: "general_affairs.purchase_order.approve" } as const;
 
-const BASE_COLUMNS = "id,request_no,store_id,created_by,request_type,title,description,resource_type,equipment_id,part_id,desired_quantity,desired_unit,desired_spec,impact_description,temporary_workaround,contact_name,contact_phone,main_status,intake_route,assignee_role,assignee_name,maintenance_request_id,public_progress,rejection_reason,rejection_note,supplement_type,supplement_note,completed_at,reported_on,created_at,updated_at,created_by_name";
+const BASE_COLUMNS = "id,request_no,store_id,created_by,request_type,title,description,resource_type,equipment_id,part_id,desired_quantity,desired_unit,desired_spec,impact_description,temporary_workaround,contact_name,contact_phone,main_status,intake_route,assignee_role,assignee_name,maintenance_request_id,public_progress,rejection_reason,rejection_note,supplement_type,supplement_note,completed_at,reported_on,created_at,updated_at,created_by_name,priority,urgent_reason";
 const INTERNAL_COLUMNS = ",internal_note,assignee_user_id,cancel_reason,reopened_count,waiting_confirm_since";
 const REL = ",store:stores(id,store_code,store_name,short_name),equipment:ga_equipment(id,name,asset_code,area,location_detail),part:ga_parts(id,name,part_code,base_unit)";
 const NIL = "00000000-0000-0000-0000-000000000000";
@@ -139,6 +140,10 @@ async function create(ctx: Context, request: NextRequest) {
   // F1 實際提出日（補登，選填）：先在這裡檢查一次（400 白話），資料庫函式再檢查一次；沒填＝建單當天。舊版共用的 validateServiceRequestPayload 不動。
   const reportedOn = validated(() => validateReportedOn(b.reported_on));
   if (reportedOn) fields.reported_on = reportedOn;
+  // 第二批 F 組：急迫程度（門市只能一般／緊急，緊急必填原因；總務端四級）；資料庫函式 ga_ws_req_create 依身分再擋一次。
+  const urgency = validated(() => validatePriorityPayload(b, s.createAny));
+  fields.priority = urgency.priority;
+  if (urgency.urgent_reason) fields.urgent_reason = urgency.urgent_reason;
   const r = await rpc(ctx, "ga_ws_req_create", { p_payload: fields, p_key: key });
   return respond({ data: r.data, replay: !!(r as any).replay }, r.status === 201 ? 201 : 200);
 }

@@ -142,6 +142,9 @@ export const LEGACY_ROUTE_MAP: Record<WorkTabKind, string | null> = {
   "ga-handover-sign": null,
   "ga-custody-handovers": null,
   "ga-custody-holding": null,
+  "ga-due-board": null,
+  "ga-po-delivery": null,
+  "ga-po-receive": null,
   "page-fallbacks": null,
 };
 
@@ -174,6 +177,9 @@ export const NO_LEGACY_REASON: Partial<Record<WorkTabKind, string>> = {
   "ga-handover-sign": "店長交接點收簽名是新功能，舊版沒有。",
   "ga-custody-handovers": "人員設備交接單是新功能，舊版沒有。",
   "ga-custody-holding": "總務暫管清單是新功能，舊版沒有。",
+  "ga-due-board": "到期提醒看板是新功能，舊版沒有。",
+  "ga-po-delivery": "待門市確認（採購直送收貨確認）是新功能，舊版沒有。",
+  "ga-po-receive": "待收貨（店長確認收貨）是新功能，舊版沒有。",
   "page-fallbacks": "「頁面回舊版設定」是新版專屬的系統管理工具，舊版沒有。",
 };
 

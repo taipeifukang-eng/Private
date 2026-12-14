@@ -18,6 +18,8 @@ import { isUuid, orIlike, pagingMeta, parsePaging } from "./rules";
 import { SIGNED_URL_SECONDS } from "./upload-rules";
 import { GaError, body, dbError, must, respond, rpc, validated, type Context } from "./server";
 import { hasGaCenterSwitch } from "./members";
+import { attachLifeDue, lifeDueIds } from "./due-board";
+import { LIFE_DUE_FILTERS, type LifeDueFilter } from "./due-board-rules";
 
 const BUCKET = "general-affairs-attachments";
 // 商品主檔與財產編號（2026-12-04）：品號、財產編號、列帳／列管、放置處、安裝於。
@@ -250,6 +252,8 @@ async function warrantyDocuments(kind: AssetKind, rows: any[]) {
 // ---------------------------------------------------------------------------------------- 清單
 type Filters = {
   search: string; storeId: string; itemCategoryId: string; mgmtCode: string; status: string; onboarding: string; warranty: WarrantyFilter | ""; area: string;
+  /** 第二批 E 組：年限到期篩選（只給設備查看／管理）；篩選條件在 due-board-rules.ts。 */
+  lifeDue: LifeDueFilter | "";
 };
 
 function parseFilters(p: URLSearchParams): Filters {
@@ -262,9 +266,11 @@ function parseFilters(p: URLSearchParams): Filters {
   if (itemCategoryId && !isUuid(itemCategoryId)) throw new GaError(400, "品類 id 格式錯誤");
   if (mgmtCode && !/^[0-9]{2}$/.test(mgmtCode)) throw new GaError(400, "管理分類格式錯誤");
   if (warranty && !(WARRANTY_FILTERS as readonly string[]).includes(warranty)) throw new GaError(400, "保固篩選條件錯誤");
+  const lifeDue = (p.get("lifeDue") || "").trim();
+  if (lifeDue && !(LIFE_DUE_FILTERS as readonly string[]).includes(lifeDue)) throw new GaError(400, "年限篩選條件錯誤");
   return {
     search: (p.get("search") || "").trim(), storeId, itemCategoryId, mgmtCode, status: (p.get("status") || "").trim(), warranty: warranty as WarrantyFilter | "",
-    onboarding: (p.get("onboardingStatus") || "").trim(), area: (p.get("area") || "").trim(),
+    onboarding: (p.get("onboardingStatus") || "").trim(), area: (p.get("area") || "").trim(), lifeDue: lifeDue as LifeDueFilter | "",
   };
 }
 
@@ -312,6 +318,7 @@ async function list(ctx: Context, kind: AssetKind, url: URL) {
   // 店長（基本層級）沒有品類主檔的讀取權，依品類／管理分類篩選要內連接品號與品類；改用服務端身分查詢。
   // 範圍仍由 applyFilters 的 store_id 限制在他自己的門市，且只選基本欄位，不會多給資料。
   const client: any = (access.level === "basic" && access.storeIds && joinsPart(f)) || access.facilityOnly ? adminClient() : ctx.auth;
+  if (f.lifeDue) return listByLifeDue(ctx, kind, access, f, client, range, page, pageSize);
   const select = withJoin(access.level === "full" ? FULL_SELECT[kind] : BASIC_SELECT[kind], f);
   const res = await applyFilters(client.from(ASSET_TABLE[kind]).select(select, { count: "exact" }), kind, access.level, access, f, range)
     .order(sortBy, { ascending }).order("id").range(from, to);
@@ -334,6 +341,8 @@ async function list(ctx: Context, kind: AssetKind, url: URL) {
     count((q) => q.or(`and(${hasKey},${endKey}.is.null),and(${hasKey},${endKey}.lte.${range.expiringEnd})`)),
   ]);
   const total = res.count || 0;
+  const data = rows.map((r) => pickAssetFields(kind, r, access.level, new Date(), access.cost));
+  if (access.level === "full") await attachLifeDue(ctx, data); // 第二批 E 組：年限到期日唯讀欄
   // 保固頁的統計卡：目前篩選（不含保固條件）下各保固狀態的精確筆數。
   let warrantyBuckets: Record<string, number> | undefined;
   if (url.searchParams.get("warrantyStats") === "1") {
@@ -346,11 +355,50 @@ async function list(ctx: Context, kind: AssetKind, url: URL) {
     warrantyBuckets = Object.fromEntries(counts);
   }
   return respond({
-    data: rows.map((r) => pickAssetFields(kind, r, access.level, new Date(), access.cost)),
+    data,
     meta: pagingMeta(page, pageSize, total),
     total,
     stats: { total, attention, warrantyAttention, ...(warrantyBuckets ? { warrantyBuckets } : {}) },
     permissions: { manage: access.manage, level: access.level, seeFull: access.level === "full", seeCost: access.cost, facilityOnly: access.facilityOnly === true },
+  });
+}
+
+/**
+ * 第二批 E 組：年限到期篩選。名單由資料庫函式 ga_ws_due_equipment_ids 取得（已依年限到期日由近到遠，上限 5000），
+ * 再分批（每批 300，避免網址過長）與其他篩選條件交集；結果維持年限到期日由近到遠的順序，分頁在名單上切。統計卡只算符合條件的這些設備。
+ */
+async function listByLifeDue(ctx: Context, kind: AssetKind, access: AssetAccess, f: Filters, client: any, range: { today: string; expiringEnd: string }, page: number, pageSize: number) {
+  if (access.level !== "full") throw new GaError(403, "沒有查看設備年限的權限");
+  const ids = await lifeDueIds(ctx, f.lifeDue as LifeDueFilter, f.storeId);
+  const matched = new Map<string, any>();
+  for (let i = 0; i < ids.length; i += 300) {
+    const chunk = ids.slice(i, i + 300);
+    const r = await applyFilters(client.from(ASSET_TABLE[kind]).select(withJoin("id,status,has_warranty,warranty_end_date", f)), kind, access.level, access, f, range).in("id", chunk);
+    if (r.error) throw dbError(r.error);
+    for (const row of (r.data || []) as any[]) matched.set(row.id, row);
+  }
+  const ordered = ids.filter((id) => matched.has(id));
+  const total = ordered.length;
+  const pageIds = ordered.slice((page - 1) * pageSize, page * pageSize);
+  let rows: any[] = [];
+  if (pageIds.length) {
+    const res = await client.from(ASSET_TABLE[kind]).select(FULL_SELECT[kind]).in("id", pageIds);
+    if (res.error) throw dbError(res.error);
+    const byId = new Map<string, any>(((res.data || []) as any[]).map((r) => [r.id, r]));
+    rows = pageIds.map((id) => byId.get(id)).filter(Boolean);
+  }
+  await Promise.all([relations(kind, rows, access.level), thumbnails(kind, rows), attachCost(ctx, access, rows)]);
+  const data = rows.map((r) => pickAssetFields(kind, r, access.level, new Date(), access.cost));
+  await attachLifeDue(ctx, data);
+  const all = Array.from(matched.values());
+  const attention = all.filter((r) => ATTENTION_STATUS[kind].includes(r.status)).length;
+  const warrantyAttention = all.filter((r) => r.has_warranty === true && (!r.warranty_end_date || r.warranty_end_date <= range.expiringEnd)).length;
+  return respond({
+    data,
+    meta: pagingMeta(page, pageSize, total),
+    total,
+    stats: { total, attention, warrantyAttention },
+    permissions: { manage: access.manage, level: access.level, seeFull: true, seeCost: access.cost, facilityOnly: access.facilityOnly === true },
   });
 }
 

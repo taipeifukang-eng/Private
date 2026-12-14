@@ -8,7 +8,7 @@ import { crossDeptMaintenanceApi, maintenanceCategoriesApi } from "./cross-dept-
 import { maintenanceApi } from "./history";
 import { inventoryApi } from "./inventory";
 import { assetClassesApi, itemCategoriesApi, itemMgmtCategoriesApi } from "./item-categories";
-import { isRosterMember, isStoreMember } from "./members";
+import { isPoConfirmer, isRosterMember, isStoreMember } from "./members";
 import { onboardingApi } from "./onboarding";
 import { propertyApi } from "./property";
 import { fulfillmentsApi } from "./part-fulfillments";
@@ -18,6 +18,7 @@ import { myReimbursementsApi, payeeAccountsApi, payeeOptionsApi } from "./payee-
 import { paymentRequestsApi, paymentSettingsApi } from "./payment-requests";
 import { purchaseInvoicesApi } from "./purchase-invoices";
 import { purchaseOrdersApi } from "./purchase-orders";
+import { poDeliveryApi } from "./po-delivery";
 import { sitesApi } from "./pickers";
 import { qrApi } from "./qr";
 import { reportsApi, requestTargets, requestsApi } from "./requests";
@@ -36,6 +37,8 @@ import { homeApi } from "./home";
 import { purchaseAnalysisApi } from "./purchase-analysis";
 import { vendorStatsApi } from "./vendor-stats";
 import { workOrdersApi } from "./work-orders";
+import { workOrderCostsApi } from "./work-order-costs";
+import { dueBoardApi } from "./due-board";
 import { GaError, respond, type Context } from "./server";
 
 export async function dispatch(ctx: Context, request: NextRequest, segments: string[]) {
@@ -43,7 +46,7 @@ export async function dispatch(ctx: Context, request: NextRequest, segments: str
   switch (head) {
     case "access": {
       // 目前登入者在總務服務中心的可見旗標（與 /api/workspace/session 的 capabilities 同一套規則）與資料庫端實際可操作旗標。
-      const flags = gaFlags(ctx.has, isStoreManagerRole(ctx.roleCodes), await isStoreMember(ctx), await isRosterMember(ctx), (...codes) => dbCan(ctx.permissions, ...codes));
+      const flags = gaFlags(ctx.has, isStoreManagerRole(ctx.roleCodes), await isStoreMember(ctx), await isRosterMember(ctx), (...codes) => dbCan(ctx.permissions, ...codes), await isPoConfirmer(ctx));
       return respond({
         flags,
         actual: {
@@ -107,6 +110,9 @@ export async function dispatch(ctx: Context, request: NextRequest, segments: str
       return fulfillmentsApi(ctx, request, rest);
     case "purchase-orders":
       return purchaseOrdersApi(ctx, request, rest);
+    // 第二批 G：採購直送門市／部門確認收貨、回報異常、總務代確認
+    case "po-delivery":
+      return poDeliveryApi(ctx, request, rest);
     case "purchase-invoices":
       return purchaseInvoicesApi(ctx, request, rest);
     case "payment-requests":
@@ -143,10 +149,16 @@ export async function dispatch(ctx: Context, request: NextRequest, segments: str
       return utilityBillsApi(ctx, request, rest);
     case "work-orders":
       return workOrdersApi(ctx, request, rest);
+    // 第二批 F 組：工單維修金額與轉請款（成本專用，不塞進 work-orders）
+    case "work-order-costs":
+      return workOrderCostsApi(ctx, request, rest);
     case "cross-dept-maintenance":
       return crossDeptMaintenanceApi(ctx, request, rest);
     case "maintenance-categories":
       return maintenanceCategoriesApi(ctx, request, rest);
+    // 第二批 E 組：到期提醒看板（合約、保固、年限）、清冊與品類預設耐用年數
+    case "due-board":
+      return dueBoardApi(ctx, request, rest);
     case "sites":
       return sitesApi(ctx, request);
     default:

@@ -156,6 +156,8 @@ async function runBatch() {
 const open = (id: string) => openGaPage("ga-payment-request-edit", id);
 // 採購請款單的新增流程不變；水電話費請款單另有自己的入口（需要請款管理＋水電話網費管理）。
 const openNew = () => openGaPage("ga-payment-request-edit", undefined, { source: "PURCHASE" });
+const openNewWorkOrder = () => { if (abilities.value?.wo?.canClaim) openGaPage("ga-payment-request-edit", undefined, { source: "WORK_ORDER" }); };
+const woNeed = computed(() => (abilities.value?.wo?.canClaim ? "" : `建立工單維修費請款單需要「${(abilities.value?.wo?.claimMissing?.length ? abilities.value.wo.claimMissing : ["看工單維修金額", "請款管理"]).join("」與「")}」權限`));
 const openNewUtility = () => { if (abilities.value?.canCreateUtility) openGaPage("ga-payment-request-edit", undefined, { source: "UTILITY" }); };
 const utilityNeed = computed(() => (abilities.value?.canCreateUtility ? "" : `建立水電話費請款單需要「${(abilities.value?.missingForCreate || ["請款管理", UTILITY_BILL_MANAGE_LABEL]).join("」與「")}」權限`));
 async function exportCsv() {
@@ -186,6 +188,7 @@ async function exportCsv() {
       <button type="button" data-testid="pr-settings" @click="showSettings = true">請款設定</button>
       <button v-if="canManage" type="button" class="primary" data-testid="new-pr" @click="openNew">建立請款單</button>
       <button v-if="canManage" type="button" :disabled="!abilities?.canCreateUtility" :title="utilityNeed" data-testid="new-pr-utility" @click="openNewUtility">建立水電話費請款單</button>
+      <button v-if="canManage" type="button" :disabled="!abilities?.wo?.canClaim" :title="woNeed" data-testid="new-pr-wo" @click="openNewWorkOrder">建立工單維修費請款單</button>
       <span v-if="canManage && utilityNeed" class="muted" data-testid="new-pr-utility-need">{{ utilityNeed }}</span>
     </div>
   </header>
@@ -240,7 +243,7 @@ async function exportCsv() {
       <li v-for="r in rows" :key="r.id" class="pr-card" :class="{ gone: r.status === 'VOID' }" data-testid="pr-card">
         <div class="card-head">
           <strong data-testid="pr-no">{{ r.pr_no }}</strong>
-          <span class="src" :class="{ util: isUtilityRequest(r) }" data-testid="pr-source">{{ isUtilityRequest(r) ? PR_SOURCE_NAMES.UTILITY : PR_SOURCE_NAMES.PURCHASE }}</span>
+          <span class="src" :class="{ util: isUtilityRequest(r) || r.source === 'WORK_ORDER' }" data-testid="pr-source">{{ PR_SOURCE_NAMES[r.source || "PURCHASE"] || PR_SOURCE_NAMES.PURCHASE }}</span>
           <span v-if="r.pay_kind === 'PREPAY'" class="src prepay" data-testid="pr-kind">預付款</span>
           <span v-if="r.payee_type === 'EMPLOYEE'" class="src emp" data-testid="pr-payee-kind">同仁代墊</span>
           <span class="st" :class="PR_STATUS_CLASS[r.status]" data-testid="pr-status">{{ PR_STATUS_LABELS[r.status] }}</span>
@@ -251,6 +254,7 @@ async function exportCsv() {
         <p v-if="r.payee_type === 'EMPLOYEE'" class="card-line" data-testid="pr-payee">付款對象：同仁 {{ payeeName(r) }}</p>
         <p v-if="r.pay_kind === 'PREPAY'" class="card-line" :class="{ overdue: r.prepay_overdue }" data-testid="pr-prepay-info">採購單 {{ r.prepay_po_no || (r.po_nos || [])[0] || "—" }}　預付餘額 {{ money(r.prepay_balance || 0) }}<template v-if="r.prepay_overdue">（逾期未到貨 {{ r.prepay_overdue_days }} 天）</template><template v-else-if="r.prepay_unsettled">（已全部到貨，餘額待退款或轉抵）</template></p>
         <p v-if="isUtilityRequest(r)" class="card-line"><strong data-testid="pr-amount">{{ money(r.amount_total) }}</strong><span class="muted" data-testid="pr-bill-info">　帳單月份 {{ String(r.bill_month || "").slice(0, 7) }}，{{ r.bill_count ?? 0 }} 張帳單</span></p>
+        <p v-else-if="r.source === 'WORK_ORDER'" class="card-line"><strong data-testid="pr-amount">{{ money(r.amount_total) }}</strong><span class="muted" data-testid="pr-wo-info">　{{ r.line_count ?? 0 }} 筆工單費用<template v-if="r.wo_nos?.length">，工單 {{ r.wo_nos.join("、") }}</template></span></p>
         <p v-else class="card-line"><strong data-testid="pr-amount">{{ money(r.amount_total) }}</strong><span class="muted">　<template v-if="r.pay_kind === 'PREPAY'">預付款，採購單 {{ (r.po_nos || []).join("、") }}</template><template v-else>{{ r.line_count }} 筆進貨<template v-if="r.po_nos?.length">，採購單 {{ r.po_nos.join("、") }}</template></template></span></p>
         <p v-if="r.expected_pay_date" class="card-line muted">預計付款日 {{ dateText(r.expected_pay_date) }}</p>
         <p v-if="r.usage_unit_labels?.length || r.expense_category_names?.length" class="card-line muted" data-testid="pr-dims">

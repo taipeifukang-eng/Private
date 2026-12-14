@@ -475,7 +475,7 @@ test('到貨直送門市建卡（D16）：驗收就在同一交易建設備卡�
   const ordd = await dbPo(po.id);
   for (const e of eq) {
     expect(e).toMatchObject({
-      store_id: sid.ZT01, inventory_location_id: null, part_id: partBox2.id, name: partBox2.name, brand: partBox2.brand, model: partBox2.model, status: 'ACTIVE',
+      store_id: sid.ZT01, inventory_location_id: null, part_id: partBox2.id, name: partBox2.name, brand: partBox2.brand, model: partBox2.model, status: 'IN_STOCK' /* 第二批 G：直送卡先暫掛庫存中，待門市確認收貨後才轉使用中 */,
       purchased_at: today(), warranty_start_date: today(), has_warranty: true, vendor_id: vendor.id, vendor_name_snapshot: vendor.name,
       source_purchase_order_id: po.id, source_po_item_id: it, source_receipt_item_id: ri.id, source_dispatch_id: null, source_request_id: null,
       onboarding_status: 'NEEDS_EQUIPMENT_PHOTO', serial_number: null, created_by: users.purchaser.id,
@@ -505,7 +505,7 @@ test('到貨直送門市建卡（D16）：驗收就在同一交易建設備卡�
   const po2 = await ordered([{ part_id: cardPart2.id, item_name: m7Name('直送二'), quantity: 1, unit_price: 500, fulfil_mode: 'DIRECT_ASSET', target_store_id: sid.VW001 }]);
   expect((await recv('purchaser', po2, [full(po2)])).status).toBe(201);
   const [e2] = await dbEquipBySource(po2.id);
-  expect(e2).toMatchObject({ has_warranty: false, warranty_end_date: null, warranty_start_date: null, store_id: sid.VW001, status: 'ACTIVE' });
+  expect(e2).toMatchObject({ has_warranty: false, warranty_end_date: null, warranty_start_date: null, store_id: sid.VW001, status: 'IN_STOCK' });
 });
 
 test('建卡遇到問題整筆回復：品類要求品牌但品號沒有、資訊儲存品類沒有資產分類碼、直送門市要序號沒給；多列中第二列失敗第一列也不留', async () => {

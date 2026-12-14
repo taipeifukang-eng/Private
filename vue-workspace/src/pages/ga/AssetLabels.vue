@@ -8,6 +8,7 @@ import LabelHintBlock from "../../components/ga/LabelHintBlock.vue";
 import { buildPrintDocument, buildSpecPrintDocument, EXCLUDE_TEXT, type LabelItem } from "../../lib/ga-labels";
 import { countLabelGroups, labelGroupOf, LABEL_GROUP_LABELS, type LabelGroup } from "../../../../lib/workspace/general-affairs/property-register-rules";
 import { useDebounced, useGaGuard, useLatest } from "../../lib/ga";
+import { CARD_PENDING_LABEL } from "../../../../lib/workspace/general-affairs/po-delivery-rules";
 import type { WorkTab } from "../../stores";
 
 // G10 QR 標籤列印（設備卡，含設施＝管理分類 07）。版型沿用舊版 60 x 25 mm、一張一頁。
@@ -144,6 +145,7 @@ function print() {
     <div class="list-meta"><span>可列印 {{ shownItems.length }} 張<template v-if="data && data.matched > data.items.length">（符合 {{ data.matched }} 張）</template></span><span v-if="loading" role="status">載入中…</span></div>
     <ul class="sheet" aria-label="標籤預覽">
       <li v-for="item in shownItems" :key="item.id" class="label-wrap">
+        <div v-if="item.pendingConfirm" class="pending no-print" data-testid="label-pending-confirm" title="門市確認收貨後才能轉移、報廢、盤點或出庫；現在只能先印標籤貼上">{{ CARD_PENDING_LABEL }}</div>
         <div class="label" data-testid="label-card">
           <div class="qr" v-html="item.svg" />
           <div class="txt">
@@ -169,6 +171,7 @@ function print() {
 .groups button { min-height: 40px; }
 .groups button.on { background: var(--primary); color: #fff; border-color: var(--primary); }
 .spec { font-size: 8px; color: #555; }
+.pending { justify-self: start; font-size: 12px; font-weight: 800; color: #8a4b00; background: #fff1d6; border: 1px solid #e0a040; border-radius: 3px; padding: 0 3px; margin-bottom: 1px; }
 .pno { font-size: 9px; font-weight: 800; }
 .page-heading { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
 .actions .primary { min-height: 44px; display: inline-flex; gap: 6px; align-items: center; }

@@ -9,7 +9,7 @@ import PrepayCreateDialog from "./PrepayCreateDialog.vue";
 import { useSession } from "../../stores";
 import { openGaPage } from "../../lib/ga";
 import { fmtTime } from "../../lib/ga-inventory-stock";
-import { FULFIL_TEXT, PO_STATUS_LABEL, dateText, eventText, money, newKey, num, orderBackfilled, orderedDay, visibleActions, CARD_STATUS_TEXT, type DispatchView, type PoDetail, type ReceiptCard, type Receiving } from "../../lib/ga-purchase";
+import { FULFIL_TEXT, PO_STATUS_LABEL, dateText, eventText, money, newKey, num, orderBackfilled, orderedDay, visibleActions, CARD_STATUS_TEXT, cardStatusText, type DispatchView, type PoDetail, type ReceiptCard, type Receiving } from "../../lib/ga-purchase";
 import { backdateRange, isBackfilled, validateOrderedOn } from "../../../../lib/workspace/general-affairs/backdate-rules";
 import type { CardPreview } from "../../../../lib/workspace/general-affairs/po-card-rules";
 import { receiptVoidBlock } from "../../../../lib/workspace/general-affairs/purchase-receipt-rules";
@@ -169,7 +169,7 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
       <p v-if="notice" class="notice success" role="status" data-testid="pd-notice">{{ notice }}</p>
       <div v-if="createdCards.length" class="notice success" role="status" data-testid="pd-created-cards">
         <strong>這次建立的設備卡（{{ createdCards.length }} 張）</strong>
-        <ul class="pd-list"><li v-for="c in createdCards" :key="c.id" data-testid="pd-created-card">{{ c.asset_code || "（尚無卡號）" }}　{{ c.name }}　財產編號：{{ c.property_no || "不編" }}　{{ CARD_STATUS_TEXT[c.status || ""] || c.status || "" }}<template v-if="c.serial_number">　序號：{{ c.serial_number }}</template></li></ul>
+        <ul class="pd-list"><li v-for="c in createdCards" :key="c.id" data-testid="pd-created-card">{{ c.asset_code || "（尚無卡號）" }}　{{ c.name }}　財產編號：{{ c.property_no || "不編" }}　{{ cardStatusText(c) }}<template v-if="c.serial_number">　序號：{{ c.serial_number }}</template></li></ul>
       </div>
       <template v-if="po && a">
         <p class="pd-status"><span class="st" :data-status="po.status" data-testid="pd-status">{{ PO_STATUS_LABEL[po.status] || po.status_label }}</span>
@@ -253,7 +253,7 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
               <td>{{ i.line_no }}</td>
               <td>{{ i.item_name }}<small v-if="i.part_code || i.dpos_code" class="muted dpos-line" data-testid="pd-item-codes">　{{ i.part_code }}<template v-if="i.dpos_code"> · DPOS {{ i.dpos_code }}</template></small><small v-if="i.spec" class="muted"> {{ i.spec }}</small><small v-if="i.request_no" class="muted">　需求單 {{ i.request_no }}</small><small v-if="i.over_request_reason" class="muted">　超量原因：{{ i.over_request_reason }}</small></td>
               <td>{{ num(i.quantity) }} {{ i.unit }}</td><td>{{ po.price_mode === "INCL" && i.unit_price_gross != null ? money(i.unit_price_gross) : money(i.unit_price) }}<small v-if="po.price_mode === 'INCL'" class="muted" data-testid="pd-excl-price">　推算未稅 {{ money(i.unit_price) }}</small></td><td>{{ money(po.price_mode === "INCL" && i.line_gross != null ? i.line_gross : i.line_amount) }}</td>
-              <td>{{ FULFIL_TEXT[i.fulfil_mode] }}<small v-if="i.target_store_name" class="muted">　送 {{ i.target_store_name }}</small><small v-if="cardPreview[i.id]" class="muted card-hint" :data-testid="'pd-card-hint-' + i.line_no" :title="cardPreview[i.id].text">{{ cardPreview[i.id].known ? (cardPreview[i.id].needs_card ? '預計建卡：' + cardPreview[i.id].property_label : '不建卡（數量管理）') : '建卡：尚未指定品類' }}</small></td>
+              <td>{{ FULFIL_TEXT[i.fulfil_mode] }}<small v-if="i.target_store_name" class="muted">　送 {{ i.target_store_name }}</small><small v-else-if="i.effective_dest_type === 'DEPARTMENT' && i.dest_label" class="muted" data-testid="pd-item-dest">　送 {{ i.dest_label }}（總部部門）</small><small v-if="cardPreview[i.id]" class="muted card-hint" :data-testid="'pd-card-hint-' + i.line_no" :title="cardPreview[i.id].text">{{ cardPreview[i.id].known ? (cardPreview[i.id].needs_card ? '預計建卡：' + cardPreview[i.id].property_label : '不建卡（數量管理）') : '建卡：尚未指定品類' }}</small></td>
               <td data-testid="pd-received">{{ num(i.received_qty) }}</td>
             </tr>
           </tbody>
@@ -268,6 +268,21 @@ const dispatchesOf = computed<DispatchView[]>(() => receiving.value?.dispatches 
               <small class="muted" data-testid="pd-adj-carry">　{{ a.receipt_no ? `已併入進貨單 ${a.receipt_no}` : "尚未併入進貨單（第一張有效進貨單會承接）" }}</small>
             </li>
           </ul>
+        </template>
+
+        <template v-if="(po.confirmations || []).length || (po.dest_type && po.dest_type !== 'WAREHOUSE')">
+          <h3>門市／部門確認收貨</h3>
+          <p v-if="po.dest_type && po.dest_type !== 'WAREHOUSE'" class="muted" data-testid="pd-dest-default">預設出貨對象：{{ po.dest_label }}（{{ po.dest_type === "STORE" ? "指定門市" : "總部部門" }}）。每次到貨、每個出貨對象一筆待確認。</p>
+          <ul class="pd-list" data-testid="pd-confirmations">
+            <li v-for="c in po.confirmations || []" :key="c.id" data-testid="pd-confirmation">
+              <strong>{{ c.dest_label }}</strong>　{{ c.status_label }}　到貨 {{ dateText(c.arrived_on) }}　{{ c.card_count }} 張卡<template v-if="c.status === 'PENDING'">　確認期限 {{ dateText(c.due_on) }}<template v-if="c.proxy_due">（已超過，可由總務代確認）</template></template>
+              <small v-if="c.confirmed_by_name" class="muted">　{{ c.confirmed_by_name }} 已確認</small>
+              <small v-if="c.status === 'PROXY_CONFIRMED'" class="muted" data-testid="pd-proxy-note">　{{ c.proxy_by_name }} 代確認：{{ c.proxy_reason }}</small>
+              <small v-if="c.status === 'REPORTED'" class="muted" data-testid="pd-report-note">　異常說明：{{ c.report_text }}</small>
+            </li>
+            <li v-if="!(po.confirmations || []).length" class="muted">還沒有到貨，登錄到貨後會依出貨對象建立待確認。</li>
+          </ul>
+          <button v-if="(po.confirmations || []).length" type="button" class="link" data-testid="pd-open-delivery" @click="openGaPage('ga-po-delivery')">到「待門市確認」清單處理</button>
         </template>
 
         <h3>進貨紀錄</h3>

@@ -2,6 +2,7 @@
 // 與資料庫函式（ga_ws_wo_*）逐條對齊：階段常數、合法流轉表、焦點卡分類、工單編號、權限能力（缺哪個權限講清楚）、搜尋整形、輸入驗證、伺服端欄位遮蔽、列印資料整形、照片合併。
 // 資料庫是最後一道防線（同交易、鎖列、版本檢查）；這裡的規則讓 API 在送出前先擋掉明顯錯誤，並讓畫面與測試用同一套說法。
 import { isUuid } from "./rules";
+import { COST_ROW_KEYS } from "./work-order-cost-rules";
 
 // ---------------------------------------------------------------- 權限碼
 export const WO = {
@@ -252,7 +253,7 @@ export function normalizeSearch(raw: unknown): string | null {
 /** LIKE 萬用字元跳脫（與資料庫 ga_po_like_escape 相同）：% _ \ 都當成一般字元。 */
 export const escapeLike = (term: string) => term.replace(/[\\%_]/g, (c) => "\\" + c);
 
-export type ListFilters = { store_id?: string; status?: string; focus?: string; q?: string; source?: string; category_id?: string };
+export type ListFilters = { store_id?: string; status?: string; focus?: string; q?: string; source?: string; category_id?: string; overdue?: boolean; cost_missing?: boolean; priority?: string; pay_light?: string };
 export class WoInputError extends Error {}
 const bad = (m: string): never => { throw new WoInputError(m); };
 
@@ -268,7 +269,19 @@ export function parseListFilters(p: URLSearchParams): ListFilters {
   if (focus && focus !== "all") out.focus = (WO_FOCUS_KEYS as readonly string[]).includes(focus) ? focus : bad("焦點篩選錯誤");
   // 待我處理（V9）：attention=store_rejected 等於焦點卡「門市退回」，與徽章同一個述詞（ga_wo_focus）。
   const attention = (p.get("attention") || "").trim().toLowerCase();
-  if (attention) { if (attention !== "store_rejected") bad("待辦篩選錯誤"); out.focus = "store_rejected"; }
+  // 第二批 F 組：attention=overdue（逾期未完工）、attention=cost_missing（待補金額，需金額權限）。
+  if (attention) {
+    if (attention === "store_rejected") out.focus = "store_rejected";
+    else if (attention === "overdue") out.overdue = true;
+    else if (attention === "cost_missing") out.cost_missing = true;
+    else bad("待辦篩選錯誤");
+  }
+  const priority = (p.get("priority") || "").trim().toLowerCase();
+  if (priority) out.priority = (WO_PRIORITIES as readonly string[]).includes(priority) ? priority : bad("急迫程度篩選錯誤");
+  const light = (p.get("pay_light") || "").trim().toUpperCase();
+  if (light) out.pay_light = ["NONE", "IN_REQUEST", "PARTIAL", "PAID"].includes(light) ? light : bad("請款狀態篩選錯誤");
+  if (["1", "true"].includes((p.get("overdue") || "").trim().toLowerCase())) out.overdue = true;
+  if (["1", "true"].includes((p.get("cost_missing") || "").trim().toLowerCase())) out.cost_missing = true;
   const source = (p.get("source") || "").trim().toUpperCase();
   if (source && source !== "ALL") out.source = (WO_SOURCES as readonly string[]).includes(source) ? source : bad("來源篩選錯誤");
   const q = normalizeSearch(p.get("q") ?? p.get("search"));
@@ -340,7 +353,7 @@ export function validateIssuePart(b: Record<string, any>) {
   return { location_id: b.location_id as string, part_id: b.part_id as string, quantity: qty, input_unit_type: unit, reason: text(b.reason, 500, "領用原因") ?? null, notes: text(b.notes, 500, "備註") ?? null, key };
 }
 
-export type LegacyReport = { store_id: string; title: string; description?: string; contact_name?: string; contact_phone?: string; priority: string; category_id?: string; issue_type?: string; resource_type?: string; key: string };
+export type LegacyReport = { store_id: string; title: string; description?: string; contact_name?: string; contact_phone?: string; priority: string; urgent_reason?: string; category_id?: string; issue_type?: string; resource_type?: string; key: string };
 export const LEGACY_MAX_PHOTOS = 5;
 export function validateLegacyReport(b: Record<string, any>): LegacyReport {
   const store = String(b.store_id ?? "").trim();
@@ -349,24 +362,29 @@ export function validateLegacyReport(b: Record<string, any>): LegacyReport {
   if (!title) bad("請填寫標題");
   const priority = String(b.priority ?? "normal").trim().toLowerCase() || "normal";
   if (!(WO_PRIORITIES as readonly string[]).includes(priority)) bad("優先順序錯誤");
+  // 第二批 F 組：緊急必須寫一句原因（門市身分只能一般／緊急，由資料庫函式依身分再擋一次）。
+  const urgentReason = text(b.urgent_reason, 200, "緊急原因");
+  if (priority === "urgent" && !urgentReason) bad("選「緊急」必須寫一句原因");
   const cat = String(b.category_id ?? "").trim();
   if (cat && !isUuid(cat)) bad("分類識別碼格式錯誤");
   const key = String(b.idempotency_key ?? "").trim().slice(0, 120);
   if (!key) bad("缺少防重複識別碼，請重新整理畫面後再送出");
   return {
     store_id: store, title: title as string, description: text(b.description, 2000, "說明"), contact_name: text(b.contact_name, 100, "聯絡窗口"), contact_phone: text(b.contact_phone, 50, "聯絡電話"),
-    priority, category_id: cat || undefined, issue_type: text(b.issue_type, 100, "問題類型"), resource_type: text(b.resource_type, 50, "資源類型"), key,
+    priority, ...(priority === "urgent" ? { urgent_reason: urgentReason } : {}), category_id: cat || undefined, issue_type: text(b.issue_type, 100, "問題類型"), resource_type: text(b.resource_type, 50, "資源類型"), key,
   };
 }
 
 // ---------------------------------------------------------------- 欄位遮蔽（伺服端第二道防線；資料庫函式本身已依身分整形）
-const GA_ONLY_ROW_FIELDS = ["assignee_id", "assignee_name", "handling_method", "vendor_id", "accepted_by", "completed_by"] as const;
+const GA_ONLY_ROW_FIELDS = ["assignee_id", "assignee_name", "handling_method", "vendor_id", "has_vendor", "accepted_by", "completed_by"] as const;
 
 /** 非總務端：移除處理人、處理方式、廠商與一切 INTERNAL 內容（時間軸、用料清單、強制結案原因）。 */
-export function maskWorkOrderRow<T extends Record<string, any>>(row: T, gaSide: boolean): T {
-  if (gaSide) return row;
+export function maskWorkOrderRow<T extends Record<string, any>>(row: T, gaSide: boolean, costSide = true): T {
+  if (gaSide && costSide) return row;
   const out: Record<string, any> = { ...row };
-  for (const k of GA_ONLY_ROW_FIELDS) delete out[k];
+  // 第二批 F 組：金額與廠商（含原本在總務端的 vendor_id）只給有「看工單維修金額」權限者；其餘連鍵都移除。
+  for (const k of COST_ROW_KEYS) delete out[k];
+  if (!gaSide) for (const k of GA_ONLY_ROW_FIELDS) delete out[k];
   return out as T;
 }
 export function maskTimeline(items: any[] | null | undefined, gaSide: boolean) {
@@ -374,11 +392,12 @@ export function maskTimeline(items: any[] | null | undefined, gaSide: boolean) {
   if (gaSide) return rows;
   return rows.filter((t) => t?.visibility === "PUBLIC").map(({ by_name: _b, ...rest }) => rest);
 }
-export function maskWorkOrderDetail(data: any, gaSide: boolean) {
+export function maskWorkOrderDetail(data: any, gaSide: boolean, costSide = true) {
   if (!data) return data;
+  const { cost: _cost, ...rest } = data;
   return {
-    ...data,
-    work_order: maskWorkOrderRow(data.work_order || {}, gaSide),
+    ...(costSide ? data : rest),
+    work_order: maskWorkOrderRow(data.work_order || {}, gaSide, costSide),
     timeline: maskTimeline(data.timeline, gaSide),
     parts: gaSide ? data.parts || [] : [],
     ga_side: gaSide,
@@ -425,7 +444,8 @@ export type PrintPayload = {
 export function shapePrint(data: any, photos: WoPhoto[], gaSide: boolean, includeInternal: boolean): PrintPayload {
   const internal = gaSide && includeInternal && !!data?.include_internal;
   return {
-    work_order: maskWorkOrderRow(data?.work_order || {}, gaSide),
+    // 列印一律不含金額與廠商（資料庫 ga_ws_wo_print 以非總務端的列輸出；這裡再移除一次）
+    work_order: maskWorkOrderRow(data?.work_order || {}, gaSide, false),
     public_timeline: Array.isArray(data?.public_timeline) ? data.public_timeline : [],
     include_internal: internal,
     internal_updates: internal ? data?.internal_updates || [] : [],

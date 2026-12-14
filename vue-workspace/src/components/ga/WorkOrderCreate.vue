@@ -6,6 +6,7 @@ import UploadPicker from "../UploadPicker.vue";
 import { newKey } from "../../lib/ga-requests";
 import { PRIORITY_LABEL, type WoCategory } from "../../lib/ga-work-orders";
 import type { PreparedFile } from "../../lib/upload";
+import { allowedPriorities } from "../../../../lib/workspace/general-affairs/work-order-cost-rules";
 
 // G19 跨部門頁「新增舊式回報」（最小移植：標題、說明、最多 5 張照片，不增欄位）。
 // 送出用固定識別防連點重複建立；內容一變就換新識別。照片只收圖片，失敗全回復（伺服端處理）。
@@ -13,7 +14,7 @@ const props = defineProps<{ categories: WoCategory[]; allStores: boolean }>();
 const emit = defineEmits<{ close: []; created: [woNo: string] }>();
 type Store = { id: string; store_code: string; store_name: string; short_name: string | null };
 const stores = ref<Store[]>([]);
-const f = reactive({ storeId: "", title: "", description: "", contactName: "", contactPhone: "", priority: "normal", categoryId: "" });
+const f = reactive({ storeId: "", title: "", description: "", contactName: "", contactPhone: "", priority: "normal", urgentReason: "", categoryId: "" });
 const photos = ref<PreparedFile[]>([]);
 const photoBusy = ref(false);
 const busy = ref(false);
@@ -32,6 +33,8 @@ onMounted(async () => {
 });
 
 async function submit() {
+  // 第二批 F 組：緊急必填原因（資料庫函式再檢查一次；門市身分只能一般／緊急，這個頁面的使用者是總務端，四級都可選）
+  if (f.priority === "urgent" && !f.urgentReason.trim()) { error.value = "選「緊急」必須寫一句原因"; return; }
   if (busy.value || photoBusy.value) return;
   error.value = "";
   if (!f.storeId) { error.value = "請選擇門市"; return; }
@@ -45,6 +48,7 @@ async function submit() {
     if (f.contactName.trim()) fd.set("contact_name", f.contactName.trim());
     if (f.contactPhone.trim()) fd.set("contact_phone", f.contactPhone.trim());
     fd.set("priority", f.priority);
+    if (f.priority === "urgent") fd.set("urgent_reason", f.urgentReason.trim());
     if (f.categoryId) fd.set("category_id", f.categoryId);
     fd.set("idempotency_key", key);
     for (const p of photos.value) fd.append("files", p.file, p.file.name);
@@ -66,7 +70,8 @@ async function submit() {
       <label>問題說明<textarea v-model="f.description" rows="4" maxlength="2000" data-testid="c-description" /></label>
       <label>聯絡窗口<input v-model="f.contactName" maxlength="100" data-testid="c-contact" /></label>
       <label>聯絡電話<input v-model="f.contactPhone" maxlength="50" inputmode="tel" data-testid="c-phone" /></label>
-      <label>優先順序<select v-model="f.priority" data-testid="c-priority"><option v-for="(l, k) in PRIORITY_LABEL" :key="k" :value="k">{{ l }}</option></select></label>
+      <label>優先順序<select v-model="f.priority" data-testid="c-priority"><option v-for="k in allowedPriorities(allStores)" :key="k" :value="k">{{ PRIORITY_LABEL[k] }}</option></select></label>
+      <label v-if="f.priority === 'urgent'">緊急原因（必填）<input v-model="f.urgentReason" maxlength="200" data-testid="c-urgent-reason" /></label>
       <label>維修分類<select v-model="f.categoryId" data-testid="c-category"><option value="">（不分類）</option><option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</option></select></label>
       <UploadPicker v-model="photos" images-only :max="5" label="附照片（最多 5 張）" :disabled="busy" @busy="photoBusy = $event" />
       <p v-if="error" class="field-error" role="alert" data-testid="c-error">{{ error }}</p>
