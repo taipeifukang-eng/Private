@@ -7,8 +7,10 @@ import {
   isMonth,
   monthLast,
   previewMonths,
-  summarizeStores,
+  ROSTER_PREVIEW_MAX_STORES,
+  shapeBatchPayload,
   taipeiToday,
+  validateSeed,
   type HqMaster,
   type Movement,
 } from "@/lib/workspace/roster-preview";
@@ -31,8 +33,12 @@ function previewError(message: string | undefined) {
   const text = String(message || "");
   if (text.includes("WORKSPACE_TOO_EARLY")) return new WorkspaceError(409, "這個月份的名單要到次月 1 號（台北時間）之後才能建立");
   if (text.includes("WORKSPACE_BUSY")) return new WorkspaceError(409, "這個月份有人正在執行初始化或重算，請稍後再試");
+  if (text.includes("WORKSPACE_INVALID:STORES")) return new WorkspaceError(400, `一批門市數必須是 1～${ROSTER_PREVIEW_MAX_STORES}`);
+  if (text.includes("WORKSPACE_INVALID:SEED")) return new WorkspaceError(400, "種子列格式或月份不正確");
   if (text.includes("WORKSPACE_INVALID")) return new WorkspaceError(400, "月份格式不正確");
   if (text.includes("WORKSPACE_NOT_FOUND")) return new WorkspaceError(404, "找不到指定的門市");
+  if (/statement timeout|canceling statement/i.test(text)) return new WorkspaceError(503, "這一批門市計算逾時，請按「重試失敗的門市」");
+  if (/out of shared memory|max_locks_per_transaction/i.test(text)) return new WorkspaceError(503, "資料庫暫時資源不足（鎖空間），這一批門市先標為失敗，請按「重試失敗的門市」");
   console.error("[workspace/roster-preview] rpc failed:", text);
   return new WorkspaceError(503, "名單預覽暫時無法使用，請稍後重試");
 }
@@ -162,35 +168,44 @@ export async function POST(request: Request) {
     } catch {
       throw new WorkspaceError(400, "資料格式不正確");
     }
-    if (body?.action !== "run") throw new WorkspaceError(400, "不支援的操作");
-    const scope = body.scope;
-    if (scope !== "store" && scope !== "hq") throw new WorkspaceError(400, "範圍只能是門市或總部");
+    if (body?.action !== "run" && body?.action !== "run_batch") throw new WorkspaceError(400, "不支援的操作");
     const month = body.month;
     if (!isMonth(month)) throw new WorkspaceError(400, "月份格式不正確");
-    const store = body.store == null || body.store === "" ? null : body.store;
-    if (store !== null && !uuid(store)) throw new WorkspaceError(400, "門市格式不正確");
-    const base = await loadBase(ctx);
-    const target = base.months.months.find((m) => m.month === month);
-    if (!target) throw new WorkspaceError(400, "這個月份不在可預覽範圍內，請重新整理頁面");
-    if (scope === "hq") return respond({ success: true, ...(await runHq(ctx, month, base.hq)) });
-    if (store !== null && !base.stores.some((s) => s.id === store)) throw new WorkspaceError(404, "找不到指定的門市");
-    const res = await ctx.admin.rpc("workspace_roster_preview_month", { p_actor: ctx.user.id, p_month: month, p_store: store, p_chain: target.chain });
+    if (body.action === "run") {
+      // 總部走這裡（不呼叫資料庫預覽函式）；門市一律用 run_batch 分批做（一次全做會超過資料庫 8 秒上限）
+      if (body.scope !== "hq") throw new WorkspaceError(400, "門市預覽請用分批執行（run_batch）");
+      const base = await loadBase(ctx);
+      if (!base.months.months.some((m) => m.month === month)) throw new WorkspaceError(400, "這個月份不在可預覽範圍內，請重新整理頁面");
+      return respond({ success: true, ...(await runHq(ctx, month, base.hq)) });
+    }
+    // run_batch：一批 1～ROSTER_PREVIEW_MAX_STORES 家在職非總部門市，依傳入順序逐店初始化後整筆復原。
+    // 不在每批重跑 loadBase（全表掃描最近 6 個月名單，一輪十幾批會白白重複，也怕跑到一半基準月移動讓後面的批次 400）：
+    // 前端帶它開始時的基準月 L，這裡只檢查 L 合理，月份必須是 L+1 或 L+2；門市是否在職非 0000 由資料庫函式檢查（不合格回 404）。
+    const L = body.base;
+    if (!isMonth(L)) throw new WorkspaceError(400, "基準月格式不正確");
+    const thisMonth = taipeiToday().slice(0, 7);
+    if (L < addMonths(thisMonth, -6) || L > addMonths(thisMonth, 2)) throw new WorkspaceError(400, "基準月不在合理範圍內，請重新整理頁面");
+    const isL1 = month === addMonths(L, 1);
+    const isL2 = month === addMonths(L, 2);
+    if (!isL1 && !isL2) throw new WorkspaceError(400, "這個月份不在可預覽範圍內，請重新整理頁面");
+    const stores = body.stores;
+    if (!Array.isArray(stores) || stores.length < 1 || stores.length > ROSTER_PREVIEW_MAX_STORES) throw new WorkspaceError(400, `一批門市數必須是 1～${ROSTER_PREVIEW_MAX_STORES}`);
+    if (!stores.every((s: unknown) => typeof s === "string" && uuid(s)) || new Set(stores).size !== stores.length) throw new WorkspaceError(400, "門市格式不正確");
+    let seed: any[] | null = null;
+    if (isL2) {
+      // 兩個月模式的第二個月一定要帶種子列（空陣列可以，代表上個月全部門市都沒有列）
+      if (body.seed == null) throw new WorkspaceError(400, "兩個月模式的第二個月必須帶種子列");
+      const bad = validateSeed(body.seed, month);
+      if (bad) throw new WorkspaceError(400, bad);
+      seed = body.seed;
+    } else if (body.seed != null) throw new WorkspaceError(400, "只有兩個月模式的第二個月可以帶種子列");
+    // 完整列只在兩個月模式的第一階段月份（L+1）有用
+    if (body.full_rows === true && !isL1) throw new WorkspaceError(400, "只有兩個月模式的第一階段月份可以要求完整列");
+    const fullRows = body.full_rows === true;
+    const res = await ctx.admin.rpc("workspace_roster_preview_batch", { p_actor: ctx.user.id, p_month: month, p_stores: stores, p_seed: seed, p_full_rows: fullRows });
     if (res.error) throw previewError(res.error.message);
     const data = res.data as any;
-    const initStores = (data?.init?.stores || []) as any[];
-    const diffs = buildDiffsByStore({ month, rows: data.rows || [], prev_rows: data.prev_rows || [], movements: data.movements || [] }, initStores);
-    return respond({
-      success: true,
-      scope: "store",
-      month: data.month || month,
-      prev_month: data.prev_month || addMonths(month, -1),
-      chained: !!data.chained,
-      generated_at: taipeiIso(data.generated_at),
-      init: { summary: data.init?.summary || null, stores: initStores, inactive_stores: data.init?.inactive_stores || [] },
-      chain_summary: data.chain_summary || null,
-      summary: summarizeStores(initStores, diffs),
-      diffs,
-    });
+    return respond({ success: true, ...shapeBatchPayload(data, month, taipeiIso(data?.generated_at), fullRows) });
   } catch (e) {
     return failed(e);
   }

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref, computed, watch } from "vue";
+import { ref, shallowRef, computed, watch, onBeforeUnmount } from "vue";
 import { api } from "../api";
 import { useWorkspace, useSession, type WorkTab } from "../stores";
-import { DIFF_LABELS, REMINDER_LABELS, statusLabel, type DiffRow } from "../../../lib/workspace/roster-preview";
+import { DIFF_LABELS, REMINDER_LABELS, advanceRun, assembleRun, failedStoreIds, newRun, statusLabel, type DiffRow, type RunProgress, type RunState } from "../../../lib/workspace/roster-preview";
 
 // 員工管理「名單預覽」分頁：權限 employees.roster_preview（沒有權限時 Employees.vue 不會掛載本元件）。
 // 預覽不會存任何資料；按「產生預覽」才計算。規格：docs/vue-workspace/parity-plan/roster-preview-spec.md
@@ -20,7 +20,10 @@ const dept = ref("");
 const onlyChanges = ref(false);
 const running = ref(false);
 const error = ref("");
-const result = ref<any>(null); // 門市預覽結果
+const result = ref<any>(null); // 門市預覽結果（分批合併後的總表）
+const runState = shallowRef<RunState | null>(null); // 分批進度與各批結果（重試失敗的門市用）
+const batchProgress = ref<RunProgress | null>(null);
+let runToken = 0;
 const hqResult = ref<any>(null); // 總部預覽結果
 const expanded = ref<Set<string>>(new Set());
 const healthCodes = ref<Set<string>>(new Set());
@@ -39,6 +42,10 @@ watch(
 );
 // 換條件後舊結果不再對應畫面上的選項，清掉避免誤讀
 watch([month, scope, storeSel], () => {
+  runToken++;
+  running.value = false;
+  runState.value = null;
+  batchProgress.value = null;
   result.value = null;
   hqResult.value = null;
   expanded.value = new Set();
@@ -83,27 +90,88 @@ function toggle(id: string) {
 }
 const isOpen = (id: string) => singleStore.value || expanded.value.has(id);
 
-const progress = computed(() => (current.value?.chain ? `正在模擬 ${month.value} 的名單（要先模擬上一個月，需要較久，通常不到 2 分鐘）…` : `正在模擬 ${month.value} 的名單，約需數十秒…`));
-async function run() {
-  if (running.value || !month.value) return;
+const progress = computed(() => {
+  if (scope.value === "hq") return `正在推算 ${month.value} 的總部名單…`;
+  const p = batchProgress.value;
+  if (!p) return `準備分批模擬 ${month.value} 的名單…`;
+  const where = `第 ${p.batch}／${p.total} 批（門市 ${p.codes.join("、")}）`;
+  if (p.phases === 2) return p.phase === 1 ? `第一階段：模擬 ${p.month}，${where}` : `第二階段：模擬 ${p.month}，${where}`;
+  return `模擬 ${p.month}，${where}`;
+});
+const stageOneStuck = computed(() => runState.value?.phase === "stage1");
+const failedCodes = computed<string[]>(() => {
+  const st = runState.value;
+  if (!st) return [];
+  const names = new Map(st.all.map((s) => [s.id, s.store_code]));
+  return failedStoreIds(st).map((id) => names.get(id) || id);
+});
+const failedMessages = computed<string[]>(() => {
+  const st = runState.value;
+  return st ? Array.from(new Set([...st.stage1_failed, ...st.main_failed].map((f) => f.error))) : [];
+});
+
+// 分批執行：每批只做一小批門市（正式區資料庫一次查詢有時間上限），依序送出、不並行（同月份有鎖）。
+async function drive(state: RunState) {
   running.value = true;
   error.value = "";
-  const sc = scope.value;
+  const token = ++runToken;
+  try {
+    const next = await advanceRun(state, {
+      call: (req) => api("roster-preview", { method: "POST", body: JSON.stringify({ action: "run_batch", ...req }), signal: AbortSignal.timeout(60000) }),
+      onProgress: (p) => { if (token === runToken) batchProgress.value = p; },
+      shouldStop: () => token !== runToken,
+    });
+    if (token !== runToken) return;
+    runState.value = next;
+    result.value = assembleRun(next);
+    void loadHealth();
+  } catch (e) {
+    if (token === runToken) error.value = (e as Error).message;
+  } finally {
+    // 換條件時 watch 已經放開 running；這一輪沒被取代才在這裡放開
+    if (token === runToken) {
+      batchProgress.value = null;
+      running.value = false;
+    }
+  }
+}
+async function run() {
+  if (running.value || !month.value) return;
+  if (scope.value === "store") {
+    const all = (props.meta?.stores || []) as { id: string; store_code: string; store_name: string }[];
+    const selected = storeSel.value ? all.filter((s) => s.id === storeSel.value) : all;
+    if (!selected.length) {
+      error.value = "沒有可預覽的門市";
+      return;
+    }
+    result.value = null;
+    await drive(newRun({ month: month.value, chain: !!current.value?.chain, all, selected }));
+    return;
+  }
+  running.value = true;
+  error.value = "";
+  const token = ++runToken;
   try {
     const res = await api("roster-preview", {
       method: "POST",
-      body: JSON.stringify({ action: "run", month: month.value, scope: sc, store: sc === "store" ? storeSel.value || null : null }),
+      body: JSON.stringify({ action: "run", month: month.value, scope: "hq", store: null }),
       signal: AbortSignal.timeout(125000),
     });
-    if (sc === "hq") hqResult.value = res;
-    else result.value = res;
-    void loadHealth();
+    if (token === runToken) {
+      hqResult.value = res;
+      void loadHealth();
+    }
   } catch (e) {
-    error.value = (e as Error).message;
+    if (token === runToken) error.value = (e as Error).message;
   } finally {
-    running.value = false;
+    if (token === runToken) running.value = false;
   }
 }
+async function retryFailed() {
+  if (running.value || !runState.value) return;
+  await drive(runState.value);
+}
+onBeforeUnmount(() => { runToken++; });
 
 // 健檢小記號：有健檢權限才查；沒有就不標。
 async function loadHealth() {
@@ -129,6 +197,8 @@ function stamp() {
 }
 async function download() {
   if (exporting.value || !shown.value) return;
+  const failedN = scope.value === "store" ? failedCodes.value.length : 0;
+  if (failedN && !window.confirm(`有 ${failedN} 家門市計算失敗（${failedCodes.value.join("、")}），匯出的表上這幾家沒有名單與差異。仍要匯出嗎？`)) return;
   exporting.value = true;
   error.value = "";
   try {
@@ -155,6 +225,7 @@ async function download() {
         rows: summaryRows.value.map((s) => [s.store_code, s.store_name, s.class_label, s.count, s.added, s.removed, s.status_changed, s.position_changed, s.reminders].map(String)),
         widths: [12, 24, 14, 10, 8, 8, 12, 12, 10],
       };
+      if (failedN) summary.rows.push([`※ 有 ${failedN} 家門市計算失敗（類型欄標「失敗」）：${failedCodes.value.join("、")}，其名單與差異不完整，請重試後再匯出。`, ...Array(8).fill("")]);
       const lines: string[][] = [];
       for (const s of summaryRows.value)
         for (const r of visibleDiffs(result.value.diffs[s.store_id] || []))
@@ -221,8 +292,15 @@ async function download() {
         </template>
       </p>
       <p v-if="running" role="status" data-testid="rp-progress">{{ progress }}</p>
+      <div v-if="!running && failedCodes.length" class="notice error" role="alert" data-testid="rp-failed-note">
+        <p v-if="stageOneStuck"><strong>第一階段（模擬 {{ runState?.stage1_month }}）有 {{ failedCodes.length }} 家門市失敗，第二階段要等第一階段完整才會開始。</strong>請先重試。</p>
+        <p v-else><strong>有 {{ failedCodes.length }} 家門市計算失敗，在總表標為「失敗」，不是被移除的人。</strong></p>
+        <p>失敗的門市：{{ failedCodes.join("、") }}</p>
+        <p v-for="m in failedMessages" :key="m" class="muted">{{ m }}</p>
+        <button type="button" class="primary" data-testid="rp-retry" @click="retryFailed">重試失敗的門市</button>
+      </div>
       <p v-if="error" class="notice error" role="alert" data-testid="rp-error">{{ error }}</p>
-      <p v-if="shown && generatedAt" class="muted" data-testid="rp-generated">產生時間：{{ generatedAt }}（{{ shown.month }}，與 {{ shown.prev_month }} 比較）</p>
+      <p v-if="shown && generatedAt" class="muted" data-testid="rp-generated">產生時間：{{ generatedAt }}（{{ shown.month }}，與 {{ shown.prev_month }} 比較）<template v-if="scope === 'store'">　門市是分批產生的，產生時間是最後一批完成的時間。</template></p>
 
       <!-- 總部 -->
       <template v-if="scope === 'hq' && hqResult">
@@ -265,7 +343,7 @@ async function download() {
                       <div v-if="initByStore.get(s.store_id)?.missing?.length"><strong>沒補上的人</strong><ul><li v-for="x in initByStore.get(s.store_id).missing" :key="x.code">{{ x.code }} {{ x.name }}</li></ul></div>
                       <div v-if="initByStore.get(s.store_id)?.manual?.length"><strong>需人工確認</strong><ul><li v-for="x in initByStore.get(s.store_id).manual" :key="x.code">{{ x.code }} {{ x.name }}<small v-if="x.note">：{{ x.note }}</small></li></ul></div>
                     </div>
-                    <table v-if="s.class !== 'error'" class="rp-detail">
+                    <table v-if="s.class !== 'error' && s.class !== 'failed'" class="rp-detail">
                       <thead><tr><th>員編</th><th>姓名</th><th>職位</th><th>正兼職</th><th>藥師</th><th>本月狀態</th><th>上班天數</th><th>非整月原因</th><th>新人階段</th><th>差異</th><th>造成的異動</th></tr></thead>
                       <tbody>
                         <tr v-for="r in visibleDiffs(result.diffs[s.store_id] || [])" :key="r.employee_code" data-testid="rp-detail-row" :class="{ removed: r.removed }">
@@ -295,7 +373,7 @@ async function download() {
             <div v-if="initByStore.get(summaryRows[0].store_id)?.missing?.length"><strong>沒補上的人</strong><ul><li v-for="x in initByStore.get(summaryRows[0].store_id).missing" :key="x.code">{{ x.code }} {{ x.name }}</li></ul></div>
             <div v-if="initByStore.get(summaryRows[0].store_id)?.manual?.length"><strong>需人工確認</strong><ul><li v-for="x in initByStore.get(summaryRows[0].store_id).manual" :key="x.code">{{ x.code }} {{ x.name }}<small v-if="x.note">：{{ x.note }}</small></li></ul></div>
           </div>
-          <div v-if="summaryRows[0].class !== 'error'" class="module-table">
+          <div v-if="summaryRows[0].class !== 'error' && summaryRows[0].class !== 'failed'" class="module-table">
             <table class="rp-detail">
               <thead><tr><th>員編</th><th>姓名</th><th>職位</th><th>正兼職</th><th>藥師</th><th>本月狀態</th><th>上班天數</th><th>非整月原因</th><th>新人階段</th><th>差異</th><th>造成的異動</th></tr></thead>
               <tbody>
@@ -319,6 +397,6 @@ async function download() {
 .rp{margin-top:20px}.rp-filters{display:flex;gap:12px 16px;margin:12px 0;align-items:end;flex-wrap:wrap}.rp-filters>label:not(.check){min-width:160px}.rp-filters select{width:100%}.rp-filters .check{display:flex;align-items:center;gap:6px}.rp-filters .check input{width:auto}
 .rp-links{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.rp-sum{cursor:pointer}.rp-sum:hover{background:var(--line)}.rp-detail-cell{background:var(--surface);padding:8px 12px}.rp-notes{margin:8px 0;padding:8px 12px;border:1px solid #fcd34d;border-radius:6px;background:#fffbeb}.rp-notes ul{margin:4px 0 8px;padding-left:20px}
 .removed td{color:var(--muted);text-decoration:line-through}.removed td:last-child,.removed td:nth-last-child(2){text-decoration:none}
-.tag{display:inline-block;margin-right:4px;padding:2px 8px;border-radius:10px;font-size:12px;background:var(--line);color:var(--muted)}.tag[data-diff="added"]{background:#dcfce7;color:#166534}.tag[data-diff="removed"]{background:#fee2e2;color:#991b1b}.tag[data-diff="status"]{background:#fef3c7;color:#92400e}.tag[data-diff="position"]{background:#e0ecff;color:#1d4ed8}.tag[data-class="error"]{background:#fee2e2;color:#991b1b}
+.tag{display:inline-block;margin-right:4px;padding:2px 8px;border-radius:10px;font-size:12px;background:var(--line);color:var(--muted)}.tag[data-diff="added"]{background:#dcfce7;color:#166534}.tag[data-diff="removed"]{background:#fee2e2;color:#991b1b}.tag[data-diff="status"]{background:#fef3c7;color:#92400e}.tag[data-diff="position"]{background:#e0ecff;color:#1d4ed8}.tag[data-class="error"],.tag[data-class="failed"]{background:#fee2e2;color:#991b1b}
 .rp-mark{margin-left:6px;padding:0 6px;font-size:11px;border:1px solid #d97706;border-radius:10px;background:#fffbeb;color:#92400e;cursor:pointer}
 </style>
