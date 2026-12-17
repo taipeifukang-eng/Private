@@ -226,7 +226,7 @@ export const REMINDER_LABELS: Record<string, string> = {
   manually_added: '手動加入的人',
   on_leave: '留停中的人',
 };
-export const CLASS_LABELS: Record<string, string> = { create: '新建', fill: '補人', skip_locked: '已送審跳過', manual: '需人工', error: '錯誤' };
+export const CLASS_LABELS: Record<string, string> = { create: '新建', fill: '補人', skip_locked: '已送審跳過', manual: '需人工', error: '錯誤', failed: '失敗' };
 
 export function reminderCount(store: any): number {
   let n = 0;
@@ -376,3 +376,368 @@ export function hqRosterForMonth(masters: HqMaster[], movements: Movement[], mon
 
 // 異動類型中文（給畫面用，重用既有判斷）
 export const moveTypeLabel = (type: string | null | undefined) => (type ? movementTypeLabel(type) : '');
+
+// ---------------------------------------------------------------- 分批執行（門市預覽）
+// 正式區資料庫一次查詢最多 8 秒（statement_timeout），全門市一次做會逾時；改成前端依序呼叫、每次只做一小批門市，再合併。
+// 2026-12-17 正式區逐店量測（BEGIN→ROLLBACK，2026-12 單月、61 家）：每店約 0.15～0.45 秒（中位數 0.28、第 90 百分位 0.38），
+//   暖機後最慢幾家為 0002、0009、0044B 約 0.2～0.6 秒；第一次呼叫曾量到 1.1 秒、單次雜訊 3.2 秒（重量為 0.3 秒）。
+//   每次量測包含初始化前置（升遷生效）與預覽函式自己的固定開銷，所以「一批耗時 ≈ 各店耗時相加」是保守估計。
+//   一批 6 家：依實際切批順序，最壞一批（0002～0008，含第一次呼叫的 1.1 秒）相加約 2.8 秒、一般約 1.7 秒；
+//   兩個月模式第二階段多一次「種子列」插入：種子列包含這批門市、來源門市、員編重疊與跨店員編的列，實際約 100 列以上（全部門市約 400 列），
+//   插入與觸發器成本沒有在正式區直接量測，預留 1 秒；另外等鎖（異動存檔、別人初始化）的時間也算在同一個 8 秒內，預留 2 秒。
+//   合計最壞約 2.8 + 1 + 2 ＝ 5.8 秒，仍低於 8 秒；萬一仍逾時或鎖空間不足，前端會把那一批對半拆開再各送一次（拆到 1 家才標失敗），
+//   「重試失敗的門市」也從一半的批次大小開始送。批次大小 8 時最壞一批相加 4.2 秒，加預留已逼近上限，所以取 6。
+export const ROSTER_PREVIEW_BATCH_SIZE = 6;
+/** 資料庫函式（補丁 165）與 API 一批最多幾家門市。 */
+export const ROSTER_PREVIEW_MAX_STORES = 12;
+/** 種子列上限（API 防護）：全部門市約 400 列，留足餘裕。 */
+export const ROSTER_PREVIEW_MAX_SEED_ROWS = 4000;
+
+export type StoreRef = { id: string; store_code: string; store_name: string };
+
+/** 依傳入順序（呼叫端已依門市代號排好）切成每批 size 家。 */
+export function splitBatches<T>(list: T[], size: number = ROSTER_PREVIEW_BATCH_SIZE): T[][] {
+  const n = Math.max(1, Math.min(Math.floor(size) || 1, ROSTER_PREVIEW_MAX_STORES));
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n));
+  return out;
+}
+
+/**
+ * 兩個月模式第二階段每批要帶的「上個月（L+1）模擬名單列」：
+ * 這批門市與它們的搬遷來源門市的列，加上員編與這些列重疊的列（跨店支援、調店要比對別店上月的列），
+ * 再加上「上月在兩家以上門市有列」的人的所有列（剛調入的人也要看得到他在別店的上月列）。
+ */
+export function seedRowsForBatch(l1Rows: RosterRow[], batchStoreIds: string[], sourceOf: Record<string, string | null | undefined>): RosterRow[] {
+  const want = new Set<string>();
+  for (const id of batchStoreIds) {
+    want.add(id);
+    const src = sourceOf[id];
+    if (src) want.add(src);
+  }
+  const codes = new Set<string>();
+  const storesByCode = new Map<string, Set<string>>();
+  for (const r of l1Rows || []) {
+    const code = normCode(r.employee_code);
+    if (!code) continue;
+    if (r.store_id && want.has(String(r.store_id))) codes.add(code);
+    const set = storesByCode.get(code);
+    if (set) set.add(String(r.store_id));
+    else storesByCode.set(code, new Set([String(r.store_id)]));
+  }
+  const multi = new Set<string>();
+  for (const [code, set] of Array.from(storesByCode)) if (set.size > 1) multi.add(code);
+  return (l1Rows || []).filter((r) => {
+    const code = normCode(r.employee_code);
+    return (r.store_id && want.has(String(r.store_id))) || (code && (codes.has(code) || multi.has(code)));
+  });
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** 驗證 API 收到的種子列形狀：陣列、數量上限、每列是物件且 year_month 為上個月、store_id 是 uuid、員編是字串。回錯誤訊息或 null。 */
+export function validateSeed(seed: unknown, month: string): string | null {
+  if (seed == null) return null;
+  if (!Array.isArray(seed)) return '種子列格式不正確';
+  if (seed.length > ROSTER_PREVIEW_MAX_SEED_ROWS) return '種子列太多';
+  const prev = addMonths(month, -1);
+  const seen = new Set<string>();
+  for (const r of seed) {
+    if (!r || typeof r !== 'object' || Array.isArray(r)) return '種子列格式不正確';
+    if ((r as any).year_month !== prev) return '種子列月份不正確';
+    if (typeof (r as any).store_id !== 'string' || !UUID_RE.test((r as any).store_id)) return '種子列門市不正確';
+    if (typeof (r as any).employee_code !== 'string' || !(r as any).employee_code.trim()) return '種子列員編不正確';
+    const key = `${(r as any).store_id.toLowerCase()}|${normCode((r as any).employee_code)}`;
+    if (seen.has(key)) return '種子列有同一家門市同一員編的重複列';
+    seen.add(key);
+  }
+  return null;
+}
+
+/** 一批的結果（API 已把差異算好；rows 與 pre_existing、xs_prev 給跨批提醒補算用）。 */
+export type BatchPayload = {
+  month: string;
+  prev_month: string;
+  generated_at: string;
+  init: { stores: any[] };
+  rows: RosterRow[];
+  diffs: Record<string, DiffRow[]>;
+  summary?: StoreSummary[];
+  /** 這批門市在初始化前本月就已經有的列：[store_id, employee_code]。 */
+  pre_existing: [string, string][];
+  /** 這批員編上月在兩家以上門市是「跨店支援」的家數（只列大於 1 的）。 */
+  xs_prev: Record<string, number>;
+  stores?: { id: string; store_code: string; store_name: string; source_store_id?: string | null }[];
+  /** 要求 full_rows 時，這批門市本月完整列（給下一階段當種子）。 */
+  full_rows?: RosterRow[];
+};
+
+/** 把資料庫分批函式的回傳整理成 API 的一批結果（純函式，API 與整合測試共用）。 */
+export function shapeBatchPayload(data: any, month: string, generatedAtIso: string, withFullRows: boolean): BatchPayload {
+  const initStores = (data?.init?.stores || []) as any[];
+  const diffs = buildDiffsByStore({ month, rows: data?.rows || [], prev_rows: data?.prev_rows || [], movements: data?.movements || [] }, initStores);
+  const out: BatchPayload = {
+    month: data?.month || month,
+    prev_month: data?.prev_month || addMonths(month, -1),
+    generated_at: generatedAtIso,
+    init: { stores: initStores },
+    rows: data?.rows || [],
+    diffs,
+    summary: summarizeStores(initStores, diffs),
+    pre_existing: (data?.pre_existing || []) as [string, string][],
+    xs_prev: (data?.xs_prev || {}) as Record<string, number>,
+    stores: data?.stores || [],
+  };
+  if (withFullRows) out.full_rows = data?.full_rows || [];
+  return out;
+}
+
+export type FailedBatch = { store_ids: string[]; error: string };
+
+const dualNote = (row: RosterRow, xsCount: number) =>
+  row.monthly_status === 'dual_store_manager' ? '擔任雙店長' : xsCount > 1 ? '跨店支援兩店天數相同，請總部確認主店' : '同月在多家門市有列（卡班）';
+
+/**
+ * 合併各批結果成總表（純函式）。
+ * 跨批提醒：資料庫的「同月在多家門市有列」只看得到同一批與原本就有的列。整批一次做時，門市是依代號順序處理，
+ * 後處理的門市看得到先處理門市「這次新建」的列；所以這裡補上：同一個員編在「代號較前、不同批、這次新建」的門市也有列，就補（或換成正確說明的）那一筆提醒。
+ * 失敗的批次：那幾家門市標成 class='failed'、帶錯誤訊息、沒有差異（不會被當成全員移除）。
+ */
+export function mergeBatches(opts: { order: StoreRef[]; batches: BatchPayload[]; failed?: FailedBatch[] }): {
+  init_stores: any[];
+  diffs: Record<string, DiffRow[]>;
+  summary: StoreSummary[];
+  generated_at: string | null;
+  failed_store_ids: string[];
+} {
+  const idx = new Map<string, number>();
+  opts.order.forEach((s, i) => idx.set(s.id, i));
+  const batchOf = new Map<string, number>();
+  const pre = new Set<string>();
+  const rowsByStore = new Map<string, RosterRow[]>();
+  const initById = new Map<string, any>();
+  const diffs: Record<string, DiffRow[]> = {};
+  let generated: string | null = null;
+  opts.batches.forEach((b, bi) => {
+    for (const p of b.pre_existing || []) pre.add(`${p[0]}|${p[1]}`);
+    for (const s of b.init?.stores || []) {
+      batchOf.set(s.store_id, bi);
+      initById.set(s.store_id, { ...s, reminders: { ...(s.reminders || {}) } });
+      diffs[s.store_id] = b.diffs?.[s.store_id] || [];
+    }
+    for (const r of b.rows || []) {
+      const arr = rowsByStore.get(String(r.store_id));
+      if (arr) arr.push(r);
+      else rowsByStore.set(String(r.store_id), [r]);
+    }
+    if (b.generated_at && (!generated || b.generated_at > generated)) generated = b.generated_at;
+  });
+  // 員編（原樣）→ 本月有列的門市
+  const storesByCode = new Map<string, string[]>();
+  for (const [sid, list] of Array.from(rowsByStore)) {
+    if (initById.get(sid)?.class === 'error') continue;
+    for (const r of list) {
+      const code = String(r.employee_code ?? '');
+      if (!code) continue;
+      const arr = storesByCode.get(code);
+      if (arr && !arr.includes(sid)) arr.push(sid);
+      else if (!arr) storesByCode.set(code, [sid]);
+    }
+  }
+  opts.batches.forEach((b, bi) => {
+    for (const s of b.init?.stores || []) {
+      const cur = initById.get(s.store_id);
+      if (!cur || cur.class === 'error') continue;
+      const myIdx = idx.get(s.store_id);
+      if (myIdx == null) continue;
+      const mine = rowsByStore.get(s.store_id) || [];
+      const list: any[] = Array.isArray(cur.reminders?.dual_conflict) ? cur.reminders.dual_conflict.slice() : [];
+      let changed = false;
+      for (const r of mine) {
+        const code = String(r.employee_code ?? '');
+        if (!code) continue;
+        const extra = (storesByCode.get(code) || []).filter((t) => {
+          const ti = idx.get(t);
+          return t !== s.store_id && ti != null && ti < myIdx && batchOf.get(t) !== bi && !pre.has(`${t}|${code}`);
+        }).length;
+        if (!extra) continue;
+        const entry = { code: r.employee_code, name: r.employee_name, note: dualNote(r, Number(b.xs_prev?.[code] || 0)) };
+        const at = list.findIndex((x) => x?.code === r.employee_code);
+        if (at >= 0) list[at] = entry;
+        else list.push(entry);
+        changed = true;
+      }
+      if (changed) cur.reminders = { ...cur.reminders, dual_conflict: list };
+    }
+  });
+  const failedIds: string[] = [];
+  for (const f of opts.failed || [])
+    for (const id of f.store_ids) {
+      if (initById.has(id)) continue;
+      const ref = opts.order.find((s) => s.id === id);
+      initById.set(id, { store_id: id, store_code: ref?.store_code || '', store_name: ref?.store_name || '', class: 'failed', error: f.error, reminders: {}, missing: [], manual: [] });
+      diffs[id] = [];
+      failedIds.push(id);
+    }
+  const init_stores = opts.order.map((s) => initById.get(s.id)).filter(Boolean);
+  return { init_stores, diffs, summary: summarizeStores(init_stores, diffs), generated_at: generated, failed_store_ids: failedIds };
+}
+
+// ---------------------------------------------------------------- 分批流程（可重試）
+
+export type RunPhase = 'stage1' | 'main' | 'done';
+export type RunState = {
+  month: string;
+  chain: boolean;
+  /** 第一階段模擬的月份（連鎖時是 month 的上一個月）。 */
+  stage1_month: string | null;
+  all: StoreRef[];
+  selected: StoreRef[];
+  stage1_batches: BatchPayload[];
+  stage1_failed: FailedBatch[];
+  main_batches: BatchPayload[];
+  main_failed: FailedBatch[];
+  phase: RunPhase;
+};
+/** base：基準月 L（API 用它判斷月份是 L+1 還是 L+2，不必每批重算基準月，也不怕跑到一半基準月移動）。 */
+export type BatchRequest = { month: string; base: string; stores: string[]; seed?: RosterRow[]; full_rows?: boolean };
+export type RunProgress = { phase: 1 | 2; phases: 1 | 2; month: string; batch: number; total: number; codes: string[] };
+export type RunDeps = {
+  call: (req: BatchRequest) => Promise<BatchPayload>;
+  onProgress?: (p: RunProgress) => void;
+  /** 回傳 true 就在批次之間停下（畫面離開、換條件）。 */
+  shouldStop?: () => boolean;
+  /** 一批幾家（預設 ROSTER_PREVIEW_BATCH_SIZE；測試用來逼出跨批情境）。 */
+  batchSize?: number;
+};
+
+export function newRun(opts: { month: string; chain: boolean; all: StoreRef[]; selected: StoreRef[] }): RunState {
+  return {
+    month: opts.month,
+    chain: opts.chain,
+    stage1_month: opts.chain ? addMonths(opts.month, -1) : null,
+    all: opts.all,
+    selected: opts.selected,
+    stage1_batches: [],
+    stage1_failed: [],
+    main_batches: [],
+    main_failed: [],
+    phase: opts.chain ? 'stage1' : 'main',
+  };
+}
+
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e || '未知錯誤'));
+/** 逾時、鎖空間或資源不足、暫時無法使用（503）、連線中斷：值得把批次縮小再試。 */
+export function isRetriableBatchError(e: unknown): boolean {
+  const status = (e as any)?.status;
+  return status === 503 || status === 0 || /逾時|資源不足|鎖空間|暫時無法使用|連線中斷|timeout|shared memory|503/i.test(errText(e));
+}
+// 初始化回 class='error' 的門市沒有可信的名單，不算已完成
+const goodCovered = (batches: BatchPayload[]) => new Set(batches.flatMap((b) => (b.init?.stores || []).filter((s: any) => s.class !== 'error').map((s: any) => s.store_id as string)));
+const errorStores = (batches: BatchPayload[]) => {
+  const good = goodCovered(batches);
+  const out = new Map<string, string>();
+  for (const b of batches) for (const s of b.init?.stores || []) if ((s as any).class === 'error' && !good.has((s as any).store_id)) out.set((s as any).store_id, String((s as any).error || '初始化失敗'));
+  return out;
+};
+/** 上一輪還沒補完的失敗門市（這一輪被中途停下時保留）。 */
+function carryFailed(old: FailedBatch[], fresh: FailedBatch[], done: Set<string>): FailedBatch[] {
+  const taken = new Set(fresh.flatMap((f) => f.store_ids));
+  return old.map((f) => ({ store_ids: f.store_ids.filter((id) => !done.has(id) && !taken.has(id)), error: f.error })).filter((f) => f.store_ids.length);
+}
+
+/**
+ * 往下跑：依序（不並行，同月份有鎖會回忙碌）把還沒成功的門市分批送出。
+ * 一批失敗、錯誤屬於逾時／資源不足／503 且超過 1 家時，對半拆開各送一次；拆到 1 家還失敗才標失敗。
+ * 兩個月模式先把「全部門市」的上一個月跑完（要完整，下一階段才有種子），第一階段有批次失敗或單店 class='error' 就停在那裡，等重試。
+ * 再呼叫一次就是「重試失敗的門市」：只補還沒成功的門市，已成功的批次保留，且從較小的批次大小開始送。
+ */
+export async function advanceRun(state: RunState, deps: RunDeps): Promise<RunState> {
+  const st: RunState = { ...state, stage1_batches: state.stage1_batches.slice(), main_batches: state.main_batches.slice(), stage1_failed: [], main_failed: [] };
+  const phases: 1 | 2 = st.chain ? 2 : 1;
+  const base = st.chain ? addMonths(st.month, -2) : addMonths(st.month, -1);
+  const retrying = state.stage1_failed.length > 0 || state.main_failed.length > 0;
+  const size = retrying ? Math.max(1, Math.floor((deps.batchSize ?? ROSTER_PREVIEW_BATCH_SIZE) / 2)) : deps.batchSize;
+  const sourceOf: Record<string, string | null> = {};
+  const learn = (b: BatchPayload) => { for (const s of b.stores || []) sourceOf[s.id] = s.source_store_id || null; };
+
+  async function send(chunk: StoreRef[], make: (ids: string[]) => BatchRequest, onOk: (p: BatchPayload) => void, onFail: (f: FailedBatch) => void, report: (codes: string[]) => void): Promise<void> {
+    const ids = chunk.map((s) => s.id);
+    report(chunk.map((s) => s.store_code));
+    try {
+      onOk(await deps.call(make(ids)));
+    } catch (e) {
+      if (chunk.length > 1 && isRetriableBatchError(e) && !deps.shouldStop?.()) {
+        const mid = Math.ceil(chunk.length / 2);
+        await send(chunk.slice(0, mid), make, onOk, onFail, report);
+        await send(chunk.slice(mid), make, onOk, onFail, report);
+      } else onFail({ store_ids: ids, error: errText(e) });
+    }
+  }
+  const stopped = (phase: RunPhase): RunState => {
+    const done1 = goodCovered(st.stage1_batches);
+    const done2 = goodCovered(st.main_batches);
+    return { ...st, phase, stage1_failed: [...st.stage1_failed, ...carryFailed(state.stage1_failed, st.stage1_failed, done1)], main_failed: [...st.main_failed, ...carryFailed(state.main_failed, st.main_failed, done2)] };
+  };
+
+  if (st.chain) {
+    const done = goodCovered(st.stage1_batches);
+    const chunks = splitBatches(st.all.filter((s) => !done.has(s.id)), size);
+    for (let i = 0; i < chunks.length; i++) {
+      if (deps.shouldStop?.()) return stopped('stage1');
+      await send(
+        chunks[i],
+        (ids) => ({ month: st.stage1_month!, base, stores: ids, full_rows: true }),
+        (p) => st.stage1_batches.push(p),
+        (f) => st.stage1_failed.push(f),
+        (codes) => deps.onProgress?.({ phase: 1, phases, month: st.stage1_month!, batch: i + 1, total: chunks.length, codes }),
+      );
+    }
+    // 第一階段單店初始化錯誤（class='error'）：上月資料不可信，不能帶著空的上月進第二階段
+    for (const [id, msg] of Array.from(errorStores(st.stage1_batches))) st.stage1_failed.push({ store_ids: [id], error: `初始化錯誤：${msg}` });
+    if (st.stage1_failed.length) return { ...st, phase: 'stage1' };
+  }
+  for (const b of st.stage1_batches) learn(b);
+  const l1Rows = st.stage1_batches.flatMap((b) => b.full_rows || []);
+
+  const chunks = splitBatches(st.selected.filter((s) => !goodCovered(st.main_batches).has(s.id)), size);
+  for (let i = 0; i < chunks.length; i++) {
+    if (deps.shouldStop?.()) return stopped('main');
+    await send(
+      chunks[i],
+      (ids) => {
+        const req: BatchRequest = { month: st.month, base, stores: ids };
+        if (st.chain) req.seed = seedRowsForBatch(l1Rows, ids, sourceOf);
+        return req;
+      },
+      (p) => st.main_batches.push(p),
+      (f) => st.main_failed.push(f),
+      (codes) => deps.onProgress?.({ phase: phases, phases, month: st.month, batch: i + 1, total: chunks.length, codes }),
+    );
+  }
+  return { ...st, phase: st.main_failed.length ? 'main' : 'done' };
+}
+
+/** 目前還沒成功、需要重試的門市代號（顯示用）。 */
+export function failedStoreIds(state: RunState): string[] {
+  return [...state.stage1_failed, ...state.main_failed].flatMap((f) => f.store_ids);
+}
+
+/** 把進行中或完成的分批狀態合併成畫面用的結果（失敗門市標成失敗，不算移除）。第一階段沒跑完就沒有總表。 */
+export function assembleRun(state: RunState) {
+  if (state.chain && state.phase === 'stage1') return null;
+  const merged = mergeBatches({ order: state.selected, batches: state.main_batches, failed: state.main_failed });
+  const generated = merged.generated_at || new Date().toISOString();
+  return {
+    scope: 'store' as const,
+    month: state.month,
+    prev_month: addMonths(state.month, -1),
+    chained: state.chain,
+    generated_at: generated,
+    init: { summary: null, stores: merged.init_stores, inactive_stores: [] as any[] },
+    chain_summary: null,
+    summary: merged.summary,
+    diffs: merged.diffs,
+    failed_store_ids: merged.failed_store_ids,
+    complete: state.phase === 'done',
+  };
+}

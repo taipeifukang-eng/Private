@@ -10,7 +10,7 @@ import {
   rpHqCode, rpHqGuard, rpHqLeftovers, rpHqMaster, rpHqPurge, rpHqStore, rpOrgUnit,
   type RpcUser, type ZtStores,
 } from '../support/rp-fixtures';
-import { statusLabel } from '../../lib/workspace/roster-preview';
+import { ROSTER_PREVIEW_BATCH_SIZE, statusLabel } from '../../lib/workspace/roster-preview';
 
 // 員工管理「名單預覽」多角色接力劇本（docs/vue-workspace/parity-plan/roster-preview-spec.md）。只跑桌機 1440（截圖時改 1920x1080）。
 // 月份：由 DEV 真實資料推出（各在職非 0000 門市最新名單月份的眾數 L；可預覽 L+1、L+2），不寫死。只寫入「測試門市 ZT01／ZT02 × L」，
@@ -299,7 +299,7 @@ test.describe('RP01 員工管理名單預覽劇本', () => {
       await panel.getByTestId('rp-month').selectOption(M2);
       await panel.getByTestId('rp-store').selectOption(st.ZT01.id);
       await panel.getByTestId('rp-run').click();
-      await expect(panel.getByTestId('rp-progress')).toContainText('先模擬上一個月');
+      await expect(panel.getByTestId('rp-progress')).toContainText('第一階段：模擬');
       await expect(panel.getByTestId('rp-generated')).toBeVisible({ timeout: 170_000 });
       await expect(panel.getByTestId('rp-error')).toHaveCount(0);
       await expect(panel.getByTestId('rp-generated')).toContainText(`${M2}，與 ${M1} 比較`);
@@ -314,6 +314,156 @@ test.describe('RP01 員工管理名單預覽劇本', () => {
       // 預覽沒有留下任何名單
       const left = await adminDb().from('monthly_staff_status').select('id', { count: 'exact', head: true }).in('store_id', storeIds()).in('year_month', [M1, M2]);
       expect(left.count).toBe(0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  // 分批與重試：用 page.route 讓指定的一批 API 回 503，確認那幾家標成「失敗」（不是移除），按「重試失敗的門市」後成功。
+  async function slowRoute(page: Page, o: { delay?: number; fail?: (body: any, n: number) => boolean }) {
+    const calls: any[] = [];
+    await page.route('**/api/workspace/roster-preview', async (route) => {
+      const req = route.request();
+      if (req.method() !== 'POST') return route.continue();
+      const body = req.postDataJSON();
+      if (body?.action !== 'run_batch') return route.continue();
+      calls.push(body);
+      await new Promise((r) => setTimeout(r, o.delay ?? 700));
+      if (o.fail?.(body, calls.length)) return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: '名單預覽暫時無法使用，請稍後重試' }) });
+      return route.continue();
+    });
+    return calls;
+  }
+
+  test('3b. 分批（單月、全部門市）：顯示第 n／N 批與門市代碼；某一批 503 時那幾家標「失敗」不是移除；重試後成功並可匯出', async ({ browser }, testInfo) => {
+    test.setTimeout(420_000);
+    const meta = await (await hq.get('/api/workspace/roster-preview')).json();
+    const total = (meta.stores as any[]).length;
+    expect(total, 'DEV 門市數要多於一批，才驗得到分批').toBeGreaterThan(ROSTER_PREVIEW_BATCH_SIZE);
+    const batches = Math.ceil(total / ROSTER_PREVIEW_BATCH_SIZE);
+    const zt04 = (meta.stores as any[]).find((x) => x.store_code === 'ZT04').id as string;
+    const { ctx, page, errors } = await pageForUser(browser, await hq.storageState(), testInfo);
+    try {
+      await big(page);
+      let failZt04 = true; // 只要這一批含 ZT04 就逾時：會自動對半拆批，拆到 ZT04 單獨一批仍失敗才標失敗
+      const calls = await slowRoute(page, { delay: SHOTS ? 2500 : 600, fail: (b) => failZt04 && b.stores.includes(zt04) });
+      const panel = await openPreview(page);
+      await panel.getByTestId('rp-month').selectOption(M1);
+      await panel.getByTestId('rp-scope').selectOption('store');
+      await panel.getByTestId('rp-store').selectOption('');
+      await panel.getByTestId('rp-run').click();
+      await expect(panel.getByTestId('rp-progress')).toContainText(`第 1／${batches} 批`);
+      await expect(panel.getByTestId('rp-progress')).toContainText(`模擬 ${M1}`);
+      await expect(panel.getByTestId('rp-progress')).toContainText(meta.stores[0].store_code); // 目前處理的門市代碼
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/5-batch-progress.png` });
+      // 第二批失敗：總表標成失敗，不是移除
+      await expect(panel.getByTestId('rp-failed-note')).toBeVisible({ timeout: 120_000 });
+      await expect(panel.getByTestId('rp-retry')).toBeVisible();
+      await expect(panel.getByTestId('rp-error')).toHaveCount(0);
+      const failedRows = panel.locator('[data-testid=rp-summary-row]:has(.tag[data-class=failed])');
+      await expect(failedRows).toHaveCount(1); // 只有 ZT04 失敗，同一批的其他門市在拆批後成功
+      await expect(failedRows.first()).toContainText('ZT04');
+      expect(calls.some((x) => x.stores.length === 1 && x.stores[0] === zt04), '拆到 ZT04 單獨一批').toBe(true);
+      expect(calls.some((x) => x.stores.length > 1 && x.stores.length < ROSTER_PREVIEW_BATCH_SIZE), '有自動拆批').toBe(true);
+      await expect(failedRows.first()).toContainText('失敗');
+      const cells = (await failedRows.first().locator('td').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim());
+      expect(cells.slice(2)).toEqual(['0', '0', '0', '0', '0', '0']); // 預覽人數、新增、移除、狀態變更、職位變更、提醒數都是 0：不是被當成全員移除
+      await failedRows.first().click();
+      await expect(panel.locator('.rp-notes .notice.error').first()).toContainText('暫時無法使用');
+      await expect(panel.locator('[data-testid=rp-summary-row]')).toHaveCount(total);
+      await shot(page, '5b-batch-failed');
+      // 重試失敗的門市：只送一批（失敗那批）
+      const before = calls.length;
+      failZt04 = false;
+      await panel.getByTestId('rp-retry').click();
+      await expect(panel.getByTestId('rp-progress')).toContainText('第 1／1 批');
+      await expect(panel.getByTestId('rp-failed-note')).toHaveCount(0, { timeout: 120_000 });
+      expect(calls.length - before).toBe(1);
+      expect(calls[calls.length - 1].stores).toEqual([zt04]);
+      await expect(panel.locator('[data-testid=rp-summary-row]:has(.tag[data-class=failed])')).toHaveCount(0);
+      await expect(panel.getByTestId('rp-generated')).toBeVisible();
+      // 總表完整：ZT01 展開有名單，只看有變化、匯出照常
+      const zt01 = panel.locator('[data-testid=rp-summary-row]', { hasText: 'ZT01' }).first();
+      await zt01.click();
+      await expect(detail(panel, c.newhire)).toHaveCount(1);
+      await panel.getByTestId('rp-only-changes').check();
+      await expect(detail(panel, c.same)).toHaveCount(0);
+      await expect(detail(panel, c.newhire)).toHaveCount(1);
+      await panel.getByTestId('rp-only-changes').uncheck();
+      const [dl] = await Promise.all([page.waitForEvent('download'), panel.getByTestId('rp-export').click()]);
+      expect(dl.suggestedFilename()).toMatch(new RegExp(`^人員名單預覽_${M1}_門市_\\d{8}-\\d{4}\\.xlsx$`));
+      const XLSX = nodeRequire('xlsx') as typeof import('xlsx');
+      const wb = XLSX.readFile((await dl.path())!);
+      const sheet = XLSX.utils.sheet_to_json<string[]>(wb.Sheets['彙總'], { header: 1 });
+      expect(sheet.length - 1).toBe(total);
+      await shot(page, '6-batch-done');
+      const left = await adminDb().from('monthly_staff_status').select('id', { count: 'exact', head: true }).in('store_id', storeIds()).in('year_month', [M1, M2]);
+      expect(left.count).toBe(0);
+      consoleErrors.push(...errors.filter((e) => !IGNORED.test(e) && !/status of 503/.test(e)).map((e) => `[test3b] ${e}`));
+      expect(errors.filter((e) => !IGNORED.test(e) && !/status of 503/.test(e)), 'console 錯誤').toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('3c. 分批（兩個月模式）：第一階段／第二階段分段顯示；第一階段有批次失敗就停在那裡、要先重試；第二階段失敗的門市標失敗、重試後成功', async ({ browser }, testInfo) => {
+    test.setTimeout(420_000);
+    const meta = await (await hq.get('/api/workspace/roster-preview')).json();
+    const total = (meta.stores as any[]).length;
+    const batches = Math.ceil(total / ROSTER_PREVIEW_BATCH_SIZE);
+    const zt04 = (meta.stores as any[]).find((x) => x.store_code === 'ZT04').id as string;
+    const { ctx, page, errors } = await pageForUser(browser, await hq.storageState(), testInfo);
+    try {
+      await big(page);
+      let failStage1 = true;
+      let failStage2 = true;
+      const calls = await slowRoute(page, {
+        delay: 500,
+        fail: (b) => (b.month === M1 && failStage1 && b.stores.includes(zt04)) || (b.month === M2 && failStage2 && ((failStage2 = false), true)),
+      });
+      const panel = await openPreview(page);
+      await panel.getByTestId('rp-month').selectOption(M2);
+      await panel.getByTestId('rp-store').selectOption(st.ZT01.id);
+      await panel.getByTestId('rp-run').click();
+      await expect(panel.getByTestId('rp-progress')).toContainText(`第一階段：模擬 ${M1}，第 1／${batches} 批`);
+      // 第一階段第 1 批就失敗：停在第一階段，第二階段不開始，沒有總表
+      await expect(panel.getByTestId('rp-failed-note')).toBeVisible({ timeout: 120_000 });
+      await expect(panel.getByTestId('rp-failed-note')).toContainText('第一階段');
+      await expect(panel.getByTestId('rp-failed-note')).toContainText('第二階段要等第一階段完整才會開始');
+      await expect(panel.getByTestId('rp-summary-row')).toHaveCount(0);
+      expect(calls.filter((x) => x.month === M2)).toHaveLength(0);
+      expect(calls.filter((x) => x.month === M1).every((x) => x.full_rows === true && typeof x.base === 'string')).toBe(true); // 每批都要完整列（給第二階段當種子）
+      expect(calls.filter((x) => x.month === M1).length).toBeGreaterThan(batches); // 有自動拆批
+      await expect(panel.getByTestId('rp-failed-note')).toContainText('ZT04');
+      // 重試：只補失敗那家，接著進第二階段（第二階段第一次也會失敗一次）
+      failStage1 = false;
+      await panel.getByTestId('rp-retry').click();
+      await expect(panel.getByTestId('rp-progress')).toContainText(`第一階段：模擬 ${M1}，第 1／1 批`);
+      await expect(panel.getByTestId('rp-progress')).toContainText(`第二階段：模擬 ${M2}，第 1／1 批`, { timeout: 120_000 });
+      await expect(panel.getByTestId('rp-failed-note')).toBeVisible({ timeout: 120_000 });
+      await expect(panel.getByTestId('rp-failed-note')).not.toContainText('第一階段');
+      await expect(panel.getByTestId('rp-summary-row')).toContainText('失敗');
+      expect((await panel.getByTestId('rp-summary-row').innerText()).replace(/\s+/g, ' ')).toContain('預覽 0 人，新增 0、移除 0'); // 失敗不是全員移除
+      const stage2 = calls.filter((x) => x.month === M2);
+      expect(stage2).toHaveLength(1);
+      expect(stage2[0].stores).toEqual([st.ZT01.id]); // 第二階段只做選取的門市
+      expect(stage2[0].seed.length).toBeGreaterThan(0);
+      // 再重試：第一階段已完整不重做，只重做第二階段那一批
+      const n1 = calls.filter((x) => x.month === M1).length;
+      await panel.getByTestId('rp-retry').click();
+      await expect(panel.getByTestId('rp-generated')).toBeVisible({ timeout: 120_000 });
+      await expect(panel.getByTestId('rp-failed-note')).toHaveCount(0);
+      expect(calls.filter((x) => x.month === M1).length).toBe(n1);
+      expect(calls.filter((x) => x.month === M2)).toHaveLength(2);
+      await expect(panel.getByTestId('rp-generated')).toContainText(`${M2}，與 ${M1} 比較`);
+      await expect(detail(panel, c.keep)).toHaveCount(1);
+      await expect(detail(panel, c.newhire)).toHaveCount(1);
+      await expect(detail(panel, c.res).first()).toHaveClass(/removed/);
+      await expect(detail(panel, c.leave)).toHaveCount(0);
+      const left = await adminDb().from('monthly_staff_status').select('id', { count: 'exact', head: true }).in('store_id', storeIds()).in('year_month', [M1, M2]);
+      expect(left.count).toBe(0);
+      consoleErrors.push(...errors.filter((e) => !IGNORED.test(e) && !/status of 503/.test(e)).map((e) => `[test3c] ${e}`));
+      expect(errors.filter((e) => !IGNORED.test(e) && !/status of 503/.test(e)), 'console 錯誤').toEqual([]);
     } finally {
       await ctx.close();
     }
@@ -354,20 +504,48 @@ test.describe('RP01 員工管理名單預覽劇本', () => {
     const anon = await pwRequest.newContext({ baseURL: TEST_ORIGIN });
     expect((await anon.get('/api/workspace/roster-preview')).status()).toBe(401);
     await anon.dispose();
-    const body = { action: 'run', month: M1, scope: 'store', store: st.ZT01.id };
+    const body: any = { action: 'run_batch', month: M1, base: L, stores: [st.ZT01.id] };
     for (const [who, label] of [[sm, '店長'], [noperm, '員工管理者（無預覽權限）'], [mgr, '總務']] as const) {
       expect((await who.get('/api/workspace/roster-preview')).status(), `${label} GET`).toBe(403);
       expect((await who.post('/api/workspace/roster-preview', { data: body })).status(), `${label} POST`).toBe(403);
-      expect((await who.post('/api/workspace/roster-preview', { data: { ...body, scope: 'hq' } })).status(), `${label} POST 總部`).toBe(403);
+      expect((await who.post('/api/workspace/roster-preview', { data: { action: 'run', month: M1, scope: 'hq' } })).status(), `${label} POST 總部`).toBe(403);
     }
     for (const who of [hq, hqh, hqnm, admin]) expect((await who.get('/api/workspace/roster-preview')).status()).toBe(200);
     // 參數檢查（有權限者）
     const bad = async (data: unknown) => (await hq.post('/api/workspace/roster-preview', { data })).status();
     expect(await bad({ ...body, action: 'x' })).toBe(400);
-    expect(await bad({ ...body, scope: 'x' })).toBe(400);
+    expect(await bad({ action: 'run', month: M1, scope: 'x' })).toBe(400);
+    expect(await bad({ action: 'run', month: M1, scope: 'store', store: st.ZT01.id }), '門市預覽一律分批，舊的整批 run 不再接受').toBe(400);
     expect(await bad({ ...body, month: '2026-13' })).toBe(400);
     expect(await bad({ ...body, month: addMonth(M2, 1) }), '不在可預覽範圍').toBe(400);
-    expect(await bad({ ...body, store: 'not-a-uuid' })).toBe(400);
+    expect(await bad({ ...body, stores: ['not-a-uuid'] })).toBe(400);
+    expect(await bad({ ...body, stores: [] }), '至少一家').toBe(400);
+    expect(await bad({ ...body, stores: undefined })).toBe(400);
+    expect(await bad({ ...body, stores: [st.ZT01.id, st.ZT01.id] }), '重複的門市').toBe(400);
+    expect(await bad({ ...body, stores: Array.from({ length: 13 }, (_, i) => `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`) }), '超過一批上限').toBe(400);
+    expect(await bad({ ...body, stores: ['00000000-0000-4000-8000-000000000001'] }), '不存在的門市').toBe(404);
+    expect(await bad({ ...body, seed: [] }), '種子列只能用在兩個月模式的第二個月').toBe(400);
+    const okL2 = await hq.post('/api/workspace/roster-preview', { data: { ...body, month: M2, seed: [] } });
+    expect(okL2.status(), '第二個月帶空種子可以').toBe(200);
+    expect(await bad({ ...body, month: M2 }), '兩個月模式的第二個月一定要帶種子列').toBe(400);
+    expect(await bad({ ...body, month: M2, full_rows: true, seed: [] }), '完整列只給第一階段月份').toBe(400);
+    expect(await bad({ ...body, base: undefined }), '沒帶基準月').toBe(400);
+    expect(await bad({ ...body, base: '2001-01' }), '基準月不合理').toBe(400);
+    expect(await bad({ ...body, base: M1 }), '月份不是基準月的下一或下下個月').toBe(400);
+    const dupRow = { year_month: M1, store_id: st.ZT01.id, employee_code: 'X' };
+    expect(await bad({ ...body, month: M2, seed: [dupRow, { ...dupRow, employee_code: ' x ' }] }), '同店同員編重複').toBe(400);
+    expect(await bad({ ...body, month: M2, seed: [{ year_month: M2, store_id: st.ZT01.id, employee_code: 'X' }] }), '種子列月份要是上個月').toBe(400);
+    expect(await bad({ ...body, month: M2, seed: [{ year_month: M1, store_id: 'bad', employee_code: 'X' }] })).toBe(400);
+    expect(await bad({ ...body, month: M2, seed: 'x' })).toBe(400);
+    // 合法的一批：200，回這批的差異與摘要
+    const ok = await hq.post('/api/workspace/roster-preview', { data: body });
+    expect(ok.status()).toBe(200);
+    const okBody = await ok.json();
+    expect(Object.keys(okBody.diffs)).toEqual([st.ZT01.id]);
+    expect(okBody.summary).toHaveLength(1);
+    expect(okBody.full_rows).toBeUndefined();
+    const withFull = await (await hq.post('/api/workspace/roster-preview', { data: { ...body, full_rows: true } })).json();
+    expect(withFull.full_rows.length).toBeGreaterThan(0);
     // 畫面：沒有預覽權限者看不到「名單預覽」分頁，員工名冊照常
     const np = await pageForUser(browser, await noperm.storageState(), testInfo);
     try {
@@ -395,7 +573,7 @@ test.describe('RP01 員工管理名單預覽劇本', () => {
 
   test('6. 一致性：真的初始化 ZT01 的 L+1（p_now 注入次月 1 號）後，實際名單與預覽的人、狀態、職位一致', async () => {
     test.setTimeout(300_000);
-    const res = await hq.post('/api/workspace/roster-preview', { data: { action: 'run', month: M1, scope: 'store', store: st.ZT01.id } });
+    const res = await hq.post('/api/workspace/roster-preview', { data: { action: 'run_batch', month: M1, base: L, stores: [st.ZT01.id] } });
     expect(res.status()).toBe(200);
     const pv = await res.json();
     const previewRows = (pv.diffs[st.ZT01.id] as any[]).filter((r) => !r.removed);
