@@ -4,7 +4,7 @@
  * 規格：docs/vue-workspace/parity-plan/m5-spec.md（Q1-Q5、不需決策項目）。
  */
 
-export type CampaignType = "promotion" | "inventory";
+export type CampaignType = "promotion" | "inventory" | "opening";
 export type CampaignPhase = "upcoming" | "ongoing" | "ended";
 
 export type CampaignLike = {
@@ -38,7 +38,9 @@ export const CAMPAIGN_PHASE_LABEL: Record<CampaignPhase, string> = {
 
 /** 促銷類統一顯示「促銷（母親節／周年慶等）」，純文字。 */
 export function campaignTypeLabel(type: string | null | undefined): string {
-  return type === "inventory" ? "盤點活動" : "促銷（母親節／周年慶等）";
+  if (type === "inventory") return "盤點活動";
+  if (type === "opening") return "開幕活動";
+  return "促銷（母親節／周年慶等）";
 }
 
 /** 停用旗標：null 視為啟用（舊版建立的活動一律 is_active=true）。 */
@@ -108,8 +110,8 @@ export const deleteTotal = (counts: { count: number }[]) => counts.reduce((sum, 
 // ---------------------------------------------------------------------------
 // Q4 改期：期間外的排程
 // ---------------------------------------------------------------------------
-export function schedulesOutsideRange<T extends { activity_date: string }>(rows: T[], start: string, end: string): T[] {
-  return rows.filter((r) => r.activity_date.slice(0, 10) < start || r.activity_date.slice(0, 10) > end);
+export function schedulesOutsideRange<T extends { activity_date: string; activity_dates?: string[] | null }>(rows: T[], start: string, end: string): T[] {
+  return rows.filter((r) => scheduleDates(r).some((d) => d < start || d > end));
 }
 
 // ---------------------------------------------------------------------------
@@ -264,3 +266,177 @@ export const legacyCampaignEffectiveWrite = (profileRole: string | null | undefi
   legacyCampaignWriteAllowed(profileRole) && hasWritePermission;
 /** 新版：只看角色權限（管理員後備由 server 的 has 處理）。 */
 export const nativeCampaignWriteAllowed = (has: (...codes: string[]) => boolean) => has("activity.campaign.edit", "activity.manage");
+
+// ---------------------------------------------------------------------------
+// 開幕活動多天排程（2026-12-16 規格 S1～S10）
+// campaign_schedules 仍是一間門市一筆；activity_dates 為日期清單，activity_date 永遠等於最早日。
+// ---------------------------------------------------------------------------
+export const OPENING_MAX_DAYS = 7;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** 只有開幕可以多天；促銷、盤點維持一天。 */
+export const maxDaysForType = (type: string | null | undefined) => (type === "opening" ? OPENING_MAX_DAYS : 1);
+export const isOpening = (type: string | null | undefined) => type === "opening";
+/** 是否真的是多天排程（日期清單超過 1 天）。 */
+export const isMultiDay = (dates: string[] | null | undefined) => (dates?.length || 0) > 1;
+
+const isRealDate = (d: string) => {
+  if (!DATE_RE.test(d)) return false;
+  const t = new Date(d + "T00:00:00Z");
+  return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d;
+};
+/** 排序、去重、截成 yyyy-mm-dd；格式不合的日期一律丟掉（驗證請用 validateActivityDates）。 */
+export function normalizeActivityDates(input: (string | null | undefined)[] | null | undefined): string[] {
+  const set = new Set<string>();
+  for (const v of input || []) {
+    const d = String(v ?? "").slice(0, 10);
+    if (isRealDate(d)) set.add(d);
+  }
+  return Array.from(set).sort();
+}
+/** 驗證日期清單：1～N 天（N 依活動類型）、每筆都是有效日期。回傳錯誤訊息或 null。 */
+export function validateActivityDates(input: (string | null | undefined)[] | null | undefined, type: string | null | undefined): string | null {
+  const raw = (input || []).map((v) => String(v ?? "").slice(0, 10));
+  if (!raw.length) return "請至少選擇 1 天活動日期";
+  if (raw.some((d) => !isRealDate(d))) return "活動日期格式不正確";
+  const n = normalizeActivityDates(raw).length;
+  const max = maxDaysForType(type);
+  if (n > max) return max === 1 ? "只有開幕活動可以排多天，促銷與盤點活動一間門市只能一天" : `開幕活動最多 ${max} 天`;
+  return null;
+}
+/** 取得一筆排程的日期清單（沒有 activity_dates 的舊資料退回單一 activity_date），已排序去重。 */
+export function scheduleDates(row: { activity_date?: string | null; activity_dates?: string[] | null }): string[] {
+  const list = row.activity_dates?.length ? row.activity_dates : row.activity_date ? [row.activity_date] : [];
+  return normalizeActivityDates(list);
+}
+/** 「開幕 第 n／N 天」；單天活動回傳空字串（不加註）。 */
+export function dayLabel(dates: string[], date: string, type: string | null | undefined = "opening"): string {
+  const list = normalizeActivityDates(dates);
+  const i = list.indexOf(date.slice(0, 10));
+  if (i < 0 || list.length < 2) return "";
+  return `${campaignTypeShort(type)} 第 ${i + 1}／${list.length} 天`;
+}
+const campaignTypeShort = (type: string | null | undefined) => (type === "inventory" ? "盤點" : type === "opening" ? "開幕" : "促銷");
+
+export function addDays(date: string, n: number): string {
+  const t = new Date(date.slice(0, 10) + "T00:00:00Z");
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+}
+/** 新增開幕門市時的預設：起日＋隔天，連續 2 天。 */
+export const defaultOpeningDates = (start: string): string[] => [start.slice(0, 10), addDays(start, 1)];
+/** 調整天數（1～7）：減少時保留最前面的日期；增加時接在最後一天後面。 */
+export function resizeOpeningDates(dates: string[], count: number): string[] {
+  const n = Math.min(OPENING_MAX_DAYS, Math.max(1, Math.floor(count)));
+  const list = normalizeActivityDates(dates);
+  if (!list.length) return [];
+  while (list.length < n) list.push(addDays(list[list.length - 1], 1));
+  return list.slice(0, n);
+}
+/** 日期清單顯示：連續日期用「1/9～1/10」，其他用「、」；完整年份請由呼叫端決定。 */
+export function formatDateList(dates: string[]): string {
+  const list = normalizeActivityDates(dates);
+  const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+  return list.map(md).join("、");
+}
+
+export type OpeningWarningInput = {
+  storeId: string;
+  dates: string[];
+  /** 本活動目前所有排程（含要檢查的這間；會自動排除自己）。 */
+  rows: { store_id: string; activity_date?: string | null; activity_dates?: string[] | null }[];
+  /** store_id → 督導 id。 */
+  supervisorByStore: Record<string, string | null | undefined>;
+  storeName?: (storeId: string) => string;
+  events: EventLike[];
+  campaign: { start_date: string; end_date: string };
+  /** 其他活動同督導同天已有的門市（選用，伺服器查得到才傳）。 */
+  otherCampaignRows?: { store_id: string; campaign_name?: string; activity_dates: string[] }[];
+};
+/** S6：開幕手動排程只提醒、不阻擋。(a) 同督導同天已有其他門市 (b) 碰到禁止日 (c) 超出活動期間。 */
+export function openingScheduleWarnings(input: OpeningWarningInput): string[] {
+  const out: string[] = [];
+  const dates = normalizeActivityDates(input.dates);
+  const sup = input.supervisorByStore[input.storeId];
+  const name = input.storeName || ((id: string) => id);
+  if (sup) {
+    for (const d of dates) {
+      const same = input.rows.filter((r) => r.store_id !== input.storeId && input.supervisorByStore[r.store_id] === sup && scheduleDates(r).includes(d));
+      if (same.length) out.push(`${d} 同督導已有其他門市活動：${same.map((r) => name(r.store_id)).join("、")}`);
+      const other = (input.otherCampaignRows || []).filter((r) => r.store_id !== input.storeId && input.supervisorByStore[r.store_id] === sup && r.activity_dates.includes(d));
+      if (other.length) out.push(`${d} 同督導在其他活動也有門市：${other.map((r) => `${name(r.store_id)}${r.campaign_name ? `（${r.campaign_name}）` : ""}`).join("、")}`);
+    }
+  }
+  for (const d of dates) {
+    const blocked = input.events.find((e) => e.event_date.slice(0, 10) === d && e.is_blocked);
+    if (blocked) out.push(`${d} 是禁止排程日（${blocked.description || "特殊日期"}）`);
+  }
+  const outside = dates.filter((d) => d < input.campaign.start_date || d > input.campaign.end_date);
+  if (outside.length) out.push(`${outside.join("、")} 超出活動期間（${input.campaign.start_date}～${input.campaign.end_date}），仍可儲存`);
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// 支援人員分天（S10）
+// ---------------------------------------------------------------------------
+/** 支援日必須是前往門市排程日期的子集、至少 1 天。 */
+export function supportDatesSubset(supportDates: string[] | null | undefined, scheduleDatesList: string[]): boolean {
+  const sup = normalizeActivityDates(supportDates);
+  if (!sup.length || sup.length !== (supportDates || []).length) return false;
+  const sched = new Set(scheduleDatesList.map((d) => d.slice(0, 10)));
+  return sup.every((d) => sched.has(d));
+}
+/** 預設全選：回傳該門市排程的全部日期。 */
+export const defaultSupportDates = (scheduleDatesList: string[]) => normalizeActivityDates(scheduleDatesList);
+
+export type SupportAssignment = { employee_code: string; employee_name?: string | null; requesting_store_id: string; support_request_id?: string | null; dates: string[] };
+export type SupportConflict = { employee_code: string; employee_name: string; date: string; store_id: string };
+/**
+ * 同一人同一天不能在兩間門市：把「要儲存的指派」與「其他支援需求已有的指派」逐日比對。
+ * 同一前往門市（requesting_store_id 相同）不算衝突。員編比對忽略大小寫與前後空白。
+ */
+export function supportConflicts(mine: SupportAssignment[], others: SupportAssignment[]): SupportConflict[] {
+  const key = (c: string) => c.trim().toUpperCase();
+  const out: SupportConflict[] = [];
+  const seen = new Set<string>();
+  for (const m of mine) {
+    for (const o of others) {
+      if (key(m.employee_code) !== key(o.employee_code) || m.requesting_store_id === o.requesting_store_id) continue;
+      for (const d of normalizeActivityDates(m.dates)) {
+        if (!o.dates.includes(d)) continue;
+        const k = `${key(m.employee_code)}|${d}|${o.requesting_store_id}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push({ employee_code: m.employee_code, employee_name: m.employee_name || o.employee_name || "", date: d, store_id: o.requesting_store_id });
+      }
+    }
+  }
+  return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.employee_code.localeCompare(b.employee_code)));
+}
+
+// ===== 舊版整批儲存（PUT）規劃：不再「先刪全部再插入」，改成逐間門市就地更新 =====
+// 好處：舊版畫面只送 activity_date 時，開幕多天門市由資料庫觸發器整組平移（支援人員的支援日一起平移）；
+// 日期沒變就完全不動，不會把多天壓成單日，也不會洗掉支援人員分天。
+export type LegacyScheduleRow = { store_id: string; activity_date?: string | null; activity_dates?: string[] | null };
+export type ExistingScheduleRow = { store_id: string; activity_date: string; activity_dates?: string[] | null };
+export type LegacyScheduleUpdate = { store_id: string; activity_date: string; activity_dates?: string[] };
+export function planLegacyScheduleSync(existing: ExistingScheduleRow[], incoming: LegacyScheduleRow[]) {
+  const have = new Map(existing.map((e) => [e.store_id, e]));
+  const want = new Set(incoming.map((r) => r.store_id));
+  const deleteStoreIds = existing.filter((e) => !want.has(e.store_id)).map((e) => e.store_id);
+  const inserts: LegacyScheduleUpdate[] = [];
+  const updates: LegacyScheduleUpdate[] = [];
+  for (const r of incoming) {
+    const hasList = Array.isArray(r.activity_dates) && r.activity_dates.length > 0;
+    const list = hasList ? normalizeActivityDates(r.activity_dates) : null;
+    const date = list?.length ? list[0] : (r.activity_date as string);
+    const row: LegacyScheduleUpdate = { store_id: r.store_id, activity_date: date, ...(list?.length ? { activity_dates: list } : {}) };
+    const old = have.get(r.store_id);
+    if (!old) { inserts.push(row); continue; }
+    // 沒帶日期清單且最早日沒變：完全不動
+    if (!list?.length && old.activity_date === date) continue;
+    // 沒帶日期清單、最早日有變：只送 activity_date，交給資料庫觸發器整組平移
+    updates.push(row);
+  }
+  return { deleteStoreIds, inserts, updates };
+}

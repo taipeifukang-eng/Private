@@ -12,6 +12,7 @@ import ChecklistTemplateEditor from '@/components/ChecklistTemplateEditor';
 import StoreSupportEditModal from '@/components/StoreSupportEditModal';
 import { createClient } from '@/lib/supabase/client';
 
+import { addDays, scheduleDates } from '@/lib/workspace/campaign-rules';
 interface StoreWithManager extends Store {
   supervisor_id?: string;
   supervisor_code?: string;
@@ -882,11 +883,14 @@ export default function ScheduleEditPage() {
     const existingSchedule = schedules.find(s => s.store_id === storeId);
     if (existingSchedule) {
       // 更新現有排程
-      const updatedSchedules = schedules.map(s =>
-        s.store_id === storeId
-          ? { ...s, activity_date: dateStr, updated_at: new Date().toISOString() }
-          : s
-      );
+      // 開幕多天門市：整組日期平移同樣天數（儲存時只送 activity_date，伺服器端一樣整組平移）
+      const updatedSchedules = schedules.map(s => {
+        if (s.store_id !== storeId) return s;
+        const oldDate = s.activity_date.split('T')[0];
+        const delta = Math.round((Date.parse(dateStr + 'T00:00:00Z') - Date.parse(oldDate + 'T00:00:00Z')) / 86400000);
+        const shifted = scheduleDates(s).map(d => addDays(d, delta));
+        return { ...s, activity_date: dateStr, activity_dates: shifted, updated_at: new Date().toISOString() };
+      });
       setSchedules(updatedSchedules);
     } else {
       // 新增排程
@@ -1176,7 +1180,7 @@ export default function ScheduleEditPage() {
             <span className="text-base leading-none">📄</span>
             預覽表
           </button>
-          {campaign?.campaign_type === 'promotion' && (
+          {campaign?.campaign_type !== 'inventory' && (
             <button
               onClick={() => setActiveTab('equipment_trips')}
               className={`px-5 py-2.5 font-medium text-sm border-b-2 -mb-px transition-colors flex items-center gap-2 ${
@@ -1189,7 +1193,7 @@ export default function ScheduleEditPage() {
               車次管理
             </button>
           )}
-          {campaign?.campaign_type === 'promotion' && (
+          {campaign?.campaign_type !== 'inventory' && (
             <button
               onClick={() => setActiveTab('checklist')}
               className={`px-5 py-2.5 font-medium text-sm border-b-2 -mb-px transition-colors flex items-center gap-2 ${
@@ -1202,7 +1206,7 @@ export default function ScheduleEditPage() {
               前置 Check List
             </button>
           )}
-          {campaign?.campaign_type === 'promotion' && (
+          {campaign?.campaign_type !== 'inventory' && (
             <button
               onClick={() => setActiveTab('marketing')}
               className={`px-5 py-2.5 font-medium text-sm border-b-2 -mb-px transition-colors flex items-center gap-2 ${
@@ -1215,7 +1219,7 @@ export default function ScheduleEditPage() {
               行銷部
             </button>
           )}
-          {campaign?.campaign_type === 'promotion' && (
+          {campaign?.campaign_type !== 'inventory' && (
             <button
               onClick={() => setActiveTab('merchandise')}
               className={`px-5 py-2.5 font-medium text-sm border-b-2 -mb-px transition-colors flex items-center gap-2 ${
@@ -1305,7 +1309,7 @@ export default function ScheduleEditPage() {
                               }
 
                               const dateStr = date.toISOString().split('T')[0];
-                              const daySchedules = schedules.filter(s => s.activity_date.split('T')[0] === dateStr);
+                              const daySchedules = schedules.filter(s => scheduleDates(s).includes(dateStr));
                               const event = events.find(e => e.event_date.split('T')[0] === dateStr);
                               const dayOfWeek = date.getDay() === 0 ? 7 : date.getDay();
                               const isPreferred = [3, 6, 7].includes(dayOfWeek);
@@ -1570,7 +1574,7 @@ export default function ScheduleEditPage() {
         )}
 
         {/* Tab 4: 車次管理 */}
-        {activeTab === 'equipment_trips' && campaign && campaign.campaign_type === 'promotion' && (
+        {activeTab === 'equipment_trips' && campaign && campaign.campaign_type !== 'inventory' && (
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
             <div className="flex items-center gap-2 mb-5">
               <Truck size={20} className="text-teal-600" />
@@ -1587,7 +1591,7 @@ export default function ScheduleEditPage() {
         )}
 
         {/* Tab 5: 前置 Check List */}
-        {activeTab === 'checklist' && campaign && campaign.campaign_type === 'promotion' && (
+        {activeTab === 'checklist' && campaign && campaign.campaign_type !== 'inventory' && (
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
             <div className="flex items-center gap-2 mb-5">
               <CheckCircle size={20} className="text-green-600" />
@@ -1601,7 +1605,7 @@ export default function ScheduleEditPage() {
         )}
 
         {/* Tab 6: 行銷部 */}
-        {activeTab === 'marketing' && campaign && campaign.campaign_type === 'promotion' && (
+        {activeTab === 'marketing' && campaign && campaign.campaign_type !== 'inventory' && (
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 space-y-5">
             <div className="flex items-center gap-2">
               <Megaphone size={20} className="text-pink-600" />
@@ -1762,7 +1766,7 @@ export default function ScheduleEditPage() {
         )}
 
         {/* Tab 7: 商品部 */}
-        {activeTab === 'merchandise' && campaign && campaign.campaign_type === 'promotion' && (
+        {activeTab === 'merchandise' && campaign && campaign.campaign_type !== 'inventory' && (
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 space-y-5">
             <div className="flex items-center gap-2">
               <Package size={20} className="text-orange-600" />

@@ -98,7 +98,7 @@ describe('類型文字與排程入口', () => {
     expect(campaignSections('promotion').map((s) => s[0])).toEqual(['schedule', 'stores', 'preview', 'trips', 'checklist', 'marketing', 'merchandise']);
     // 與舊版 isInventory 判斷一致：舊頁的分頁只有在促銷類才出現
     const legacy = read('app/admin/activity-management/schedule/[id]/page.tsx');
-    expect(legacy).toContain("campaign.campaign_type === 'promotion'");
+    expect(legacy).toContain("campaign.campaign_type !== 'inventory'");
   });
 });
 

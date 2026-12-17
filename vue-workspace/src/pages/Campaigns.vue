@@ -22,6 +22,7 @@ const work = useWorkspace(),
   session = useSession();
 const rows = ref<Campaign[]>([]),
   q = ref(""),
+  typeFilter = ref(""),
   page = ref(1),
   total = ref(0),
   error = ref(""),
@@ -33,7 +34,7 @@ async function load(reset = false) {
   error.value = "";
   try {
     const result = await api(
-      `campaigns?${new URLSearchParams({ q: q.value, page: String(page.value) })}`,
+      `campaigns?${new URLSearchParams({ q: q.value, page: String(page.value), ...(typeFilter.value ? { type: typeFilter.value } : {}) })}`,
     );
     rows.value = result.records;
     total.value = result.total;
@@ -78,6 +79,13 @@ onMounted(() => {void load();campaignApi('permissions').then(r=>{perms.value=r;}
         type="search"
         placeholder="輸入活動名稱"
         maxlength="100" /></label
+    ><label
+      >活動類型<select v-model="typeFilter" aria-label="活動類型篩選" @change="load(true)">
+        <option value="">全部</option>
+        <option value="promotion">促銷（母親節／周年慶等）</option>
+        <option value="inventory">盤點活動</option>
+        <option value="opening">開幕活動</option>
+      </select></label
     ><button :disabled="loading">查詢</button
     ><button type="button" @click="load()" :disabled="loading">重新整理</button>
   </form>

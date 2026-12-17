@@ -10,6 +10,7 @@ import SupportRequestModal from '@/components/SupportRequestModal';
 import StaffOverviewModal from '@/components/StaffOverviewModal';
 import ChecklistOverviewModal from '@/components/ChecklistOverviewModal';
 
+import { scheduleDates } from '@/lib/workspace/campaign-rules';
 interface StoreWithManager extends Store {
   supervisor_id?: string;
   supervisor_code?: string;
@@ -314,7 +315,7 @@ export default function ActivityViewPage() {
       }
 
       // 載入車次資料（僅限促銷活動類型）
-      if (campaignData.campaign?.campaign_type === 'promotion') {
+      if (campaignData.campaign?.campaign_type && campaignData.campaign.campaign_type !== 'inventory') {
         try {
           const tripsRes = await fetch(`/api/campaign-equipment-trips?campaign_id=${campaignId}`);
           const tripsData = await tripsRes.json();
@@ -447,7 +448,7 @@ export default function ActivityViewPage() {
   // 獲取指定日期的排程門市
   const getSchedulesForDate = (date: Date) => {
     const dateStr = date.toISOString().split('T')[0];
-    return schedules.filter(s => s.activity_date.split('T')[0] === dateStr);
+    return schedules.filter(s => scheduleDates(s).includes(dateStr));
   };
 
   // 開啟門市細節 Modal
@@ -554,7 +555,7 @@ export default function ActivityViewPage() {
               return;
             }
             const dateStr = date.toISOString().split('T')[0];
-            const schedForDate = schedules.filter(s => s.activity_date.split('T')[0] === dateStr);
+            const schedForDate = schedules.filter(s => scheduleDates(s).includes(dateStr));
             const isToday = new Date().toDateString() === date.toDateString();
             const borderColor = isToday ? '#A855F7' : '#E5E7EB';
             const bgColor = isToday ? '#FAF5FF' : '#FFFFFF';
@@ -964,7 +965,7 @@ export default function ActivityViewPage() {
                       </div>
                       <div className="flex items-center gap-2">
                         <div className="text-sm text-purple-600 font-medium">
-                          {new Date(schedule.activity_date).toLocaleDateString('zh-TW', { month: '2-digit', day: '2-digit' })}
+                          {scheduleDates(schedule).map(d => new Date(d + 'T00:00:00').toLocaleDateString('zh-TW', { month: '2-digit', day: '2-digit' })).join('、')}
                         </div>
                         <ClipboardList size={16} className="text-gray-400" />
                       </div>

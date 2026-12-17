@@ -10,6 +10,7 @@ import {
   getCampaignStoreScope,
   hasCampaignPublishedAccess,
 } from '@/lib/campaign-access';
+import { normalizeActivityDates, supportConflicts, supportDatesSubset, scheduleDates, type SupportAssignment } from '@/lib/workspace/campaign-rules';
 
 export const dynamic = 'force-dynamic';
 
@@ -129,6 +130,43 @@ export async function GET(request: NextRequest) {
  * Body: { support_request_id, campaign_id, supporting_store_id, requesting_store_id, staff: [...] }
  * 或 { support_request_id, ..., employee_code, employee_name, position } 單筆
  */
+/**
+ * 支援日規則（開幕多天）：support_dates 必須是前往門市排程日期的子集、至少 1 天（省略 = 全部日期）；
+ * 開幕活動再逐日比對「同一人同一天不能在兩間門市」。單日活動（促銷、盤點）行為不變。回傳錯誤訊息或 null。
+ */
+async function checkSupportDates(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  campaignId: string,
+  requestId: string,
+  requestingStoreId: string,
+  rows: { employee_code: string; employee_name?: string; support_dates?: string[] | null }[]
+): Promise<string | null> {
+  if (rows.some((r) => r.support_dates !== undefined && r.support_dates !== null && !Array.isArray(r.support_dates))) return '支援日格式不正確';
+  const { data: camp } = await supabase.from('campaigns').select('campaign_type').eq('id', campaignId).maybeSingle();
+  const { data: sched } = await supabase.from('campaign_schedules').select('activity_date, activity_dates').eq('campaign_id', campaignId).eq('store_id', requestingStoreId).maybeSingle();
+  const schedDates = sched ? scheduleDates(sched as any) : [];
+  for (const r of rows) {
+    if (Array.isArray(r.support_dates) && !supportDatesSubset(r.support_dates, schedDates)) return `${r.employee_name || r.employee_code} 的支援日必須是前往門市活動日期的其中幾天，且至少 1 天`;
+  }
+  if ((camp as any)?.campaign_type !== 'opening') return null;
+  const { data: others } = await supabase
+    .from('campaign_support_staff')
+    .select('employee_code, employee_name, requesting_store_id, support_request_id, support_dates')
+    .eq('campaign_id', campaignId)
+    .neq('support_request_id', requestId);
+  const mine: SupportAssignment[] = rows.map((r) => ({
+    employee_code: r.employee_code,
+    employee_name: r.employee_name,
+    requesting_store_id: requestingStoreId,
+    dates: normalizeActivityDates(Array.isArray(r.support_dates) ? r.support_dates : schedDates),
+  }));
+  const theirs: SupportAssignment[] = ((others as any[]) || [])
+    .filter((o) => Array.isArray(o.support_dates))
+    .map((o) => ({ employee_code: o.employee_code, employee_name: o.employee_name, requesting_store_id: o.requesting_store_id, dates: o.support_dates.map((d: string) => String(d).slice(0, 10)) }));
+  const found = supportConflicts(mine, theirs)[0];
+  return found ? `${found.employee_code} ${found.employee_name || ''} 在 ${found.date} 已支援其他門市，同一人同一天不能支援兩間門市` : null;
+}
+
 export async function POST(request: NextRequest) {
   try {
     const supabase = await createClient();
@@ -152,6 +190,8 @@ export async function POST(request: NextRequest) {
     }
 
     if (replace && Array.isArray(staff)) {
+      const badDates = await checkSupportDates(supabase, campaign_id, support_request_id, requesting_store_id, staff);
+      if (badDates) return NextResponse.json({ success: false, error: badDates }, { status: 409 });
       // 批量替換
       await supabase
         .from('campaign_support_staff')
@@ -172,6 +212,8 @@ export async function POST(request: NextRequest) {
         position: s.position || null,
         sort_order: index,
         created_by: user.id,
+        // 沒傳 support_dates 時由資料庫觸發器補成前往門市全部日期
+        ...(Array.isArray(s.support_dates) ? { support_dates: normalizeActivityDates(s.support_dates) } : {}),
       }));
 
       const { data, error } = await supabase
@@ -193,9 +235,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: '缺少員工資料' }, { status: 400 });
     }
 
+    const badDates = await checkSupportDates(supabase, campaign_id, support_request_id, requesting_store_id, [{ employee_code, employee_name, support_dates: body.support_dates }]);
+    if (badDates) return NextResponse.json({ success: false, error: badDates }, { status: 409 });
+
     const { data, error } = await supabase
       .from('campaign_support_staff')
       .insert({
+        ...(Array.isArray(body.support_dates) ? { support_dates: normalizeActivityDates(body.support_dates) } : {}),
         support_request_id,
         campaign_id,
         supporting_store_id,

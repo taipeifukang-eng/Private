@@ -9,6 +9,8 @@ import {
   loadCampaignViewer,
 } from '@/lib/campaign-access';
 
+const CAMPAIGN_TYPES = ['promotion', 'inventory', 'opening'];
+
 // GET: 取得所有活動檔期
 export async function GET() {
   try {
@@ -100,6 +102,9 @@ export async function POST(request: Request) {
     if (!name || !start_date || !end_date) {
       return NextResponse.json({ success: false, error: '缺少必要欄位' }, { status: 400 });
     }
+    if (campaign_type && !CAMPAIGN_TYPES.includes(campaign_type)) {
+      return NextResponse.json({ success: false, error: '活動類型不正確' }, { status: 400 });
+    }
 
     const { data: campaign, error } = await supabase
       .from('campaigns')
@@ -160,7 +165,19 @@ export async function PUT(request: Request) {
       is_active,
       updated_at: new Date().toISOString()
     };
-    if (campaign_type) updateData.campaign_type = campaign_type;
+    if (campaign_type) {
+      if (!CAMPAIGN_TYPES.includes(campaign_type)) {
+        return NextResponse.json({ success: false, error: '活動類型不正確' }, { status: 400 });
+      }
+      updateData.campaign_type = campaign_type;
+      // 開幕改成促銷／盤點前，不能還有多天排程（資料庫觸發器也會擋）。
+      if (campaign_type !== 'opening') {
+        const { data: multi } = await supabase.from('campaign_schedules').select('activity_dates').eq('campaign_id', id);
+        if ((multi || []).some((r: any) => (r.activity_dates || []).length > 1)) {
+          return NextResponse.json({ success: false, error: '此活動有門市排了多天，只有開幕活動可以多天，請先改成一天再改類型' }, { status: 409 });
+        }
+      }
+    }
 
     const { data: campaign, error } = await supabase
       .from('campaigns')

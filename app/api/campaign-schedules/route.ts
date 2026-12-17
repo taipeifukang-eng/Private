@@ -6,6 +6,19 @@ import {
   getCampaignStoreScope,
   hasCampaignPublishedAccess,
 } from '@/lib/campaign-access';
+import { normalizeActivityDates, planLegacyScheduleSync, validateActivityDates } from '@/lib/workspace/campaign-rules';
+
+// 開幕活動可多天（activity_dates）；其他類型只能一天。舊版只傳 activity_date 時資料庫觸發器會自動補 activity_dates。
+async function checkDates(supabase: any, campaignId: string, rows: any[]): Promise<string | null> {
+  if (!rows.some((r) => r && r.activity_dates !== undefined)) return null;
+  const { data: c } = await supabase.from('campaigns').select('campaign_type').eq('id', campaignId).maybeSingle();
+  for (const r of rows) {
+    if (r?.activity_dates === undefined) continue;
+    const bad = validateActivityDates(Array.isArray(r.activity_dates) ? r.activity_dates : [], c?.campaign_type);
+    if (bad) return bad;
+  }
+  return null;
+}
 
 // GET: 取得指定活動的排程
 export async function GET(request: Request) {
@@ -94,11 +107,16 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
-    const { campaign_id, store_id, activity_date } = body;
+    const { campaign_id, store_id } = body;
+    let { activity_date } = body;
+    const dates = Array.isArray(body.activity_dates) ? normalizeActivityDates(body.activity_dates) : null;
+    if (dates?.length) activity_date = dates[0];
 
     if (!campaign_id || !store_id || !activity_date) {
       return NextResponse.json({ success: false, error: '缺少必要欄位' }, { status: 400 });
     }
+    const badDates = await checkDates(supabase, campaign_id, [{ activity_dates: body.activity_dates }]);
+    if (badDates) return NextResponse.json({ success: false, error: badDates }, { status: 400 });
 
     // 使用 upsert 機制：如果該門市已有排程，則更新日期；否則建立新記錄
     const { data: schedule, error } = await supabase
@@ -107,6 +125,7 @@ export async function POST(request: Request) {
         campaign_id,
         store_id,
         activity_date,
+        ...(dates?.length ? { activity_dates: dates } : {}),
         updated_at: new Date().toISOString()
       }, {
         onConflict: 'campaign_id,store_id'
@@ -153,23 +172,48 @@ export async function PUT(request: Request) {
       return NextResponse.json({ success: false, error: '資料格式錯誤' }, { status: 400 });
     }
 
-    // 先刪除該活動所有排程
-    await supabase
-      .from('campaign_schedules')
-      .delete()
-      .eq('campaign_id', campaign_id);
+    const badDates = await checkDates(supabase, campaign_id, schedules);
+    if (badDates) return NextResponse.json({ success: false, error: badDates }, { status: 400 });
 
-    // 批次插入新排程
-    const insertData = schedules.map(s => ({
-      campaign_id,
-      store_id: s.store_id,
-      activity_date: s.activity_date
-    }));
+    // 逐間門市就地更新（不再先刪全部再插入）：開幕多天門市在舊版只改 activity_date 時由資料庫整組平移，
+    // 支援人員的分天支援日也一起平移；日期沒變就不動。
+    const { data: existing, error: existingError } = await supabase
+      .from('campaign_schedules')
+      .select('store_id, activity_date, activity_dates')
+      .eq('campaign_id', campaign_id);
+    if (existingError) {
+      return NextResponse.json({ success: false, error: existingError.message }, { status: 500 });
+    }
+    const plan = planLegacyScheduleSync(existing || [], schedules);
+
+    if (plan.deleteStoreIds.length) {
+      const { error: delError } = await supabase
+        .from('campaign_schedules')
+        .delete()
+        .eq('campaign_id', campaign_id)
+        .in('store_id', plan.deleteStoreIds);
+      if (delError) return NextResponse.json({ success: false, error: delError.message }, { status: 500 });
+    }
+    for (const u of plan.updates) {
+      const { store_id, ...patch } = u;
+      const { error: upError } = await supabase
+        .from('campaign_schedules')
+        .update({ ...patch, updated_at: new Date().toISOString() })
+        .eq('campaign_id', campaign_id)
+        .eq('store_id', store_id);
+      if (upError) return NextResponse.json({ success: false, error: upError.message }, { status: 500 });
+    }
+    if (plan.inserts.length) {
+      const { error: insError } = await supabase
+        .from('campaign_schedules')
+        .insert(plan.inserts.map((r) => ({ campaign_id, ...r })));
+      if (insError) return NextResponse.json({ success: false, error: insError.message }, { status: 500 });
+    }
 
     const { data: newSchedules, error } = await supabase
       .from('campaign_schedules')
-      .insert(insertData)
-      .select();
+      .select()
+      .eq('campaign_id', campaign_id);
 
     if (error) {
       return NextResponse.json({ success: false, error: error.message }, { status: 500 });

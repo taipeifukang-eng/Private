@@ -446,11 +446,12 @@ export const POSITION_OPTIONS = [
 // =====================================================
 
 // 活動類型
-export type CampaignType = 'promotion' | 'inventory';
+export type CampaignType = 'promotion' | 'inventory' | 'opening';
 
 export const CAMPAIGN_TYPE_LABELS: Record<CampaignType, string> = {
   promotion: '母親節/周年慶活動',
   inventory: '盤點活動',
+  opening: '開幕活動',
 };
 
 // 活動檔期
@@ -500,6 +501,7 @@ export interface CampaignSchedule {
   campaign_id: string;
   store_id: string;
   activity_date: string;
+  activity_dates?: string[];  // 活動日期清單（開幕可多天；activity_date 永遠是最早日）
   created_at: string;
   updated_at: string;
   // 關聯資料

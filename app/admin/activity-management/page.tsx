@@ -230,7 +230,11 @@ export default function ActivityManagementPage() {
                         <h3 className="text-xl font-semibold text-gray-900">
                           {campaign.name}
                         </h3>
-                        {campaign.campaign_type === 'inventory' ? (
+                        {campaign.campaign_type === 'opening' ? (
+                          <span className="px-2 py-1 bg-orange-100 text-orange-700 text-xs rounded-full font-medium">
+                            開幕活動
+                          </span>
+                        ) : campaign.campaign_type === 'inventory' ? (
                           <span className="px-2 py-1 bg-teal-100 text-teal-700 text-xs rounded-full font-medium">
                             盤點活動
                           </span>
