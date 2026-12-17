@@ -772,3 +772,7 @@
 - 補丁 136 停用的 0050 FK0888 蕭雅文、FK1293 胡仕杰兩筆，狀態由 active 改 resigned。
 - FK0482 陳寬祐雙店長兩筆保留。清單：https://claude.ai/artifact/Ld1WqnXCwCWG44staay5xs；備份 `_m9_backup_155_employee`。
 - 150、151 已被員工主檔健檢頁的補丁草稿占用，所以這次往後跳到 155。
+
+## 補丁 161：開幕活動多天排程（2026-12-16，正式區未套用）
+
+活動類型加「開幕」；`campaign_schedules.activity_dates`（1～7 天，`activity_date` 永遠是最早日）、`campaign_support_staff.support_dates`；觸發器（日期整理、非開幕不得多天、舊版只改 activity_date 時整組平移、支援日修剪與子集檢查、開幕改類型保護）；重寫 `workspace_campaign_replace` 並新增 `workspace_campaign_support_conflicts`（開幕活動逐日同人衝突）。以補丁 40 版函式為底，md5 守衛。檔案：`161_campaign_opening_multiday.md`、`.precheck.readonly.sql`、`.sql`、`.verify.sql`、`.rollback.sql`。先套補丁、再部署程式。DEV 遷移 `supabase/workspace-dev/20261216100000_campaign_opening_multiday.sql`。

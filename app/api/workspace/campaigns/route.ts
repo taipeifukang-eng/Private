@@ -53,7 +53,10 @@ export async function GET(request: Request) {
         requireCapability(ctx, CAMPAIGN_EDIT_CODES);
         const start = p.get("start") || "", end = p.get("end") || "";
         if (!validDate(start) || !validDate(end) || end < start) throw new WorkspaceError(400, "請確認活動日期區間");
-        return respond({ outside: await outsideSchedules(ctx, id, start, end) });
+        // 開幕活動超出期間只提醒、不強制移回（S6），所以不列入。
+        const cur = checked(await ctx.admin.from("campaigns").select("campaign_type").eq("id", id).maybeSingle()) as any;
+        const type = ["promotion", "inventory", "opening"].includes(p.get("type") || "") ? (p.get("type") as string) : cur?.campaign_type;
+        return respond({ outside: type === "opening" ? [] : await outsideSchedules(ctx, id, start, end) });
       }
     }
     const page = Number(p.get("page") || 1);
@@ -64,6 +67,8 @@ export async function GET(request: Request) {
       .slice(0, 100)
       .replace(/[%_\\]/g, "");
     if (q) query = query.ilike("name", `%${q}%`);
+    const typeFilter = p.get("type");
+    if (typeFilter && ["promotion", "inventory", "opening"].includes(typeFilter)) query = query.eq("campaign_type", typeFilter);
     const result = await query
       .order("start_date", { ascending: false })
       .order("id")
@@ -103,7 +108,7 @@ async function deleteCounts(ctx: Ctx, id: string) {
   );
 }
 async function outsideSchedules(ctx: Ctx, id: string, start: string, end: string) {
-  const rows = (checked(await ctx.admin.from("campaign_schedules").select("store_id,activity_date,stores(store_code,store_name)").eq("campaign_id", id)) || []) as any[];
+  const rows = (checked(await ctx.admin.from("campaign_schedules").select("store_id,activity_date,activity_dates,stores(store_code,store_name)").eq("campaign_id", id)) || []) as any[];
   return schedulesOutsideRange(rows, start, end).map((r) => ({
     store_id: r.store_id as string,
     activity_date: String(r.activity_date).slice(0, 10),
@@ -119,7 +124,7 @@ function validate(body: any) {
     !validDate(body.start_date) ||
     !validDate(body.end_date) ||
     body.end_date < body.start_date ||
-    !["promotion", "inventory"].includes(body.campaign_type) ||
+    !["promotion", "inventory", "opening"].includes(body.campaign_type) ||
     typeof body.is_active !== "boolean"
   )
     throw new WorkspaceError(400, "請確認活動名稱、有效日期區間與活動類型");
@@ -208,9 +213,18 @@ export async function PUT(request: Request) {
       throw new WorkspaceError(400, "活動版本不正確，請重新載入");
     // M5 Q4：期間外有排程時，必須明確確認「移回尚未安排」才能儲存，不留隱形資料。
     // 只在開始或結束日實際變動時才檢查；僅改名稱或狀態時，既有的期間外舊排程維持原樣（與舊版一致）。
-    const current = checked(await ctx.admin.from("campaigns").select("start_date,end_date").eq("id", body.id).maybeSingle()) as any;
-    const datesChanged = !current || String(current.start_date).slice(0, 10) !== values.start_date || String(current.end_date).slice(0, 10) !== values.end_date;
-    const outside = datesChanged ? await outsideSchedules(ctx, body.id, values.start_date, values.end_date) : [];
+    const current = checked(await ctx.admin.from("campaigns").select("start_date,end_date,campaign_type").eq("id", body.id).maybeSingle()) as any;
+    // 開幕改成促銷／盤點前，不能還有多天排程（資料庫觸發器也會擋，這裡先給清楚的訊息）。
+    if (current && current.campaign_type === "opening" && values.campaign_type !== "opening") {
+      const multi = checked(await ctx.admin.from("campaign_schedules").select("store_id,activity_dates").eq("campaign_id", body.id)) as any[];
+      const n = (multi || []).filter((r) => (r.activity_dates || []).length > 1).length;
+      if (n) throw new WorkspaceError(409, `此開幕活動有 ${n} 間門市排了多天，只有開幕可以多天，請先把這些門市改成一天再改活動類型。`);
+    }
+    // 只有「開幕改成其他類型」才把類型變更算進來（開幕可超出期間，改類型後要重新檢查）；促銷／盤點互改維持原行為。
+    const typeLeftOpening = !!current && current.campaign_type === "opening" && values.campaign_type !== "opening";
+    const datesChanged = !current || String(current.start_date).slice(0, 10) !== values.start_date || String(current.end_date).slice(0, 10) !== values.end_date || typeLeftOpening;
+    // 開幕活動超出期間仍可存（S6），不強制移回尚未安排。
+    const outside = datesChanged && values.campaign_type !== "opening" ? await outsideSchedules(ctx, body.id, values.start_date, values.end_date) : [];
     if (outside.length && body.moveOutside !== true)
       throw new WorkspaceError(409, `有 ${outside.length} 間門市的排程落在新的活動期間外，請確認後移回尚未安排再儲存。`);
     const record = checked(

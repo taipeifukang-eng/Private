@@ -114,11 +114,11 @@ async function save(): Promise<boolean> {
   outside.value = [];
   if (props.tab.recordId) {
     const was = JSON.parse(baseline.value);
-    if (was.start_date !== form.value.start_date || was.end_date !== form.value.end_date) {
+    if (was.start_date !== form.value.start_date || was.end_date !== form.value.end_date || was.campaign_type !== form.value.campaign_type) {
       props.tab.busy = true;
       error.value = "";
       try {
-        const r = await api(`campaigns?${new URLSearchParams({ id: props.tab.recordId, preview: "outside", start: form.value.start_date, end: form.value.end_date })}`);
+        const r = await api(`campaigns?${new URLSearchParams({ id: props.tab.recordId, preview: "outside", start: form.value.start_date, end: form.value.end_date, type: form.value.campaign_type })}`);
         outside.value = r.outside || [];
       } catch (e) {
         error.value = (e as Error).message;
@@ -269,6 +269,7 @@ function reload() {
           >活動類型<select v-model="form.campaign_type">
             <option value="promotion">促銷（母親節／周年慶等）</option>
             <option value="inventory">盤點活動</option>
+            <option value="opening">開幕活動（可多天）</option>
           </select></label
         ><label
           >啟用狀態<select v-model="form.is_active">

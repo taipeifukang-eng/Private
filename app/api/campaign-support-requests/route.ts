@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { createClient, createAdminClient } from '@/lib/supabase/server';
 import {
   authorizeCampaignStoreWrite,
   CAMPAIGN_PERM,
@@ -85,7 +85,22 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: false, error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ success: true, data: data || [] });
+    // 開幕多天：支援門市的管理者因資料列層級權限看不到請求門市的排程與名稱，這裡（請求列本身已通過上面的範圍檢查）
+    // 用服務端讀取請求門市的活動日期與名稱附上，讓他能選「支援哪幾天」
+    let rows: any[] = data || [];
+    if (campaign.campaign_type === 'opening' && rows.length) {
+      const admin = createAdminClient();
+      const ids = Array.from(new Set(rows.map((r) => r.requesting_store_id)));
+      const [{ data: sched }, { data: st }] = await Promise.all([
+        admin.from('campaign_schedules').select('store_id,activity_date,activity_dates').eq('campaign_id', campaignId).in('store_id', ids),
+        admin.from('stores').select('id,store_code,store_name').in('id', ids),
+      ]);
+      const byStore = new Map<string, string[]>((sched || []).map((x: any) => [x.store_id, ((x.activity_dates && x.activity_dates.length ? x.activity_dates : [x.activity_date]) as string[]).map((d) => String(d).slice(0, 10))]));
+      const storeById = new Map<string, any>((st || []).map((x: any) => [x.id, x]));
+      rows = rows.map((r) => ({ ...r, requesting_store: r.requesting_store || storeById.get(r.requesting_store_id) || null, requesting_store_dates: byStore.get(r.requesting_store_id) || null }));
+    }
+
+    return NextResponse.json({ success: true, data: rows });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }

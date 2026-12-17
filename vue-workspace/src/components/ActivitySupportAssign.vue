@@ -6,6 +6,7 @@ import { computed, onMounted, ref } from "vue";
 import { campaignApi } from "../campaign-api";
 import CampaignStaffSearch from "./CampaignStaffSearch.vue";
 import type { WorkTab } from "../stores";
+import { scheduleDates, supportConflicts, normalizeActivityDates, type SupportAssignment } from "../../../lib/workspace/campaign-rules";
 
 const props = defineProps<{ campaign: any; managedStores: { id: string; store_code: string; store_name: string }[]; schedules: any[]; canAssign: boolean; tab: WorkTab }>();
 const emit = defineEmits<{ changed: [] }>();
@@ -14,8 +15,17 @@ const error = ref("");
 const message = ref("");
 const requests = ref<any[]>([]);
 const assigned = ref<Record<string, any[]>>({});
-const editing = ref<{ req: any; rows: any[]; version: string; baseline: string; requestId: string } | null>(null);
-const dateByStore = computed(() => Object.fromEntries(props.schedules.map((s: any) => [s.store_id, s.activity_date])));
+const editing = ref<{ req: any; rows: any[]; version: string; baseline: string; requestId: string; others: any[] } | null>(null);
+const datesByStore = computed<Record<string, string[]>>(() => {
+  const out: Record<string, string[]> = Object.fromEntries(props.schedules.map((s: any) => [s.store_id, scheduleDates(s)]));
+  // 支援門市的管理者看不到請求門市的排程時，改用請求資料附帶的日期（開幕多天才有）
+  for (const r of requests.value) if (!out[r.requesting_store_id]?.length && Array.isArray(r.requesting_store_dates)) out[r.requesting_store_id] = normalizeActivityDates(r.requesting_store_dates);
+  return out;
+});
+const dateByStore = computed(() => Object.fromEntries(Object.entries(datesByStore.value).map(([id, d]) => [id, d.join("、")])));
+// 開幕多天：每位支援人員要選支援哪幾天；單日活動（或只排 1 天）自動等於那一天，不顯示選項。
+const multiDay = (storeId: string) => props.campaign.campaign_type === "opening" && (datesByStore.value[storeId] || []).length > 1;
+const supportText = (s: any, storeId: string) => (multiDay(storeId) && s.support_dates?.length ? " · 支援日：" + s.support_dates.map((d: string) => String(d).slice(5, 10)).join("、") : "");
 const storeById = computed(() => Object.fromEntries(props.managedStores.map((s) => [s.id, s])));
 
 async function load() {
@@ -27,7 +37,7 @@ async function load() {
     );
     const all: any[] = [];
     results.forEach((r, i) => all.push(...(r.data || []).map((x: any) => ({ ...x, _supporting: props.managedStores[i] }))));
-    all.sort((a, b) => (dateByStore.value[a.requesting_store_id] || "").localeCompare(dateByStore.value[b.requesting_store_id] || ""));
+    all.sort((a, b) => (datesByStore.value[a.requesting_store_id]?.[0] || "").localeCompare(datesByStore.value[b.requesting_store_id]?.[0] || ""));
     requests.value = all;
     const staff = await Promise.all(all.map((r) => campaignApi("supportStaff", { campaign_id: props.campaign.id, support_request_id: r.id })));
     assigned.value = Object.fromEntries(all.map((r, i) => [r.id, staff[i].data || []]));
@@ -44,8 +54,14 @@ async function start(req: any) {
   message.value = "";
   try {
     const r = await campaignApi("supportStaff", { campaign_id: props.campaign.id, support_request_id: req.id });
-    const rows = (r.data || []).map((x: any) => ({ employee_code: x.employee_code, employee_name: x.employee_name, position: x.position || "" }));
-    editing.value = { req, rows, version: r.version, baseline: JSON.stringify(rows), requestId: crypto.randomUUID() };
+    const all = datesByStore.value[req.requesting_store_id] || [];
+    const rows = (r.data || []).map((x: any) => ({ employee_code: x.employee_code, employee_name: x.employee_name, position: x.position || "", support_dates: x.support_dates?.length ? normalizeActivityDates(x.support_dates) : all.slice() }));
+    // 取得本活動其他支援需求已有的指派，用來即時提醒同人同日衝突（伺服器與資料庫仍是最後把關）
+    let others: any[] = [];
+    if (props.campaign.campaign_type === "opening") {
+      try { others = ((await campaignApi("supportStaff", { campaign_id: props.campaign.id })).data || []).filter((x: any) => x.support_request_id !== req.id); } catch { others = []; }
+    }
+    editing.value = { req, rows, version: r.version, baseline: JSON.stringify(rows), requestId: crypto.randomUUID(), others };
     props.tab.dirty = false;
   } catch (e) {
     error.value = (e as Error).message;
@@ -60,9 +76,23 @@ function touch() {
 function add(p: any) {
   const e = editing.value;
   if (!e || e.rows.some((x) => x.employee_code === p.employee_code)) return;
-  e.rows.push({ employee_code: p.employee_code, employee_name: p.employee_name, position: p.position || p.current_position || "" });
+  e.rows.push({ employee_code: p.employee_code, employee_name: p.employee_name, position: p.position || p.current_position || "", support_dates: (datesByStore.value[e.req.requesting_store_id] || []).slice() });
   touch();
 }
+function toggleDay(row: any, d: string) {
+  const has = row.support_dates.includes(d);
+  row.support_dates = has ? row.support_dates.filter((x: string) => x !== d) : normalizeActivityDates([...row.support_dates, d]);
+  touch();
+}
+const emptyDays = computed(() => !!editing.value && multiDay(editing.value.req.requesting_store_id) && editing.value.rows.some((r) => !r.support_dates?.length));
+const conflicts = computed(() => {
+  const e = editing.value;
+  if (!e || props.campaign.campaign_type !== "opening") return [];
+  const store = e.req.requesting_store_id;
+  const mine: SupportAssignment[] = e.rows.map((r) => ({ employee_code: r.employee_code, employee_name: r.employee_name, requesting_store_id: store, dates: r.support_dates || [] }));
+  const theirs: SupportAssignment[] = e.others.filter((x) => Array.isArray(x.support_dates)).map((x) => ({ employee_code: x.employee_code, employee_name: x.employee_name, requesting_store_id: x.requesting_store_id, dates: x.support_dates.map((d: string) => String(d).slice(0, 10)) }));
+  return supportConflicts(mine, theirs);
+});
 function remove(i: number) {
   const e = editing.value;
   if (!e) return;
@@ -76,10 +106,11 @@ function cancel() {
 async function save() {
   const e = editing.value;
   if (!e || props.tab.busy) return;
+  if (emptyDays.value) { error.value = "每位支援人員至少要選 1 天支援日"; return; }
   props.tab.busy = true;
   error.value = "";
   try {
-    await campaignApi("supportStaff", {}, "PUT", { campaign_id: props.campaign.id, scope: e.req.id, rows: e.rows, version: e.version, requestId: e.requestId });
+    await campaignApi("supportStaff", {}, "PUT", { campaign_id: props.campaign.id, scope: e.req.id, rows: multiDay(e.req.requesting_store_id) ? e.rows : e.rows.map(({ support_dates: _d, ...rest }) => rest), version: e.version, requestId: e.requestId });
     editing.value = null;
     props.tab.dirty = false;
     message.value = "已儲存支援指派";
@@ -112,7 +143,7 @@ async function save() {
               <td>{{ (storeById[r.supporting_store_id] || r._supporting)?.store_code }} {{ (storeById[r.supporting_store_id] || r._supporting)?.store_name }}</td>
               <td>{{ r.requested_count }}</td>
               <td>
-                <span v-for="s in assigned[r.id] || []" :key="s.id || s.employee_code" class="staff">{{ s.employee_code }} {{ s.employee_name }} {{ s.position }}</span>
+                <span v-for="s in assigned[r.id] || []" :key="s.id || s.employee_code" class="staff">{{ s.employee_code }} {{ s.employee_name }} {{ s.position }}{{ supportText(s, r.requesting_store_id) }}</span>
                 <span v-if="!(assigned[r.id] || []).length">尚未指派</span>
               </td>
               <td>{{ r.notes || "—" }}</td>
@@ -130,9 +161,16 @@ async function save() {
       <ul>
         <li v-for="(p, i) in editing.rows" :key="p.employee_code" data-testid="assigned-row">
           {{ p.employee_code }} {{ p.employee_name }} {{ p.position }}
+          <span v-if="multiDay(editing.req.requesting_store_id)" class="days" data-testid="support-days">
+            支援日：
+            <label v-for="d in datesByStore[editing.req.requesting_store_id]" :key="d" class="day-check"><input type="checkbox" :checked="p.support_dates.includes(d)" :disabled="tab.busy" @change="toggleDay(p, d)" />{{ d.slice(5) }}</label>
+          </span>
           <button :disabled="tab.busy" @click="remove(i)">移除</button>
         </li>
       </ul>
+      <p v-if="emptyDays" role="alert" class="notice error">每位支援人員至少要選 1 天支援日。</p>
+      <p v-for="c in conflicts" :key="c.employee_code + c.date" role="alert" class="notice error" data-testid="support-conflict">{{ c.employee_code }} {{ c.employee_name }} 在 {{ c.date }} 已支援其他門市，同一人同一天不能支援兩間門市。</p>
+      <p v-if="campaign.campaign_type === 'opening'" class="hint">即時提醒只比對您看得到的其他指派，最終以儲存時的檢查為準。</p>
       <p v-if="!editing.rows.length">尚未選擇任何人員（儲存後會清空此請求的指派）。</p>
       <div class="dialog-actions">
         <button :disabled="tab.busy" @click="cancel">取消</button>
@@ -143,7 +181,7 @@ async function save() {
 </template>
 
 <style scoped>
-.staff{display:block}
+.staff{display:block}.days{display:inline-flex;flex-wrap:wrap;gap:8px;margin:0 8px}.day-check{display:inline-flex;align-items:center;gap:4px}
 .editor{border-top:1px solid var(--line,#d9ddd2);margin-top:20px;padding-top:12px}
 td button{margin:3px}
 </style>

@@ -49,7 +49,8 @@ async function load() {
 onMounted(load);
 
 const years = computed(() => availableYears(rows.value));
-const shown = computed(() => rows.value.filter((c) => campaignInYear(c, year.value)));
+const typeFilter = ref('');
+const shown = computed(() => rows.value.filter((c) => campaignInYear(c, year.value) && (!typeFilter.value || c.campaign_type === typeFilter.value)));
 const title = computed(() => viewerTitle(flags.value.supervisor, flags.value.storeManager));
 const phaseOf = (c: any) => campaignPhase(c, today.value);
 const statusOf = (c: any) => viewStatusLabel(c, today.value);
@@ -83,7 +84,7 @@ const open = (c: any) => work.open("activity-view-detail", "", c.id);
         <span class="muted">年度篩選：</span>
         <button :aria-pressed="year === 'all'" data-testid="year-all" @click="year = 'all'">全部</button>
         <button v-for="y in years" :key="y" :aria-pressed="year === y" :data-testid="'year-' + y" @click="year = y">{{ y }} 年</button>
-      </div>
+      <label class="type-filter">類型<select v-model="typeFilter" aria-label="活動類型篩選"><option value="">全部</option><option value="promotion">促銷</option><option value="inventory">盤點</option><option value="opening">開幕</option></select></label></div>
 
       <div v-if="!shown.length" class="empty" data-testid="activity-view-empty">
         <h2>{{ emptyYearText(year) }}</h2>

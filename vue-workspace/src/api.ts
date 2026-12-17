@@ -57,7 +57,7 @@ export type Campaign = {
   name: string;
   start_date: string;
   end_date: string;
-  campaign_type: "promotion" | "inventory";
+  campaign_type: "promotion" | "inventory" | "opening";
   is_active: boolean;
   workspace_version: number;
   updated_at: string;

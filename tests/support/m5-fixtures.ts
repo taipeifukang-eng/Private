@@ -52,7 +52,7 @@ export type SeedCampaign = {
   tag: string;
   start: string;
   end: string;
-  type?: 'promotion' | 'inventory';
+  type?: 'promotion' | 'inventory' | 'opening';
   active?: boolean;
   publish?: { sup?: boolean; sm?: boolean; inv?: boolean };
 };
@@ -86,6 +86,19 @@ export async function scheduleRows(campaignId: string): Promise<Record<string, s
   for (const [code, v] of Object.entries(s)) byId[v.id] = code;
   const rows = must(await adminDb().from('campaign_schedules').select('store_id,activity_date').eq('campaign_id', campaignId), '讀取排程') as any[];
   return Object.fromEntries(rows.map((r) => [byId[r.store_id] || r.store_id, String(r.activity_date).slice(0, 10)]));
+}
+/** 開幕多天排程夾具：[門市代碼, 日期清單]；activity_date 取最早日。 */
+export async function seedOpeningSchedules(campaignId: string, rows: [string, string[]][]) {
+  const s = await stores();
+  must(await adminDb().from('campaign_schedules').insert(rows.map(([code, dates]) => ({ campaign_id: campaignId, store_id: s[code].id, activity_date: [...dates].sort()[0], activity_dates: [...dates].sort() }))), '開幕排程');
+}
+/** 讀回 {門市代碼: 日期清單}。 */
+export async function scheduleDateLists(campaignId: string): Promise<Record<string, string[]>> {
+  const s = await stores();
+  const byId: Record<string, string> = {};
+  for (const [code, v] of Object.entries(s)) byId[v.id] = code;
+  const rows = must(await adminDb().from('campaign_schedules').select('store_id,activity_dates').eq('campaign_id', campaignId), '讀取排程日期清單') as any[];
+  return Object.fromEntries(rows.map((r) => [byId[r.store_id] || r.store_id, (r.activity_dates || []).map((d: string) => String(d).slice(0, 10))]));
 }
 /** 給刪除筆數測試用：每張子表各放固定筆數。 */
 export async function seedChildren(campaignId: string) {
@@ -212,6 +225,8 @@ export const M5_SCENARIOS: Record<string, M5Scenario> = {
   w20_mgr_support: { desc: '店長（VW001）：檢視自己的＋支援指派', perms: [P.viewOwn, P.supportAssign], profileRole: 'member', appts: [['VW001', 'store_manager']] },
   w20_mgr_overview: { desc: '店長（VW001）：檢視自己的＋人力查看', perms: [P.viewOwn, P.overview], profileRole: 'member', appts: [['VW001', 'store_manager']] },
   w20_mgr_full: { desc: '店長（VW001）：檢視自己的＋支援指派＋人力查看＋門市細節編輯', perms: [P.viewOwn, P.supportAssign, P.overview, P.storeDetail], profileRole: 'member', appts: [['VW001', 'store_manager']] },
+  // 開幕多天排程 e2e：ZT01 店長，只有檢視自己的（確認多天日期在活動檢視可見）。
+  opening_mgr_zt01: { desc: '店長（ZT01）：只有檢視自己的', perms: [P.viewOwn], profileRole: 'member', appts: [['ZT01', 'store_manager']] },
   w20_sup_full: { desc: '督導（ZT01）：檢視自己的＋支援指派＋人力查看＋門市細節編輯', perms: [P.viewOwn, P.supportAssign, P.overview, P.storeDetail], profileRole: 'member', appts: [['ZT01', 'supervisor']] },
   // W21（Q9）：部門管理頁進入條件與資料讀取的權限組合。appts 為空陣列（不需要門市任命）。
   org_view: { desc: '只有公司組織檢視', perms: ['organization.organization.view'], profileRole: 'member', appts: [] },
