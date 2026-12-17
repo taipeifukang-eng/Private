@@ -1,6 +1,6 @@
 # 補丁 161：開幕活動多天排程（2026-12-16）
 
-規格：使用者問卷 a4783858（S1～S11）。**正式區未套用，等使用者確認後才套。** DEV 已套用並驗證（`supabase/workspace-dev/20261216100000_campaign_opening_multiday.sql`，`node scripts/apply-workspace-campaign-opening-dev.cjs`，加 `--rollback` 還原）。
+規格：使用者問卷 a4783858（S1～S11）。**2026-12-17 已套用到正式區（agent 執行，使用者同意）：precheck 4 項全 true，套用成功，verify 13 項全 true；套用前正式區 6 個活動（促銷 4、盤點 2）、176 筆排程、214 位支援人員已回填。** DEV 已套用並驗證（`supabase/workspace-dev/20261216100000_campaign_opening_multiday.sql`，`node scripts/apply-workspace-campaign-opening-dev.cjs`，加 `--rollback` 還原）。
 
 ## 這個補丁做什麼
 

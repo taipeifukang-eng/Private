@@ -1,4 +1,4 @@
--- M9 正式區補丁 161：開幕活動多天排程（2026-12-16 使用者問卷 a4783858，規格 S1～S11）【正式區未套用，等使用者確認】
+-- M9 正式區補丁 161：開幕活動多天排程（2026-12-16 使用者問卷 a4783858，規格 S1～S11）【2026-12-17 已套用正式區】
 -- 白話：
 --   (1) campaigns.campaign_type 的 CHECK 加 'opening'（以定義查找原 CHECK，不寫死名稱）。
 --   (2) campaign_schedules 加 activity_dates date[]（1～7 天，activity_date 永遠等於最早日；UNIQUE(campaign_id, store_id) 不變），全部回填成 ARRAY[activity_date]。
