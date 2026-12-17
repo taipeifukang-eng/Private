@@ -204,7 +204,7 @@ describe('畫面', () => {
     expect(emp).toMatch(/api\('employee-health\?summary=1'\)/);
     expect(emp).toMatch(/healthOn\.value=true/);
     expect(emp).toMatch(/st===401\|\|st===403/);
-    expect(emp).toMatch(/<div v-if="healthOn" class="view-tabs"/);
+    expect(emp).toMatch(/<div v-if="healthOn(\|\|previewOn)?" class="view-tabs"/);
   });
   it('全門市初始化彈窗：摘要回 200 才顯示「員工主檔健檢還有 N 項」與開啟按鈕', () => {
     const m = read('vue-workspace/src/pages/Monthly.vue');

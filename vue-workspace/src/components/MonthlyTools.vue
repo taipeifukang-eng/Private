@@ -25,7 +25,7 @@ const rxText = (key:string)=>rx.value?.[key]?.text ?? '暫無資料';
 const rxLegacy = (key:string)=>!!rx.value?.[key]?.legacy;
 const file1 = ref<File>(), file2 = ref<File>(), importResult = ref<any>(null);
 let requestId = '', baseline = '', context = {store:'',month:''}, searchSequence = 0, openSequence = 0;
-const titles:Record<string,string> = { support:'上個月單品獎金',transport:'交通費用',talent:'育才獎金',spring:'春節出勤獎金',meal:'誤餐費登記',stats:'門市每月統計資料',supportHours:'本月門市支援時數',manual:'手動新增員工',activity:'活動檢視',bonuses:'每月人員各式獎金明細',performance:'該月業績狀況',importPerformance:'匯入業績資料',importStats:'匯入門市統計' };
+const titles:Record<string,string> = { support:'上個月單品獎金',transport:'交通費用',talent:'育才獎金',spring:'春節出勤獎金',meal:'誤餐費登記',preview:'本月獎金／津貼填寫預覽',stats:'門市每月統計資料',supportHours:'本月門市支援時數',manual:'手動新增員工',activity:'活動檢視',bonuses:'每月人員各式獎金明細',performance:'該月業績狀況',importPerformance:'匯入業績資料',importStats:'匯入門市統計' };
 const fields:Record<string,[string,string,string][]> = {
  support:[['bonus_amount','單品獎金','number']], transport:[['monthly_transport_expense','交通費','number'],['transport_expense_notes','原因','text']],
  talent:[['cultivation_bonus','育才獎金','number'],['cultivation_target','育才對象','text']], spring:[['attendance_date','出勤日期','date'],['category','對象分類','category'],['bonus_amount','出勤獎金','number']],
@@ -75,10 +75,22 @@ async function open(kind:string) {
  mode.value=kind; activityDetail.value=null; activityYear.value=context.month.slice(0,4); ready.value=false; dialogError.value=''; dialogLoading.value=true; query.value=''; candidates.value=[]; selectedIndex.value=-1; importResult.value=null; file1.value=undefined; file2.value=undefined;
  entries.value=[]; form.value={}; readRows.value=[];
  try {
-  if(fields[kind]) {
+  if(kind==='preview') {
+   // 填寫預覽：把五種獎金／津貼的已儲存內容併成一張人員別表格；只讀各項既有的 allowance 資料，不依賴名冊是否已初始化（交通費除外）。
+   const kinds=Object.keys(fields).filter(k=>caps.value[k]);
+   const results=await Promise.all(kinds.map(k=>read('allowance',{kind:k}))); if(sequence!==openSequence)return;
+   previewData.value=Object.fromEntries(kinds.map((k,i)=>[k,results[i].records || []]));
+   // 暫存的交通費（名冊未建或找不到對應名冊的人）一併列入預覽；名冊已建且有暫存＝未對應。
+   const ti=kinds.indexOf('transport'); previewPendingTransport.value=ti>=0?(results[ti].pending||[]).map((x:any)=>({...x,unmapped:results[ti].rosterExists!==false})):[];
+  } else if(fields[kind]) {
    const r=await read('allowance',{kind}); if(sequence!==openSequence)return; expected.value=r.expected; entries.value=r.records.map((x:any)=>({...x}));
    // 2026-12-01 照舊版交通費視窗：只列有填金額的人，用「新增一列」從本月名冊挑人；存檔時把整份名冊送回（移除的人歸零）。
-   if(kind==='transport'){ transportRoster.value=entries.value.map(r=>({...r})); entries.value=entries.value.filter(r=>Number(r.monthly_transport_expense)>0).map(r=>({...r,monthly_transport_expense:Number(r.monthly_transport_expense)||0,transport_expense_notes:r.transport_expense_notes || ''})); }
+   // 2026-12-17 名單還沒建（本店本月沒有名冊列）：交通費改存「暫存」，依員編新增，名冊初始化時自動帶入；名冊已建但暫存裡有找不到對應名冊的人，列在下方提醒。
+   if(kind==='transport'){ pendingMode.value=r.rosterExists===false; unmapped.value=(r.pending||[]).map((x:any)=>({...x}));
+    if(pendingMode.value){ expected.value=(r.pending||[]).map((x:any)=>({...x})); entries.value=(r.pending||[]).map((x:any)=>({...x,monthly_transport_expense:Number(x.monthly_transport_expense)||0,transport_expense_notes:x.transport_expense_notes||''})); unmapped.value=[]; transportRoster.value=[]; }
+    else { unmappedExpected.value=unmapped.value.map(x=>({...x})); }
+   }
+   if(kind==='transport'&&!pendingMode.value){ transportRoster.value=entries.value.map(r=>({...r})); entries.value=entries.value.filter(r=>Number(r.monthly_transport_expense)>0).map(r=>({...r,monthly_transport_expense:Number(r.monthly_transport_expense)||0,transport_expense_notes:r.transport_expense_notes || ''})); }
   } else if(kind==='stats'||kind==='supportHours') {
    const r=await read('meta'); if(sequence!==openSequence)return; meta.value=r;
    for(const [key] of kind==='stats'?statsFields:supportFields) form.value[key]=r.stats[key] ?? 0;
@@ -89,7 +101,32 @@ async function open(kind:string) {
  finally { if(sequence===openSequence){baseline=snapshot(); props.tab.dirty=false; dialogLoading.value=false;} }
 }
 function close(force=false) { if(props.tab.busy)return; if(props.tab.dirty&&!force){discard.value=true;return;} ++openSequence; ++searchSequence; mode.value='';discard.value=false;props.tab.dirty=false; }
+// 填寫預覽：員編 → 各項金額。誤餐費金額照匯出規則（藥師 200、非藥師 100）。
+const previewData = ref<Record<string,any[]>>({}), previewPendingTransport = ref<any[]>([]);
+const previewAvailable = computed(()=>Object.keys(fields).some(k=>caps.value[k]));
+const previewRows = computed(()=>{
+ const by=new Map<string,any>(); const row=(code:string,name:string)=>{ if(!by.has(code)) by.set(code,{employee_code:code,employee_name:name,support:0,talent:0,talentTarget:'',spring:0,mealCount:0,meal:0,transport:0,transportNote:''}); const r=by.get(code); if(!r.employee_name&&name) r.employee_name=name; return r; };
+ for(const x of previewData.value.support||[]) row(x.employee_code,x.employee_name).support+=Number(x.bonus_amount)||0;
+ for(const x of previewData.value.talent||[]){ const r=row(x.employee_code,x.employee_name); r.talent+=Number(x.cultivation_bonus)||0; if(x.cultivation_target) r.talentTarget=r.talentTarget?r.talentTarget+'、'+x.cultivation_target:x.cultivation_target; }
+ for(const x of previewData.value.spring||[]) row(x.employee_code,x.employee_name).spring+=Number(x.bonus_amount)||0;
+ for(const x of previewData.value.meal||[]){ const r=row(x.employee_code,x.employee_name); r.mealCount+=1; r.meal+=x.employee_type==='藥師'?200:100; }
+ for(const x of previewData.value.transport||[]){ if(Number(x.monthly_transport_expense)>0){ const r=row(x.employee_code,x.employee_name); r.transport+=Number(x.monthly_transport_expense)||0; r.transportNote=x.transport_expense_notes||''; } }
+ for(const x of previewPendingTransport.value){ if(Number(x.monthly_transport_expense)>0){ const r=row(x.employee_code,x.employee_name); r.transport+=Number(x.monthly_transport_expense)||0; r.transportNote=x.transport_expense_notes||''; r.transportPending=x.unmapped?'未對應名冊':'待併入名冊'; } }
+ return [...by.values()].map(r=>({...r,total:r.support+r.talent+r.spring+r.meal+r.transport})).filter(r=>r.total>0||r.mealCount>0).sort((a,b)=>a.employee_code.localeCompare(b.employee_code));
+});
+const previewTotal = computed(()=>previewRows.value.reduce((n,r)=>n+r.total,0));
 const transportRoster = ref<any[]>([]);
+// 交通費暫存：pendingMode＝本店本月沒有名冊列，視窗直接編輯暫存；unmapped＝名冊已建但仍未併入的暫存（找不到對應的人）。
+const pendingMode = ref(false), unmapped = ref<any[]>([]), unmappedExpected = ref<any[]>([]);
+async function removeUnmapped(code:string){
+ if(props.tab.busy)return; props.tab.busy=true; dialogError.value='';
+ try {
+  const keep=unmapped.value.filter(x=>x.employee_code!==code).map(x=>({employee_code:x.employee_code,employee_name:x.employee_name,monthly_transport_expense:Number(x.monthly_transport_expense)||0,transport_expense_notes:x.transport_expense_notes||''}));
+  await api('monthly/tools',{method:'POST',body:JSON.stringify({...context,op:'transportPending',records:keep,expected:unmappedExpected.value})});
+  unmapped.value=unmapped.value.filter(x=>x.employee_code!==code); unmappedExpected.value=unmapped.value.map(x=>({...x}));
+ } catch(e){ dialogError.value=(e as Error).message; }
+ finally { props.tab.busy=false; }
+}
 const transportChoices = (current:string)=>transportRoster.value.filter(r=>r.employee_code===current || !entries.value.some(e=>e.employee_code===r.employee_code));
 function pickTransport(r:any){ const hit=transportRoster.value.find(x=>x.employee_code===r.employee_code); r.employee_name=hit?.employee_name || ''; }
 function transportRecords(){
@@ -124,8 +161,8 @@ async function save() {
  if(!writable.value||dialogLoading.value||!ready.value)return false;
  props.tab.busy=true; dialogError.value='';
  try {
-  const body:any={...context,op:fields[mode.value]?'allowance':mode.value};
-  if(fields[mode.value]){ if(mode.value==='transport'&&entries.value.some(e=>!e.employee_code)) throw Error('請為每一列選擇人員，或移除空白列'); body.kind=mode.value;body.records=mode.value==='transport'?transportRecords():entries.value;body.expected=expected.value;}
+  const body:any={...context,op:fields[mode.value]?(mode.value==='transport'&&pendingMode.value?'transportPending':'allowance'):mode.value};
+  if(fields[mode.value]){ if(mode.value==='transport'&&entries.value.some(e=>!e.employee_code)) throw Error('請為每一列選擇人員，或移除空白列'); if(!(mode.value==='transport'&&pendingMode.value))body.kind=mode.value;body.records=mode.value==='transport'&&!pendingMode.value?transportRecords():entries.value;body.expected=expected.value;}
   else if(mode.value==='manual'){const id=checkEmployeeId(form.value.employee_code);if(!id.ok)throw Error(id.message);if(!manualReasonIssue.value.ok)throw Error(manualReasonIssue.value.message);if(!manualDateIssue.value.ok)throw Error(manualDateIssue.value.message);form.value.employee_code=id.code;form.value.employment_type=employmentTypeForEmployeeId(id.code);body.employee=form.value;body.requestId=requestId;}
   else {body.updates=form.value;body.version=meta.value.version;}
   await api('monthly/tools',{method:'POST',body:JSON.stringify(body)});
@@ -192,6 +229,7 @@ async function activity(r:any){const sequence=++openSequence;dialogLoading.value
 <button v-if="caps.editStats && !locked" :disabled="disabled||locked||loading" @click="open('stats')">編輯統計</button><button v-if="caps.editSupport && !locked" :disabled="disabled||locked||loading" @click="open('supportHours')">編輯支援時數</button>
   <button v-if="caps.manual && !locked" :disabled="disabled||locked||loading" @click="open('manual')">手動新增員工</button>
   <template v-for="kind in Object.keys(fields)" :key="kind"><button v-if="caps[kind] && !locked" :disabled="disabled||loading" @click="open(kind)">{{titles[kind]}}</button></template>
+  <button v-if="previewAvailable" :disabled="disabled||loading" data-testid="open-allowance-preview" @click="open('preview')">預覽填寫結果</button>
   <button v-if="caps.bonusDetails" :disabled="disabled||loading" @click="open('bonuses')">每月人員各式獎金明細</button>
   <button v-if="caps.performance" :disabled="disabled||loading" @click="open('performance')">該月業績狀況</button>
   <button v-if="caps.pdf" :disabled="disabled||loading||tab.busy" @click="excel">匯出 Excel</button>
@@ -211,7 +249,7 @@ async function activity(r:any){const sequence=++openSequence;dialogLoading.value
      <template v-if="fields[mode]">
       <p v-if="mode==='support'" class="muted">此處登記額外單品獎金；人員原有的上月單品獎金仍保留，匯出時依舊版規則合併。</p>
       <div class="module-table"><table><thead><tr><th>員編／姓名</th><th v-for="[,label] in fields[mode]">{{label}}</th><th>操作</th></tr></thead><tbody>
-       <tr v-for="(r,index) in entries" :key="index"><td><select v-if="mode==='transport'" v-model="r.employee_code" aria-label="選擇人員" required @change="pickTransport(r)"><option value="">請選擇本月名冊人員</option><option v-for="p in transportChoices(r.employee_code)" :key="p.employee_code" :value="p.employee_code">{{p.employee_code}} {{p.employee_name}}</option></select><template v-else><span>{{r.employee_code}} {{r.employee_name}}</span><button type="button" @click="selectedIndex=index;query='';candidates=[]">{{r.employee_name?'更換人員':'選擇人員'}}</button></template></td>
+       <tr v-for="(r,index) in entries" :key="index"><td><select v-if="mode==='transport'&&!pendingMode" v-model="r.employee_code" aria-label="選擇人員" required @change="pickTransport(r)"><option value="">請選擇本月名冊人員</option><option v-for="p in transportChoices(r.employee_code)" :key="p.employee_code" :value="p.employee_code">{{p.employee_code}} {{p.employee_name}}</option></select><template v-else><span>{{r.employee_code}} {{r.employee_name}}</span><button type="button" @click="selectedIndex=index;query='';candidates=[]">{{r.employee_name?'更換人員':'選擇人員'}}</button></template></td>
         <td v-for="[key,label,type] in fields[mode]" :key="key">
          <select v-if="type==='category'" v-model="r[key]" :aria-label="label" @change="category(r)"><option>藥師</option><option>主管</option><option>專員</option></select>
          <select v-else-if="type==='period'" v-model="r[key]" :aria-label="label" required><option value="">請選擇</option><option>中餐</option><option>晚餐</option><option>晚晚餐</option></select>
@@ -221,10 +259,11 @@ async function activity(r:any){const sequence=++openSequence;dialogLoading.value
         </td><td><button type="button" @click="entries.splice(index,1)">移除此列</button></td></tr>
        <tr v-if="!entries.length"><td :colspan="fields[mode].length+2">尚無紀錄。</td></tr>
       </tbody></table></div>
-      <p v-if="mode==='transport'" class="muted">只列出本月有交通費的人員；按「新增一列」從本月名冊挑人。移除的人員存檔後交通費歸零。</p>
-      <p v-if="mode==='transport'&&!transportRoster.length" class="notice" data-testid="transport-empty-roster">本月名冊還沒有人員，無法新增交通費。請先關閉視窗，在人員狀態頁「初始化本月人員」或「手動新增員工」後再登記。</p>
+      <p v-if="mode==='transport'&&!pendingMode" class="muted">只列出本月有交通費的人員；按「新增一列」從本月名冊挑人。移除的人員存檔後交通費歸零。</p>
+      <p v-if="mode==='transport'&&pendingMode" class="notice" data-testid="transport-pending-mode">本月名冊還沒初始化，這裡填的交通費會先暫存（只限本店人員，依員編對應）；名冊初始化時會自動帶入，不需要再填一次。</p>
       <p v-else-if="mode==='transport'&&!transportChoices('').length" class="muted" data-testid="transport-all-listed">本月名冊的人員都已列出，直接修改上方金額即可。</p>
-      <button type="button" :disabled="mode==='transport'&&!transportChoices('').length" @click="add">{{mode==='transport'?'新增一列':'新增一筆'}}</button>
+      <button type="button" :disabled="mode==='transport'&&!pendingMode&&!transportChoices('').length" @click="add">{{mode==='transport'&&!pendingMode?'新增一列':'新增一筆'}}</button>
+      <div v-if="mode==='transport'&&!pendingMode&&unmapped.length" class="notice" data-testid="transport-unmapped"><strong>未對應名冊的暫存交通費（{{unmapped.length}} 筆）</strong>：下列人員先前在名冊建立前填過交通費，但初始化後不在本月名冊上，所以沒有帶入。可到「手動新增員工」把人加進名冊（會自動帶入），或移除。<ul><li v-for="u in unmapped" :key="u.employee_code">{{u.employee_code}} {{u.employee_name}}　{{fmt(u.monthly_transport_expense)}} 元　{{u.transport_expense_notes}}　<button type="button" :disabled="tab.busy||locked" @click="removeUnmapped(u.employee_code)">移除</button></li></ul></div>
      </template>
      <div v-else-if="mode==='stats'||mode==='supportHours'" class="monthly-form-grid"><label v-for="[key,label] in mode==='stats'?statsFields:supportFields">{{label}}<input type="number" min="0" step="any" v-model.number="form[key]" required /></label></div>
      <div v-else-if="mode==='manual'" class="monthly-form-grid">
@@ -242,6 +281,18 @@ async function activity(r:any){const sequence=++openSequence;dialogLoading.value
     </fieldset>
     <div class="dialog-actions"><button type="button" @click="close()" :disabled="tab.busy">關閉</button><button v-if="!locked" class="primary" type="submit" :disabled="tab.busy||!ready">{{tab.busy?'儲存中…':'儲存'}}</button></div>
    </form>
+   <template v-if="mode==='preview'&&!dialogLoading">
+    <template v-if="!dialogError">
+    <p class="notice" v-if="!rows.length" data-testid="preview-uninit">本月人員名冊尚未初始化。單品獎金、育才、春節、誤餐費可以先填，資料會依員編先存著，名冊初始化後直接生效；交通費也可以先填，會暫存起來，名冊初始化時自動帶入。</p>
+    <p class="muted">以下為本店已儲存的內容（不含他店支援填寫的部分）；各欄位請用上方對應按鈕修改。</p>
+    <div class="module-table"><table data-testid="allowance-preview"><thead><tr><th>員編</th><th>姓名</th><th>上月單品獎金</th><th>育才獎金</th><th>春節出勤獎金</th><th>誤餐費</th><th>交通費</th><th>合計</th></tr></thead><tbody>
+     <tr v-for="r in previewRows" :key="r.employee_code"><td>{{r.employee_code}}</td><td>{{r.employee_name}}</td><td>{{fmt(r.support)}}</td><td>{{fmt(r.talent)}}<small v-if="r.talentTarget" class="muted"> {{r.talentTarget}}</small></td><td>{{fmt(r.spring)}}</td><td>{{fmt(r.meal)}}<small v-if="r.mealCount" class="muted"> {{r.mealCount}} 次</small></td><td>{{fmt(r.transport)}}<small v-if="r.transportNote" class="muted"> {{r.transportNote}}</small><small v-if="r.transportPending" class="muted" :data-testid="'preview-transport-pending'"> （{{r.transportPending}}）</small></td><td><strong>{{fmt(r.total)}}</strong></td></tr>
+     <tr v-if="previewRows.length"><td colspan="7">合計</td><td><strong data-testid="preview-total">{{fmt(previewTotal)}}</strong></td></tr>
+    </tbody></table></div>
+    <p v-if="!previewRows.length" data-testid="preview-empty">本月尚未填寫任何獎金或津貼。</p>
+    </template>
+    <div class="dialog-actions"><button @click="close()">關閉</button></div>
+   </template>
    <template v-if="mode.startsWith('import')">
     <p class="notice">匯入月份：{{context.month}}。依檔案中的門市與員編更新該月份資料，範圍包含檔案內所有門市。</p>
     <p v-if="mode==='importStats'" class="muted" data-testid="import-rx-hint">一般箋、慢箋張數與健保總點值改由業績管理處方箋提供，不需在此匯入。</p>

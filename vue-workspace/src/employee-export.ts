@@ -43,3 +43,16 @@ export function healthWorkbook(rows:Array<{item_label:string;employee_code:strin
   ...rows.map(r=>[r.item_label,r.employee_code,r.employee_name,r.store_label,r.detail,r.state,r.reason].map(x=>String(x??''))),
  ],'主檔健檢',[30,14,16,28,70,18,40]);
 }
+
+// 員工管理「名單預覽」：彙總表＋明細表兩張工作表。
+export function rosterPreviewWorkbook(summary:{headers:string[];rows:string[][];widths:number[]},detail:{headers:string[];rows:string[][];widths:number[]}) {
+ const book=XLSX.utils.book_new();
+ for (const [name,part] of [['彙總',summary],['明細',detail]] as const) {
+  const sheet=XLSX.utils.aoa_to_sheet([part.headers,...part.rows.map(r=>r.map(x=>String(x??'')))]);
+  for (const address of Object.keys(sheet)) if (!address.startsWith('!')) {sheet[address].t='s';sheet[address].z='@';delete sheet[address].f;}
+  sheet['!cols']=part.widths.map(wch=>({wch}));
+  sheet['!autofilter']={ref:sheet['!ref']!};
+  XLSX.utils.book_append_sheet(book,sheet,name);
+ }
+ return XLSX.write(book,{type:'array',bookType:'xlsx'});
+}

@@ -776,3 +776,18 @@
 ## 補丁 161：開幕活動多天排程（2026-12-16；2026-12-17 已套用正式區，verify 13 項全 true）
 
 活動類型加「開幕」；`campaign_schedules.activity_dates`（1～7 天，`activity_date` 永遠是最早日）、`campaign_support_staff.support_dates`；觸發器（日期整理、非開幕不得多天、舊版只改 activity_date 時整組平移、支援日修剪與子集檢查、開幕改類型保護）；重寫 `workspace_campaign_replace` 並新增 `workspace_campaign_support_conflicts`（開幕活動逐日同人衝突）。以補丁 40 版函式為底，md5 守衛。檔案：`161_campaign_opening_multiday.md`、`.precheck.readonly.sql`、`.sql`、`.verify.sql`、`.rollback.sql`。先套補丁、再部署程式。DEV 遷移 `supabase/workspace-dev/20261216100000_campaign_opening_multiday.sql`。
+
+## 162、163：員工管理名單預覽（2026-12-17 寫好，DEV 已套用；**正式區未套用，套用要使用者逐次同意**）
+
+規格：`docs/vue-workspace/parity-plan/roster-preview-spec.md`（決定表第 1、2、3、10、17 題）。161 已被開幕活動多天排程占用，所以這組用 162、163；套用順序 162 → 163。
+
+- **162**（權限碼，先套）：`162_roster_preview_permission.sql`／`.rollback.sql`／`.verify.sql`／`.precheck.readonly.sql`；DEV 對應 `supabase/workspace-dev/20261217100000_roster_preview_permission.sql`。新增 `employees.roster_preview`（module `employee`、feature `roster_preview`、action `view`），**不授權給任何角色**，套用後由使用者在權限勾選頁自行勾給指定角色（管理員由 API 判斷自動可看；DEV 只給 admin 測試）。
+- **163**（預覽函式）：`163_roster_preview.sql`／`.rollback.sql`／`.verify.sql`／`.precheck.readonly.sql`；DEV 對應 `supabase/workspace-dev/20261217110000_roster_preview.sql`（函式本文逐字相同，本文 md5 `2ba1c79b20b57940c510ed7d045874e6`）。新增 `workspace_roster_preview_month(uuid,text,uuid,boolean)`：在子交易裡以 `p_dry_run=false` 呼叫正式的 `workspace_roster_init_month`（`p_now` 傳該月次月 1 號 00:00 台北，不受時間限制；`p_chain=true` 時先對全門市跑上個月），抄出名單、上月名單、異動後丟 `RP001` 例外整筆復原，不留任何資料。**不修改 `workspace_roster_init_month`**；只授權 `service_role`。
+- 前置檢查：163 會確認 `workspace_roster_init_month` 存在且本文（忽略 CR）md5 ＝ 補丁 144 版 `24696fce644e3fac6b30f421343aab78`，不符就中止、不改任何東西。本補丁只新增權限碼與函式、不改既有資料，所以不需要備份表。
+- 提醒：預覽執行期間（幾十秒）異動存檔會稍等（與「預覽初始化」相同的鎖）；同月份有人在初始化時回 `WORKSPACE_BUSY`。
+- 測試：`tests/integration/RP01.roster-preview-db.spec.ts`（7 項）；DEV 套用腳本 `scripts/apply-workspace-roster-preview-dev.cjs`（加 `--rollback` 還原）。
+
+## 164：名單未初始化月份先填交通費（2026-12-17 寫好，DEV 已套用；**正式區未套用，套用要使用者逐次同意**）
+使用者決定：名單還沒初始化的月份（M 月名單 M+1 月 1 號才建），店長也要能先填交通費。新增暫存表 `monthly_transport_pending`（門市＋年月＋員編唯一；RLS 開、無 policy、只有 service_role）、儲存函式 `workspace_save_monthly_transport_pending`（整份取代、版本比對、已確認擋、已送審仍可存、已在名冊的人擋）、`monthly_staff_status` 的 BEFORE／AFTER INSERT 觸發器（名冊列建立時帶入交通費並標記已併入；不改補丁 144 的 `workspace_roster_init_month`；名單預覽函式（163）子交易復原時標記一起復原）。名冊裡沒有的人暫存留著，交通費視窗顯示「未對應名冊」可移除。
+- 檔案：`164_monthly_transport_pending.sql`／`.rollback.sql`／`.verify.sql`／`.precheck.readonly.sql`；DEV 對應 `supabase/workspace-dev/20261217120000_monthly_transport_pending.sql`（本文逐字相同）與 `.rollback.sql`，`node scripts/apply-workspace-monthly-transport-pending-dev.cjs`（加 `--rollback` 還原）。
+- 不依賴 163／162，可獨立套用；套用前跑 precheck，套用後跑 verify（全部應為 true）。
