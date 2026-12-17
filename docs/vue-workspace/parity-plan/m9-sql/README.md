@@ -793,7 +793,7 @@
 - 不依賴 163／162，可獨立套用；套用前跑 precheck，套用後跑 verify（全部應為 true）。
 - **164 修訂（2026-12-17，正式區仍未套用，直接改本檔，未另開 165）**：暫存改為名冊交通費的「最新值」來源。BEFORE INSERT 觸發器不再限定未併入，名冊列被重建（刪掉再補漏、重算）時一律用暫存最新值補回（含 0）；舊的 `workspace_pending_transport_mark` 換成 `workspace_pending_transport_sync`（AFTER INSERT 與 AFTER UPDATE OF 交通費欄位，兩個觸發器 `_sync_ins`／`_sync_upd`）：名冊上改交通費（含改成 0、清空；名冊建立後才第一次填也會建暫存）由資料庫同步寫回暫存並維持已併入；沒有暫存且金額為 0 不建。名單預覽（163）子交易復原，同步一起復原。DEV 已重新套用，verify 多了 `after_update_trigger_ok`、`old_mark_trigger_gone`。另：交通費挑人只列本店人員（`op=employees&scope=store`），API 的本店檢查保留。
 
-## 165：名單預覽改分批執行（2026-12-18 寫好，DEV 已套用；**正式區未套用，要套用請使用者逐次同意**）
+## 165：名單預覽改分批執行（2026-12-18 寫好，DEV 已套用；**2026-12-18 經使用者同意已套用正式區**（precheck：初始化函式仍為 144 版；verify 全 true、fn_md5 f352b3ca…；正式區試跑每批 6 家、各批 ROLLBACK：2026-12 共 11 批最慢 2.7 秒、合計 373 列＝整批結果、0 失敗；2027-01 兩階段 22 批最慢 2.0 秒、370 列、0 失敗））
 
 原因：163 的 `workspace_roster_preview_month` 一次跑完全部門市，正式區 authenticator 的 `statement_timeout` 是 8 秒；2026-12 全門市單月實測 10.1 秒會被中斷（結果本身正確：61 店、373 列），兩個月模式（`p_chain`）全門市要 11～16 秒，而且 61 家裡 57 家出現 `out of shared memory`（兩輪全門市子交易塞在同一筆交易，鎖表空間被用光）。
 
