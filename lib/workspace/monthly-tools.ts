@@ -58,3 +58,34 @@ export function validateAllowance(kind: string, rows: any[], month: string) {
     return out;
   });
 }
+
+/**
+ * 名單未初始化時的暫存交通費（monthly_transport_pending）：驗證欄位。員編轉大寫、金額須為 0～10,000,000 整數、金額大於 0 須填原因、員編不可重複。
+ * 員工是否為本店人員由路由查主檔確認（見 monthlyTransportPending）。
+ */
+export function validateTransportPending(rows: any[]) {
+  if (!Array.isArray(rows) || rows.length > 1500) throw new WorkspaceError(400, '資料筆數不正確');
+  const seen = new Set<string>();
+  return rows.map((r, i) => {
+    const fail = (message: string): never => { throw new WorkspaceError(400, `第 ${i + 1} 列：${message}`); };
+    if (!r || typeof r !== 'object') fail('資料格式不正確');
+    const code = typeof r.employee_code === 'string' ? r.employee_code.trim().toUpperCase() : '';
+    if (!code || code.length > 50) fail('請選擇人員');
+    const amount = r.monthly_transport_expense;
+    if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 0 || amount > 10000000) fail('交通費須為 0 至 10,000,000 的整數');
+    const notes = typeof r.transport_expense_notes === 'string' ? r.transport_expense_notes.trim() : '';
+    if (notes.length > 2000) fail('原因最多 2000 字');
+    if (amount > 0 && !notes) fail('交通費須填寫原因');
+    if (seen.has(code)) fail('員工重複');
+    seen.add(code);
+    return { employee_code: code, employee_name: '', monthly_transport_expense: amount, transport_expense_notes: notes };
+  });
+}
+/** 暫存列轉成與資料庫 expected 比對的形狀。 */
+export function normalizePendingExpected(rows: any[]) {
+  return (Array.isArray(rows) ? rows : []).map((r) => ({
+    employee_code: String(r?.employee_code || '').toUpperCase(),
+    monthly_transport_expense: Number(r?.monthly_transport_expense) || 0,
+    transport_expense_notes: String(r?.transport_expense_notes || ''),
+  }));
+}

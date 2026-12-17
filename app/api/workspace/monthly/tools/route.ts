@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { checked, checkOrigin, failed, respond, uuid, WorkspaceError } from '@/lib/workspace/server';
 import { moduleContext, requireStore, monthValue } from '@/lib/workspace/modules';
 import { buildMonthlyMeta, fetchMonthlyRx } from '@/lib/workspace/monthly-meta';
-import { monthlyTools, toolFor, permit, editableMonth, validateAllowance } from '@/lib/workspace/monthly-tools';
+import { monthlyTools, toolFor, permit, editableMonth, validateAllowance, validateTransportPending, normalizePendingExpected } from '@/lib/workspace/monthly-tools';
 import { getStoreMonthlySummary, exportMonthlyStatusForBonus } from '@/app/store/actions';
 import { POST as pdfData } from '@/app/api/export-single-item-bonus-pdf/route';
 import { GET as bonusDetails } from '@/app/api/monthly-status/bonus-details/route';
@@ -40,7 +40,12 @@ export async function GET(request: Request) {
       const q = (p.get('q') || '').trim().slice(0,60).replace(/[%_,().]/g, '');
       if (!q) return respond({ records: [] });
       // Only a temporary, minimal picker; never expose the personnel master record.
-      const records = checked(await ctx.admin.from('store_employees').select('employee_code,employee_name,position,is_pharmacist').neq('staff_type','hq').or(`employee_code.ilike.%${q}%,employee_name.ilike.%${q}%`).order('employee_code').limit(30));
+      // scope=store（交通費暫存挑人）：只列本店人員（依主檔門市）；手動新增列不含在內。
+      const storeOnly = p.get('scope') === 'store';
+      let recordsQuery = ctx.admin.from('store_employees').select('employee_code,employee_name,position,is_pharmacist').neq('staff_type','hq').or(`employee_code.ilike.%${q}%,employee_name.ilike.%${q}%`);
+      if (storeOnly) recordsQuery = recordsQuery.eq('store_id', store);
+      const records = checked(await recordsQuery.order('employee_code').limit(30));
+      if (storeOnly) return respond({ records: records || [] });
       const manual = checked(await ctx.admin.from('monthly_staff_status').select('employee_code,employee_name,position,is_pharmacist').eq('is_manually_added',true).or(`employee_code.ilike.%${q}%,employee_name.ilike.%${q}%`).limit(30)) || [];
       // 總部人員（staff_type='hq'）不進月結手動加人：手動列若員編屬於總部主檔、且沒有門市主檔列，一併排除。
       const manualCodes = (manual as any[]).map(r => r.employee_code).filter(Boolean);
@@ -52,6 +57,11 @@ export async function GET(request: Request) {
     if (op === 'allowance') {
       const kind = p.get('kind') || '', tool = toolFor(kind); permit(ctx, tool.permission);
       const records = checked(await ctx.admin.from(tool.table).select('*').eq('store_id',store).eq('year_month',month).order('id')) || [];
+      if (kind === 'transport') {
+        // 名單未初始化時交通費存在暫存表；名冊已建但暫存仍未併入的是「未對應」。rosterExists＝本店本月有沒有名冊列。
+        const pending = checked(await ctx.admin.from('monthly_transport_pending').select('employee_code,employee_name,monthly_transport_expense,transport_expense_notes').eq('store_id',store).eq('year_month',month).is('merged_at',null).order('employee_code')) || [];
+        return respond({ records, expected: records, rosterExists: records.length > 0, pending });
+      }
       return respond({ records, expected: records });
     }
     const url = new URL(request.url);
@@ -132,6 +142,26 @@ export async function POST(request: Request) {
       if (!Array.isArray(b.expected)) throw new WorkspaceError(400,'缺少原始版本，請重新載入');
       const result = await ctx.admin.rpc('workspace_save_monthly_allowance', {p_actor:ctx.user.id, p_store:store, p_month:month, p_kind:b.kind, p_rows:records, p_expected:b.expected});
       if (result.error) throw new WorkspaceError(result.error.message.includes('changed') || result.error.message.includes('locked') ? 409 : 400, result.error.message.includes('changed') ? '資料已由其他頁面更新。草稿已保留，請關閉後重新載入核對。' : result.error.message.includes('locked') ? '此月份已送審或確認，無法修改' : '儲存失敗，資料未變更，請確認員工及金額');
+      return respond({ success:true, count:records.length });
+    }
+    if (b.op === 'transportPending') {
+      permit(ctx, monthlyTools.transport.permission);
+      const records = validateTransportPending(b.records);
+      if (!Array.isArray(b.expected)) throw new WorkspaceError(400,'缺少原始版本，請重新載入');
+      // 員編必須存在於人員主檔且屬於本店；姓名一律取主檔，不信任前端。
+      const codes = records.map(r => r.employee_code);
+      const master = codes.length ? (checked(await ctx.admin.from('store_employees').select('employee_code,employee_name').eq('store_id',store).neq('staff_type','hq').in('employee_code',codes)) || []) as { employee_code: string; employee_name: string }[] : [];
+      const names = new Map(master.map(m => [String(m.employee_code).toUpperCase(), m.employee_name || '']));
+      for (const r of records) {
+        if (!names.has(r.employee_code)) throw new WorkspaceError(400, `${r.employee_code} 不在本店人員名單，無法登記交通費`);
+        r.employee_name = names.get(r.employee_code) || '';
+      }
+      const result = await ctx.admin.rpc('workspace_save_monthly_transport_pending', {p_actor:ctx.user.id, p_store:store, p_month:month, p_rows:records, p_expected:normalizePendingExpected(b.expected)});
+      if (result.error) {
+        const m = result.error.message;
+        if (m.includes('on roster')) throw new WorkspaceError(409, '此員工已在本月名冊，請重新開啟視窗，改在名冊上登記交通費');
+        throw new WorkspaceError(m.includes('changed') || m.includes('locked') ? 409 : 400, m.includes('changed') ? '資料已由其他頁面更新。草稿已保留，請關閉後重新載入再核對。' : m.includes('locked') ? '此月份已確認，請先取消確認再修改' : '儲存失敗，請確認內容後再試');
+      }
       return respond({ success:true, count:records.length });
     }
     if (b.op === 'stats' || b.op === 'supportHours') {

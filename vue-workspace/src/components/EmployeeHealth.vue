@@ -6,7 +6,7 @@ import { useWorkspace, type WorkTab } from "../stores";
 import { HEALTH_ITEMS, HEALTH_ITEM_LABELS, FIX_ITEMS, FIX_SKIP_LABELS, nameDiff } from "../../../lib/workspace/employee-health";
 
 // 員工主檔健檢：員工管理頁的「主檔健檢」分頁內容。權限 employees.health_check（沒有權限時 Employees.vue 不會掛載本元件）。
-const props = defineProps<{ tab: WorkTab; employees: any[] }>();
+const props = defineProps<{ tab: WorkTab; employees: any[]; focusCode?: string }>();
 const emit = defineEmits<{ edit: [employee: any]; total: [n: number] }>();
 const work = useWorkspace();
 
@@ -17,6 +17,8 @@ const error = ref("");
 const message = ref("");
 const itemFilter = ref("");
 const storeFilter = ref("");
+// 從名單預覽點小記號過來時，只看這個人的項目（可按「看全部」取消）。
+const focus = ref((props.focusCode || "").trim().toUpperCase());
 const showAcked = ref(false);
 const selected = ref<Set<string>>(new Set());
 const ackRow = ref<any>(null);
@@ -76,6 +78,7 @@ const visible = computed(() =>
     (r) =>
       (!itemFilter.value || r.item === itemFilter.value) &&
       (storeFilter.value === "" || (r.store_code || "") === (storeFilter.value === "__none__" ? "" : storeFilter.value)) &&
+      (!focus.value || String(r.employee_code).toUpperCase() === focus.value) &&
       (showAcked.value || !r.acked),
   ),
 );
@@ -242,6 +245,7 @@ async function download() {
       <label class="check"><input type="checkbox" v-model="showAcked" data-testid="health-show-acked" />顯示已標記不再提醒</label>
       <button type="button" :disabled="loading" @click="load(month)">重新整理</button>
     </div>
+    <p v-if="focus" class="notice" role="status" data-testid="health-focus">只看員編 {{ focus }} 的項目　<button type="button" @click="focus = ''">看全部</button></p>
     <p v-if="message" class="notice" role="status" data-testid="health-message">{{ message }}</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <p v-if="loading" role="status">載入健檢資料…</p>

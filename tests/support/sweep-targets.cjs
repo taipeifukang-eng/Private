@@ -130,6 +130,8 @@ const RESERVED_MONTH_TABLES = [
   'talent_cultivation_bonus',
   'spring_festival_bonus',
   'meal_allowance_records',
+  // 名單未初始化月份先填的交通費暫存（補丁 164）：保留月份 2099-xx、測試門市。
+  'monthly_transport_pending',
   // P01：員工購物 POS 匯入（銷售月份 2099-xx，門市只用 ZT/VW）與藥師月份名冊快照。
   'employee_purchase_sales',
   'pharmacist_monthly_snapshot',

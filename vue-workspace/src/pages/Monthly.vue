@@ -303,6 +303,12 @@ function openHealth() {
   t.payload = { view: "health" };
   initOpen.value = false;
 }
+// 預覽初始化結果旁的「看名單明細」：開員工管理的名單預覽分頁並帶入月份。
+function openRosterPreview(month: string) {
+  const t = work.open("employees");
+  t.payload = { view: "preview", month };
+  initOpen.value = false;
+}
 function openInitAll() {
   initOpen.value = true;
   void loadRuns();
@@ -442,6 +448,7 @@ watch(
       <p v-else class="init-summary">
         共 {{ initResult.summary.stores_total }} 間門市：重算 {{ initResult.summary.recomputed }} 間、本月沒有名單 {{ initResult.summary.no_roster }} 間、失敗 {{ initResult.summary.errors }} 間；更新 {{ initResult.summary.updated }} 列、新增 {{ initResult.summary.created }} 列、移除 {{ initResult.summary.removed }} 列、需重新確認 {{ initResult.summary.recheck }} 項、異動調整 {{ initResult.summary.adjusted }} 項。
       </p>
+      <p v-if="initResult.dry_run && initResultIsInit" class="muted"><button type="button" data-testid="init-all-open-preview" @click="openRosterPreview(initResult.month)">看名單明細</button>（開員工管理的名單預覽，逐店看每個人的名單與差異；需要名單預覽權限）</p>
       <ul v-if="initResult.summary.warnings?.length" class="init-warnings"><li v-for="(w, i) in initResult.summary.warnings" :key="i">{{ w }}</li></ul>
       <TopScrollTable>
         <table class="init-table">
