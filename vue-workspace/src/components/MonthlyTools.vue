@@ -137,7 +137,7 @@ function add() { const r:any={employee_code:'',employee_name:''}; for(const [key
 async function search(index:number) {
  selectedIndex.value=index; const seq=++searchSequence; candidates.value=[];
  if(!query.value.trim())return;
- try {const r=await read('employees',{q:query.value}); if(seq===searchSequence)candidates.value=r.records;}catch(e){dialogError.value=(e as Error).message;}
+ try {const r=await read('employees',mode.value==='transport'?{q:query.value,scope:'store'}:{q:query.value}); if(seq===searchSequence)candidates.value=r.records;}catch(e){dialogError.value=(e as Error).message;}
 }
 // 手動新增：非整月原因（8 種）、異動日期（選了原因就必填）、狀態與原因要對得上（規格第 1 節、R6、X8）。
 const manualRow = computed(()=>({year_month:props.tab.month,employment_type:isValidEmployeeId(form.value?.employee_code)?employmentTypeForEmployeeId(form.value.employee_code):'full_time',monthly_status:form.value?.monthly_status,partial_month_reason:form.value?.partial_month_reason,partial_month_event_date:form.value?.partial_month_event_date,work_days:Number(form.value?.work_days)}));

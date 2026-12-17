@@ -9,7 +9,7 @@ import { adminDb, bc, guardEmptyMonths, purgeBulk, purgeWholeMonths, rowOf, seed
 //   店長（臨時帳號）填交通費＝暫存 → 預覽看到「待併入名冊」→ 管理員初始化名單 → 名冊列帶入交通費 → 找不到對應的人在交通費視窗提醒、可移除。
 // 月份：全門市沒有名單資料的真實過去月份 2026-03（上月）／2026-04（本月）；開始前檢查，不空就中止，測後整月清除。
 const SHOTS = process.env.JOURNEY_SHOT_DIR || '';
-const c = { a: bc(65), ghost: bc(66) };
+const c = { a: bc(65), ghost: bc(66), other: bc(67) };
 let users: Record<string, M7User> = {};
 let teardownUsers: () => Promise<string[]> = async () => [];
 let st: Awaited<ReturnType<typeof ztStores>>;
@@ -30,6 +30,7 @@ test.describe('W01e 暫存交通費劇本', () => {
     await purgeBulk(Object.values(c), [st.ZT01.id]);
     await seedMaster(c.a, 'W01e 甲', st.ZT01.id);
     await seedMaster(c.ghost, 'W01e 不在名單', st.ZT01.id);
+    await seedMaster(c.other, 'W01e 他店人員', st.ZT02.id);
     await seedRows(st.ZT01.id, PREV, [{ code: c.a, employee_name: 'W01e 甲' }]);
     await seedSummary(st.ZT01.id, PREV, 'confirmed', 1, 1);
   });
@@ -80,7 +81,13 @@ test.describe('W01e 暫存交通費劇本', () => {
         await expect(dlg.getByTestId('transport-pending-mode')).toBeVisible();
         await dlg.getByRole('button', { name: '新增一筆' }).click();
         await dlg.getByRole('button', { name: '選擇人員' }).click();
+        // 挑人只列本店：他店人員搜不到
+        await dlg.getByPlaceholder('輸入後顯示暫時候選名單').fill(c.other);
+        await expect(dlg.getByText('尚無搜尋結果')).toBeVisible();
+        await expect(dlg.locator('.monthly-candidates button')).toHaveCount(0);
         await dlg.getByPlaceholder('輸入後顯示暫時候選名單').fill(c.a);
+        await expect(dlg.locator('.monthly-candidates button', { hasText: c.a }).first()).toBeVisible();
+        await shot(page, 'transport-00-挑人只列本店');
         await dlg.locator('.monthly-candidates button', { hasText: c.a }).first().click();
         await dlg.getByRole('spinbutton', { name: '交通費' }).fill('180');
         await dlg.getByRole('textbox', { name: '原因' }).fill('支援分店往返');

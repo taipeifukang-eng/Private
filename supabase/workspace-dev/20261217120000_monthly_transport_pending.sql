@@ -72,38 +72,51 @@ end $function$;
 REVOKE ALL ON FUNCTION public.workspace_save_monthly_transport_pending(uuid,uuid,text,jsonb,jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.workspace_save_monthly_transport_pending(uuid,uuid,text,jsonb,jsonb) TO service_role;
 
--- 3) 併入名單：不改 workspace_roster_init_month。名單列 INSERT 時（初始化、補漏、手動新增都一樣）依門市＋年月＋員編帶入暫存交通費。
---    BEFORE：本列交通費沒填（NULL 或 0）才帶入；AFTER：只有真的寫入的列（ON CONFLICT DO NOTHING 略過的不算）才把暫存標為已併入。
---    名單預覽函式在子交易裡真的跑初始化再丟例外復原，標記一起復原，不留痕。
+-- 3) 暫存是名冊交通費的「最新值」來源（2026-12-17 使用者決定：名冊列被重建時要補回，店長改成 0 也不能被舊值蓋回去）。不改 workspace_roster_init_month。
+--    BEFORE INSERT：名冊列建立時（初始化、補漏、重建、手動新增都一樣），本列沒填（NULL 或 0）就用暫存最新值（含 0 與原因）帶入；本列自己已有金額不覆蓋。已併入或未併入都套用。
+--    AFTER INSERT／AFTER UPDATE OF 交通費欄位：把名冊列的交通費同步寫回暫存（沒有暫存且金額為 0 就不建），並標記已併入、記下名冊列 id。
+--    同步在資料庫觸發器做，所以任何寫入途徑（補登儲存函式、手動新增、其他程式）都一致。名單預覽函式在子交易裡跑初始化再丟例外復原，同步一起復原，不留痕。
 CREATE OR REPLACE FUNCTION public.workspace_pending_transport_apply() RETURNS trigger
  LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp'
 AS $function$
 declare p monthly_transport_pending;
 begin
   if NEW.employee_code is null or coalesce(NEW.monthly_transport_expense,0) <> 0 then return NEW; end if;
-  select * into p from monthly_transport_pending where store_id=NEW.store_id and year_month=NEW.year_month and upper(employee_code)=upper(NEW.employee_code) and merged_at is null;
-  if p.id is not null and p.monthly_transport_expense > 0 then
+  select * into p from monthly_transport_pending where store_id=NEW.store_id and year_month=NEW.year_month and upper(employee_code)=upper(btrim(NEW.employee_code));
+  if p.id is not null then
     NEW.monthly_transport_expense := p.monthly_transport_expense;
     NEW.transport_expense_notes := coalesce(nullif(NEW.transport_expense_notes,''), p.transport_expense_notes);
   end if;
   return NEW;
 end $function$;
 
-CREATE OR REPLACE FUNCTION public.workspace_pending_transport_mark() RETURNS trigger
+CREATE OR REPLACE FUNCTION public.workspace_pending_transport_sync() RETURNS trigger
  LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp'
 AS $function$
+declare code text; amt integer;
 begin
-  if NEW.employee_code is null then return NEW; end if;
-  update monthly_transport_pending set merged_at=now(), merged_status_id=NEW.id, updated_at=now()
-   where store_id=NEW.store_id and year_month=NEW.year_month and upper(employee_code)=upper(NEW.employee_code) and merged_at is null;
+  if NEW.employee_code is null or btrim(NEW.employee_code)='' then return NEW; end if;
+  if TG_OP='UPDATE' and NEW.monthly_transport_expense is not distinct from OLD.monthly_transport_expense and NEW.transport_expense_notes is not distinct from OLD.transport_expense_notes then return NEW; end if;
+  code := upper(btrim(NEW.employee_code)); amt := coalesce(NEW.monthly_transport_expense,0);
+  if amt=0 and not exists(select 1 from monthly_transport_pending where store_id=NEW.store_id and year_month=NEW.year_month and employee_code=code) then return NEW; end if;
+  insert into monthly_transport_pending(store_id,year_month,employee_code,employee_name,monthly_transport_expense,transport_expense_notes,merged_at,merged_status_id)
+  values(NEW.store_id,NEW.year_month,code,coalesce(NEW.employee_name,''),amt,NEW.transport_expense_notes,now(),NEW.id)
+  on conflict (store_id,year_month,employee_code) do update
+    set monthly_transport_expense=excluded.monthly_transport_expense,transport_expense_notes=excluded.transport_expense_notes,employee_name=excluded.employee_name,
+        merged_at=coalesce(monthly_transport_pending.merged_at,now()),merged_status_id=excluded.merged_status_id,updated_at=now();
   return NEW;
 end $function$;
 REVOKE ALL ON FUNCTION public.workspace_pending_transport_apply() FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.workspace_pending_transport_mark() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.workspace_pending_transport_sync() FROM PUBLIC, anon, authenticated;
 
+-- 舊版（只標記已併入）的觸發器與函式移除，改用 sync。
+DROP TRIGGER IF EXISTS workspace_pending_transport_mark ON public.monthly_staff_status;
+DROP FUNCTION IF EXISTS public.workspace_pending_transport_mark();
 DROP TRIGGER IF EXISTS workspace_pending_transport_apply ON public.monthly_staff_status;
 CREATE TRIGGER workspace_pending_transport_apply BEFORE INSERT ON public.monthly_staff_status FOR EACH ROW EXECUTE FUNCTION public.workspace_pending_transport_apply();
-DROP TRIGGER IF EXISTS workspace_pending_transport_mark ON public.monthly_staff_status;
-CREATE TRIGGER workspace_pending_transport_mark AFTER INSERT ON public.monthly_staff_status FOR EACH ROW EXECUTE FUNCTION public.workspace_pending_transport_mark();
+DROP TRIGGER IF EXISTS workspace_pending_transport_sync_ins ON public.monthly_staff_status;
+CREATE TRIGGER workspace_pending_transport_sync_ins AFTER INSERT ON public.monthly_staff_status FOR EACH ROW EXECUTE FUNCTION public.workspace_pending_transport_sync();
+DROP TRIGGER IF EXISTS workspace_pending_transport_sync_upd ON public.monthly_staff_status;
+CREATE TRIGGER workspace_pending_transport_sync_upd AFTER UPDATE OF monthly_transport_expense, transport_expense_notes ON public.monthly_staff_status FOR EACH ROW EXECUTE FUNCTION public.workspace_pending_transport_sync();
 
 COMMIT;

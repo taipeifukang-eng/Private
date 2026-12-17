@@ -68,5 +68,21 @@ describe('暫存交通費（補丁 164）', () => {
     expect(prod).toContain('AFTER INSERT ON public.monthly_staff_status');
     for (const ext of ['rollback', 'verify', 'precheck.readonly']) expect(fs.existsSync(path.join(ROOT, `docs/vue-workspace/parity-plan/m9-sql/164_monthly_transport_pending.${ext}.sql`))).toBe(true);
   });
+  it('164 修訂：暫存是最新值；INSERT 帶入（含已併入）、INSERT／UPDATE 同步寫回；舊 mark 觸發器移除', () => {
+    const prod = read('docs/vue-workspace/parity-plan/m9-sql/164_monthly_transport_pending.sql');
+    expect(prod).toContain('AFTER UPDATE OF monthly_transport_expense, transport_expense_notes ON public.monthly_staff_status');
+    expect(prod).toContain('AFTER INSERT ON public.monthly_staff_status');
+    expect(prod).toContain('DROP TRIGGER IF EXISTS workspace_pending_transport_mark');
+    const applyFn = prod.slice(prod.indexOf('FUNCTION public.workspace_pending_transport_apply()'), prod.indexOf('FUNCTION public.workspace_pending_transport_sync()'));
+    expect(applyFn, '帶入不再限定未併入，重建時才補得回來').not.toContain('merged_at is null');
+    const rb = read('docs/vue-workspace/parity-plan/m9-sql/164_monthly_transport_pending.rollback.sql');
+    for (const n of ['workspace_pending_transport_sync_ins', 'workspace_pending_transport_sync_upd', 'workspace_pending_transport_sync()']) expect(rb).toContain(n);
+  });
+  it('挑人只列本店：前端交通費帶 scope=store；API 加 store_id 篩選；本店檢查保留', () => {
+    expect(tools).toContain("mode.value==='transport'?{q:query.value,scope:'store'}");
+    const route = read('app/api/workspace/monthly/tools/route.ts');
+    expect(route).toContain("p.get('scope') === 'store'");
+    expect(route).toContain("recordsQuery.eq('store_id', store)");
+    expect(route).toContain("不在本店人員名單，無法登記交通費");
+  });
 });
-

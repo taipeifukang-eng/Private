@@ -118,4 +118,72 @@ test.describe('W01d 暫存交通費（資料庫）', () => {
     const rows = await pend();
     expect(rows.every((p) => p.merged_at !== null)).toBe(true);
   });
+
+  // ---- 2026-12-17 使用者決定：暫存是最新值來源，名冊列被重建時補回；名冊上改交通費同步寫回暫存。
+  const dropRow = async (code: string) => {
+    const r = await adminDb().from('monthly_staff_status').delete().eq('store_id', z1.id).eq('year_month', M1).eq('employee_code', code);
+    if (r.error) throw new Error(r.error.message);
+  };
+  const setTransport = async (code: string, amount: number | null, notes: string | null) => {
+    const r = await adminDb().from('monthly_staff_status').update({ monthly_transport_expense: amount, transport_expense_notes: notes }).eq('store_id', z1.id).eq('year_month', M1).eq('employee_code', code);
+    if (r.error) throw new Error(r.error.message);
+  };
+
+  test('名冊列被重建（刪掉再補漏）：交通費從暫存補回', async () => {
+    expect((await save([row(c.keep, 150, '往返')], [])).error).toBeNull();
+    await initOk({ month: M1, store: z1.id, now: NOW_CUR });
+    expect((await rowOf(z1.id, M1, c.keep))!.monthly_transport_expense).toBe(150);
+    await dropRow(c.keep);
+    expect(await rowOf(z1.id, M1, c.keep)).toBeUndefined();
+    await initOk({ month: M1, store: z1.id, now: NOW_CUR });
+    expect(await rowOf(z1.id, M1, c.keep)).toMatchObject({ monthly_transport_expense: 150, transport_expense_notes: '往返' });
+  });
+
+  test('名冊上改成 0（或清空）同步寫回暫存；重建後仍是 0，不被舊值蓋回', async () => {
+    expect((await save([row(c.keep, 150, '往返')], [])).error).toBeNull();
+    await initOk({ month: M1, store: z1.id, now: NOW_CUR });
+    await setTransport(c.keep, 0, '');
+    let p = (await pend()).find((x) => x.employee_code === c.keep)!;
+    expect(p).toMatchObject({ monthly_transport_expense: 0 });
+    expect(p.merged_at).not.toBeNull();
+    await dropRow(c.keep);
+    await initOk({ month: M1, store: z1.id, now: NOW_CUR });
+    expect(Number((await rowOf(z1.id, M1, c.keep))!.monthly_transport_expense || 0)).toBe(0);
+    // 清空（NULL）同樣
+    await setTransport(c.keep, 80, '再填');
+    await setTransport(c.keep, null, null);
+    p = (await pend()).find((x) => x.employee_code === c.keep)!;
+    expect(p.monthly_transport_expense).toBe(0);
+    await dropRow(c.keep);
+    await initOk({ month: M1, store: z1.id, now: NOW_CUR });
+    expect(Number((await rowOf(z1.id, M1, c.keep))!.monthly_transport_expense || 0)).toBe(0);
+  });
+
+  test('名冊建立後才第一次填的交通費（原本沒有暫存）會建暫存，重建後補回；金額 0 且沒有暫存不建', async () => {
+    await initOk({ month: M1, store: z1.id, now: NOW_CUR });
+    expect(await pend(), '初始化沒有交通費就沒有暫存').toHaveLength(0);
+    await setTransport(c.keep, 0, '');
+    expect(await pend(), '改成 0 且沒有暫存：不建').toHaveLength(0);
+    await setTransport(c.keep, 200, '名冊後填');
+    const p = await pend();
+    expect(p).toHaveLength(1);
+    expect(p[0]).toMatchObject({ employee_code: c.keep, monthly_transport_expense: 200, transport_expense_notes: '名冊後填' });
+    expect(p[0].merged_at).not.toBeNull();
+    await dropRow(c.keep);
+    await initOk({ month: M1, store: z1.id, now: NOW_CUR });
+    expect(await rowOf(z1.id, M1, c.keep)).toMatchObject({ monthly_transport_expense: 200, transport_expense_notes: '名冊後填' });
+  });
+
+  test('名單預覽（子交易復原）在已併入、改過的情況下也不留痕：名冊列與暫存前後完全相同', async () => {
+    expect((await save([row(c.keep, 150, '往返')], [])).error).toBeNull();
+    await initOk({ month: M1, store: z1.id, now: NOW_CUR });
+    await setTransport(c.keep, 0, '');
+    await dropRow(c.keep); // 名冊列不在，預覽會把它「重建」再復原
+    const snap = async () => JSON.stringify([await pend(), await rowsOfStore(z1.id, M1)]);
+    const before = await snap();
+    const p = await adminDb().rpc('workspace_roster_preview_month', { p_actor: adminUserId(), p_month: M1, p_store: z1.id, p_chain: false });
+    expect(p.error, p.error?.message).toBeNull();
+    expect(await snap()).toBe(before);
+    expect(await rowOf(z1.id, M1, c.keep), '預覽後名冊仍沒有這列').toBeUndefined();
+  });
 });

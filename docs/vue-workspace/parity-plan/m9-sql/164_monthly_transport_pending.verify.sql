@@ -10,4 +10,6 @@ SELECT
   has_function_privilege('service_role', 'public.workspace_save_monthly_transport_pending(uuid,uuid,text,jsonb,jsonb)', 'EXECUTE') AS save_fn_service_role,
   NOT has_function_privilege('authenticated', 'public.workspace_save_monthly_transport_pending(uuid,uuid,text,jsonb,jsonb)', 'EXECUTE') AS save_fn_no_authenticated,
   EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.monthly_staff_status'::regclass AND tgname = 'workspace_pending_transport_apply' AND (tgtype & 2) = 2 AND (tgtype & 4) = 4) AS before_insert_trigger_ok,
-  EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.monthly_staff_status'::regclass AND tgname = 'workspace_pending_transport_mark' AND (tgtype & 2) = 0 AND (tgtype & 4) = 4) AS after_insert_trigger_ok;
+  EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.monthly_staff_status'::regclass AND tgname = 'workspace_pending_transport_sync_ins' AND (tgtype & 2) = 0 AND (tgtype & 4) = 4) AS after_insert_trigger_ok,
+  EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.monthly_staff_status'::regclass AND tgname = 'workspace_pending_transport_sync_upd' AND (tgtype & 2) = 0 AND (tgtype & 16) = 16) AS after_update_trigger_ok,
+  NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.monthly_staff_status'::regclass AND tgname = 'workspace_pending_transport_mark') AS old_mark_trigger_gone;

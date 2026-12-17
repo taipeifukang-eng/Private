@@ -40,7 +40,12 @@ export async function GET(request: Request) {
       const q = (p.get('q') || '').trim().slice(0,60).replace(/[%_,().]/g, '');
       if (!q) return respond({ records: [] });
       // Only a temporary, minimal picker; never expose the personnel master record.
-      const records = checked(await ctx.admin.from('store_employees').select('employee_code,employee_name,position,is_pharmacist').neq('staff_type','hq').or(`employee_code.ilike.%${q}%,employee_name.ilike.%${q}%`).order('employee_code').limit(30));
+      // scope=store（交通費暫存挑人）：只列本店人員（依主檔門市）；手動新增列不含在內。
+      const storeOnly = p.get('scope') === 'store';
+      let recordsQuery = ctx.admin.from('store_employees').select('employee_code,employee_name,position,is_pharmacist').neq('staff_type','hq').or(`employee_code.ilike.%${q}%,employee_name.ilike.%${q}%`);
+      if (storeOnly) recordsQuery = recordsQuery.eq('store_id', store);
+      const records = checked(await recordsQuery.order('employee_code').limit(30));
+      if (storeOnly) return respond({ records: records || [] });
       const manual = checked(await ctx.admin.from('monthly_staff_status').select('employee_code,employee_name,position,is_pharmacist').eq('is_manually_added',true).or(`employee_code.ilike.%${q}%,employee_name.ilike.%${q}%`).limit(30)) || [];
       // 總部人員（staff_type='hq'）不進月結手動加人：手動列若員編屬於總部主檔、且沒有門市主檔列，一併排除。
       const manualCodes = (manual as any[]).map(r => r.employee_code).filter(Boolean);
