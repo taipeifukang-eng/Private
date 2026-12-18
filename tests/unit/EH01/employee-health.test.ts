@@ -21,10 +21,11 @@ const ROUTE = 'app/api/workspace/employee-health/route.ts';
 const funcs = (sql: string) => sql.slice(sql.indexOf('CREATE OR REPLACE FUNCTION public.workspace_employee_health('));
 
 describe('共用小工具', () => {
-  it('16 個項目、不重複、都有白話名稱；可批次更新的只有 H／I／N', () => {
-    expect(HEALTH_ITEMS).toHaveLength(16);
-    expect(new Set(HEALTH_ITEMS).size).toBe(16);
-    expect([...HEALTH_ITEMS].sort()).toEqual(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'M', 'N', 'O', 'Q', 'R']);
+  it('17 個項目（補丁 166 新增 S）、不重複、都有白話名稱；可批次更新的只有 H／I／N', () => {
+    expect(HEALTH_ITEMS).toHaveLength(17);
+    expect(new Set(HEALTH_ITEMS).size).toBe(17);
+    expect([...HEALTH_ITEMS].sort()).toEqual(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'M', 'N', 'O', 'Q', 'R', 'S']);
+    expect(HEALTH_ITEMS.join('')).toBe('ABCDEFGHINSJKMQOR');
     for (const c of HEALTH_ITEMS) expect(HEALTH_ITEM_LABELS[c], c).toBeTruthy();
     expect(FIX_ITEMS).toEqual(['H', 'I', 'N']);
   });
@@ -86,9 +87,9 @@ describe('遷移檔案成對、可重複執行、只動 DEV', () => {
     expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.workspace_employee_health_fix\(uuid,text,jsonb\) TO service_role/);
     expect(sql).not.toMatch(/GRANT EXECUTE[^;]* TO (anon|authenticated|PUBLIC)/);
   });
-  it('健檢函式涵蓋 16 項；範圍排除總部人員與 0000 門市', () => {
+  it('151 版健檢函式涵蓋 16 項（S 是補丁 166 新增，不在 151）；範圍排除總部人員與 0000 門市', () => {
     const sql = read(`${DEV}.sql`);
-    for (const c of HEALTH_ITEMS) expect(sql, c).toMatch(new RegExp(`SELECT '${c}'(::text)? item|SELECT '${c}',`));
+    for (const c of HEALTH_ITEMS.filter((x) => x !== 'S')) expect(sql, c).toMatch(new RegExp(`SELECT '${c}'(::text)? item|SELECT '${c}',`));
     expect(sql).toMatch(/coalesce\(e\.staff_type,'store'\)<>'hq' AND coalesce\(s\.store_code,''\)<>'0000'/);
     expect(sql).toMatch(/s\.store_code<>'0000'/);
   });

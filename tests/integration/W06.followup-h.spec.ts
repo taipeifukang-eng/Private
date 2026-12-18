@@ -109,7 +109,7 @@ test.describe('W06 後續問卷 H 組：階段、代理店長自動結束、姓�
     expect(after.employees.find((e: any) => e.employee_code === c.stage).newbie_level).toBeNull();
   });
 
-  test('H.4 修改升職異動的職位與階段、刪除後恢復：主檔階段同步；刪光升職退回原職位並清空階段', async () => {
+  test('H.4 修改升職異動的職位與階段、刪除後恢復：主檔階段同步；刪光升職退回原職位並保留階段（使用者決定：新人階段要保留）', async () => {
     // 目前歷史：2025-02-01 未過階新人、03-01 一階新人、04-01 二階新人（專員升職已刪），主檔因員工管理改為專員。
     const p = await promote(c.stage, 'W06 階段', '專員', '2025-06-01');
     expect(p.ok, JSON.stringify(p.body)).toBe(true);
@@ -132,12 +132,12 @@ test.describe('W06 後續問卷 H 組：階段、代理店長自動結束、姓�
       expect(r.status(), await r.text()).toBe(200);
       expect((await stageOf(c.stage)).newbie_level, expected).toBe(expected);
     }
-    // 最後一筆：沒有任何升職，主檔退回被刪升職的原職位，階段清空（不猜測）
+    // 最後一筆：沒有任何升職，主檔退回被刪升職的原職位，階段保留不清空（補丁 168 後使用者決定）
     const h = await historyOf(c.stage);
     expect(h).toHaveLength(1);
     const r = await admin.delete(`/api/workspace/employee-movements/${h[0].id}`);
     expect(r.status(), await r.text()).toBe(200);
-    expect((await stageOf(c.stage)).newbie_level).toBeNull();
+    expect(await stageOf(c.stage)).toMatchObject({ current_position: '新人', newbie_level: '未過階新人' });
   });
 
   test('H.4 調店確認：員工主檔階段帶到新店主檔', async () => {

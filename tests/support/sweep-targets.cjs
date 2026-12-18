@@ -116,6 +116,9 @@ MARKER_TARGETS.push(
   { table: 'employee_health_acks', column: 'employee_code', pattern: 'ZHBAD%', action: 'delete' },
   { table: 'employee_health_fix_log', column: 'employee_code', pattern: 'FKF5%', action: 'delete' },
   { table: 'employee_movement_history', column: 'employee_code', pattern: 'FKF5%', action: 'delete' },
+  // 補丁 166 起健檢的修正只能在最新已初始化月份做，測試名單可能落在真實月份：依測試員編刪除（不分月份）。雙店任職要在異動之後刪。
+  { table: 'employee_dual_store_assignments', column: 'employee_code', pattern: 'FKF5%', action: 'delete' },
+  { table: 'monthly_staff_status', column: 'employee_code', pattern: 'FKF5%', action: 'delete' },
   { table: 'store_employees', column: 'employee_code', pattern: 'FKF5%', action: 'delete' },
   { table: 'store_employees', column: 'employee_code', pattern: 'ZHBAD%', action: 'delete' },
   { table: 'profiles', column: 'email', pattern: 'ehc-test-%', action: 'report' },

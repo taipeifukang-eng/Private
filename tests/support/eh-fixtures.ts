@@ -13,7 +13,7 @@ export const EH_CODE_RE = /^(FKF5\d{4}|ZHBAD\d{3})$/;
 export const ehc = (n: number) => `FKF5${String(n).padStart(4, '0')}`;
 /** 測試員編（格式異常，給 O 項）。 */
 export const ehBad = (n: number) => `ZHBAD${String(n).padStart(3, '0')}`;
-export const HEALTH_ITEMS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'N', 'J', 'K', 'M', 'Q', 'O', 'R'] as const;
+export const HEALTH_ITEMS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'N', 'S', 'J', 'K', 'M', 'Q', 'O', 'R'] as const;
 export type HItem = (typeof HEALTH_ITEMS)[number];
 
 export type EhStores = Record<'ZT01' | 'ZT02' | 'ZT03' | 'ZT04' | 'ZT05' | 'HQ', { id: string; code: string; name: string; is_active: boolean }>;
@@ -53,7 +53,7 @@ export async function ehMaster(code: string, name: string, storeId: string | nul
   return String(data.id);
 }
 
-export type RosterOpt = { position?: string; type?: 'full_time' | 'part_time'; pharmacist?: boolean; status?: 'draft' | 'submitted' | 'confirmed'; start_date?: string | null };
+export type RosterOpt = { position?: string; type?: 'full_time' | 'part_time'; pharmacist?: boolean; status?: 'draft' | 'submitted' | 'confirmed'; start_date?: string | null; acting?: boolean };
 /** 建立名單列（保留月份或劇本月份、測試員編範圍），回傳列 id。 */
 export async function ehRoster(storeId: string, month: string, code: string, name: string, o: RosterOpt = {}): Promise<string> {
   assertCode(code);
@@ -63,19 +63,58 @@ export async function ehRoster(storeId: string, month: string, code: string, nam
   const { data, error } = await adminDb().from('monthly_staff_status').insert({
     year_month: month, store_id: storeId, employee_code: code, employee_name: name, position: o.position ?? '專員', employment_type: type,
     is_pharmacist: o.pharmacist ?? false, monthly_status: 'full_month', work_days: type === 'full_time' ? dim : null, total_days_in_month: dim,
-    work_hours: 0, status: o.status ?? 'draft', start_date: o.start_date ?? null,
+    work_hours: 0, status: o.status ?? 'draft', start_date: o.start_date ?? null, is_acting_manager: o.acting ?? false,
   }).select('id').single();
   if (error) throw new Error(`建立名單列 ${code} 失敗：${error.message}`);
   return String(data.id);
 }
 
-export async function ehMovement(code: string, name: string, storeId: string, type: string, date: string): Promise<string> {
+// 資料庫上有舊觸發器 auto_handle_employee_movement（正式區同款；DEV 由補丁 167 補建）：寫入異動歷史時會替入職建主檔、依調店／離職／升職改主檔。
+// 健檢測試要的是「主檔、名單、異動三邊各自指定」，所以寫完異動後把這個員編的主檔還原成寫入前的樣子（觸發器新建的列刪掉、被改過的欄位還原）。
+const TRIGGER_COLS = ['is_active', 'employment_status', 'last_movement_date', 'last_movement_type', 'position', 'current_position', 'start_date', 'birthday', 'user_id', 'newbie_level', 'last_promotion_date', 'employment_type', 'store_id'] as const;
+export type MovementExtra = { old_value?: string | null; new_value?: string | null; notes?: string | null; dual_assignment_id?: string | null; onboarding_is_pharmacist?: boolean | null };
+export async function ehMovement(code: string, name: string, storeId: string | null, type: string, date: string, extra: MovementExtra = {}): Promise<string> {
   assertCode(code);
-  const { data, error } = await adminDb().from('employee_movement_history').insert({
-    employee_code: code, employee_name: name, store_id: storeId, movement_type: type, movement_date: date, created_by: adminUserId(),
+  const db = adminDb();
+  const before = await db.from('store_employees').select('*').eq('employee_code', code);
+  if (before.error) throw new Error(`讀取主檔 ${code} 失敗：${before.error.message}`);
+  const { data, error } = await db.from('employee_movement_history').insert({
+    employee_code: code, employee_name: name, store_id: storeId, movement_type: type, movement_date: date, created_by: adminUserId(), ...extra,
   }).select('id').single();
   if (error) throw new Error(`寫入異動 ${code} 失敗：${error.message}`);
+  const keep = new Map((before.data || []).map((r: any) => [r.id, r]));
+  const after = await db.from('store_employees').select('*').eq('employee_code', code);
+  for (const r of (after.data || []) as any[]) {
+    const old = keep.get(r.id);
+    if (!old) {
+      const del = await db.from('store_employees').delete().eq('id', r.id);
+      if (del.error) throw new Error(`還原觸發器新建的主檔失敗：${del.error.message}`);
+    } else if (TRIGGER_COLS.some((c) => (r[c] ?? null) !== (old[c] ?? null))) {
+      const patch: Record<string, unknown> = {};
+      for (const c of TRIGGER_COLS) patch[c] = old[c] ?? null;
+      const up = await db.from('store_employees').update(patch).eq('id', r.id);
+      if (up.error) throw new Error(`還原主檔失敗：${up.error.message}`);
+    }
+  }
   return String(data.id);
+}
+
+/** 雙店任職：建一筆 employee_dual_store_assignments（兩店以上）並各店寫一筆 dual_store_assign 異動；end 有值時再寫各店的 dual_store_end。回傳 assignment id。 */
+export async function ehDualAssign(code: string, name: string, storeIds: string[], start: string, end?: { date: string; keep: string }): Promise<string> {
+  assertCode(code);
+  const db = adminDb();
+  const a = await db.from('employee_dual_store_assignments').insert({ employee_code: code, employee_name: name, start_date: start, created_by: adminUserId() }).select('id').single();
+  if (a.error) throw new Error(`建立雙店任職 ${code} 失敗：${a.error.message}`);
+  const id = String(a.data.id);
+  const st = await db.from('employee_dual_store_assignment_stores').insert(storeIds.map((sid) => ({ assignment_id: id, store_id: sid, role: 'manager' })));
+  if (st.error) throw new Error(`建立雙店任職門市 ${code} 失敗：${st.error.message}`);
+  for (const sid of storeIds) await ehMovement(code, name, sid, 'dual_store_assign', start, { dual_assignment_id: id, new_value: '店長' });
+  if (end) {
+    const up = await db.from('employee_dual_store_assignments').update({ end_date: end.date, keep_store_id: end.keep }).eq('id', id);
+    if (up.error) throw new Error(`結束雙店任職 ${code} 失敗：${up.error.message}`);
+    for (const sid of storeIds) await ehMovement(code, name, sid, 'dual_store_end', end.date, { dual_assignment_id: id, old_value: '店長', new_value: sid === end.keep ? '留任' : '不再兼任' });
+  }
+  return id;
 }
 
 export type HealthRow = {
@@ -107,11 +146,10 @@ export async function masterById(id: string) {
 /** 清掉所有測試資料：標記、紀錄、員工主檔、異動、保留月份名單（只限測試員編與保留月份）。 */
 export async function purgeEh(storeIds: string[] = []) {
   const db = adminDb();
-  for (const table of ['employee_health_acks', 'employee_health_fix_log', 'employee_movement_history', 'store_employees', 'monthly_staff_status']) {
+  for (const table of ['employee_health_acks', 'employee_health_fix_log', 'employee_movement_history', 'employee_dual_store_assignments', 'store_employees', 'monthly_staff_status']) {
     for (const pattern of ['FKF5%', 'ZHBAD%']) {
-      let q = db.from(table).delete().like('employee_code', pattern);
-      if (table === 'monthly_staff_status') q = q.like('year_month', '2099-%');
-      const { error } = await q;
+      // 補丁 166 之後健檢的修正只能在「最新已初始化月份」做，所以測試名單可能在真實月份：名單只依測試員編刪除（不分月份）。
+      const { error } = await db.from(table).delete().like('employee_code', pattern);
       if (error) throw new Error(`清除 ${table} 失敗：${error.message}`);
     }
   }
@@ -218,3 +256,16 @@ export async function setupEhcUsers(keys: EhcKey[], assignStore: string): Promis
   }
   return { users, teardown: () => cleanupEhcUsers(db) };
 }
+
+/** 收集頁面上所有 403 回應的網址。員工管理頁會呼叫名單預覽（補丁 162，需 employees.roster_preview），健檢測試角色沒勾，所以只容許那一支 API 的 403。 */
+export function watch403(page: { on: (ev: 'response', cb: (r: { status: () => number; url: () => string }) => void) => unknown }): string[] {
+  const urls: string[] = [];
+  page.on('response', (r) => {
+    if (r.status() === 403) urls.push(r.url());
+  });
+  return urls;
+}
+/** 403 以外的 console 錯誤才算（403 的網址由 watch403 另外檢查）。 */
+export const non403 = (errs: string[]) => errs.filter((e) => !/status of 403/.test(e));
+/** 沒有被容許的 403（只有名單預覽 API 可以 403）。 */
+export const unexpected403 = (urls: string[]) => urls.filter((u) => !/\/api\/workspace\/roster-preview/.test(u));

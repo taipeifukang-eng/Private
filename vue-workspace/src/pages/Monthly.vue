@@ -286,6 +286,7 @@ const initMonth = ref(taipeiPrevMonth());
 const initBusy = ref<string>("");
 const initError = ref("");
 const initResult = ref<any>(null);
+const initMasterSync = ref(0); // 補丁 168：API 在初始化後補做的主檔職位同步人數（SQL 內那次在 summary.master_position_sync）
 const initConfirm = ref<"" | "init_all_run" | "recompute_all_run">("");
 const initOpen = ref(false);
 // 員工主檔健檢提示：摘要回 200（有 employees.health_check）才顯示；沒有權限就整段不出現。
@@ -337,6 +338,7 @@ const reminderLabels: Record<string, string> = {
   on_leave: "留停中的人",
 };
 const initResultIsInit = computed(() => initResult.value?.mode === "init");
+const masterSyncCount = computed(() => Number(initResult.value?.summary?.master_position_sync ?? 0) + initMasterSync.value);
 function reminderGroups(store: any) {
   return Object.entries(reminderLabels)
     .map(([key, label]) => ({ key, label, items: (store.reminders?.[key] || []) as any[] }))
@@ -393,6 +395,7 @@ async function runInitAll(action: InitAction) {
       signal: AbortSignal.timeout(120000),
     });
     initResult.value = r.result;
+    initMasterSync.value = Number(r.master_position_sync) || 0;
     if (!action.endsWith("_preview")) {
       await loadRuns();
       if (!loading.value && props.tab.store) await load();
@@ -448,6 +451,7 @@ watch(
       <p v-else class="init-summary">
         共 {{ initResult.summary.stores_total }} 間門市：重算 {{ initResult.summary.recomputed }} 間、本月沒有名單 {{ initResult.summary.no_roster }} 間、失敗 {{ initResult.summary.errors }} 間；更新 {{ initResult.summary.updated }} 列、新增 {{ initResult.summary.created }} 列、移除 {{ initResult.summary.removed }} 列、需重新確認 {{ initResult.summary.recheck }} 項、異動調整 {{ initResult.summary.adjusted }} 項。
       </p>
+      <p v-if="initResultIsInit && !initResult.dry_run" class="init-summary" data-testid="init-master-sync">主檔職位同步：{{ masterSyncCount }} 人（升職生效後，要等「所有營業門市」的該月名單都建好，才會更新員工主檔職位）。</p>
       <p v-if="initResult.dry_run && initResultIsInit" class="muted"><button type="button" data-testid="init-all-open-preview" @click="openRosterPreview(initResult.month)">看名單明細</button>（開員工管理的名單預覽，逐店看每個人的名單與差異；需要名單預覽權限）</p>
       <ul v-if="initResult.summary.warnings?.length" class="init-warnings"><li v-for="(w, i) in initResult.summary.warnings" :key="i">{{ w }}</li></ul>
       <TopScrollTable>

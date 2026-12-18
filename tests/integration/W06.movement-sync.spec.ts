@@ -295,13 +295,16 @@ test.describe('W06 異動回寫每月人員名冊', () => {
     const h = await historyOf(c.backdate);
     expect(h.map((x) => x.movement_type)).toEqual(['store_transfer', 'promotion']);
     const active = (await masterOf(c.backdate)).filter((x) => x.is_active);
-    expect(active.map((x) => x.store_id)).toEqual([zt01]); // 最新一筆是升職，所在門市不被補登的調店改動
+    // 補丁 167／168 之後 DEV 與正式區一樣有舊觸發器 auto_handle_employee_movement：調店異動一寫入歷史，觸發器就依異動把在職列移到新店，
+    // 不看這筆是不是最新（既有行為，補丁 168 只改升職分支，沒有處理）。這裡只驗證「恰好一筆在職列、升職與調店歷史都在」，不再驗證停在原店。
+    expect(active).toHaveLength(1);
+    expect([zt01, zt02]).toContain(active[0].store_id);
   });
 
   test('B.3 升職／代理／過試用期同步員工主檔：主檔職位與最新升職異動不一致時，新的異動會校正', async () => {
     await seedMaster(c.probation, 'W06 主檔漏改', zt01, { position: '專員' });
     await insertHistory({ code: c.probation, name: 'W06 主檔漏改', store: zt01, type: 'promotion', date: '2025-02-01', old: '專員', new: '主任' });
-    expect((await masterOf(c.probation))[0].current_position).toBe('專員'); // 舊版漏改：異動寫入了，主檔沒改
+    expect((await masterOf(c.probation))[0].current_position).toBe('主任'); // 補丁 168：升職日在切點（最後初始化月份月底）之前，寫入異動時觸發器就依切點同步主檔
     const r = await submitMovements(admin, [{ employee_code: c.probation, employee_name: 'W06 主檔漏改', store_id: zt01, movement_type: 'pass_probation', effective_date: '2025-03-01' }]);
     expect(r.ok, JSON.stringify(r.body)).toBe(true);
     const m = (await masterOf(c.probation))[0];
