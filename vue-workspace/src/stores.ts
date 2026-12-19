@@ -28,6 +28,10 @@ export type Session = {
     stockout: boolean;
     supervisorLog: boolean;
     clinicSelfpay: boolean;
+    /** 各督導損益表：資料庫語意（不含管理員後備），view 或 manage。 */
+    supervisorPnl: boolean;
+    /** 各督導損益表：上傳、補改、範本、點選、鎖定、解鎖。 */
+    supervisorPnlManage: boolean;
     roles: boolean;
     /** M9 N2：頁面回舊版設定（只有系統管理員）。 */
     pageFallbackAdmin: boolean;

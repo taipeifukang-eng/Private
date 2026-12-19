@@ -24,6 +24,7 @@ import { workspaceNavigation } from "@/lib/workspace/navigation";
 import { loadExportAccess } from "@/lib/workspace/monthly-export-server";
 import { canEnterCampaignView } from "@/lib/campaign-access";
 import { canOpenMonthlyExport } from "@/lib/workspace/monthly-export";
+import { supervisorPnlCaps } from "@/lib/workspace/supervisor-pnl/access";
 import { dbCan, gaFlags, isStoreManagerRole } from "@/lib/workspace/general-affairs/access";
 import { gaNavigation } from "@/lib/workspace/general-affairs/nav";
 import { activeFallbacks } from "@/lib/workspace/page-fallbacks";
@@ -84,6 +85,8 @@ export async function GET() {
     const gaRosterMember = await isRosterMember(ctx);
     const gaPoConfirmer = await isPoConfirmer(ctx);
     const clinicSelfpay = await clinicMenuVisible(ctx);
+    // 各督導損益表：資料庫語意（permissions 集合，無管理員後備）；manage 含 view。
+    const pnlCaps = supervisorPnlCaps(ctx.permissions);
     // M9 N2：切回舊版的頁面（每次請求都讀資料庫，不快取；讀不到視為沒有）。
     const pageFallbacks = await activeFallbacks(ctx.admin);
     return respond({
@@ -98,6 +101,8 @@ export async function GET() {
         employeePurchases:ctx.has("employee_purchase.view") || ctx.has("employee_purchase.import"),
         pharmacists:ctx.has("pharmacist.management.view"),
         productsMaster:ctx.has(...moduleCodes.productsMaster),stockout:ctx.has(...moduleCodes.stockout),supervisorLog:ctx.has(...moduleCodes.supervisorLog),clinicSelfpay,
+        supervisorPnl: pnlCaps.view,
+        supervisorPnlManage: pnlCaps.manage,
         relationships:ctx.has("relationship_member.view","relationship_member.edit","relationship_member.delete","relationship_member.approve"),
         roles:ctx.has(...ROLE_MANAGEMENT_NAV_PERMISSION_CODES),
         pageFallbackAdmin: ctx.isAdmin, // M9 N2：頁面回舊版設定只有系統管理員
@@ -162,6 +167,7 @@ export async function GET() {
         campaignView,
         gaRosterMember,
         clinicSelfpay,
+        supervisorPnl: pnlCaps.view,
         fallbackKinds: new Set(pageFallbacks.map((f) => f.kind)),
       }),
       pageFallbacks,

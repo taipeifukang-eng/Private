@@ -34,6 +34,8 @@ export function workspaceNavigation(
     gaRosterMember?: boolean;
     /** M6 W30 D1：診所自費藥毛利入口（resolveAccess：能用計算器或能管理主檔）。 */
     clinicSelfpay?: boolean;
+    /** 各督導損益表入口（2026-12-19）：資料庫語意，只認 organization.supervisor_pnl.view／manage，管理員沒勾也看不到（與 API 一致）。 */
+    supervisorPnl?: boolean;
     /** M9 N2：系統管理員切回舊版的頁面種類；這些項目拿掉 kind，選單改開舊版網址（label、href 不變）。 */
     fallbackKinds?: ReadonlySet<string>;
   } = {},
@@ -128,6 +130,12 @@ export function workspaceNavigation(
           href: "/store/clinic-selfpay-margin",
           kind: features.clinicSelfpay ? ("clinic-selfpay" as WorkspaceNavKind) : undefined,
           allowed: !!features.clinicSelfpay,
+        },
+        {
+          label: "各督導損益表",
+          href: "/admin/supervisor-pnl",
+          kind: features.supervisorPnl ? ("supervisor-pnl" as WorkspaceNavKind) : undefined,
+          allowed: !!features.supervisorPnl,
         },
         item("關係會員", "/store/relationship-members", [
           "relationship_member.view",

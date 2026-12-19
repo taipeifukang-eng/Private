@@ -10106,5 +10106,17 @@
       "kind": "only-native",
       "key": "dissolved_ack_by_name"
     }
+  },
+  {
+    "id": "nav-supervisor-pnl-native-only",
+    "page": "navigation",
+    "description": "新版 navigation 在持有 organization.supervisor_pnl.view 或 manage 時顯示「各督導損益表」(/admin/supervisor-pnl)；舊 Navbar 沒有此入口（全新功能）。入口採資料庫語意，不給管理員自動通過。",
+    "reason": "各督導損益表（2026-12-19 最終規格第 8 節）是新版專屬的新功能，舊版沒有對應頁面。",
+    "approvedBy": "user (2026-12-19 督導損益表最終規格：新功能、登錄 only-native)",
+    "match": {
+      "mechanism": "navigation",
+      "kind": "only-native",
+      "key": "/admin/supervisor-pnl"
+    }
   }
 ]

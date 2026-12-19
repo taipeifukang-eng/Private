@@ -115,6 +115,7 @@ export const LEGACY_ROUTE_MAP: Record<WorkTabKind, string | null> = {
   "ga-utility-bills": `${GA}/utility-bills`,
   "ga-utility-bills-report": `${GA}/utility-bills/report`,
   // ---- 舊版沒有對應頁面（新功能或新版專屬）：不顯示「回舊版」，也不能切回舊版 ----
+  "supervisor-pnl": null,
   "ga-asset-scan": null,
   "ga-transfers": null,
   "ga-equipment-scraps": null,
@@ -150,6 +151,7 @@ export const LEGACY_ROUTE_MAP: Record<WorkTabKind, string | null> = {
 
 /** 沒有舊版對應的頁面與原因（每個 null 都要有一條，單元測試強制）。 */
 export const NO_LEGACY_REASON: Partial<Record<WorkTabKind, string>> = {
+  "supervisor-pnl": "各督導損益表是新功能，舊版沒有。",
   "ga-asset-scan": "舊版掃描網址含一次性代碼（/general-affairs/assets/scan/[token]），無法由新版頁籤還原；QR 永久網址本來就同時支援新舊版。",
   "ga-transfers": "設備轉移單是新功能，舊版沒有。",
   "ga-equipment-scraps": "設備報廢單是新功能，舊版沒有。",

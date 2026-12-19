@@ -70,6 +70,7 @@ describe('legacy-routes 完整性', () => {
       'ga-stocktake-plans',
       'ga-transfers',
       'page-fallbacks',
+      'supervisor-pnl',
     ]);
   });
 
