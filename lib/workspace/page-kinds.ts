@@ -42,6 +42,8 @@ export const WORKSPACE_NAV_KINDS = [
   "merchandise",
   "supervisor-log",
   "clinic-selfpay",
+  // 各督導損益表（2026-12-19）：總部目標與督導預算比對、逐店逐月點選定案、整年鎖定。
+  "supervisor-pnl",
   "roles",
   "users",
   // M7/M8 G01：總務服務中心（外殼與入口頁）。其餘總務頁由外殼側欄開啟（明細 kind）。

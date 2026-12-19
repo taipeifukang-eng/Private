@@ -1,0 +1,3 @@
+# 測試時由 tests/support/sp-journey-files.ts 產生，不入版控
+*
+!.gitignore

@@ -96,6 +96,7 @@ export const WORKSPACE_PAGE_META: Record<WorkTabKind, PageMeta> = {
   merchandise: meta("商品部缺貨回報", ["stockout"]),
   "supervisor-log": meta("督導管理日誌", ["supervisorLog"]),
   "clinic-selfpay": meta("診所自費藥毛利計算", ["clinicSelfpay"]),
+  "supervisor-pnl": meta("各督導損益表", ["supervisorPnl"]),
   roles: meta("角色權限管理", ["roles"]),
   "page-fallbacks": meta("頁面回舊版設定", ["pageFallbackAdmin"]), // M9 N2：只有系統管理員
   users: meta("使用者管理", ["users"]),

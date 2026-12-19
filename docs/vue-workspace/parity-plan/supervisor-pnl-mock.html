@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>督導預算損益表模擬畫面</title>
+<meta name="claude:search" content="預算管理模組的模擬畫面：單月損益對照表，橫軸是各門市、每店並排督導與總部兩欄，縱軸是損益科目。可點選營業額與毛利額要採用總部或督導的數字，再看定案版損益表；有滿版專注模式與統一費用範本。白底企業後台風格。">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f6f8,#0f171c);--card:light-dark(#fff,#16232a);--ink:light-dark(#121212,#e6edf0);--mut:light-dark(#5b6770,#93a4ad);--line:light-dark(#dfe5e9,#26363f);--head:light-dark(#2e6f8e,#7fb6d1);--hd:light-dark(#e3ecf0,#1c2e37);--sub:light-dark(#f3f7f9,#132027);--hq:light-dark(#eef5f9,#13252e);--red:#d0140c;--grn:light-dark(#11804a,#4cc38a);--acc:#e3120b;--selbg:light-dark(#fff1c2,#3a3110)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+.top{background:var(--card);border-bottom:1px solid var(--line);padding:8px 14px;display:flex;gap:6px 16px;align-items:baseline;flex-wrap:wrap}
+.crumb{color:var(--mut);font-size:13px}
+h1{font-size:22px;line-height:1.15;margin:0;font-weight:800}
+.note{font-size:13px;color:var(--mut)}
+main{padding:8px 10px}
+.bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:end;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:8px}
+.bar label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:2px}
+.sp{flex:1}
+select,input{font:15px inherit;padding:6px 9px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);min-height:38px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.seg button{font:14px inherit;border:0;background:var(--card);color:var(--ink);padding:7px 13px;min-height:38px;cursor:pointer;border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}
+.seg button.on{background:var(--head);color:#fff}
+.btn{font:600 14px inherit;background:var(--acc);color:#fff;border:0;border-radius:8px;padding:8px 14px;min-height:38px;cursor:pointer}
+.btn2{font:14px inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-height:38px;cursor:pointer}
+.tabs{display:flex;gap:4px;margin-bottom:-1px;flex-wrap:wrap}
+.tabs button{font:600 14px inherit;border:1px solid var(--line);border-bottom:0;background:var(--sub);color:var(--mut);padding:8px 16px;border-radius:9px 9px 0 0;cursor:pointer;min-height:40px}
+.tabs button.on{background:var(--card);color:var(--ink);border-top:3px solid var(--acc)}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:0 10px 10px 10px;padding:8px}
+.tool{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-bottom:6px;font-size:13px}
+.prog{font-weight:600}
+.prog b{color:var(--acc)}
+.scroll{overflow:auto;border:1px solid var(--line);border-radius:8px;height:var(--th,60vh)}
+table{border-collapse:separate;border-spacing:0;font-size:13.5px;width:max-content;min-width:100%}
+body.dense table{font-size:12px}
+th,td{padding:5px 9px;border-bottom:1px solid var(--line);border-right:1px solid var(--line);white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+body.dense th,body.dense td{padding:2px 6px}
+thead th{position:sticky;top:0;background:var(--hd);font-weight:600;z-index:2;text-align:center}
+thead tr:nth-child(2) th{top:var(--h1,33px)}
+th.f,td.f{position:sticky;left:0;background:var(--card);text-align:left;z-index:1}
+thead th.f{z-index:3;background:var(--hd)}
+tr.sec td{background:var(--sub);font-weight:600}
+tr.sec td.f{background:var(--sub)}
+tr.tot td{font-weight:800;border-top:2px solid var(--ink)}
+tr.ratio td,tr.muted td{color:var(--mut)}
+tr.ind td.f{padding-left:22px}
+td.tc{background:light-dark(#fff8e6,#2a2414)}
+td.hq,th.hq{background:var(--hq)}
+.st{font-weight:600}.gt{font-weight:800}
+td.pick{cursor:pointer;position:relative}
+td.pick:hover{outline:2px dashed var(--head);outline-offset:-2px}
+td.sel{background:var(--selbg)!important;outline:2px solid #d08a00;outline-offset:-2px;font-weight:700}
+td.sel::before{content:"✓";position:absolute;left:4px;color:#b06f00;font-size:11px}
+td.part::before{content:"部分";position:absolute;left:3px;top:0;color:#b06f00;font-size:10px}
+td.und{color:var(--mut);font-style:italic}
+.neg{color:var(--red)}.pos{color:var(--grn)}
+.tag{display:inline-block;font-size:11px;padding:0 5px;border-radius:4px;border:1px solid #d08a00;color:#b06f00;margin-left:4px}
+.pend{color:var(--mut);font-size:12px}
+.dot{color:var(--head);font-size:10px}
+.hand{color:#b06f00;font-size:11px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:12px;color:var(--mut);margin:6px 2px 0}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:4px;border:1px solid var(--line)}
+body.focus .top,body.focus .bar,body.focus .tabs,body.focus .legend{display:none}
+body.focus main{padding:4px}
+body.focus .panel{border-radius:8px}
+.tpl{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.tpl fieldset{border:1px solid var(--line);border-radius:9px;padding:10px 12px}
+.tpl legend{font-weight:600;padding:0 4px}
+.row{display:grid;grid-template-columns:1fr 140px;gap:8px;align-items:center;margin:6px 0}
+.row input{text-align:right;width:100%}
+#toast{color:var(--grn);font-weight:600}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+</style></head><body>
+<div class="top"><span class="crumb">組織與門市 › 各督導損益表</span><h1>2027 年度營業預算</h1><span class="note">模擬畫面：門市名稱與數字皆為示意</span></div>
+<main>
+<div class="bar">
+<label>年度<select id="yr"><option>2027</option></select></label>
+<label>範圍<select id="scope"></select></label>
+<label>期間<span class="seg" id="per"></span></label>
+<label id="pickL"><span id="pickT">月份</span><select id="pick"></select></label>
+<label>檢視<span class="seg" id="view"></span></label>
+<span class="sp"></span>
+<label>字級<span class="seg" id="dens"></span></label>
+<button class="btn2" id="focusBtn" type="button">⤢ 滿版檢視</button>
+</div>
+<div class="tabs" id="tabs"></div>
+<div class="panel" id="panel"></div>
+</main>
+<script>
+{
+const SUP=[['王建貴',['七堵','百福','五堵','汐止','樟樹','長興','明德','暖暖','八德','東勢']],['王秉翔',['惠國','睦新']],['王郁捷',['南港','玉成','東湖','內湖','康寧','成功','舊宗','民權','麗山']],['王雅璇',['富陽','三興']],['葉宸延',['小港','鳳杉','前鎮','苓雅','鳳山','大寮','林園','五甲','瑞隆','草衙']],['蔡佳妤',['板橋','新埔','江子翠','中和','永和','秀朗','景安','南勢角']],['藍喬怡',['頂溪','福和','新店','大坪林','七張','安康','碧潭','中正','樂華']],['郭穎榛',['富景','三重','蘆洲','新莊','泰山','五股','林口','龜山']]]
+const DAYS=[31,24,31,30,31,30,31,31,30,31,30,31]
+const MO=Array.from({length:12},(_,i)=>(i+1)+'月')
+const PRICE={ph:110000,np:55000,ad:48500,pt:21000}
+const FIX0={amort:98000,util:20000,tel:3500,misc:4000,repair:'',mkt:'',ent:'',stat:'',tax:5}
+let FIX={...FIX0}
+let seed=7;const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647}
+const r=(a,b)=>a+(b-a)*rnd()
+const SEAS=[1.02,.9,.98,.97,1,.99,1.03,1.04,.98,1.01,1.03,1.08]
+const STORES=[]
+SUP.forEach(([sup,list])=>list.forEach(n=>{
+ const base=Math.round(r(16,36))*1000,gm=r(.28,.36),mode=rnd()<.25?'毛利+毛利率':'毛利+營業額'
+ const st={id:STORES.length,sup,name:n+'店',mode,months:[]}
+ const ph=1+(rnd()<.3?1:0),np=Math.round(r(3,7)),ad=rnd()<.5?1:0,pt=rnd()<.4?1:0,rent=Math.round(r(55,160))*1000
+ for(let m=0;m<12;m++){
+  const tDaily=Math.round(base*SEAS[m]/100)*100,tGm=gm+r(-.01,.01)
+  const sDaily=Math.round(tDaily*r(.9,1.08)/100)*100,sGm=tGm+r(-.025,.02)
+  st.months.push({tDaily,tRev:Math.round(tDaily*DAYS[m]/tGm),sDaily,sGm,gen:Math.round(r(120,500)),chr:Math.round(r(900,3400)),ph,np,ad,pt,ot:rnd()<.2?Math.round(r(10,40))*1000:0,bonus:(m===0||m===6)?Math.round(r(20,80))*1000:0,rent,mfee:rnd()<.15?2131:0})
+ }
+ STORES.push(st)
+}))
+const S={tab:'pl',scope:'王建貴',per:'m',pick:0,view:'cmp',diff:false,dense:false,focus:false,sel:{}}
+const K=(id,m,it)=>id+'-'+m+'-'+it
+function calc(st,m,final){
+ const x=st.months[m],d=DAYS[m]
+ const tGp=x.tDaily*d,tRev=x.tRev,sGp=x.sDaily*d,sRev=Math.round(sGp/x.sGm)
+ let rev=sRev,gp=sGp
+ if(final){if(S.sel[K(st.id,m,'rev')]==='hq')rev=tRev;if(S.sel[K(st.id,m,'gp')]==='hq')gp=tGp}
+ const nhPt=x.gen*150+x.chr*850,nhGp=x.gen*70+x.chr*120
+ const ppl={ph:x.ph*PRICE.ph,np:x.np*PRICE.np,ad:x.ad*PRICE.ad,pt:x.pt*PRICE.pt}
+ const labor=ppl.ph+ppl.np+ppl.ad+ppl.pt+x.ot+x.bonus,rent=x.rent+x.mfee
+ const n=v=>+v||0
+ const other={amort:n(FIX.amort),util:n(FIX.util),tel:n(FIX.tel),repair:n(FIX.repair),mkt:n(FIX.mkt),ent:n(FIX.ent),stat:n(FIX.stat),misc:n(FIX.misc)}
+ const exp=labor+rent+Object.values(other).reduce((a,b)=>a+b,0),opGp=gp+nhGp,opRev=rev+nhPt
+ const net=opGp-exp,tax=Math.round(gp*n(FIX.tax)/100)
+ return {days:d,tGp,tRev,gp,rev,gen:x.gen,chr:x.chr,nhPt,nhGp,opRev,opGp,hc:{ph:x.ph,np:x.np,ad:x.ad,pt:x.pt},ppl,ot:x.ot,bonus:x.bonus,labor,house:x.rent,mfee:x.mfee,rent,...other,exp,net,tax,after:net-tax}
+}
+function sum(list){const o={};for(const c of list)for(const k in c){if(typeof c[k]==='object'){o[k]=o[k]||{};for(const j in c[k])o[k][j]=(o[k][j]||0)+c[k][j]}else o[k]=(o[k]||0)+c[k]}return o}
+const months=()=>S.per==='m'?[S.pick]:S.per==='q'?[S.pick*3,S.pick*3+1,S.pick*3+2]:[...Array(12).keys()]
+const perLabel=()=>S.per==='m'?MO[S.pick]:S.per==='q'?'Q'+(S.pick+1):'全年'
+const stores=()=>S.scope==='all'?STORES:STORES.filter(s=>s.sup===S.scope)
+const agg=(sts,ms,final)=>{const a=sum(sts.flatMap(s=>ms.map(m=>calc(s,m,final))));a.__s=sts.length;a.__m=ms.length;return a}
+const fm=v=>v==null||isNaN(v)?'—':Math.round(v).toLocaleString('zh-TW')
+const pc=v=>v==null||!isFinite(v)?'—':(v*100).toFixed(1)+'%'
+const sg=(v,f)=>`<span class="${v<0?'neg':v>0?'pos':''}">${v>0?'+':''}${f(v)}</span>`
+const scopeSel=document.getElementById('scope'),pick=document.getElementById('pick')
+scopeSel.innerHTML='<option value="all">全區（8 個督導區）</option>'+SUP.map(([s])=>`<option value="${s}">${s} 督導區</option>`).join('')
+const segs=(id,list,cur,attr)=>document.getElementById(id).innerHTML=list.map(([k,l])=>`<button type="button" data-${attr}="${k}" class="${cur===k?'on':''}">${l}</button>`).join('')
+const AC=[
+ ['sec','營業收入'],['ind','營收營業額','rev',0,'rev'],['ind','健保處方點值','nhPt'],['tot','營業收入合計','opRev'],
+ ['sec','營業毛利'],['ind','營收毛利額','gp',0,'gp'],['ratio','營收毛利率',a=>a.gp/a.rev,0,'gpr'],['ind','健保毛利（一般×70＋慢×120）','nhGp'],['tot','營業毛利合計','opGp'],['ratio','營業毛利率（含健保）',a=>a.opGp/a.opRev],
+ ['sec','營運量'],['muted','營業天數（總部設定）',a=>a.days/a.__s,0,'days'],['muted','日均毛利',a=>a.gp/a.days,0,'daily'],['muted','處方箋－一般（張）','gen'],['muted','處方箋－慢箋（張）','chr'],
+ ['sec','用人費用'],['muted','人數：藥師／非藥師／行政／工讀',0,a=>`${fm(a.hc.ph/a.__m)}／${fm(a.hc.np/a.__m)}／${fm(a.hc.ad/a.__m)}／${fm(a.hc.pt/a.__m)}`],
+ ['ind','藥師',a=>a.ppl.ph],['ind','非藥師',a=>a.ppl.np],['ind','行政',a=>a.ppl.ad],['ind','工讀生',a=>a.ppl.pt],['ind','加班費','ot'],['ind','獎金','bonus'],['tot','用人費用小計','labor'],
+ ['sec','租金成本'],['ind','房屋租金（含稅）','house'],['ind','管理費','mfee'],['tot','租金小計','rent'],
+ ['sec','其他費用（統一範本）'],['ind tc','各項攤提','amort'],['ind tc','水電費用','util'],['ind tc','電信網路','tel'],['ind tc','修繕費','repair'],['ind tc','行銷費','mkt'],['ind tc','交際費','ent'],['ind tc','文具用品','stat'],['ind tc','雜項費用','misc'],
+ ['tot','營業費用合計','exp'],['ratio','費用率（÷營業收入合計）',a=>a.exp/a.opRev],
+ ['tot','營業淨利','net'],['ratio','營業淨利率',a=>a.net/a.opRev],['ind','營業稅／所得稅（營收毛利額×稅率）','tax'],['tot','稅後損益','after']]
+const HQ={rev:a=>a.tRev,gp:a=>a.tGp,gpr:a=>a.tGp/a.tRev,days:a=>a.days/a.__s,daily:a=>a.tGp/a.days}
+function val(row,a){if(row[3])return row[3](a);const k=row[2];const v=typeof k==='function'?k(a):a[k];if(row[0]==='ratio')return pc(v);if(row[0].includes('tc')&&v===0&&['repair','mkt','ent','stat'].includes(k))return '<span class="pend">空白</span>';return (k==='net'||k==='after')?sg(v,fm):fm(v)}
+function hqVal(row,a){const f=HQ[row[4]];if(!f)return '';const v=f(a);return row[0]==='ratio'?pc(v):fm(v)}
+function supCmp(k,a){return k==='rev'?a.rev:k==='gp'?a.gp:k==='gpr'?a.gp/a.rev:k==='days'?a.days/a.__s:a.gp/a.days}
+function dVal(row,a){const f=HQ[row[4]];if(!f)return '';const k=row[4],d=supCmp(k,a)-f(a);return k==='gpr'?sg(d*100,v=>v.toFixed(1)+'pt'):k==='days'?fm(d):sg(d,fm)}
+function selState(sts,ms,it,side){let on=0,t=0;for(const s of sts)for(const m of ms){t++;if(S.sel[K(s.id,m,it)]===side)on++}return on===0?'':on===t?' sel':' part'}
+function setSel(ids,ms,it,side){const sts=STORES.filter(s=>ids.includes(s.id));const allOn=selState(sts,ms,it,side)===' sel';for(const s of sts)for(const m of ms){const k=K(s.id,m,it);if(allOn)delete S.sel[k];else S.sel[k]=side}}
+function progress(){const ms=months(),sts=stores();let done=0,t=0;for(const s of sts)for(const m of ms)for(const it of['rev','gp']){t++;if(S.sel[K(s.id,m,it)])done++}return [done,t]}
+function columns(final){
+ const ms=months(),cols=[]
+ if(S.scope==='all'){SUP.forEach(([sp])=>{const ss=STORES.filter(x=>x.sup===sp);ss.forEach(st=>cols.push({label:st.name,sts:[st],a:agg([st],ms,final),mode:st.mode}));cols.push({label:sp+' 小計',sts:ss,a:agg(ss,ms,final),sub:1})})}
+ else stores().forEach(st=>cols.push({label:st.name,sts:[st],a:agg([st],ms,final),mode:st.mode}))
+ const all=stores();cols.push({label:S.scope==='all'?'全區合計':S.scope+' 區合計',sts:all,a:agg(all,ms,final),sub:2})
+ return cols
+}
+const scl=c=>c.sub===2?' gt':c.sub?' st':''
+function cmpView(){
+ const ms=months(),cols=columns(false),n=S.diff?3:2
+ const cell=(row,c,side)=>{const it=row[4];const pickable=it==='rev'||it==='gp';const ids=c.sts.map(s=>s.id).join(',')
+  const cls=(side==='hq'?'hq':(row[0].includes('tc')?'tc':''))+scl(c)+(pickable?' pick'+selState(c.sts,ms,it,side):'')
+  const v=side==='hq'?hqVal(row,c.a):val(row,c.a)
+  return `<td class="${cls}"${pickable?` data-ids="${ids}" data-it="${it}" data-side="${side}" title="點選：${it==='rev'?'營業額':'毛利額'}採用${side==='hq'?'總部':'督導'}"`:''}>${v}</td>`}
+ const head1=cols.map(c=>`<th colspan="${n}" class="${scl(c)}">${c.label}${c.mode==='毛利+毛利率'?' <span class="tag">填毛利率</span>':''}</th>`).join('')
+ const head2=cols.map(c=>`<th class="${scl(c)}">督導</th><th class="hq${scl(c)}">總部</th>${S.diff?`<th class="${scl(c)}">差異</th>`:''}`).join('')
+ const body=AC.map(row=>row[0]==='sec'?`<tr class="sec"><td class="f">${row[1]}</td>${cols.map(()=>`<td colspan="${n}"></td>`).join('')}</tr>`:
+  `<tr class="${row[0]}"><td class="f">${row[1]}${row[4]?' <span class="dot">●</span>':''}${row[4]==='rev'||row[4]==='gp'?' <span class="hand">點選採用</span>':''}</td>${cols.map(c=>cell(row,c,'sup')+cell(row,c,'hq')+(S.diff?`<td class="${scl(c)}">${dVal(row,c.a)}</td>`:'')).join('')}</tr>`).join('')
+ return `<div class="tool">${toolbar()}<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="diff" ${S.diff?'checked':''} style="width:16px;height:16px;min-height:0">顯示差異欄</label></div>
+ <div class="scroll" id="sc"><table id="tb"><thead><tr><th class="f" rowspan="2">科目（${perLabel()}）</th>${head1}</tr><tr>${head2}</tr></thead><tbody>${body}</tbody></table></div>
+ <div class="legend"><span><span class="sw" style="background:var(--hq)"></span>總部目標（只有 ● 列有值）</span><span><span class="sw" style="background:var(--selbg);border-color:#d08a00"></span>✓ 已選定採用</span><span>點「營收營業額／營收毛利額」任一格即選定；點小計或合計格＝整區一起選；季、年檢視點一格＝該期間各月一起選；再點一次取消</span><span><span class="sw" style="background:light-dark(#fff8e6,#2a2414)"></span>統一費用範本</span></div>`
+}
+function toolbar(){const [d,t]=progress();return `<span class="prog">定案進度（${perLabel()}）：<b>${d}</b> / ${t} 格</span>
+ <button class="btn2" type="button" data-bulk="hq">整區全採總部</button><button class="btn2" type="button" data-bulk="sup">整區全採督導</button>
+ <button class="btn2" type="button" data-bulk="clr">清除選擇</button>
+ <label style="display:flex;gap:6px;align-items:center">批次範圍<select id="bulkM"><option value="p">目前期間</option><option value="y">全年 12 個月</option></select></label>`}
+function finalView(){
+ const cols=columns(true),[d,t]=progress(),ms=months()
+ const body=AC.map(row=>row[0]==='sec'?`<tr class="sec"><td class="f">${row[1]}</td>${cols.map(()=>'<td></td>').join('')}</tr>`:
+  `<tr class="${row[0]}"><td class="f">${row[1]}</td>${cols.map(c=>{const it=row[4];const undc=(it==='rev'||it==='gp')&&c.sts.some(s=>ms.some(m=>!S.sel[K(s.id,m,it)]));return `<td class="${row[0].includes('tc')?'tc':''}${scl(c)}${undc?' und':''}">${val(row,c.a)}</td>`}).join('')}</tr>`).join('')
+ return `<div class="tool"><span class="prog">定案版損益表（${perLabel()}）：已選 <b>${d}</b> / ${t} 格</span><span class="note">營業額、毛利額依你的點選；未選的格子暫用督導數字並以斜體灰字顯示。其他科目用督導填的與統一範本。</span></div>
+ <div class="scroll" id="sc"><table id="tb"><thead><tr><th class="f">科目（${perLabel()}）</th>${cols.map(c=>`<th class="${scl(c)}">${c.label}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`
+}
+function tplView(){
+ const f=(k,l)=>`<div class="row"><label for="fx_${k}">${l}</label><input id="fx_${k}" inputmode="numeric" value="${FIX[k]}" placeholder="空白"></div>`
+ return `<p class="note">由總部維護，改完按「套用到所有門市」，所有門市每月的其他費用一起更新。</p>
+ <div class="tpl"><fieldset><legend>每店每月固定費用</legend>${f('amort','各項攤提')}${f('util','水電費用')}${f('tel','電信網路')}${f('misc','雜項費用')}</fieldset>
+ <fieldset><legend>暫時空白的科目</legend>${f('repair','修繕費')}${f('mkt','行銷費')}${f('ent','交際費')}${f('stat','文具用品')}</fieldset>
+ <fieldset><legend>計算參數</legend><div class="row"><span>人事單價：藥師／非藥師／行政／工讀</span><span>110,000／55,000／48,500／21,000</span></div><div class="row"><span>健保 一般箋 點值／毛利</span><span>150／70</span></div><div class="row"><span>健保 慢箋 點值／毛利</span><span>850／120</span></div>${f('tax','稅率（%，× 營收毛利額）')}</fieldset></div>
+ <div class="tool" style="margin-top:12px"><button class="btn" id="apply" type="button">套用到所有門市（${STORES.length} 家）</button><button class="btn2" id="reset" type="button">還原預設</button><span id="toast"></span></div>`
+}
+function fit(){const sc=document.getElementById('sc');if(!sc)return;const top=sc.getBoundingClientRect().top+window.scrollY;const leg=S.focus?8:40;sc.style.setProperty('--th',Math.max(300,window.innerHeight-top-leg)+'px')
+ const tr=document.querySelector('#tb thead tr');if(tr)document.getElementById('tb').style.setProperty('--h1',tr.offsetHeight+'px')}
+function draw(){
+ const sx=document.getElementById('sc'),keep=sx?[sx.scrollLeft,sx.scrollTop]:null
+ segs('per',[['m','月'],['q','季'],['y','年']],S.per,'p')
+ segs('view',[['cmp','對照＋點選'],['final','定案版']],S.view,'v')
+ segs('dens',[['n','標準'],['d','緊湊']],S.dense?'d':'n','d')
+ document.getElementById('tabs').innerHTML=[['pl','損益對照'],['tpl','統一費用範本']].map(([k,l])=>`<button type="button" data-t="${k}" class="${S.tab===k?'on':''}">${l}</button>`).join('')
+ const pl=document.getElementById('pickL')
+ if(S.per==='y')pl.style.display='none';else{pl.style.display='';const o=S.per==='m'?MO:['Q1','Q2','Q3','Q4'];if(S.pick>=o.length)S.pick=0;pick.innerHTML=o.map((x,i)=>`<option value="${i}" ${i==S.pick?'selected':''}>${x}</option>`).join('');document.getElementById('pickT').textContent=S.per==='m'?'月份':'季度'}
+ scopeSel.value=S.scope
+ document.body.classList.toggle('dense',S.dense);document.body.classList.toggle('focus',S.focus)
+ document.getElementById('focusBtn').textContent=S.focus?'↙ 結束滿版':'⤢ 滿版檢視'
+ document.getElementById('panel').innerHTML=S.tab==='tpl'?tplView():S.view==='final'?finalView():cmpView()
+ if(S.focus&&S.tab==='pl'){document.getElementById('panel').insertAdjacentHTML('afterbegin',`<div class="tool"><button class="btn2" type="button" id="focusBtn2">↙ 結束滿版（Esc）</button><span class="note">${S.scope==='all'?'全區':S.scope+' 督導區'}・${perLabel()}・${S.view==='final'?'定案版':'對照'}</span></div>`)}
+ fit();const sc=document.getElementById('sc');if(sc&&keep){sc.scrollLeft=keep[0];sc.scrollTop=keep[1]}
+ window.claude?.hot?.snapshot?.(()=>S)
+}
+function toggleFocus(){S.focus=!S.focus;if(S.focus)document.documentElement.requestFullscreen?.().catch(()=>{});else if(document.fullscreenElement)document.exitFullscreen?.().catch(()=>{});draw()}
+document.addEventListener('click',e=>{
+ const td=e.target.closest('td.pick');if(td){setSel(td.dataset.ids.split(',').map(Number),months(),td.dataset.it,td.dataset.side);draw();return}
+ const b=e.target.closest('button');if(!b)return
+ if(b.dataset.p){S.per=b.dataset.p;S.pick=0;draw()}
+ else if(b.dataset.v){S.view=b.dataset.v;draw()}
+ else if(b.dataset.d){S.dense=b.dataset.d==='d';draw()}
+ else if(b.dataset.t){S.tab=b.dataset.t;draw()}
+ else if(b.id==='focusBtn'||b.id==='focusBtn2')toggleFocus()
+ else if(b.dataset.bulk){const ms=document.getElementById('bulkM').value==='y'?[...Array(12).keys()]:months();for(const s of stores())for(const m of ms)for(const it of['rev','gp']){const k=K(s.id,m,it);if(b.dataset.bulk==='clr')delete S.sel[k];else S.sel[k]=b.dataset.bulk}draw()}
+ else if(b.id==='apply'){for(const k in FIX){const el=document.getElementById('fx_'+k);if(el)FIX[k]=el.value.trim()===''?'':+el.value.replace(/,/g,'')||0}document.getElementById('toast').textContent='已套用到 '+STORES.length+' 家門市（模擬）'}
+ else if(b.id==='reset'){FIX={...FIX0};draw()}
+})
+document.addEventListener('change',e=>{if(e.target.id==='diff'){S.diff=e.target.checked;draw()}})
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.focus){S.focus=false;draw()}})
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&S.focus){S.focus=false;draw()}else fit()})
+scopeSel.addEventListener('change',()=>{S.scope=scopeSel.value;draw()})
+pick.addEventListener('change',()=>{S.pick=+pick.value;draw()})
+const ro=new ResizeObserver(()=>fit());ro.observe(document.body)
+const start=d=>{if(d&&d.sel)Object.assign(S,d);S.focus=false;draw()}
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{})
+}
+</script>
+</body></html>

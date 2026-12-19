@@ -76,6 +76,12 @@ MARKER_TARGETS.push(
   { table: 'ga_utility_bills', column: 'provider_name', pattern: 'QA-GAUP-%', action: 'report' },
 );
 
+// SP01 各督導損益表：上傳檔名與別名帶 ZTT-SP 標記，這裡只回報孤兒。年度主表（連帶範本與每店每月）與鎖定紀錄只有年份 2099 的列屬測試，由 SP01 測試前後自行依年份 2099 清除（見 tests/support/sp-fixtures.ts 的 spPurge）。
+MARKER_TARGETS.push(
+  { table: 'supervisor_pnl_uploads', column: 'file_name', pattern: 'ZTT-SP%', action: 'report' },
+  { table: 'supervisor_pnl_store_aliases', column: 'alias', pattern: 'ZTT-SP%', action: 'report' },
+);
+
 // M6 第 1 批（P07 關係會員）：銷售明細匯入批次檔名 m6p07-<runId>-…（明細 ON DELETE CASCADE）；測試帳號 m6-test-*、臨時角色 m6_test_* 由 fixture 自行清除，這裡只回報孤兒。
 MARKER_TARGETS.push(
   { table: 'relationship_sales_imports', column: 'file_name', pattern: 'm6p07-%', action: 'delete' },
