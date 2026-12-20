@@ -26,7 +26,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='monthly_staff_status' AND column_name='is_acting_manager') THEN RAISE EXCEPTION '前置檢查失敗：monthly_staff_status 缺少 is_acting_manager'; END IF;
   SELECT md5(replace(prosrc,E'\r','')) INTO h_health FROM pg_proc WHERE oid=to_regprocedure('public.workspace_employee_health(text)');
   SELECT md5(replace(prosrc,E'\r','')) INTO h_fix FROM pg_proc WHERE oid=to_regprocedure('public.workspace_employee_health_fix(uuid,text,jsonb)');
-  IF h_health NOT IN ('c09157e49bf9651ce333419637725e10','0ea2c6967b0afba3eca6fd9ee58f31e8') THEN RAISE EXCEPTION '前置檢查失敗：workspace_employee_health 本文 md5=%，不是預期的套用前版本（c09157e49bf9651ce333419637725e10）也不是 166 版（0ea2c6967b0afba3eca6fd9ee58f31e8），已中止、未做任何修改',h_health; END IF;
+  IF h_health NOT IN ('c09157e49bf9651ce333419637725e10','011937e8dfa259c9025ac776fe42c21b') THEN RAISE EXCEPTION '前置檢查失敗：workspace_employee_health 本文 md5=%，不是預期的套用前版本（c09157e49bf9651ce333419637725e10）也不是 166 版（011937e8dfa259c9025ac776fe42c21b），已中止、未做任何修改',h_health; END IF;
   IF h_fix NOT IN ('f79a78756fca9416560d99ce6dd92064','eca5e3e7fe6722849c420daf900a83e7') THEN RAISE EXCEPTION '前置檢查失敗：workspace_employee_health_fix 本文 md5=%，不是預期的套用前版本（f79a78756fca9416560d99ce6dd92064）也不是 166 版（eca5e3e7fe6722849c420daf900a83e7），已中止、未做任何修改',h_fix; END IF;
   CREATE TABLE IF NOT EXISTS public._m9_backup_166_fn (fn_name text PRIMARY KEY, definition text NOT NULL, prosrc_md5 text NOT NULL, backed_up_at timestamptz NOT NULL DEFAULT now());
   ALTER TABLE public._m9_backup_166_fn ENABLE ROW LEVEL SECURITY;

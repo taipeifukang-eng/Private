@@ -805,7 +805,9 @@
 - 套用前跑 precheck、套用後跑 verify（`security_definer`、`service_role_ok` 為 true；`authenticated_ok`、`anon_ok` 為 false；`init_fn_still_144`、`preview_month_fn_still_there` 為 true）。
 - 測試：`tests/integration/RP01.roster-preview-db.spec.ts`（分批＝整批單月／兩個月、不留痕、種子列、守衛）、`tests/e2e/RP01.roster-preview.e2e.spec.ts`（3b、3c 分批進度與重試）、`tests/unit/RP01/roster-preview.test.ts`。
 
-## 166、167、168：員工主檔職位改以「M 月底」為界（2026-12-18 寫好；DEV 已套用 167、168；**正式區皆未套用**）
+## 166、167、168：員工主檔職位改以「M 月底」為界（2026-12-18 寫好；DEV 已套用 167、168；**2026-12-20 經使用者同意已依序套用正式區 167 → 167b → 168 → 168b → 166**）
+
+**正式區套用紀錄（2026-12-20）**：167 verify 8 項全 true；167b 補 46 位到職日與生日、3 位新人階段（user_id 0），verify 10 項全 true；168 verify 18 項全 true；168b 候選 50（代理店長 3、升職日不一致 38、退回 9），回補後候選 0、全員同步開關已打開，verify 6 項全 true（原驗證第 5 項漏了只看在職列，已補 `e.is_active`；另有杜佩樺、丹奕莛已離職舊店列仍為代理店長，依設計不動）；166 verify 15 項全 true（健檢函式 166 版 md5 更正為實際值 `011937e8dfa259c9025ac776fe42c21b`，與 DEV 相同）。
 
 **套用順序：167 → 168 → 166。** 167b、168b 會改資料，**必須使用者當次明確同意**才能執行；本組不做任何正式區寫入，檔案只是備好。
 

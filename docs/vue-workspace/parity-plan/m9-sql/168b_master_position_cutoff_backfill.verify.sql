@@ -7,8 +7,8 @@ UNION ALL SELECT '備份表每一列都已記錄回補後值（after_current_pos
        COALESCE((SELECT bool_and(after_current_position IS NOT NULL) FROM public._m9_backup_168_employee), false)
 UNION ALL SELECT '備份的員編都還在主檔（逐列 id 對得上）',
        COALESCE((SELECT bool_and(EXISTS (SELECT 1 FROM public.store_employees e WHERE e.id = b.id)) FROM public._m9_backup_168_employee b), false)
-UNION ALL SELECT '回補後非兼職列沒有因升職而為「代理店長」的人（沒有升職或代理異動史者除外，由健檢 166 處理）',
-       COALESCE((SELECT count(*) = 0 FROM public.store_employees e WHERE btrim(coalesce(e.current_position, e.position, '')) = '代理店長' AND coalesce(e.employment_type, 'full_time') <> 'part_time'
+UNION ALL SELECT '回補後在職非兼職列沒有因升職而為「代理店長」的人（沒有升職或代理異動史者除外，由健檢 166 處理）',
+       COALESCE((SELECT count(*) = 0 FROM public.store_employees e WHERE e.is_active AND btrim(coalesce(e.current_position, e.position, '')) = '代理店長' AND coalesce(e.employment_type, 'full_time') <> 'part_time'
          AND EXISTS (SELECT 1 FROM public.employee_movement_history h WHERE h.employee_code = e.employee_code AND h.movement_type = 'promotion' AND h.new_value IS NOT NULL AND h.new_value <> '代理店長'
            AND h.movement_date <= public.workspace_master_position_cutoff())), false)
 UNION ALL SELECT '備份值與回補後值只差 position／current_position／last_promotion_date／newbie_level（其餘欄位逐欄與備份相同）',
