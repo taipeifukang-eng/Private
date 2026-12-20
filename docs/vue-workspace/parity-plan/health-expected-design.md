@@ -345,4 +345,11 @@ REVOKE ALL ON _m9_backup_167_employee FROM PUBLIC, anon, authenticated;
 - **U3：用名單上的職位**。主檔職位為「代理店長」且 source=`roster_history` 時（名冊近 12 個月最新一個非代理職位，且該月名單 status='confirmed'），H 類 fixable=true，按鈕歸「依名單更新主檔」，寫 position、current_position 並寫 fix_log。其他 roster_history 情況仍不可修。168b 回補不處理這 7 人。
 - **U4：空的欄位一起補**。167b 對候選列只補空值：start_date、birthday、newbie_level、user_id（user_id 只在沒有其他在職主檔列已用同一 user_id 時才補；precheck 列出衝突者）。來源同 2.3（同員編非在職舊列；多筆取非空值，start_date 取最小、其餘取 last_movement_date 最新的舊列非空值）。last_promotion_date 不補（由 168 同步負責）。verify 與 rollback 對四欄同樣處理。
 
+### 6.2 使用者決定（2026-12-20，補丁 171）
+
+- **E**：離職落在名單月份內（含）或之後者不列 E（異動 `resignation`，或主檔離職狀態且最後異動日在名單月份內／之後）；E 只留名單月份前就已離職或停用者。
+- **S 加原因碼 `resign`**：該月有離職異動、名單 `monthly_status` 不是 `resigned`（取代原本被 E 誤抓的情形）。
+- **F**：主檔門市等於已確認、生效日在 D 之後的調店目的門市時不列；F「去處理」改導到人員異動紀錄。
+- 實作：m9-sql/171_employee_health_e_f.sql，新 md5 `b799bc0d5be327c600a5fa41bb8be419`（上表 E／F／S 列的規則以本節為準）。
+
 其餘細節（補丁編號、檔名、套用順序、前端文字）已在本文件定案，實作者不需再問。

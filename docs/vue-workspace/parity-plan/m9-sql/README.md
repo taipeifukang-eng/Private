@@ -827,6 +827,16 @@
 - **166**（員工健檢預期）：`166_employee_health_expected.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`；DEV 對應 `20261218120000_employee_health_expected(.rollback).sql`；由 166 的負責人提供，本段只登記順序。
 - 備註：逐步操作頁（`scripts/m9-runbook/build.cjs`）只吃「總表」92 步，補丁 126 之後（含 160～165）一向未納入，本組比照，未改 build.cjs 與其單元測試。
 
+## 171：健檢 E／F 假警報修正＋S 加「離職但名單狀態不是離職」（2026-12-20 寫好，DEV 已套用；**2026-12-20 經使用者同意已套用正式區，verify 6 項全 true**）
+
+使用者 2026-12-20 決定兩項修正。只換 `workspace_employee_health` 一支函式（不改資料、不改其他三支函式與資料表），前置是補丁 166 已套（目前正式區 health md5 = `011937e8dfa259c9025ac776fe42c21b`）；套用後新 md5 = `b799bc0d5be327c600a5fa41bb8be419`。
+- **E**（名單有但主檔已離職或停用）：離職異動（`resignation`）或主檔「離職＋最後異動日」落在名單月份內（含）或之後的人不再列 E（FK0401、FK0837、FK1297 這類當月離職本來就該在當月名單）；E 只留名單月份開始前就已離職或停用、卻還在名單上的人。
+- **S**（名單與異動不一致）新增原因碼 `resign`：該月內有離職異動，但名單 `monthly_status` 不是 `resigned`（例：FK1197 11/7 離職、11 月名單仍整月；FKPT095 11/30 離職、名單 full_month）。原有 `gone`（月份前就離職仍在名單）不變。S 的指紋加入名單狀態。
+- **F**（主檔門市與異動不同）：主檔門市等於「已確認、生效日在基準日 D 之後」的調店目的門市時不列（`employee_movement_history` 的 `store_transfer`，或 `store_transfer_requests` status=confirmed 且 effective_date > D；例：FK0751 賴佳珮 2027-01-01 詠峰→永和）。pending、已過期、目的地是別家的仍列。前端 F「去處理」改開「人員異動紀錄」並提示員編與應在門市（原本開編輯員工視窗，不能改門市）。
+- 檔案：`171_employee_health_e_f.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`；DEV 遷移 `supabase/workspace-dev/20261220100000_employee_health_e_f(.rollback).sql`（函式本文逐字相同、DEV 無 md5 守衛）；`node scripts/apply-workspace-employee-health-e-f-dev.cjs`（加 `--rollback` 還原）。守衛只認 166 版或 171 版 md5，只在 166 版時備份到 `_m9_backup_171_fn`，可重複執行。
+- 套用後注意：**166 的 verify 第 4 項（health 本文 md5 = 166 版）會變 false**，改看 171 verify。
+- 測試：`tests/unit/EH03/health-e-f-static.test.ts`、`tests/integration/EH03.health-e-f.spec.ts`（員編 FKF5 0250～0261）。
+
 ## 169、170：各督導損益表（2026-12-19 寫好，DEV 已套用；**2026-12-19 經使用者同意已套用正式區**（precheck：兩碼與 6 表皆未存在、芊美店 0063C 查得到；verify：169 兩碼 is_active、holder_roles=0；170 六表 RLS 開無 policy、只 service_role，9 支函式 anon／authenticated 不可執行，別名「千鎂→芊美店」已寫入）；權限由使用者自行勾給指定角色）
 規格：`docs/vue-workspace/parity-plan/supervisor-pnl-spec.md`（第 3 節資料表與函式、第 2 節第 16 項權限）。**套用順序 169 → 170**；兩支都只新增、不改任何既有資料表與函式，也不授權任何角色（含管理員）。
 - **169**（權限碼，先套）：`169_supervisor_pnl_permissions.sql`／`.rollback.sql`／`.verify.sql`／`.precheck.readonly.sql`；DEV 對應 `supabase/workspace-dev/20261219100000_supervisor_pnl_permissions.sql`（權限碼段落逐字相同）。新增 `organization.supervisor_pnl.view`（看、匯出）與 `organization.supervisor_pnl.manage`（上傳、補改、範本、點選、鎖定、解鎖；含檢視），**正式區不授權任何角色**，套用後由使用者在權限勾選頁自行勾；管理員不會自動通過。DEV 版另建兩個測試角色 `vue_workspace_sppnl_manage`（只勾 manage）、`vue_workspace_sppnl_view`（只勾 view），正式區不建。
