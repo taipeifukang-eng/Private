@@ -3,7 +3,6 @@ import {
   DEFAULT_TEMPLATE,
   calcPeriod,
   calcStoreMonth,
-  planBulkPick,
   planPickToggle,
 } from '@/lib/workspace/supervisor-pnl/calc';
 import { parseSaveBody, parseSupBody } from '@/lib/workspace/supervisor-pnl/api-rules';
@@ -67,14 +66,16 @@ describe('審查修正：彙總與標示', () => {
 describe('審查修正：點選只算有資料的一側', () => {
   const rows = [row({ store_id: 'a', hq: null }), row({ store_id: 'b', sup: null, manual: null }), row({ store_id: 'c' })];
   it('沒有總部資料的店月不能寫成採總部，沒有督導資料的不能寫成採督導', () => {
-    const hqOps = planBulkPick(rows, 2027, { storeIds: ['a', 'b', 'c'], months: [1] }, 'hq');
+    const hqOps = planPickToggle(rows, 2027, { storeIds: ['a', 'b', 'c'], months: [1] }, 'margin', 'hq');
     expect(new Set(hqOps.map((o) => o.store_id))).toEqual(new Set(['b', 'c']));
     const supOps = planPickToggle(rows, 2027, { storeIds: ['a', 'b', 'c'], months: [1] }, 'gp', 'sup');
     expect(new Set(supOps.map((o) => o.store_id))).toEqual(new Set(['a', 'c']));
   });
-  it('督導數字已變更的格子可用批次重新確認', () => {
+  it('督導數字已變更的格子仍可單店重新點選（已全選同側＝取消）', () => {
     const r = [row({ pick_revenue: 'sup', pick_gp: 'sup', sup_changed_after_pick: true })];
-    expect(planBulkPick(r, 2027, { storeIds: ['s1'], months: [1] }, 'sup')).toHaveLength(2);
+    const ops = planPickToggle(r, 2027, { storeIds: ['s1'], months: [1] }, 'margin', 'sup');
+    expect(ops).toHaveLength(1);
+    expect(ops[0].value).toBeNull();
   });
 });
 
@@ -82,7 +83,9 @@ describe('審查修正：API 驗證', () => {
   const op = (key: string) => ({ year: 2099, version: 1, ops: [{ type: 'pick', store_id: UUID, month: 1, key, value: 'hq' }] });
   it('點選 key 為原型鏈名稱時回 400', () => {
     for (const k of ['constructor', 'toString', '__proto__']) expect(() => parseSaveBody(op(k))).toThrow(/點選的項目/);
-    expect(parseSaveBody(op('revenue')).ops[0].key).toBe('revenue');
+    // 營業額不可點：不再接受 revenue／pick_revenue；毛利率用 margin（RPC 鍵名仍是 revenue＝資料庫欄位 pick_revenue）
+    expect(() => parseSaveBody(op('revenue'))).toThrow(/點選的項目/);
+    expect(parseSaveBody(op('margin')).ops[0].key).toBe('revenue');
   });
   it('督導列的欄位型別錯誤時回 400', () => {
     const body = (s: unknown) => ({ year: 2099, label: '測試', file: { file_name: 'a.xlsx' }, rows: [{ store_id: UUID, month: 1, sup: s }] });

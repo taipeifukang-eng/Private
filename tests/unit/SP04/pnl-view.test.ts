@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_MONTHS, DEFAULT_TEMPLATE, planBulkPick, planPickToggle, progressStats } from '@/lib/workspace/supervisor-pnl/calc';
+import { ALL_MONTHS, DEFAULT_TEMPLATE, planPickToggle, progressStats } from '@/lib/workspace/supervisor-pnl/calc';
 import type { HqMonth, StoreMonthRow, SupMonth } from '@/lib/workspace/supervisor-pnl/types';
 import {
   UNASSIGNED_LABEL,
   applyOpsToRows,
   buildColumnDefs,
   buildExportSheets,
-  bulkSelection,
   cellTags,
   chunkOps,
   computeColumns,
@@ -32,6 +31,8 @@ import {
   visibleStores,
   type PnlStoreInfo,
 } from '@/vue-workspace/src/lib/supervisor-pnl-view';
+import * as viewModule from '@/vue-workspace/src/lib/supervisor-pnl-view';
+import * as calcModule from '@/lib/workspace/supervisor-pnl/calc';
 import { PNL_ROWS } from '@/lib/workspace/supervisor-pnl/rows';
 
 const YEAR = 2027;
@@ -107,9 +108,9 @@ describe('期間展開', () => {
     expect(periodLabel('q', 1)).toBe('Q2');
     expect(periodLabel('y', 0)).toBe('全年');
   });
-  it('批次範圍：目前期間或全年', () => {
-    expect(bulkSelection(['s1'], 'p', [4, 5, 6])).toEqual({ storeIds: ['s1'], months: [4, 5, 6] });
-    expect(bulkSelection(['s1'], 'y', [4]).months).toEqual(ALL_MONTHS);
+  it('整批點選（批次範圍、整區全採）已移除', () => {
+    expect((viewModule as Record<string, unknown>).bulkSelection).toBeUndefined();
+    expect((calcModule as Record<string, unknown>).planBulkPick).toBeUndefined();
   });
 });
 
@@ -165,7 +166,7 @@ describe('門市分組與欄位', () => {
 describe('點選範圍展開', () => {
   const rows = fullRows(['s1', 's2']);
   it('月檢視點單店一格：只設該店該月該科目', () => {
-    const ops = planPickToggle(rows, YEAR, { storeIds: ['s1'], months: [3] }, 'revenue', 'hq');
+    const ops = planPickToggle(rows, YEAR, { storeIds: ['s1'], months: [3] }, 'margin', 'hq');
     expect(ops).toEqual([{ type: 'pick', store_id: 's1', month: 3, key: 'pick_revenue', value: 'hq' }]);
   });
   it('季檢視點一格＝該期三個月；小計格＝整區各店', () => {
@@ -176,27 +177,18 @@ describe('點選範圍展開', () => {
     expect(ops.every((o) => o.key === 'pick_gp' && o.value === 'sup')).toBe(true);
   });
   it('再點一次（全部已選同側）→ 取消；部分已選 → 全部設成該側', () => {
-    const picked = applyOpsToRows(rows, planPickToggle(rows, YEAR, { storeIds: ['s1'], months: [1, 2, 3] }, 'revenue', 'hq'), YEAR);
-    expect(pickState(picked, YEAR, ['s1'], [1, 2, 3], 'revenue', 'hq')).toBe('sel');
-    const off = planPickToggle(picked, YEAR, { storeIds: ['s1'], months: [1, 2, 3] }, 'revenue', 'hq');
+    const picked = applyOpsToRows(rows, planPickToggle(rows, YEAR, { storeIds: ['s1'], months: [1, 2, 3] }, 'margin', 'hq'), YEAR);
+    expect(pickState(picked, YEAR, ['s1'], [1, 2, 3], 'margin', 'hq')).toBe('sel');
+    const off = planPickToggle(picked, YEAR, { storeIds: ['s1'], months: [1, 2, 3] }, 'margin', 'hq');
     expect(off.every((o) => o.value === null)).toBe(true);
-    expect(pickState(picked, YEAR, ['s1'], [1, 2, 3, 4], 'revenue', 'hq')).toBe('part');
-    const more = planPickToggle(picked, YEAR, { storeIds: ['s1'], months: [1, 2, 3, 4] }, 'revenue', 'hq');
+    expect(pickState(picked, YEAR, ['s1'], [1, 2, 3, 4], 'margin', 'hq')).toBe('part');
+    const more = planPickToggle(picked, YEAR, { storeIds: ['s1'], months: [1, 2, 3, 4] }, 'margin', 'hq');
     expect(more.every((o) => o.value === 'hq')).toBe(true);
-    expect(pickState(picked, YEAR, ['s2'], [1], 'revenue', 'hq')).toBe('');
-  });
-  it('批次：目前期間 vs 全年；整區全採、清除', () => {
-    const cur = planBulkPick(rows, YEAR, bulkSelection(['s1', 's2'], 'p', [1]), 'hq');
-    expect(cur).toHaveLength(4); // 2 店 × 1 月 × 2 科目
-    const full = planBulkPick(rows, YEAR, bulkSelection(['s1', 's2'], 'y', [1]), 'sup');
-    expect(full).toHaveLength(48);
-    const after = applyOpsToRows(rows, full, YEAR);
-    expect(planBulkPick(after, YEAR, bulkSelection(['s1', 's2'], 'y', [1]), 'sup')).toHaveLength(0);
-    expect(planBulkPick(after, YEAR, bulkSelection(['s1'], 'y', [1]), null)).toHaveLength(24);
+    expect(pickState(picked, YEAR, ['s2'], [1], 'margin', 'hq')).toBe('');
   });
   it('開幕前月份不納入點選格', () => {
     const r = [row('s1', 1, { hq: hq({ opening_date: '2027-03-10' }) }), row('s1', 3, { hq: hq({ opening_date: '2027-03-10' }) })];
-    expect(planBulkPick(r, YEAR, { storeIds: ['s1'], months: [1, 3] }, 'hq')).toHaveLength(2);
+    expect(planPickToggle(r, YEAR, { storeIds: ['s1'], months: [1, 3] }, 'gp', 'hq')).toHaveLength(1);
   });
 });
 
@@ -204,7 +196,7 @@ describe('定案進度', () => {
   it('依範圍統計已選、未選與各側格數', () => {
     const rows = fullRows(['s1', 's2']);
     const ops = [
-      ...planPickToggle(rows, YEAR, { storeIds: ['s1'], months: [1] }, 'revenue', 'hq'),
+      ...planPickToggle(rows, YEAR, { storeIds: ['s1'], months: [1] }, 'margin', 'hq'),
       ...planPickToggle(rows, YEAR, { storeIds: ['s1'], months: [1] }, 'gp', 'sup'),
     ];
     const r2 = applyOpsToRows(rows, ops, YEAR);
@@ -223,12 +215,14 @@ describe('定案進度', () => {
 });
 
 describe('寫入操作與樂觀更新', () => {
-  it('pick 傳輸 key 去掉 pick_ 前綴，其餘保持', () => {
+  it('pick 傳輸 key：pick_revenue→margin、pick_gp→gp，其餘保持', () => {
     const w = toWireOps([
       { type: 'pick', store_id: 's1', month: 1, key: 'pick_revenue', value: 'hq' },
       { type: 'manual', store_id: 's1', month: 1, key: 'overtime', value: 1000 },
     ]);
-    expect(w.map((o) => o.key)).toEqual(['revenue', 'overtime']);
+    // 營收毛利率（pick_revenue）在 API 上叫 margin；gp 只去掉前綴
+    expect(w.map((o) => o.key)).toEqual(['margin', 'overtime']);
+    expect(toWireOps([{ type: 'pick', store_id: 's1', month: 1, key: 'pick_gp', value: null }])[0].key).toBe('gp');
   });
   it('拆批不超過上限、保持順序', () => {
     const chunks = chunkOps(Array.from({ length: 12001 }, (_, i) => i), 5000);
@@ -280,10 +274,11 @@ describe('寫入操作與樂觀更新', () => {
 describe('格式化與標示', () => {
   const lines = (over: Partial<StoreMonthRow> = {}) => computeColumns(buildColumnDefs(groupBySupervisor(STORES.slice(0, 1)), 'all'), [row('s1', 1, over)], [1], ctx)[0];
   const rowDef = (id: string) => PNL_ROWS.find((r) => r.id === id)!;
-  it('金額千分位、比率一位小數、範本空白科目顯示空白、無資料顯示 —', () => {
+  it('金額千分位、營收毛利率兩位小數、範本空白科目顯示空白、無資料顯示 —', () => {
     const c = lines();
     expect(fmtCell(rowDef('gp'), c.sup)).toBe((28000 * 31).toLocaleString('zh-TW'));
-    expect(fmtCell(rowDef('gpMargin'), c.hq)).toMatch(/^\d+\.\d%$/);
+    expect(fmtCell(rowDef('gpMargin'), c.hq, 'hq')).toBe('33.33%'); // 總部欄顯示 JSON 毛利率，兩位小數
+    expect(fmtCell(rowDef('gpMargin'), c.sup, 'sup')).toMatch(/^\d+\.\d\d%$/);
     expect(fmtCell(rowDef('repair'), c.sup)).toBe('空白');
     expect(fmtCell(rowDef('headcount'), c.sup)).toBe('2／3／1／1');
     const none = lines({ hq: null });
@@ -298,7 +293,7 @@ describe('格式化與標示', () => {
     expect(d).toBe(28000 * 31 - 30000 * 31);
     expect(fmtDiff(rowDef('gp'), d)).toBe('-62,000'.replace('-', '-'));
     expect(fmtDiff(rowDef('gp'), 1000)).toBe('+1,000');
-    expect(fmtDiff(rowDef('gpMargin'), 1.234)).toBe('+1.2pt');
+    expect(fmtDiff(rowDef('gpMargin'), 1.234)).toBe('+1.23pt');
     expect(diffValue(rowDef('labor'), c.sup, c.hq)).toBeNull();
     expect(fmtDiff(rowDef('gp'), null)).toBe('—');
   });
@@ -312,11 +307,14 @@ describe('格式化與標示', () => {
     expect(cellTags('rentHouse', carried.sup, 'sup').map((t) => t.text)).toContain('沿用');
     const ev = lines({ hq: hq({ event_revenue: 500000 }) });
     expect(cellTags('revenue', ev.hq, 'hq').map((t) => t.text)).toEqual(['含活動']);
-    const changed = lines({ pick_revenue: 'sup', sup_changed_after_pick: true });
-    expect(cellTags('revenue', changed.final, 'final').map((t) => t.text)).toContain('督導數字已變更');
+    const changed = lines({ pick_revenue: 'sup', pick_gp: 'sup', sup_changed_after_pick: true });
+    expect(cellTags('gpMargin', changed.final, 'final').map((t) => t.text)).toContain('督導數字已變更');
+    expect(cellTags('revenue', changed.final, 'final').map((t) => t.text)).toEqual(['反推']);
     expect(isUndecided('revenue', changed.final)).toBe(false);
+    expect(isUndecided('gpMargin', changed.final)).toBe(false);
     const open = lines();
     expect(isUndecided('revenue', open.final)).toBe(true);
+    expect(isUndecided('gpMargin', open.final)).toBe(true);
     expect(isUndecided('gp', open.final)).toBe(true);
     expect(isUndecided('labor', open.final)).toBe(false);
   });
@@ -364,7 +362,7 @@ describe('匯出資料組裝', () => {
     expect(jan.aoa.find((r) => r[0] === '營收毛利額')![1]).toBe(30000 * 31);
     const last = jan.aoa[jan.aoa.length - 1];
     expect(String(last[0])).toContain('未點選格數');
-    expect(last[1]).toBe(1); // 甲店：毛利額已選、營業額未選
+    expect(last[1]).toBe(1); // 甲店：毛利額已選、營收毛利率未選
   });
   it('開幕前月份該店不出現在數字（空白）；檔名依版本', () => {
     const r = rows.map((x) => (x.store_id === 's1' && x.month <= 2 ? { ...x, hq: hq({ opening_date: '2027-03-01' }) } : x));
@@ -393,5 +391,49 @@ describe('督導重交前後差', () => {
     ]);
     expect(diffSupUploads(null, b)).toEqual([]);
     expect(diffSupUploads(a, a)).toEqual([]);
+  });
+});
+
+describe('第 9 節畫面資料：採用後營業額、總部目標標示、毛利率格', () => {
+  const lines = (over: Partial<StoreMonthRow> = {}, hqOver: Partial<HqMonth> = {}) =>
+    computeColumns(buildColumnDefs(groupBySupervisor(STORES.slice(0, 1)), 'all'), [row('s1', 4, { hq: hq(hqOver), ...over })], [4], ctx, ['hq', 'sup', 'final'])[0];
+  const rowDef = (id: string) => PNL_ROWS.find((r) => r.id === id)!;
+  it('營業額列不可點；採用後營業額列在營業額列正下方；毛利率列可點選', () => {
+    const ids = PNL_ROWS.map((r) => r.id);
+    expect(ids[ids.indexOf('revenue') + 1]).toBe('adopted');
+    expect(rowDef('revenue').pick).toBeUndefined();
+    expect(rowDef('gpMargin').pick).toBe('margin');
+    expect(rowDef('gp').pick).toBe('gp');
+  });
+  it('定案版營業額標示：兩項都採總部＝總部目標；其餘＝反推', () => {
+    expect(cellTags('revenue', lines({ pick_revenue: 'hq', pick_gp: 'hq' }).final, 'final').map((t) => t.text)).toEqual(['總部目標']);
+    expect(cellTags('revenue', lines({ pick_revenue: 'hq', pick_gp: 'sup' }).final, 'final').map((t) => t.text)).toEqual(['反推']);
+  });
+  it('採用後營業額：活動月且非兩項都採總部加註「含活動 +N」；兩項都採總部不加', () => {
+    const ev = { event_revenue: 450000, daily_gp: 21500, days: 30, revenue_json: 2280000, gross_margin_pct: 34 };
+    const a = lines({ pick_revenue: 'hq', pick_gp: 'sup' }, ev);
+    expect(cellTags('adopted', a.final, 'final').map((t) => t.text)).toEqual(['含活動 +382,941']);
+    const b = lines({ pick_revenue: 'hq', pick_gp: 'hq' }, ev);
+    expect(cellTags('adopted', b.final, 'final')).toEqual([]);
+    expect(isUndecided('adopted', lines({}, ev).final)).toBe(true);
+    expect(isUndecided('adopted', b.final)).toBe(false);
+  });
+  it('督導毛利率格帶暫估／推算標示；沒有可用毛利率顯示「—」', () => {
+    const est = lines({ sup: sup({ revenue_source: 'estimated', revenue_file: null, implied_margin: null }) });
+    expect(cellTags('gpMargin', est.sup, 'sup').map((t) => t.text)).toContain('暫估');
+    const none = lines({ hq: hq({ gross_margin_pct: 0 }) });
+    expect(fmtCell(rowDef('gpMargin'), none.hq, 'hq')).toBe('—');
+  });
+  it('匯出：對照版有採用後營業額列（數字在督導欄），定案版沒有；欄名為營收毛利率', () => {
+    const g = groupBySupervisor(STORES.slice(0, 1));
+    const rows = fullRows(['s1']);
+    const cmp = buildExportSheets({ year: YEAR, view: 'cmp', groups: g, rows, template: DEFAULT_TEMPLATE })[0];
+    const ad = cmp.aoa.find((r) => r[0] === '採用後營業額（反推）')!;
+    expect(typeof ad[1]).toBe('number');
+    expect(ad[2]).toBe('');
+    expect(cmp.aoa.find((r) => r[0] === '營收毛利率')).toBeTruthy();
+    const fin = buildExportSheets({ year: YEAR, view: 'final', groups: g, rows, template: DEFAULT_TEMPLATE })[0];
+    expect(fin.aoa.find((r) => r[0] === '採用後營業額（反推）')).toBeUndefined();
+    expect(String(fin.aoa[fin.aoa.length - 1][0])).toContain('營收毛利率採用');
   });
 });

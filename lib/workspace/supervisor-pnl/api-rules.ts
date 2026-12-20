@@ -94,7 +94,8 @@ export function parseSupBody(b: any) {
   return { year: parseYear(b.year), label, file: parseFile(b.file), rows: parseRows(b.rows, MAX_SUP_ROWS, "sup") };
 }
 
-const PICK_ITEMS: Record<string, string> = { revenue: "revenue", gp: "gp", rx: "rx", pick_revenue: "revenue", pick_gp: "gp", pick_rx: "rx" };
+// 點選項目：margin（營收毛利率，資料庫欄位 pick_revenue，RPC 鍵名 revenue）、gp、rx。營業額不可點，不再接受 revenue／pick_revenue。
+const PICK_ITEMS: Record<string, string> = { margin: "revenue", pick_margin: "revenue", gp: "gp", rx: "rx", pick_gp: "gp", pick_rx: "rx" };
 export function parseSaveBody(b: any) {
   if (!isObj(b)) throw bad("資料格式不正確");
   const year = parseYear(b.year);
@@ -111,7 +112,7 @@ export function parseSaveBody(b: any) {
     let value = o.value === undefined ? null : o.value;
     if (o.type === "pick") {
       key = Object.prototype.hasOwnProperty.call(PICK_ITEMS, key) ? PICK_ITEMS[key] : "";
-      if (!key) throw bad("點選的項目只能是營業額、毛利額或處方箋");
+      if (!key) throw bad("點選的項目只能是毛利率、毛利額或處方箋");
       if (value !== null && value !== "hq" && value !== "sup") throw bad("點選的值只能是總部、督導或清除");
     } else if (value !== null && !isFiniteNum(value)) throw bad("數值格式不正確");
     const dupe = `${o.type}|${o.store_id}|${o.month}|${key}`;

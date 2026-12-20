@@ -7,7 +7,7 @@ import { adminDb, spPurge } from '../support/sp-fixtures';
 import { NAME, SPJ_ALIAS_NAME, SPJ_SUP_A_FILE, SPJ_SUP_B_FILE, SPJ_HQ_FILE, SPJ_YEAR, writeJourneyFiles } from '../support/sp-journey-files';
 
 // SP05 各督導損益表（多角色劇本）：
-//   A manage 角色：匯入總部 JSON 與兩份督導 Excel → 問題清單 → 送出 → 對照 → 點選 → 區小計 → 定案版 → 補改例外＋範本 → 鎖定 → 寫入被擋 → 解鎖。
+//   A manage 角色：匯入總部 JSON 與兩份督導 Excel → 問題清單 → 送出 → 對照 → 點選毛利額與營收毛利率（營業額反推）→ 區小計不可點 → 定案版 → 補改例外＋範本 → 鎖定 → 寫入被擋 → 解鎖。
 //   B 只有 view：看得到、全唯讀、可匯出。
 //   C 管理員但沒勾碼：選單看不到、API 403。
 // 資料：年度 2099、DEV 測試門市 ZT01～ZT03（另用 VW001 驗證別名）；臨時帳號用 DEV 測試角色 vue_workspace_sppnl_manage／_view；測前測後清除。
@@ -86,6 +86,8 @@ const rowOf = (page: Page, label: string): Locator =>
 /** 對照版：每欄兩格（督導、總部）；定案版每欄一格 */
 const cmpCell = (page: Page, row: string, idx: number, side: 'sup' | 'hq') => rowOf(page, row).locator('td').nth(1 + idx * 2 + (side === 'hq' ? 1 : 0));
 const finalCell = (page: Page, row: string, idx: number) => rowOf(page, row).locator('td').nth(1 + idx);
+/** 採用後營業額（反推）列：每店兩欄合併成一格 */
+const adoptedCell = (page: Page, idx: number) => rowOf(page, '採用後營業額').locator('td').nth(1 + idx);
 const digits = (s: string) => Number((s.match(/-?[\d,]+(\.\d+)?/) || ['NaN'])[0].replace(/,/g, ''));
 
 async function seg(page: Page, group: string, name: string) {
@@ -207,53 +209,67 @@ test.describe('SP05 各督導損益表（多角色劇本）', () => {
       expect(digits(await cmpCell(page, '營收毛利額', c1, 'sup').innerText())).toBe(310_000); // 日均 10000 × 31 天
       // 推算營業額（ZT02 的公式）要有標示
       await expect(cmpCell(page, '營收營業額', c2, 'sup')).toContainText('推算');
+      // 營收毛利率：總部欄＝JSON 毛利率 22.5%；督導欄＝督導毛利額 ÷ 督導營業額（310,000 ÷ 1,000,000）
+      await expect(cmpCell(page, '營收毛利率', c1, 'hq')).toContainText('22.50%');
+      await expect(cmpCell(page, '營收毛利率', c1, 'sup')).toContainText('31.00%');
+      await expect(cmpCell(page, '營收毛利率', c2, 'sup')).toContainText('推算');
+      // 營業額列不可點；採用後營業額（反推）列在下方，尚未點選為灰斜體
+      await expect(cmpCell(page, '營收營業額', c1, 'hq')).not.toHaveAttribute('role', 'button');
+      await expect(cmpCell(page, '營收營業額', c1, 'sup')).not.toHaveAttribute('role', 'button');
+      await expect(rowOf(page, '採用後營業額')).toBeVisible();
+      await expect(adoptedCell(page, c1)).toHaveClass(/und/);
       expect(await noPageOverflow(page), '對照版不應讓整頁橫向溢出').toBe(true);
       await shot(page, testInfo, 'B01-對照版');
 
-      // ---- 點選：ZT01 營業額採總部、毛利額採督導 ----
-      await cmpCell(page, '營收營業額', c1, 'hq').click();
-      await expect(cmpCell(page, '營收營業額', c1, 'hq')).toHaveAttribute('aria-pressed', 'true');
+      // ---- 點選：ZT01 營收毛利率採總部、毛利額採督導 ----
+      await cmpCell(page, '營收毛利率', c1, 'hq').click();
+      await expect(cmpCell(page, '營收毛利率', c1, 'hq')).toHaveAttribute('aria-pressed', 'true');
       await cmpCell(page, '營收毛利額', c1, 'sup').click();
       await expect(cmpCell(page, '營收毛利額', c1, 'sup')).toHaveAttribute('aria-pressed', 'true');
       await expect.poll(async () => {
         const r = (await load()).rows.find((x: any) => x.store_id === storeIds[NAME.zt01] && x.month === 1);
         return [r?.pick_revenue, r?.pick_gp];
       }).toEqual(['hq', 'sup']);
+      // 採用後營業額（反推）= 310,000 ÷ 22.5% = 1,377,778；兩項都已點選，不再是灰斜體
+      expect(digits(await adoptedCell(page, c1).innerText())).toBe(1_377_778);
+      await expect(adoptedCell(page, c1)).not.toHaveClass(/und/);
       // 再點一次取消，再點回來
-      await cmpCell(page, '營收營業額', c1, 'hq').click();
-      await expect(cmpCell(page, '營收營業額', c1, 'hq')).toHaveAttribute('aria-pressed', 'false');
-      await cmpCell(page, '營收營業額', c1, 'hq').click();
-      await expect(cmpCell(page, '營收營業額', c1, 'hq')).toHaveAttribute('aria-pressed', 'true');
+      await cmpCell(page, '營收毛利率', c1, 'hq').click();
+      await expect(cmpCell(page, '營收毛利率', c1, 'hq')).toHaveAttribute('aria-pressed', 'false');
+      await cmpCell(page, '營收毛利率', c1, 'hq').click();
+      await expect(cmpCell(page, '營收毛利率', c1, 'hq')).toHaveAttribute('aria-pressed', 'true');
 
-      // ---- 區小計：ZT01 所在督導區的營業額整區採總部 ----
+      // ---- 區小計與全區合計不可點（整批點選已移除），也沒有整區批次按鈕 ----
       const hAll = await headers(page);
       const subIdx = hAll.findIndex((t, i) => i >= c1 && t.endsWith('小計'));
       expect(subIdx).toBeGreaterThan(c1);
-      const groupCols = hAll.slice(0, subIdx).map((t, i) => ({ t, i })).filter((x) => !x.t.endsWith('小計'));
-      const prevSub = hAll.slice(0, subIdx).map((t, i) => (t.endsWith('小計') ? i : -1)).filter((i) => i >= 0).pop() ?? -1;
-      const inGroup = groupCols.filter((x) => x.i > prevSub).map((x) => x.t);
-      expect(inGroup).toContain(NAME.zt01);
-      await cmpCell(page, '營收營業額', subIdx, 'hq').click();
-      await expect.poll(async () => {
-        const rows = (await load()).rows.filter((x: any) => x.month === 1);
-        return inGroup.map((n) => rows.find((x: any) => x.store_id === storeIds[n])?.pick_revenue ?? null);
-      }).toEqual(inGroup.map(() => 'hq'));
+      await expect(cmpCell(page, '營收毛利率', subIdx, 'hq')).not.toHaveAttribute('role', 'button');
+      await expect(cmpCell(page, '營收毛利額', subIdx, 'sup')).not.toHaveAttribute('role', 'button');
+      const verBefore = (await load()).version;
+      await cmpCell(page, '營收毛利率', subIdx, 'hq').click({ force: true });
+      expect((await load()).version).toBe(verBefore);
+      for (const name of ['整區全採總部', '整區全採督導', '清除選擇']) await expect(page.getByRole('button', { name })).toHaveCount(0);
       await shot(page, testInfo, 'B02-點選與區小計');
 
       // 進度文字：已定案格數 / 總格數
       const prog = await page.locator('.prog').innerText();
       expect(prog).toMatch(/定案進度（1 月）：\d+ \/ 8 格/);
 
-      // 其他格先批次定案：整區全採督導（目前期間 1 月）→ 全部格子有選擇
-      await page.getByRole('button', { name: '整區全採督導' }).click();
+      // 其他店逐一點選：ZT02 毛利率採督導、毛利額採總部；ZT03、Vue 一店兩項都採督導 → 全部格子有選擇
+      const c3 = await colIndex(page, NAME.zt03);
+      const c4 = await colIndex(page, NAME.vw1);
+      // 畫面儲存中會忽略點擊，所以每點一格都要等它變成已選取再點下一格
+      const pickAndWait = async (item: string, ci: number, side: 'hq' | 'sup') => {
+        await cmpCell(page, item, ci, side).click();
+        await expect(cmpCell(page, item, ci, side)).toHaveAttribute('aria-pressed', 'true');
+      };
+      await pickAndWait('營收毛利率', c2, 'sup');
+      await pickAndWait('營收毛利額', c2, 'hq');
+      for (const ci of [c3, c4]) {
+        await pickAndWait('營收毛利率', ci, 'sup');
+        await pickAndWait('營收毛利額', ci, 'sup');
+      }
       await expect(page.locator('.prog b')).toHaveText('8');
-      await cmpCell(page, '營收營業額', c1, 'hq').click(); // 取消 ZT01 營業額的督導選擇不變，這裡改選總部
-      await expect.poll(async () => {
-        const r = (await load()).rows.find((x: any) => x.store_id === storeIds[NAME.zt01] && x.month === 1);
-        return r?.pick_revenue;
-      }).toBe('hq');
-      // ZT01 毛利額改回督導（批次後已是督導）；ZT02 毛利額改採總部
-      await cmpCell(page, '營收毛利額', c2, 'hq').click();
       await expect.poll(async () => {
         const r = (await load()).rows.find((x: any) => x.store_id === storeIds[NAME.zt02] && x.month === 1);
         return [r?.pick_revenue, r?.pick_gp];
@@ -264,8 +280,12 @@ test.describe('SP05 各督導損益表（多角色劇本）', () => {
       await expect(page.getByText(/定案版損益表（1 月）/)).toBeVisible();
       const f1 = await colIndex(page, NAME.zt01);
       const f2 = await colIndex(page, NAME.zt02);
-      expect(digits(await finalCell(page, '營收營業額', f1).innerText())).toBe(1_300_000); // 總部
+      // ZT01：毛利額督導 310,000 ÷ 毛利率總部 22.5% = 1,377,778（反推）
+      expect(digits(await finalCell(page, '營收營業額', f1).innerText())).toBe(1_377_778);
+      await expect(finalCell(page, '營收營業額', f1)).toContainText('反推');
       expect(digits(await finalCell(page, '營收毛利額', f1).innerText())).toBe(310_000); // 督導
+      // ZT02：毛利額總部 279,000 ÷ 督導毛利率 25%（督導 294,500 ÷ 1,178,000）= 1,116,000
+      expect(digits(await finalCell(page, '營收營業額', f2).innerText())).toBe(1_116_000);
       expect(digits(await finalCell(page, '營收毛利額', f2).innerText())).toBe(9000 * 31); // 總部日均 9000
       await shot(page, testInfo, 'B03-定案版');
 
@@ -311,7 +331,7 @@ test.describe('SP05 各督導損益表（多角色劇本）', () => {
       await expect(page.locator('.badge-lock')).toContainText('已鎖定');
       await expect(page.getByRole('button', { name: '鎖定整年' })).toHaveCount(0);
       await expect(page.getByText('本年度已鎖定，唯讀')).toBeVisible();
-      await expect(cmpCell(page, '營收營業額', c1, 'hq')).not.toHaveAttribute('role', 'button');
+      await expect(cmpCell(page, '營收毛利率', c1, 'hq')).not.toHaveAttribute('role', 'button');
       await expect(page.getByRole('button', { name: '整區全採總部' })).toHaveCount(0);
       await tab(page, '匯入').click();
       await expect(page.getByText('本年度已鎖定，無法匯入。要修改請先解鎖。')).toBeVisible();
@@ -390,12 +410,12 @@ test.describe('SP05 各督導損益表（多角色劇本）', () => {
       await expect(page.getByRole('button', { name: '整區全採總部' })).toHaveCount(0);
       await expect(page.getByText('唯讀（沒有管理權限）')).toBeVisible();
       const c1 = await colIndex(page, NAME.zt01);
-      await expect(cmpCell(page, '營收營業額', c1, 'hq')).not.toHaveAttribute('role', 'button');
+      await expect(cmpCell(page, '營收毛利率', c1, 'hq')).not.toHaveAttribute('role', 'button');
       await expect(page.getByRole('button', { name: /^補改 / })).toHaveCount(0);
       await expect(page.getByRole('button', { name: '對照', exact: true })).toBeVisible();
       // 點了也不會寫入
       const before = (await load()).version;
-      await cmpCell(page, '營收營業額', c1, 'hq').click({ force: true });
+      await cmpCell(page, '營收毛利率', c1, 'hq').click({ force: true });
       expect((await load()).version).toBe(before);
       await tab(page, '統一費用範本').click();
       await expect(page.getByRole('button', { name: /^儲存並套用到所有門市/ })).toHaveCount(0);

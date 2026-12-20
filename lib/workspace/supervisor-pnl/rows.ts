@@ -1,8 +1,9 @@
 import type { PnlLine } from './calc';
+import type { PnlSide } from './types';
 
 /**
  * 損益表科目列定義（順序、樣式照模擬頁 AC 陣列，另加「一次性加項」列在毛利額下方）。
- * 前端依 kind 套樣式、依 fmt 格式化；hq 欄只有 hqKey 不為 null 的列才有值；pick 表示該列可點選採用總部／督導。
+ * 前端依 kind 套樣式、依 fmt 格式化；hq 欄只有 hqKey 不為 null 的列才有值；pick 表示該列可點選採用總部／督導（只有營收毛利額與營收毛利率；營業額不可點，一律反推）。
  */
 export type RowKind = 'sec' | 'ind' | 'tot' | 'ratio' | 'muted';
 export type RowFmt = 'amount' | 'ratio' | 'days' | 'daily' | 'count' | 'headcount';
@@ -16,8 +17,12 @@ export interface PnlRowDef {
   fmt?: RowFmt;
   /** 總部欄是否有值（● 列） */
   hq?: boolean;
-  /** 可點選：營業額／毛利額 */
-  pick?: 'revenue' | 'gp';
+  /** 可點選：毛利額（gp）／營收毛利率（margin，對應資料庫欄位 pick_revenue） */
+  pick?: 'margin' | 'gp';
+  /** 比率顯示的小數位數（預設 1） */
+  digits?: number;
+  /** 特殊列：採用後營業額（反推），只在對照版顯示，每店兩欄合併 */
+  special?: 'adopted';
   /** 屬於統一費用範本（淡黃底；可有門市例外） */
   template?: boolean;
   /** 範本中暫時空白的科目：值為 0 時顯示「空白」 */
@@ -30,14 +35,15 @@ export interface PnlRowDef {
 
 export const PNL_ROWS: PnlRowDef[] = [
   { id: 'sec-revenue', kind: 'sec', label: '營業收入' },
-  { id: 'revenue', kind: 'ind', label: '營收營業額', key: 'revenue', fmt: 'amount', hq: true, pick: 'revenue', diff: true },
+  { id: 'revenue', kind: 'ind', label: '營收營業額', key: 'revenue', fmt: 'amount', hq: true, diff: true },
+  { id: 'adopted', kind: 'ind', label: '採用後營業額（反推）', fmt: 'amount', special: 'adopted' },
   { id: 'nhPoints', kind: 'ind', label: '健保處方點值', key: 'nhPoints', fmt: 'amount' },
   { id: 'opRevenue', kind: 'tot', label: '營業收入合計', key: 'opRevenue', fmt: 'amount' },
 
   { id: 'sec-gp', kind: 'sec', label: '營業毛利' },
   { id: 'gp', kind: 'ind', label: '營收毛利額', key: 'gp', fmt: 'amount', hq: true, pick: 'gp', diff: true },
   { id: 'oneOff', kind: 'ind', label: '一次性加項（已含在毛利額內）', key: 'oneOff', fmt: 'amount' },
-  { id: 'gpMargin', kind: 'ratio', label: '營收毛利率', key: 'gpMargin', fmt: 'ratio', hq: true, diff: true },
+  { id: 'gpMargin', kind: 'ratio', label: '營收毛利率', key: 'gpMargin', fmt: 'ratio', digits: 2, hq: true, pick: 'margin', diff: true },
   { id: 'nhGp', kind: 'ind', label: '健保毛利（一般×70＋慢×120）', key: 'nhGp', fmt: 'amount' },
   { id: 'opGp', kind: 'tot', label: '營業毛利合計', key: 'opGp', fmt: 'amount' },
   { id: 'opGpMargin', kind: 'ratio', label: '營業毛利率（含健保）', key: 'opGpMargin', fmt: 'ratio' },
@@ -82,9 +88,11 @@ export const PNL_ROWS: PnlRowDef[] = [
 ];
 
 /** 取一個格子的顯示用數值（處理人數、天數的「每店」換算）。回 null 表示空白。 */
-export function rowValue(row: PnlRowDef, line: PnlLine): number | null {
+export function rowValue(row: PnlRowDef, line: PnlLine, side?: PnlSide): number | null {
   if (row.composite) return null;
   if (!row.key) return null;
+  // 營收毛利率：總部欄顯示 JSON 毛利率、督導欄顯示督導毛利額 ÷ 督導營業額（沒有可用毛利率為「—」）
+  if (row.id === 'gpMargin' && (side === 'hq' || side === 'sup')) return line.pickMargin;
   const v = line[row.key] as unknown;
   if (typeof v !== 'number') return null;
   if (row.fmt === 'days') return line.storeCount > 0 ? line.days / line.storeCount : null;

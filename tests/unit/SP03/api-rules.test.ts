@@ -39,9 +39,13 @@ describe('匯入請求', () => {
 });
 
 describe('儲存請求', () => {
-  it('點選鍵名接受 pick_revenue 並轉成 revenue', () => {
-    const r = parseSaveBody({ year: 2027, version: 3, ops: [{ type: 'pick', store_id: U1, month: 2, key: 'pick_revenue', value: 'sup' }, { type: 'pick', store_id: U1, month: 2, key: 'gp', value: null }] });
-    expect(r.ops.map((o: any) => o.key)).toEqual(['revenue', 'gp']);
+  it('點選鍵名接受 margin（營收毛利率，對應 pick_revenue 欄位）、gp、rx', () => {
+    const r = parseSaveBody({ year: 2027, version: 3, ops: [{ type: 'pick', store_id: U1, month: 2, key: 'margin', value: 'sup' }, { type: 'pick', store_id: U1, month: 2, key: 'gp', value: null }, { type: 'pick', store_id: U1, month: 2, key: 'pick_rx', value: null }] });
+    expect(r.ops.map((o: any) => o.key)).toEqual(['revenue', 'gp', 'rx']);
+  });
+  it('點選鍵名不再接受 revenue／pick_revenue（營業額不可點）', () => {
+    for (const key of ['revenue', 'pick_revenue'])
+      expect(msg(() => parseSaveBody({ year: 2027, version: 3, ops: [{ type: 'pick', store_id: U1, month: 2, key, value: 'sup' }] }))).toMatch(/點選的項目/);
   });
   it('缺版本', () => expect(msg(() => parseSaveBody({ year: 2027, ops: [{}] }))).toMatch(/版本/));
   it('點選值不合法', () => expect(msg(() => parseSaveBody({ year: 2027, version: 1, ops: [{ type: 'pick', store_id: U1, month: 1, key: 'gp', value: 'x' }] }))).toMatch(/點選的值/));

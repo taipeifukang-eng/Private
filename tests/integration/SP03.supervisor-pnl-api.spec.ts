@@ -176,7 +176,7 @@ test.describe('SP03 各督導損益表（API）', () => {
     expect((await mgr.get(`${BASE}/uploads/00000000-0000-4000-8000-000000000000`)).status()).toBe(404);
     expect((await vw.get(`${BASE}/uploads/${hqUploadId}`)).status()).toBe(200); // view 也看得到
 
-    // 儲存：版本不符 409；正確版本成功並 +1；點選鍵名接受 pick_revenue
+    // 儲存：版本不符 409；正確版本成功並 +1；點選鍵名接受 margin（營收毛利率，對應 pick_revenue 欄位）；revenue／pick_revenue 已不接受
     r = await mgr.put(`${BASE}/save`, { data: { year: SP_YEAR, version: 1, ops: [{ type: 'pick', store_id: A.id, month: 1, key: 'gp', value: 'hq' }] } });
     expect(r.status()).toBe(409);
     expect((await r.json()).error).toContain('其他人更新');
@@ -184,7 +184,7 @@ test.describe('SP03 各督導損益表（API）', () => {
       data: {
         year: SP_YEAR, version: g.version,
         ops: [
-          { type: 'pick', store_id: A.id, month: 1, key: 'pick_revenue', value: 'sup' },
+          { type: 'pick', store_id: A.id, month: 1, key: 'margin', value: 'sup' },
           { type: 'pick', store_id: A.id, month: 1, key: 'gp', value: 'hq' },
           { type: 'manual', store_id: A.id, month: 1, key: 'bonus', value: 1234 },
           { type: 'fixed_override', store_id: A.id, month: 1, key: 'utilities', value: 30000 },
@@ -196,6 +196,11 @@ test.describe('SP03 各督導損益表（API）', () => {
     expect(j).toMatchObject({ success: true, version: 4, ops: 4 });
     r = await mgr.put(`${BASE}/save`, { data: { year: SP_YEAR, version: 4, ops: [{ type: 'pick', store_id: A.id, month: 1, key: 'gp', value: 'zz' }] } });
     expect(r.status()).toBe(400);
+    // 營業額不可點：revenue／pick_revenue 回 400
+    for (const key of ['revenue', 'pick_revenue']) {
+      r = await mgr.put(`${BASE}/save`, { data: { year: SP_YEAR, version: 4, ops: [{ type: 'pick', store_id: A.id, month: 2, key, value: 'hq' }] } });
+      expect(r.status(), key).toBe(400);
+    }
 
     // 範本：百分比進、百分比出（資料庫存小數）
     r = await mgr.put(`${BASE}/template`, { data: { year: SP_YEAR, version: 4, values: { tax_rate: 6.5, utilities: 21000, repair: null } } });
@@ -227,7 +232,8 @@ test.describe('SP03 各督導損益表（API）', () => {
     expect(lock).toMatchObject({ action: 'lock', year: SP_YEAR });
     expect(lock.snapshot).toMatchObject({ version: 1, year: SP_YEAR, template: { tax_rate: 6.5, utilities: 21000 } });
     const snapA = lock.snapshot.stores.find((x: any) => x.store_id === A.id);
-    expect(snapA.months['1']).toMatchObject({ pick_revenue: 'sup', pick_gp: 'hq' });
+    expect(snapA.months['1']).toMatchObject({ pick_margin: 'sup', pick_gp: 'hq' });
+    expect(snapA.months['1']).not.toHaveProperty('pick_revenue');
     expect(typeof snapA.months['1'].final.revenue).toBe('number');
     expect((await vw.get(`${BASE}/locks/${lockId}`)).status()).toBe(200);
 

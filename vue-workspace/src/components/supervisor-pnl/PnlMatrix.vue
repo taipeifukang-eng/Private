@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 損益矩陣：科目在左（sticky）、門市在上（兩列 sticky 表頭）。
-// 對照版每店並排「督導｜總部」（可加差異欄），營業額與毛利額格可點選；定案版每店一欄，未定案灰斜體。
+// 對照版每店並排「督導｜總部」（可加差異欄），營收毛利額與營收毛利率格可點選（單店欄；營業額不可點，由毛利額÷毛利率反推）；定案版每店一欄，未定案灰斜體。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { PNL_ROWS, type PnlRowDef } from "../../../../lib/workspace/supervisor-pnl/rows";
 import type { PickSide, PnlSide, StoreMonthRow } from "../../../../lib/workspace/supervisor-pnl/types";
@@ -11,6 +11,7 @@ import {
   exceptionKeys,
   fmtCell,
   fmtDiff,
+  fmtInt,
   indexRowsByStore,
   isUndecided,
   pickState,
@@ -45,7 +46,7 @@ const meta = computed(() => {
   for (const c of props.columns) {
     const sel: Record<string, string> = {};
     if (props.view === "cmp") {
-      for (const item of ["revenue", "gp"] as const)
+      for (const item of ["margin", "gp"] as const)
         for (const side of ["hq", "sup"] as const) sel[`${item}:${side}`] = pickState(props.rows, props.year, c.storeIds, props.months, item, side);
     }
     m.set(c.key, { sel, exc: exceptionKeys(byStore.value, c.storeIds, props.months) });
@@ -59,7 +60,11 @@ const lineOf = (c: PnlColumn, side: PnlSide): PnlLine => c[side];
 function cellText(row: PnlRowDef, c: PnlColumn, side: PnlSide): string {
   const line = lineOf(c, side);
   if (sideEmpty(line, side)) return "—";
-  return fmtCell(row, line);
+  return fmtCell(row, line, side);
+}
+/** 採用後營業額（反推）：每店兩欄合併顯示定案營業額 */
+function adoptedText(c: PnlColumn): string {
+  return c.final.n === 0 ? "—" : fmtInt(c.final.revenue);
 }
 function neg(row: PnlRowDef, c: PnlColumn, side: PnlSide): string {
   if (row.id !== "net" && row.id !== "after") return "";
@@ -85,15 +90,18 @@ function selCls(row: PnlRowDef, c: PnlColumn, side: PickSide): string {
   const s = meta.value.get(c.key)?.sel[`${row.pick}:${side}`] ?? "";
   return s;
 }
+/** 只有單店欄可點（不再有區小計、全區合計整批點選）；毛利率那邊沒有可用毛利率不能點（顯示「—」） */
 function pickable(row: PnlRowDef, c: PnlColumn, side: PickSide): boolean {
-  if (!props.canPick || !row.pick) return false;
-  return !sideEmpty(side === "hq" ? c.hq : c.sup, side);
+  if (!props.canPick || !row.pick || c.kind !== "store") return false;
+  const line = side === "hq" ? c.hq : c.sup;
+  if (sideEmpty(line, side)) return false;
+  return row.pick === "margin" ? line.pickMargin != null : true;
 }
 function onPick(row: PnlRowDef, c: PnlColumn, side: PickSide) {
   if (pickable(row, c, side) && row.pick) emit("pick", c, row.pick, side);
 }
 const pickTitle = (row: PnlRowDef, side: PickSide) =>
-  `點選：${row.pick === "revenue" ? "營業額" : "毛利額"}採用${side === "hq" ? "總部" : "督導"}（再點一次取消）`;
+  `點選：${row.pick === "margin" ? "營收毛利率" : "營收毛利額"}採用${side === "hq" ? "總部" : "督導"}（再點一次取消）`;
 
 /* 表格高度撐滿、第二列表頭 sticky 位置 */
 function fit() {
@@ -158,10 +166,24 @@ watch(() => [props.columns, props.view, props.diff, props.focus, props.dense], (
               <td class="f">{{ row.label }}</td>
               <td :colspan="columns.length * span"></td>
             </tr>
+            <tr v-else-if="row.special === 'adopted'" v-show="view === 'cmp'" class="ind adopted">
+              <td class="f">{{ row.label }}</td>
+              <td
+                v-for="c in columns"
+                :key="c.key"
+                :colspan="span"
+                class="ad"
+                :class="[colCls(c), { und: isUndecided('adopted', c.final) }]"
+                :title="isUndecided('adopted', c.final) ? '毛利額或營收毛利率尚未點選' : undefined"
+              >
+                {{ adoptedText(c) }}
+                <span v-for="t in cellTags('adopted', c.final, 'final')" :key="t.text" class="tag" :class="t.cls">{{ t.text }}</span>
+              </td>
+            </tr>
             <tr v-else :class="[row.kind, { ind: row.kind === 'ind' }]">
               <td class="f">
                 {{ row.label }}<span v-if="view === 'cmp' && row.hq" class="dot" title="總部欄有值"> ●</span
-                ><span v-if="view === 'cmp' && row.pick && canPick" class="hand"> 點選採用</span>
+                ><span v-if="view === 'cmp' && row.pick && canPick" class="hand"> 點單店格選定採用</span>
               </td>
               <template v-for="c in columns" :key="c.key">
                 <template v-if="view === 'cmp'">
@@ -225,9 +247,9 @@ watch(() => [props.columns, props.view, props.diff, props.focus, props.dense], (
       <template v-if="view === 'cmp'">
         <span><i class="sw hqsw"></i>總部目標（只有 ● 列有值）</span>
         <span><i class="sw selsw"></i>✓ 已選定採用</span>
-        <span>點「營收營業額／營收毛利額」任一格即選定；點小計或合計格＝整區一起選；季、年檢視點一格＝該期間各月一起選；再點一次取消</span>
+        <span>點單店的「營收毛利額」「營收毛利率」格即選定採用該邊（營業額不可點，由毛利額÷毛利率反推）；季、年檢視點單店一格＝該店該期間各月一起選；再點一次取消</span>
       </template>
-      <span v-else>未點選的營業額、毛利額暫用督導數字，以灰色斜體顯示</span>
+      <span v-else>未點選的毛利額、營收毛利率暫用督導數字，營業額由毛利額÷毛利率反推，以灰色斜體顯示</span>
       <span><i class="sw tcsw"></i>統一費用範本</span>
     </div>
   </div>
@@ -376,6 +398,9 @@ td.part::before {
   top: 0;
   color: var(--selink);
   font-size: 10px;
+}
+td.ad {
+  text-align: center;
 }
 td.und {
   color: var(--muted) !important;

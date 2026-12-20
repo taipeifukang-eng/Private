@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 各督導損益表（第一期：年度營業預算比對與定案）。
-// 總部目標與督導預算並排比對，逐店逐月點選營業額、毛利額採用哪一邊，產生定案版損益表，整年一次鎖定。
+// 總部目標與督導預算並排比對，逐店逐月點選毛利額、營收毛利率採用哪一邊（營業額由毛利額÷毛利率反推），產生定案版損益表，整年一次鎖定。
 // 計算全在 lib/workspace/supervisor-pnl/（與 API、Vitest 共用）；本頁的前端純邏輯在 lib/supervisor-pnl-view.ts。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Modal from "../components/Modal.vue";
@@ -16,7 +16,6 @@ import { downloadSheetsXlsx } from "../lib/xlsx";
 import { pnlApi, pnlErrorText, type PnlData } from "../lib/supervisor-pnl-api";
 import {
   applyOpsToRows,
-  bulkSelection,
   buildColumnDefs,
   buildExportSheets,
   chunkOps,
@@ -36,7 +35,7 @@ import {
   type PnlColumn,
   type WireOp,
 } from "../lib/supervisor-pnl-view";
-import { listUndecided, planBulkPick, planPickToggle, progressStats } from "../../../lib/workspace/supervisor-pnl/calc";
+import { listUndecided, planPickToggle, progressStats } from "../../../lib/workspace/supervisor-pnl/calc";
 import type { PickSide, TemplateValues } from "../../../lib/workspace/supervisor-pnl/types";
 import type { WorkTab } from "../stores";
 
@@ -70,7 +69,6 @@ const view = ref<"cmp" | "final">("cmp");
 const diff = ref(false);
 const dense = ref(false);
 const focus = ref(false);
-const bulkRange = ref<"p" | "y">("p");
 
 async function load(keepMessage = false) {
   const n = latest.next();
@@ -133,7 +131,7 @@ function setPer(v: string) {
 const columns = computed<PnlColumn[]>(() => {
   if (!data.value) return [];
   const defs = buildColumnDefs(groups.value, scope.value);
-  return computeColumns(defs, rows.value, months.value, ctx.value, view.value === "cmp" ? ["hq", "sup"] : ["final"]);
+  return computeColumns(defs, rows.value, months.value, ctx.value, view.value === "cmp" ? ["hq", "sup", "final"] : ["final"]);
 });
 const progress = computed(() => progressStats(rows.value, year.value, { storeIds: scopeIds.value, months: months.value }));
 
@@ -168,13 +166,6 @@ async function saveOps(ops: AnyOp[]): Promise<boolean> {
 function onPick(col: PnlColumn, item: PickItem, side: PickSide) {
   if (!canEdit.value) return;
   void saveOps(planPickToggle(rows.value, year.value, { storeIds: col.storeIds, months: months.value }, item, side));
-}
-async function onBulk(side: PickSide | null) {
-  if (!canEdit.value) return;
-  const sel = bulkSelection(scopeIds.value, bulkRange.value, months.value);
-  const ops = planBulkPick(rows.value, year.value, sel, side);
-  if (side === null && ops.length > 0 && !window.confirm(`要清除 ${ops.length} 格的選擇嗎？`)) return;
-  await saveOps(ops);
 }
 
 /* ---------------- 補改 ---------------- */
@@ -377,21 +368,13 @@ const hasData = computed(() => shown.value.length > 0);
             </span>
             <template v-if="view === 'cmp'">
               <template v-if="canEdit">
-                <button type="button" :disabled="saving" @click="onBulk('hq')">整區全採總部</button>
-                <button type="button" :disabled="saving" @click="onBulk('sup')">整區全採督導</button>
-                <button type="button" :disabled="saving" @click="onBulk(null)">清除選擇</button>
-                <label class="inline">批次範圍
-                  <select v-model="bulkRange">
-                    <option value="p">目前期間</option>
-                    <option value="y">全年 12 個月</option>
-                  </select>
-                </label>
+                <span class="muted">點單店的「營收毛利額」「營收毛利率」格選定採用總部或督導；營業額由毛利額÷毛利率反推（不可點）。</span>
               </template>
               <span v-else-if="locked" class="muted">本年度已鎖定，唯讀</span>
               <span v-else class="muted">唯讀（沒有管理權限）</span>
               <label class="inline"><input v-model="diff" type="checkbox" />顯示差異欄</label>
             </template>
-            <span v-else class="muted">營業額、毛利額依點選；未選的格子暫用督導數字（灰斜體）。其餘科目用督導填的與統一範本。</span>
+            <span v-else class="muted">毛利額、營收毛利率依點選，營業額由毛利額÷毛利率反推（含活動加成）；未選的格子暫用督導數字（灰斜體）。其餘科目用督導填的與統一範本。</span>
             <span v-if="saving" class="muted">儲存中…</span>
           </div>
           <PnlMatrix
@@ -454,7 +437,7 @@ const hasData = computed(() => shown.value.length > 0);
     <Modal v-if="lockOpen" title="鎖定整年" :busy="saving" @cancel="lockOpen = false">
       <p>鎖定後，{{ year }} 年度全部門市、12 個月的點選、補改、範本與匯入都會拒絕寫入，只有管理權限者能解鎖（需填原因）。系統會保存一份完整的定案快照。</p>
       <p v-if="undecided.length" class="notice">
-        還有 <b>{{ undecided.length }}</b> 格營業額／毛利額尚未點選，鎖定時這些格子會以<b>督導數字</b>定案。
+        還有 <b>{{ undecided.length }}</b> 格毛利額／營收毛利率尚未點選，鎖定時這些格子會以<b>督導數字</b>定案。
         <span class="muted">未點選較多的門市：{{ undecidedSummary.slice(0, 8).map((x) => `${x.name} ${x.count}`).join("、") }}{{ undecidedSummary.length > 8 ? "…" : "" }}</span>
       </p>
       <p v-else class="notice success">所有格子都已點選。</p>
