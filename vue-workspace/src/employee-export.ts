@@ -37,11 +37,11 @@ function textWorkbook(rows:string[][],name:string,widths:number[]) {
 }
 
 // 員工主檔健檢：匯出目前篩選後的清單（逐筆一列）。
-export function healthWorkbook(rows:Array<{item_label:string;employee_code:string;employee_name:string;store_label:string;detail:string;state:string;reason:string}>) {
+export function healthWorkbook(rows:Array<{item_label:string;employee_code:string;employee_name:string;store_label:string;detail:string;state:string;reason:string;basis?:string}>) {
  return textWorkbook([
-  ['項目','員編','姓名','門市','說明','狀態','不再提醒原因'],
-  ...rows.map(r=>[r.item_label,r.employee_code,r.employee_name,r.store_label,r.detail,r.state,r.reason].map(x=>String(x??''))),
- ],'主檔健檢',[30,14,16,28,70,18,40]);
+  ['項目','員編','姓名','門市','說明','依據','狀態','不再提醒原因'],
+  ...rows.map(r=>[r.item_label,r.employee_code,r.employee_name,r.store_label,r.detail,r.basis||'',r.state,r.reason].map(x=>String(x??''))),
+ ],'主檔健檢',[30,14,16,28,70,18,18,40]);
 }
 
 // 員工管理「名單預覽」：彙總表＋明細表兩張工作表。

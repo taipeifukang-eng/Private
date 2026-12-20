@@ -3,7 +3,7 @@ import { ref, computed, watch, onMounted } from "vue";
 import Modal from "./Modal.vue";
 import { api } from "../api";
 import { useWorkspace, type WorkTab } from "../stores";
-import { HEALTH_ITEMS, HEALTH_ITEM_LABELS, FIX_ITEMS, FIX_SKIP_LABELS, nameDiff } from "../../../lib/workspace/employee-health";
+import { HEALTH_ITEMS, HEALTH_ITEM_LABELS, FIX_ITEMS, FIX_SKIP_LABELS, S_REASON_LABELS, nameDiff, isMovementFix, isRosterFix, fixHint, movementSourceText, basisText, basisBanner } from "../../../lib/workspace/employee-health";
 
 // 員工主檔健檢：員工管理頁的「主檔健檢」分頁內容。權限 employees.health_check（沒有權限時 Employees.vue 不會掛載本元件）。
 const props = defineProps<{ tab: WorkTab; employees: any[]; focusCode?: string }>();
@@ -25,7 +25,7 @@ const ackRow = ref<any>(null);
 const ackReason = ref("");
 const ackBusy = ref(false);
 const ackError = ref("");
-const fixConfirm = ref(false);
+const fixConfirm = ref<"" | "movement" | "roster">("");
 const fixBusy = ref(false);
 const fixResult = ref<any>(null);
 const exporting = ref(false);
@@ -84,6 +84,15 @@ const visible = computed(() =>
 );
 const fixable = computed(() => visible.value.filter((r) => r.fixable && FIX_ITEMS.includes(r.item) && !r.acked));
 const chosen = computed(() => visible.value.filter((r) => selected.value.has(rowKey(r)) && r.fixable && !r.acked));
+// 兩顆按鈕各算各的：依異動更新（H 升職異動）、依名單更新（I、N、H 兼職職稱）。
+const chosenMove = computed(() => chosen.value.filter(isMovementFix));
+const chosenRoster = computed(() => chosen.value.filter(isRosterFix));
+const rosterMonthsText = computed(() => {
+  const ms = [...new Set(chosenRoster.value.map((r: any) => r.data?.roster_month).filter(Boolean))].sort();
+  return ms.length ? ` ${ms.join("、")} ` : ` ${month.value} `;
+});
+const confirmRows = computed(() => (fixConfirm.value === "movement" ? chosenMove.value : fixConfirm.value === "roster" ? chosenRoster.value : []));
+const isLatest = computed(() => data.value?.is_latest_month !== false);
 const allChosen = computed(() => fixable.value.length > 0 && fixable.value.every((r) => selected.value.has(rowKey(r))));
 function toggleAll() {
   const next = new Set(selected.value);
@@ -118,6 +127,10 @@ function goHandle(r: any) {
         prefill: { employee_code: r.employee_code, employee_name: r.employee_name, start_date: d.start_date || "" },
         hint: `異動資料：門市 ${storeLabel(r)}，最後一筆異動 ${d.movement_type || ""}（${d.movement_date || ""}）。到職日取自最早的到職異動。`,
       };
+    return;
+  }
+  if (r.item === "S") {
+    work.open("monthly");
     return;
   }
   const emp = props.employees.find((e: any) => String(e.employee_code).toUpperCase() === r.employee_code);
@@ -179,13 +192,13 @@ async function runFix() {
   fixBusy.value = true;
   error.value = "";
   try {
-    const items = chosen.value.map((r) => ({ item: r.item, employee_code: r.employee_code, master_id: r.data.master_id, roster_id: r.data.roster_id, old: r.data.old, new: r.data.new }));
+    const items = confirmRows.value.map((r) => ({ item: r.item, employee_code: r.employee_code, master_id: r.data.master_id, roster_id: r.data.roster_id, old: r.data.old, new: r.data.new }));
     const res = await api("employee-health", { method: "POST", body: JSON.stringify({ action: "fix", month: month.value, items }) });
-    fixConfirm.value = false;
+    fixConfirm.value = "";
     fixResult.value = res.result;
     await load(month.value);
   } catch (e) {
-    fixConfirm.value = false;
+    fixConfirm.value = "";
     error.value = (e as Error).message;
   } finally {
     fixBusy.value = false;
@@ -205,6 +218,7 @@ async function download() {
     detail: r.detail,
     state: stateText(r),
     reason: r.ack?.reason || "",
+    basis: basisText(r),
   }));
   try {
     const { healthWorkbook } = await import("../employee-export");
@@ -245,6 +259,8 @@ async function download() {
       <label class="check"><input type="checkbox" v-model="showAcked" data-testid="health-show-acked" />顯示已標記不再提醒</label>
       <button type="button" :disabled="loading" @click="load(month)">重新整理</button>
     </div>
+    <p v-if="data" class="muted" data-testid="health-basis">{{ basisBanner(data) }}</p>
+    <p v-if="data && !isLatest" class="notice warn" role="status" data-testid="health-not-latest">目前選的不是最新月份，只供查看，不能更新。</p>
     <p v-if="focus" class="notice" role="status" data-testid="health-focus">只看員編 {{ focus }} 的項目　<button type="button" @click="focus = ''">看全部</button></p>
     <p v-if="message" class="notice" role="status" data-testid="health-message">{{ message }}</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
@@ -269,7 +285,8 @@ async function download() {
       <div class="export-row">
         <p data-testid="health-total">共 {{ data.total_open }} 項待處理；目前列出 {{ visible.length }} 筆</p>
         <div class="actions">
-          <button type="button" data-testid="health-fix" class="primary" :disabled="!chosen.length || fixBusy" @click="fixConfirm = true">依名單更新主檔（{{ chosen.length }}）</button>
+          <button type="button" data-testid="health-fix-movement" class="primary" :disabled="!chosenMove.length || fixBusy" @click="fixConfirm = 'movement'">依異動更新主檔（{{ chosenMove.length }}）</button>
+          <button type="button" data-testid="health-fix" class="primary" :disabled="!chosenRoster.length || fixBusy" @click="fixConfirm = 'roster'">依名單更新主檔（{{ chosenRoster.length }}）</button>
           <button type="button" data-testid="health-export" :disabled="exporting || !visible.length" @click="download">{{ exporting ? "正在匯出…" : "匯出 Excel" }}</button>
         </div>
       </div>
@@ -297,7 +314,9 @@ async function download() {
                   <template v-for="m in r.data.masters" :key="m.id">［{{ m.store_code || "無門市" }}{{ m.is_active === false ? "，停用" : "" }}{{ m.employment_status ? "，" + m.employment_status : "" }}］</template>
                 </small>
                 <small v-if="r.item === 'C'">「去處理」只會開啟員工名冊裡的代表那一筆；另一筆請到員工編輯停用或改為離職。</small>
-                <small v-if="['H', 'I', 'N'].includes(r.item) && !r.fixable">名單未確認，只列出、不提供更新。</small>
+                <small v-if="['H', 'I', 'N'].includes(r.item) && !r.fixable" data-testid="health-fix-hint">{{ fixHint(r, isLatest) }}</small>
+                <small v-if="r.item === 'S' && r.data?.reasons" data-testid="health-s-reasons">原因：{{ r.data.reasons.map((x: string) => S_REASON_LABELS[x] || x).join("、") }}</small>
+                <small v-if="r.item === 'H' && r.data?.source" class="basis">依據：{{ basisText(r) }}</small>
               </td>
               <td>
                 <span v-if="r.acked" class="tag" :title="r.ack?.reason">已標記</span>
@@ -307,6 +326,7 @@ async function download() {
               <td>
                 <div class="actions">
                   <button type="button" data-testid="health-handle" @click="goHandle(r)">去處理</button>
+                  <small v-if="r.item === 'S'" class="basis" data-testid="health-s-hint">請到月度名單修正</small>
                   <button v-if="!r.acked" type="button" data-testid="health-ack" @click="openAck(r)">不再提醒</button>
                   <button v-else type="button" data-testid="health-unack" :disabled="unackBusy" @click="unack(r)">取消標記</button>
                 </div>
@@ -327,13 +347,14 @@ async function download() {
         <button type="button" class="primary" data-testid="health-ack-submit" :disabled="ackBusy" @click="submitAck">確認標記</button>
       </div>
     </Modal>
-    <Modal v-if="fixConfirm" title="依名單更新主檔" :busy="fixBusy" @cancel="fixConfirm = false">
-      <p>以 {{ month }} 已確認的名單為準，更新下列 {{ chosen.length }} 位同店在職主檔。更新前會再比對一次，主檔值已被改過的會跳過、不覆蓋。</p>
+    <Modal v-if="fixConfirm" :title="fixConfirm === 'movement' ? '依異動更新主檔' : '依名單更新主檔'" :busy="fixBusy" @cancel="fixConfirm = ''">
+      <p v-if="fixConfirm === 'movement'">依人員異動（職位以基準日 {{ data?.cutoff_date }} 為準）更新下列 {{ confirmRows.length }} 位在職主檔的職位、最近升職日與新人階段。同一員編在其他門市的在職主檔列也會一併同步（逐欄記錄在更新紀錄）。更新前會再重算一次，異動資料或主檔值已經改變的會跳過、不覆蓋。</p>
+      <p v-else>以{{ rosterMonthsText }}已確認的名單為準，更新下列 {{ confirmRows.length }} 位同店在職主檔。更新前會再比對一次，主檔值已被改過的會跳過、不覆蓋。</p>
       <ul class="fix-list" data-testid="health-fix-list">
-        <li v-for="r in chosen" :key="rowKey(r)">{{ r.employee_code }} {{ r.employee_name }}（{{ storeLabel(r) }}）　{{ fixLabel(r) }}</li>
+        <li v-for="r in confirmRows" :key="rowKey(r)">{{ r.employee_code }} {{ r.employee_name }}（{{ storeLabel(r) }}）　{{ fixLabel(r) }}<small v-if="fixConfirm === 'movement'" class="basis">{{ movementSourceText(r.data) }}</small></li>
       </ul>
       <div class="dialog-actions">
-        <button type="button" :disabled="fixBusy" @click="fixConfirm = false">取消</button>
+        <button type="button" :disabled="fixBusy" @click="fixConfirm = ''">取消</button>
         <button type="button" class="primary" data-testid="health-fix-confirm" :disabled="fixBusy" @click="runFix">{{ fixBusy ? "更新中…" : "確認更新" }}</button>
       </div>
     </Modal>
@@ -353,5 +374,5 @@ async function download() {
 .health-card.active{border-color:var(--primary,#2563eb);box-shadow:inset 0 0 0 1px var(--primary,#2563eb)}.health-card.zero strong{color:var(--muted)}
 .export-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .module-table th:first-child,.module-table td:first-child{width:44px;text-align:center}.module-table input[type=checkbox]{width:18px;height:18px;min-height:18px;padding:0;margin:0}td small{display:block;color:var(--muted)}.tag{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;background:var(--line);color:var(--muted)}.tag.warn{background:#fde8c8;color:#7a4a05}
-.fix-list{max-height:50vh;overflow:auto;padding-left:18px}.fix-list li{margin:4px 0}textarea{width:100%}label{display:grid;gap:8px}
+.notice.warn{background:#fde8c8;color:#7a4a05}.fix-list{max-height:50vh;overflow:auto;padding-left:18px}.fix-list li{margin:4px 0}textarea{width:100%}label{display:grid;gap:8px}
 </style>

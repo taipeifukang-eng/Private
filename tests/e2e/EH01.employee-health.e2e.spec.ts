@@ -4,8 +4,9 @@ import { apiForUser } from '../support/cv01-fixtures';
 import { pageForUser } from '../support/g01-ui';
 import { apiAs } from '../support/auth';
 import { openNativePage, workPanel } from '../support/w05-fixtures';
+import { ehLatest } from '../support/eh2-fixtures';
 import {
-  EH, adminDb, cleanupEhcUsers, ehHealth, ehMaster, ehRoster, ehStores, ehc, guardRealMonth, purgeEh, purgeRealMonth, setupEhcUsers, type EhStores, type EhcUser,
+  EH, adminDb, cleanupEhcUsers, ehHealth, ehMaster, ehMovement, ehRoster, ehStores, ehc, guardRealMonth, purgeEh, purgeRealMonth, setupEhcUsers, watch403, non403, unexpected403, type EhStores, type EhcUser,
 } from '../support/eh-fixtures';
 
 // 員工主檔健檢多角色劇本（docs/vue-workspace/parity-plan/employee-health-spec.md）。桌機 1440 與手機 390 各跑一次。
@@ -16,6 +17,8 @@ import {
 
 const nodeRequire = createRequire(__filename);
 const RM = EH.realMonth;
+// 補丁 166：H／I／N 只有「最新已初始化月份」能更新；列表與不再提醒仍用 RM（過去月份），更新劇本用 LM。
+let LM = '';
 // 截圖（選用）：設定 JOURNEY_SHOT_DIR 時，以 1920x1080 輸出關鍵畫面；沒設定就完全不動作。
 const SHOTS = process.env.JOURNEY_SHOT_DIR || '';
 async function big(page: Page) {
@@ -27,6 +30,8 @@ async function shot(page: Page, name: string) {
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
 }
+// 員工管理頁會多呼叫名單預覽（補丁 162，需 employees.roster_preview）；總部人資測試角色沒勾，會有一筆 403，與健檢無關。
+const benign = non403;
 const c = { q1: ehc(1), a1: ehc(2), h1: ehc(3), h2: ehc(4), i1: ehc(5), n1: ehc(6), d1: ehc(7), zok: ehc(8), hqx: ehc(9) };
 
 test.describe.configure({ mode: 'serial' });
@@ -58,6 +63,11 @@ test.describe('EH01 員工主檔健檢劇本', () => {
     await ehRoster(z1, RM, c.i1, '辛I一', { type: 'part_time', status: 'confirmed' });
     ids.n1 = await ehMaster(c.n1, '壬N一', z1);
     await ehRoster(z1, RM, c.n1, '壬N一', { pharmacist: true, status: 'confirmed' });
+    // 最新月份的名單（更新劇本用）：兼職職稱、兼職、藥師
+    await ehRoster(z1, LM, c.h1, '庚H一', { position: '兼職助理', status: 'confirmed' });
+    await ehRoster(z1, LM, c.h2, '庚H二', { position: '兼職助理' });
+    await ehRoster(z1, LM, c.i1, '辛I一', { type: 'part_time', status: 'confirmed' });
+    await ehRoster(z1, LM, c.n1, '壬N一', { pharmacist: true, status: 'confirmed' });
     ids.d1 = await ehMaster(c.d1, '丁D一', z2, { start_date: '2020-01-01' });
     ids.zok = await ehMaster(c.zok, '正常Z', z2, { start_date: '2020-01-01' });
     await ehRoster(z2, RM, c.zok, '正常Z');
@@ -85,6 +95,7 @@ test.describe('EH01 員工主檔健檢劇本', () => {
   test.beforeAll(async () => {
     test.setTimeout(240_000);
     st = await ehStores();
+    LM = (await ehLatest()).month;
     await cleanupEhcUsers();
     const made = await setupEhcUsers(['hq', 'noperm', 'sm', 'initonly'], st.ZT01.id);
     users = made.users;
@@ -124,7 +135,7 @@ test.describe('EH01 員工主檔健檢劇本', () => {
       const res = await who.get('/api/workspace/employee-health?summary=1');
       expect(res.status()).toBe(200);
       const body = await res.json();
-      expect(Object.keys(body.counts)).toHaveLength(16);
+      expect(Object.keys(body.counts)).toHaveLength(17);
       expect(body).not.toHaveProperty('items');
       expect(typeof body.total_open).toBe('number');
     }
@@ -157,34 +168,39 @@ test.describe('EH01 員工主檔健檢劇本', () => {
     r = (await ehHealth(RM)).items.find((x) => x.item === 'Q' && x.employee_code === c.q1)!;
     expect(r).toMatchObject({ acked: false, ack: null });
     // 批次更新
-    const base = { employee_code: c.h1, master_id: ids.h1, roster_id: (await ehHealth(RM)).items.find((x) => x.item === 'H' && x.employee_code === c.h1)!.data.roster_id, old: '專員', new: '組長' };
+    const base = { employee_code: c.h1, master_id: ids.h1, roster_id: (await ehHealth(LM)).items.find((x) => x.item === 'H' && x.employee_code === c.h1)!.data.roster_id, old: '專員', new: '兼職助理' };
+    const notLatest = await post({ action: 'fix', month: RM, items: [{ ...base, item: 'H' }] });
+    expect(notLatest.body.result.results[0].reason, '非最新月份不可更新').toBe('not_latest_month');
     expect((await post({ action: 'fix', month: RM, items: [{ ...base, item: 'Q' }] })).status).toBe(400);
     expect((await post({ action: 'fix', month: RM, items: [] })).status).toBe(400);
     expect((await post({ action: 'fix', month: RM, items: [{ ...base, item: 'H', master_id: 'x' }] })).status).toBe(400);
     await adminDb().from('store_employees').update({ position: '店員', current_position: '店員' }).eq('id', ids.h1);
-    const skipped = await post({ action: 'fix', month: RM, items: [{ ...base, item: 'H' }] });
+    const skipped = await post({ action: 'fix', month: LM, items: [{ ...base, item: 'H' }] });
     expect(skipped.status).toBe(200);
     expect(skipped.body.result).toMatchObject({ updated: 0, skipped: 1 });
     expect(skipped.body.result.results[0].reason).toBe('master_changed');
     await adminDb().from('store_employees').update({ position: '專員', current_position: '專員' }).eq('id', ids.h1);
-    const done = await post({ action: 'fix', month: RM, items: [{ ...base, item: 'H' }] });
+    const done = await post({ action: 'fix', month: LM, items: [{ ...base, item: 'H' }] });
     expect(done.body.result).toMatchObject({ updated: 1, skipped: 0 });
   });
 
   test('3. 總部人資（畫面）：卡片與門市／項目篩選、月份、不再提醒（含 ESC）、取消標記、顯示已標記、內容變了恢復提醒', async ({ browser }, testInfo) => {
     test.setTimeout(240_000);
     const { ctx, page, errors } = await pageForUser(browser, await hq.storageState(), testInfo);
+    const f403 = watch403(page);
     try {
       await big(page);
       const panel = await openHealth(page);
       await waitIdle(page);
       await shot(page, 'a-health-tab-first-screen');
-      // 16 張卡片；筆數：名單相關的項目只有測試資料，所以是確定的數字
-      await expect(panel.locator('.health-card')).toHaveCount(16);
+      // 17 張卡片；筆數：名單相關的項目只有測試資料，所以是確定的數字
+      await expect(panel.locator('.health-card')).toHaveCount(17);
       // 版面不可橫向溢位（手機 390 也要成立；表格自己在容器內捲動）
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
       const count = async (item: string) => Number(await panel.getByTestId(`health-count-${item}`).innerText());
-      expect([await count('A'), await count('D'), await count('H'), await count('I'), await count('N')]).toEqual([1, 1, 2, 1, 1]);
+      expect([await count('A'), await count('D'), await count('I'), await count('N')]).toEqual([1, 1, 1, 1]);
+      // H：測試的 2 筆＋DEV 真實資料可能有的（例如主檔寫代理店長又推算不出職位的人），所以只比下限；ZT01 篩選後才是確定的數字
+      expect(await count('H')).toBeGreaterThanOrEqual(2);
       expect(await count('Q')).toBeGreaterThanOrEqual(1);
       // 門市篩選：ZT01 只有 6 筆（A、Q、H×2、I、N）；ZT02 只有 D
       await panel.getByTestId('health-store').selectOption('ZT01');
@@ -245,15 +261,16 @@ test.describe('EH01 員工主檔健檢劇本', () => {
       await dlg.getByTestId('health-ack-reason').fill('再標記');
       await dlg.getByTestId('health-ack-submit').click();
       await expect(row(page, c.q1, 'Q')).toHaveCount(0);
-      const up = await adminDb().from('store_employees').update({ employee_name: '寅Q改名' }).eq('id', ids.q1);
-      expect(up.error).toBeNull();
+      // 補丁 166：Q 的指紋是「主檔到職日＋異動推算的到職日」，改名不算；補一筆到職異動讓推算值改變
+      await ehMovement(c.q1, '寅Q一', st.ZT01.id, 'onboarding', '2026-02-02');
       await panel.getByRole('button', { name: '重新整理' }).click();
       await expect(row(page, c.q1, 'Q')).toBeVisible({ timeout: 30_000 });
       await expect(row(page, c.q1, 'Q')).toContainText('內容已變更，恢復提醒');
       // 切換月份：有名單的其他月份（DEV 資料）不影響測試資料；回到預設月份不含測試資料
       await panel.getByTestId('health-month').selectOption({ index: 0 });
       await waitIdle(page);
-      expect(errors, 'console 錯誤').toEqual([]);
+      expect(benign(errors), 'console 錯誤').toEqual([]);
+      expect(unexpected403(f403), '只有名單預覽 API 可以 403').toEqual([]);
     } finally {
       await ctx.close();
     }
@@ -262,6 +279,7 @@ test.describe('EH01 員工主檔健檢劇本', () => {
   test('4. 總部人資（畫面）：去處理（新增員工帶入資料、員工編輯）、批次更新（確認彈窗、ESC、結果）、值變了會跳過、匯出 Excel', async ({ browser }, testInfo) => {
     test.setTimeout(240_000);
     const { ctx, page, errors } = await pageForUser(browser, await hq.storageState(), testInfo);
+    const f403 = watch403(page);
     try {
       await big(page);
       const panel = await openHealth(page);
@@ -287,7 +305,11 @@ test.describe('EH01 員工主檔健檢劇本', () => {
       await expect(editDlg).toContainText(c.q1);
       await page.keyboard.press('Escape');
       await expect(page.locator('dialog[open]')).toHaveCount(0);
-      // 批次更新：只有名單已確認的列有勾選框（h2 沒有）
+      // 批次更新只能在最新月份：先切到最新月份（RM 是過去月份，H／I／N 只供查看）
+      await expect(row(page, c.h1, 'H').getByTestId('health-check')).toHaveCount(0);
+      await panel2.getByTestId('health-month').selectOption(LM);
+      await expect(row(page, c.h1, 'H').getByTestId('health-check')).toBeVisible({ timeout: 30_000 });
+      // 只有名單已確認的列有勾選框（h2 沒有）
       await expect(row(page, c.h2, 'H').getByTestId('health-check')).toHaveCount(0);
       await expect(row(page, c.h2, 'H')).toContainText('名單未確認');
       await expect(panel2.getByTestId('health-fix')).toBeDisabled();
@@ -297,7 +319,7 @@ test.describe('EH01 員工主檔健檢劇本', () => {
       const confirm = page.getByRole('dialog', { name: '依名單更新主檔' });
       await expect(confirm).toBeVisible();
       await expect(confirm.getByTestId('health-fix-list').locator('li')).toHaveCount(3);
-      await expect(confirm).toContainText('職位：專員 → 組長');
+      await expect(confirm).toContainText('職位：專員 → 兼職助理');
       await expect(confirm).toContainText('正兼職：正職 → 兼職');
       await expect(confirm).toContainText('藥師身分：非藥師 → 藥師');
       await shot(page, 'd-fix-confirm-dialog');
@@ -314,7 +336,7 @@ test.describe('EH01 員工主檔健檢劇本', () => {
       await expect(result).toContainText(c.i1);
       await page.keyboard.press('Escape');
       await expect(result).toHaveCount(0);
-      expect((await adminDb().from('store_employees').select('position,current_position').eq('id', ids.h1).single()).data).toMatchObject({ position: '組長', current_position: '組長' });
+      expect((await adminDb().from('store_employees').select('position,current_position').eq('id', ids.h1).single()).data).toMatchObject({ position: '兼職助理', current_position: '兼職助理' });
       expect((await adminDb().from('store_employees').select('is_pharmacist').eq('id', ids.n1).single()).data).toMatchObject({ is_pharmacist: true });
       expect((await adminDb().from('employee_health_fix_log').select('id').in('employee_code', [c.h1, c.n1])).data).toHaveLength(3);
       // 更新後列表自動重讀：h1、n1 不再出現，h2 仍在
@@ -323,17 +345,18 @@ test.describe('EH01 員工主檔健檢劇本', () => {
       await expect(row(page, c.h2, 'H')).toBeVisible();
       // 匯出 Excel：目前篩選（ZT01）的列
       const [dl] = await Promise.all([page.waitForEvent('download'), panel2.getByTestId('health-export').click()]);
-      expect(dl.suggestedFilename()).toContain(`員工主檔健檢_${RM}`);
+      expect(dl.suggestedFilename()).toContain(`員工主檔健檢_${LM}`);
       const XLSX = nodeRequire('xlsx') as typeof import('xlsx');
       const wb = XLSX.readFile((await dl.path())!);
       const sheet = XLSX.utils.sheet_to_json<string[]>(wb.Sheets[wb.SheetNames[0]], { header: 1 });
-      expect(sheet[0]).toEqual(['項目', '員編', '姓名', '門市', '說明', '狀態', '不再提醒原因']);
+      expect(sheet[0]).toEqual(['項目', '員編', '姓名', '門市', '說明', '依據', '狀態', '不再提醒原因']);
       const codes = sheet.slice(1).map((r) => r[1]);
       expect(codes).toContain(c.q1);
       expect(codes).toContain(c.h2);
       expect(codes).not.toContain(c.d1);
       expect(codes).not.toContain(c.hqx);
-      expect(errors, 'console 錯誤').toEqual([]);
+      expect(benign(errors), 'console 錯誤').toEqual([]);
+      expect(unexpected403(f403), '只有名單預覽 API 可以 403').toEqual([]);
     } finally {
       await ctx.close();
     }

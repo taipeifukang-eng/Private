@@ -87,11 +87,12 @@ export async function POST(request: Request) {
         item: String(x?.item || ""),
         employee_code: String(x?.employee_code || "").trim().toUpperCase(),
         master_id: x?.master_id,
-        roster_id: x?.roster_id,
+        roster_id: x?.roster_id == null || x.roster_id === "" ? null : x.roster_id,
         old: x?.old == null ? null : String(x.old),
         new: x?.new == null ? null : String(x.new),
       }));
-      if (clean.some((x: any) => !FIX_ITEMS.includes(x.item) || !x.employee_code || !uuid(x.master_id) || !uuid(x.roster_id) || x.new === null))
+      // 補丁 166：roster_id 改為選填（H 依異動更新不需要名單列）；有值必須是 uuid，I、N 仍必填。
+      if (clean.some((x: any) => !FIX_ITEMS.includes(x.item) || !x.employee_code || !uuid(x.master_id) || (x.roster_id !== null && !uuid(x.roster_id)) || (x.item !== "H" && x.roster_id === null) || x.new === null))
         throw new WorkspaceError(400, "只能批次更新職位、正兼職與藥師身分，且資料要完整");
       const res = await ctx.admin.rpc("workspace_employee_health_fix", { p_actor: ctx.user.id, p_month: body.month, p_items: clean });
       if (res.error) throw healthError(res.error.message);

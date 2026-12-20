@@ -16,13 +16,20 @@ BEGIN
  INSERT INTO monthly_staff_status(store_id,employee_code,employee_name,year_month,position,employment_type,monthly_status) SELECT sid,code,'到期測試員工',month,'專員','full_time','full_month' FROM unnest(ARRAY['2098-12','2099-01','2099-02']) month;
  PERFORM workspace_apply_due_promotions('2098-12-31');
  IF (SELECT current_position FROM store_employees WHERE employee_code=code)<>'專員' THEN RAISE EXCEPTION 'early activation'; END IF;
+ -- 補丁 168：員工主檔職位由「最後初始化月份月底 D」決定，p_as_of 不再決定主檔（2099 年的升職在 D 之前永遠不會寫進主檔）；名冊月份仍由 p_as_of 觸發補算。
  PERFORM workspace_apply_due_promotions('2099-01-01');
- IF (SELECT current_position FROM store_employees WHERE employee_code=code)<>'店長' OR (SELECT position FROM monthly_staff_status WHERE employee_code=code AND year_month='2099-01')<>'店長' OR (SELECT position FROM monthly_staff_status WHERE employee_code=code AND year_month='2099-02')<>'督導' THEN RAISE EXCEPTION 'due/month creation synchronization'; END IF;
+ IF (SELECT current_position FROM store_employees WHERE employee_code=code)<>'專員' OR (SELECT position FROM monthly_staff_status WHERE employee_code=code AND year_month='2099-01')<>'店長' OR (SELECT position FROM monthly_staff_status WHERE employee_code=code AND year_month='2099-02')<>'督導' THEN RAISE EXCEPTION 'due/month creation synchronization'; END IF;
  IF (SELECT position FROM monthly_staff_status WHERE employee_code=code AND year_month='2098-12')<>'專員' THEN RAISE EXCEPTION 'changed past month'; END IF;
  PERFORM workspace_apply_due_promotions('2099-01-20');
- IF (SELECT current_position FROM store_employees WHERE employee_code=code)<>'店長' THEN RAISE EXCEPTION 'acting replaced master'; END IF;
+ IF (SELECT current_position FROM store_employees WHERE employee_code=code)<>'專員' THEN RAISE EXCEPTION 'acting replaced master'; END IF;
  PERFORM workspace_apply_due_promotions('2099-03-01');
- IF (SELECT current_position FROM store_employees WHERE employee_code=code)<>'督導' THEN RAISE EXCEPTION 'missed activation'; END IF;
+ IF (SELECT current_position FROM store_employees WHERE employee_code=code)<>'專員' THEN RAISE EXCEPTION 'master followed p_as_of instead of cutoff D'; END IF;
+ -- 168：D 以前（過去日期）的升職才會寫進主檔：補登一筆 2000-01-01 的升職，儲存當下與每日排程都以 D 為準。
+ rows:=jsonb_set(jsonb_set(rows,'{0,position}','"組長"'),'{0,effective_date}','"2000-01-01"');PERFORM workspace_promotion_save(actor,gen_random_uuid(),sid,rows,workspace_promotion_snapshot(sid,rows));
+ IF workspace_master_position_cutoff() IS NOT NULL AND (SELECT current_position FROM store_employees WHERE employee_code=code)<>'組長' THEN RAISE EXCEPTION 'past promotion not synced by cutoff'; END IF;
+ UPDATE store_employees SET position='專員',current_position='專員',last_promotion_date=NULL WHERE employee_code=code;
+ PERFORM workspace_apply_due_promotions('2099-03-01');
+ IF workspace_master_position_cutoff() IS NOT NULL AND (SELECT current_position FROM store_employees WHERE employee_code=code)<>'組長' THEN RAISE EXCEPTION 'daily sync_all did not realign master'; END IF;
  IF (SELECT current_position FROM store_employees WHERE employee_code=code||'L')<>'專員' THEN RAISE EXCEPTION 'touched unqueued legacy history'; END IF;
  IF (workspace_apply_due_promotions('2099-03-01')->>'processed')::int<>0 THEN RAISE EXCEPTION 'not idempotent'; END IF;
  rows:=jsonb_set(rows,'{0,position}','"經理"');rows:=jsonb_set(rows,'{0,effective_date}','"2099-05-01"');result:=workspace_promotion_save(actor,gen_random_uuid(),sid,rows,workspace_promotion_snapshot(sid,rows));due_id:=(result->'ids'->>0)::uuid;

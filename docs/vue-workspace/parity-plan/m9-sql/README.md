@@ -805,6 +805,28 @@
 - 套用前跑 precheck、套用後跑 verify（`security_definer`、`service_role_ok` 為 true；`authenticated_ok`、`anon_ok` 為 false；`init_fn_still_144`、`preview_month_fn_still_there` 為 true）。
 - 測試：`tests/integration/RP01.roster-preview-db.spec.ts`（分批＝整批單月／兩個月、不留痕、種子列、守衛）、`tests/e2e/RP01.roster-preview.e2e.spec.ts`（3b、3c 分批進度與重試）、`tests/unit/RP01/roster-preview.test.ts`。
 
+## 166、167、168：員工主檔職位改以「M 月底」為界（2026-12-18 寫好；DEV 已套用 167、168；**2026-12-20 經使用者同意已依序套用正式區 167 → 167b → 168 → 168b → 166**）
+
+**正式區套用紀錄（2026-12-20）**：167 verify 8 項全 true；167b 補 46 位到職日與生日、3 位新人階段（user_id 0），verify 10 項全 true；168 verify 18 項全 true；168b 候選 50（代理店長 3、升職日不一致 38、退回 9），回補後候選 0、全員同步開關已打開，verify 6 項全 true（原驗證第 5 項漏了只看在職列，已補 `e.is_active`；另有杜佩樺、丹奕莛已離職舊店列仍為代理店長，依設計不動）；166 verify 15 項全 true（健檢函式 166 版 md5 更正為實際值 `011937e8dfa259c9025ac776fe42c21b`，與 DEV 相同）。
+
+**套用順序：167 → 168 → 166。** 167b、168b 會改資料，**必須使用者當次明確同意**才能執行；本組不做任何正式區寫入，檔案只是備好。
+
+- **167**（調店生效日補洞）：`167_transfer_start_date_backfill.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`；167b 資料回填：`167b_transfer_start_date_backfill_data.sql`／`.rollback.sql`／`.verify.sql`（共用 167 的 precheck）。DEV 腳本 `scripts/apply-workspace-transfer-start-date-dev.cjs`。
+- **168**（職位切點）：`168_master_position_cutoff.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`；DEV 對應 `supabase/workspace-dev/20261218110000_master_position_cutoff.sql` 與 `.rollback.sql`，`node scripts/apply-workspace-master-position-cutoff-dev.cjs`（加 `--rollback` 還原）。
+  - **新人階段保留（使用者決定）**：sync 前進分支新人／行政的 `newbie_level` ＝ coalesce(升職紀錄的階段, 原值)，其他職位為 NULL；退回分支與 `workspace_movement_delete` 的主檔退回都不再清空 `newbie_level`（名冊 `monthly_staff_status` 的退回清空是正式區原本就有的行為，不動）。對應 md5：sync `5fc34c223bef4794b5a34b780d3bafe8`、movement_delete `207c3f98796e194ecb3c975288938fa8`。
+  - 定義：M ＝「所有營業門市（非 0000、啟用中）都建了名單」的最新月份（上月有列的門市，該月也要有列；沒有上一個月視為已建），不超過台北當月；D ＝ M 月底。沒有任何月份時 D 為空，相關邏輯一律不動。
+  - 新增 `workspace_last_initialized_month()`、`workspace_master_position_cutoff()`、`workspace_employee_master_position_sync(code)`（依 D；兼職列略過；只有 D 之後的升職且主檔已被提前寫入時退回舊職位）、`workspace_employee_master_position_candidates()`（只列候選、不寫入）、`workspace_employee_master_position_sync_all()`。
+  - 改寫：舊觸發器函式 `auto_handle_employee_movement()` 的升職分支改為只呼叫 sync（其他分支與 167 版逐字相同）並刪除重複觸發器 `trigger_auto_handle_movement`（保留 `trg_auto_handle_employee_movement`）；`workspace_apply_due_promotions`（先跑 sync_all）、`workspace_roster_init_month`（非試跑先跑 sync_all，summary 多 `master_position_sync`）、`workspace_movement_delete`（`today` 改切點）；正式區另改 `workspace_promotion_save`（尾端改呼叫 sync；DEV 的 p02 版本本來就呼叫 sync，DEV 遷移不動它）。
+  - 前置守衛：6 個舊函式本文 md5（忽略 CR）必須符合（auto 為 167 版 `0881497951b27535771aee98f50cd7b2`），不符中止；備份舊定義到 `_m9_backup_168_fn`。
+  - 程式：初始化 API（全門市／單店）成功後呼叫 sync_all，回傳 `master_position_sync`；`Monthly.vue` 顯示「主檔職位同步：N 人」；`StorePromotions.vue` 文字改為「要等該月名單初始化才會更新員工主檔；代理店長只標示暫代，不取代正式職位」。
+  - **168b**（資料回填）：`168b_master_position_cutoff_backfill.sql`／`.rollback.sql`／`.verify.sql`；備份 `_m9_backup_168_employee`；`v_expected` 寫死 50（2026-12-18 正式區唯讀量測，只算在職主檔列）：代理店長改回正式職位 3、升職日不一致 38（其中 17 位職位也會改、21 位只補升職日，可能蓋掉人工修改，套用前請逐人看 precheck 第 7 段清單）、退回提前寫入的未來升職 9。**168 套用後 sync_all 開關預設關閉（`_m9_flags.master_position_sync_all`），168b 備份後才打開；開關關閉期間排程與初始化不會批次改主檔。**套用前務必重跑 precheck 確認數字，不符就調整後再同意。
+  - **DEV 與正式區的 `workspace_promotion_save` 版本不同**：正式區是舊的補丁 30 版（會報重複），DEV 是 p02 版（重複會略過）；168 只改正式區版的尾端（改呼叫 sync），DEV 遷移不動它，所以 DEV 測試不能代表正式區 promotion_save 的行為，正式區只靠唯讀預檢與 md5 守衛把關。
+  - M（最後初始化月份）的門市要求：m-1 月有名單、且主檔仍有在職員工的營業門市，m 月也要有名單；主檔已沒有在職員工的門市（初始化不會替 0 人門市建列）不納入，避免 M 永遠卡住。新開門市的第一個月沒有上月可比，不納入要求；之後下個月起才納入。
+  - 9 筆主檔是「代理店長」但沒有升職紀錄的人（FK0218、FK0245、FK0264、FK0273、FK0278 ×2、FK0387、FK0557、FK0593）不在 168b 範圍，留給 166。
+  - 測試：`tests/unit/W22/cutoff-static.test.ts`、`tests/integration/W22.promotion-cutoff-db.spec.ts`、`tests/integration/W22.old-trigger-equivalence.spec.ts`（舊觸發器逐欄等價，只差 167／168 刻意的差異）、`tests/support/w22-fixtures.ts`（`seedInitializedMonth` 供 166 使用）。
+- **166**（員工健檢預期）：`166_employee_health_expected.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`；DEV 對應 `20261218120000_employee_health_expected(.rollback).sql`；由 166 的負責人提供，本段只登記順序。
+- 備註：逐步操作頁（`scripts/m9-runbook/build.cjs`）只吃「總表」92 步，補丁 126 之後（含 160～165）一向未納入，本組比照，未改 build.cjs 與其單元測試。
+
 ## 169、170：各督導損益表（2026-12-19 寫好，DEV 已套用；**2026-12-19 經使用者同意已套用正式區**（precheck：兩碼與 6 表皆未存在、芊美店 0063C 查得到；verify：169 兩碼 is_active、holder_roles=0；170 六表 RLS 開無 policy、只 service_role，9 支函式 anon／authenticated 不可執行，別名「千鎂→芊美店」已寫入）；權限由使用者自行勾給指定角色）
 規格：`docs/vue-workspace/parity-plan/supervisor-pnl-spec.md`（第 3 節資料表與函式、第 2 節第 16 項權限）。**套用順序 169 → 170**；兩支都只新增、不改任何既有資料表與函式，也不授權任何角色（含管理員）。
 - **169**（權限碼，先套）：`169_supervisor_pnl_permissions.sql`／`.rollback.sql`／`.verify.sql`／`.precheck.readonly.sql`；DEV 對應 `supabase/workspace-dev/20261219100000_supervisor_pnl_permissions.sql`（權限碼段落逐字相同）。新增 `organization.supervisor_pnl.view`（看、匯出）與 `organization.supervisor_pnl.manage`（上傳、補改、範本、點選、鎖定、解鎖；含檢視），**正式區不授權任何角色**，套用後由使用者在權限勾選頁自行勾；管理員不會自動通過。DEV 版另建兩個測試角色 `vue_workspace_sppnl_manage`（只勾 manage）、`vue_workspace_sppnl_view`（只勾 view），正式區不建。

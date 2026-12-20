@@ -66,6 +66,21 @@ function initAllError(message: string | undefined) {
   console.error("[workspace/monthly] init rpc failed:", text);
   return new WorkspaceError(503, "全門市初始化失敗，請稍後重試");
 }
+// 補丁 168：初始化成功後把主檔職位對齊基準日 D（最後初始化月份月底；所有營業門市都建了名單才會前進）。
+// 冪等；SQL 的 workspace_roster_init_month 內已做過一次（summary.master_position_sync），這次是補充。失敗只記錄，不使初始化失敗（名冊已寫入、不回滾）。
+async function syncMasterPositions(ctx: any): Promise<number | null> {
+  try {
+    const res = await ctx.admin.rpc("workspace_employee_master_position_sync_all");
+    if (res.error) {
+      console.error("[workspace/monthly] master position sync failed:", res.error.message);
+      return null;
+    }
+    return Number(res.data) || 0;
+  } catch (error) {
+    console.error("[workspace/monthly] master position sync failed:", error);
+    return null;
+  }
+}
 const PERFORMANCE_FIELDS = [
   "transaction_count",
   "sales_amount",
@@ -337,7 +352,9 @@ export async function POST(request: Request) {
       const rpc = body.action.startsWith("init_all") ? "workspace_roster_init_month" : "workspace_roster_recompute_month_all";
       const res = await ctx.admin.rpc(rpc, { p_actor: ctx.user.id, p_month: initMonth, p_dry_run: body.action.endsWith("_preview") });
       if (res.error) throw initAllError(res.error.message);
-      return respond({ success: true, result: res.data });
+      // 補丁 168：全門市初始化成功後再同步一次主檔職位（冪等；SQL 內已做過一次，這次是補充）。重算與預覽不做。
+      const masterSync = body.action === "init_all_run" ? await syncMasterPositions(ctx) : null;
+      return respond({ success: true, result: res.data, ...(masterSync === null ? {} : { master_position_sync: masterSync }) });
     }
     const month = monthValue(body.month);
     await requireStore(ctx, "monthly", body.store);
@@ -351,7 +368,8 @@ export async function POST(request: Request) {
         p_dry_run: false,
       });
       if (res.error) throw initAllError(res.error.message);
-      return respond({ success: true, result: res.data });
+      const masterSync = await syncMasterPositions(ctx);
+      return respond({ success: true, result: res.data, ...(masterSync === null ? {} : { master_position_sync: masterSync }) });
     }
     const elevated: Record<string, string> = {
       confirm: "monthly.status.confirm",
