@@ -207,8 +207,10 @@ export interface SupervisorAssign {
   user_id: string;
   is_primary: boolean | null;
   created_at: string | null;
+  /** 職稱；只有含「督導」的才算督導區（與督導指派頁一致，經理等管理職不分組）。 */
+  job_title: string | null;
 }
-/** 督導分組（規格第 2 節第 17 點）：同店多位取 is_primary 優先，再取最早 created_at，最後以 user_id 穩定排序。 */
+/** 督導分組（規格第 2 節第 17 點）：只取職稱含「督導」者；同店多位取 is_primary 優先，再取最早 created_at，最後以 user_id 穩定排序。 */
 export function pickSupervisors(rows: SupervisorAssign[]): Map<string, string> {
   const best = new Map<string, SupervisorAssign>();
   const rank = (r: SupervisorAssign) => [r.is_primary ? 0 : 1, r.created_at || "9999", r.user_id] as const;
@@ -218,6 +220,7 @@ export function pickSupervisors(rows: SupervisorAssign[]): Map<string, string> {
     return false;
   };
   for (const r of rows) {
+    if (!r.job_title?.includes("督導")) continue;
     const cur = best.get(r.store_id);
     if (!cur || less(r, cur)) best.set(r.store_id, r);
   }

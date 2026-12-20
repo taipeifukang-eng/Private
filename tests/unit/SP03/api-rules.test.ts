@@ -96,13 +96,24 @@ describe('資料庫錯誤轉換', () => {
 describe('督導分組', () => {
   it('is_primary 優先，再取最早建立', () => {
     const m = pickSupervisors([
-      { store_id: 's1', user_id: U2, is_primary: false, created_at: '2020-01-01' },
-      { store_id: 's1', user_id: U1, is_primary: true, created_at: '2024-01-01' },
-      { store_id: 's2', user_id: U2, is_primary: false, created_at: '2024-01-01' },
-      { store_id: 's2', user_id: U1, is_primary: false, created_at: '2023-01-01' },
+      { store_id: 's1', user_id: U2, is_primary: false, created_at: '2020-01-01', job_title: '督導' },
+      { store_id: 's1', user_id: U1, is_primary: true, created_at: '2024-01-01', job_title: '督導' },
+      { store_id: 's2', user_id: U2, is_primary: false, created_at: '2024-01-01', job_title: '實習督導' },
+      { store_id: 's2', user_id: U1, is_primary: false, created_at: '2023-01-01', job_title: '督導' },
     ]);
     expect(m.get('s1')).toBe(U1);
     expect(m.get('s2')).toBe(U1);
+    expect(m.has('s3')).toBe(false);
+  });
+  it('經理等非督導職稱不分組，即使最早建立或標主責', () => {
+    const m = pickSupervisors([
+      { store_id: 's1', user_id: U2, is_primary: false, created_at: '2020-01-01', job_title: '經理' },
+      { store_id: 's1', user_id: U1, is_primary: false, created_at: '2024-01-01', job_title: '督導' },
+      { store_id: 's2', user_id: U2, is_primary: true, created_at: '2020-01-01', job_title: '經理' },
+      { store_id: 's3', user_id: U2, is_primary: true, created_at: '2020-01-01', job_title: null },
+    ]);
+    expect(m.get('s1')).toBe(U1);
+    expect(m.has('s2')).toBe(false);
     expect(m.has('s3')).toBe(false);
   });
 });

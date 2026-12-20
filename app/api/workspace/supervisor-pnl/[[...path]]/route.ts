@@ -52,11 +52,11 @@ async function activeStores(ctx: any) {
   const rows = (await all(() => ctx.admin.from("stores").select("id,store_code,store_name,short_name").eq("is_active", true).order("store_code").order("id"))) as any[];
   return rows.filter((s) => s.store_code !== HQ_CODE);
 }
-// 督導名稱：store_managers（role_type='supervisor'，is_primary 優先、最早建立優先）＋ profiles.full_name
+// 督導名稱：store_managers（role_type='supervisor'，只算職稱含「督導」者，is_primary 優先、最早建立優先）＋ profiles.full_name
 async function supervisorNames(ctx: any, storeIds: string[]) {
   const assigns: any[] = [];
   for (const part of chunks(storeIds, 100))
-    assigns.push(...((await all(() => ctx.admin.from("store_managers").select("store_id,user_id,is_primary,created_at").eq("role_type", "supervisor").in("store_id", part).order("id"))) as any[]));
+    assigns.push(...((await all(() => ctx.admin.from("store_managers").select("store_id,user_id,is_primary,created_at,user:profiles!store_managers_user_id_fkey(job_title)").eq("role_type", "supervisor").in("store_id", part).order("id"))) as any[]).map((a) => ({ ...a, job_title: a.user?.job_title ?? null })));
   const owner = pickSupervisors(assigns);
   const names = await profileNames(ctx, Array.from(new Set(owner.values())));
   const out = new Map<string, { id: string; name: string | null }>();
