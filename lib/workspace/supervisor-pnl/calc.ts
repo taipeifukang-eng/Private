@@ -53,8 +53,12 @@ export interface Marks {
   rentMissing: number;
   /** 總部活動月 */
   event: number;
-  /** 定案版：營業額未點選 */
-  undecidedRevenue: number;
+  /** 定案版：營收毛利率未點選（或點選那邊已無可用毛利率） */
+  undecidedMargin: number;
+  /** 定案版：營業額採總部目標（毛利額、毛利率兩項都採總部） */
+  finalHqTarget: number;
+  /** 定案版：營業額由毛利額與毛利率反推 */
+  finalReverse: number;
   /** 定案版：毛利額未點選 */
   undecidedGp: number;
   /** 範本科目有門市例外 */
@@ -73,7 +77,9 @@ export const MARK_KEYS: Array<keyof Marks> = [
   'rentCarried',
   'rentMissing',
   'event',
-  'undecidedRevenue',
+  'undecidedMargin',
+  'finalHqTarget',
+  'finalReverse',
   'undecidedGp',
   'exception',
   'supChanged',
@@ -93,6 +99,12 @@ export interface PnlLine {
   gp: number;
   oneOff: number;
   days: number;
+  /** 活動加成 E 彙總（定案版：實際加進營業額的活動加成；其餘側為 0） */
+  eventBonus: number;
+  /** 可點選用毛利率的彙總：有可用毛利率的店月之毛利額合計 */
+  mgGp: number;
+  /** 可點選用毛利率的彙總：Σ(各店月毛利額 ÷ 各自毛利率) */
+  mgRev: number;
   rxGeneral: number;
   rxChronic: number;
   hcPharmacist: number;
@@ -134,6 +146,8 @@ export interface PnlLine {
 
   // 比率（由 finishLine 依加總後的金額重算；分母為 0 時是 null）
   gpMargin: number | null;
+  /** 可點選用的營收毛利率 = Σ毛利額 ÷ Σ(毛利額 ÷ 各自毛利率)；沒有可用毛利率為 null */
+  pickMargin: number | null;
   opGpMargin: number | null;
   daily: number | null;
   expenseRate: number | null;
@@ -148,6 +162,9 @@ export const ADDITIVE_KEYS = [
   'gp',
   'oneOff',
   'days',
+  'eventBonus',
+  'mgGp',
+  'mgRev',
   'rxGeneral',
   'rxChronic',
   'hcPharmacist',
@@ -191,7 +208,9 @@ function zeroMarks(): Marks {
     rentCarried: 0,
     rentMissing: 0,
     event: 0,
-    undecidedRevenue: 0,
+    undecidedMargin: 0,
+    finalHqTarget: 0,
+    finalReverse: 0,
     undecidedGp: 0,
     exception: 0,
     supChanged: 0,
@@ -206,6 +225,7 @@ export function emptyLine(): PnlLine {
     storeCount: 0,
     monthCount: 0,
     gpMargin: null,
+    pickMargin: null,
     opGpMargin: null,
     daily: null,
     expenseRate: null,
@@ -221,6 +241,7 @@ const div = (a: number, b: number): number | null => (b !== 0 && Number.isFinite
 /** 依加總後的金額重算比率 */
 export function finishLine(l: PnlLine): PnlLine {
   l.gpMargin = div(l.gp, l.revenue);
+  l.pickMargin = div(l.mgGp, l.mgRev);
   l.opGpMargin = div(l.opGp, l.opRevenue);
   // 單店單月：日均不含一次性加項（與檔內日均、總部日均同口徑）；季／年／區仍是 毛利額 ÷ 天數
   l.daily = div(l.n === 1 ? l.gp - l.oneOff : l.gp, l.days);
@@ -301,6 +322,31 @@ export function hqRevenue(hq: HqMonth, days: number): number {
   return (hq.daily_gp * days) / gm + (hq.revenue_json - (hq.daily_gp * hq.days) / gm);
 }
 
+/** 總部毛利率（JSON 設定，小數；不含活動）。≤ 0 或沒有資料回 null（不可點選）。 */
+export function hqMargin(hq: HqMonth | null | undefined): number | null {
+  if (!hq) return null;
+  const gm = hq.gross_margin_pct / 100;
+  return Number.isFinite(gm) && gm > 0 ? gm : null;
+}
+
+/**
+ * 活動加成 E：只有活動月（event_revenue > 0）才有，E = revenue_json − daily_gp × days ÷ gm；
+ * 不依營業天數縮放（與 hqRevenue 的殘差相同）。非活動月或毛利率 ≤ 0 為 0。
+ */
+export function eventBonus(hq: HqMonth | null | undefined): number {
+  if (!hq || !(hq.event_revenue > 0)) return 0;
+  const gm = hqMargin(hq);
+  if (gm == null) return 0;
+  return hq.revenue_json - (hq.daily_gp * hq.days) / gm;
+}
+
+/** 督導毛利率 = 督導毛利額（含一次性加項）÷ 督導營業額；營業額 ≤ 0、毛利額 ≤ 0 或沒有資料回 null */
+export function supMargin(amt: { revenue: number; gp: number } | null | undefined): number | null {
+  if (!amt || !(amt.revenue > 0)) return null;
+  const m = amt.gp / amt.revenue;
+  return Number.isFinite(m) && m > 0 ? m : null;
+}
+
 /** 總部活動月旗標 */
 export function hqHasEvent(hq: HqMonth | null): boolean {
   return !!hq && hq.event_revenue > 0;
@@ -325,7 +371,7 @@ export function effectiveSup(sup: SupMonth | null, manual: Partial<SupMonth> | n
   return merged;
 }
 
-interface SupAmounts {
+export interface SupAmounts {
   revenue: number;
   gp: number;
   oneOff: number;
@@ -496,6 +542,67 @@ function baseLine(): PnlLine {
   return l;
 }
 
+/** 定案營業額（反推）的判斷結果 */
+export interface FinalDecision {
+  /** 採用的毛利額來源 */
+  gpSide: PickSide | null;
+  /** 採用的毛利率來源（null＝兩邊都沒有可用毛利率） */
+  marginSide: PickSide | null;
+  /** 毛利率沒有點選，或點選那邊已沒有可用毛利率（視為未定案） */
+  undecidedMargin: boolean;
+  gp: number;
+  margin: number | null;
+  /** 兩項都落到總部：營業額 = 總部營業額目標 */
+  hqTarget: boolean;
+  /** 活動加成 E（實際加進營業額的；兩項都採總部或非活動月為 0） */
+  eventBonus: number;
+  revenue: number;
+}
+
+/**
+ * 定案營業額：G = 採用毛利額、M = 採用毛利率。
+ * 兩項都採總部 → 總部營業額目標；否則 round(G ÷ M + E)；兩邊都沒有可用毛利率 → 0。
+ */
+export function decideFinal(
+  row: Pick<StoreMonthRow, 'pick_revenue' | 'pick_gp'>,
+  hq: HqMonth | null,
+  supAmt: SupAmounts | null,
+  days: number,
+): FinalDecision {
+  const hqG = hq ? hqGp(hq, days) : null;
+  const hqM = hqMargin(hq);
+  const supM = supMargin(supAmt);
+
+  // 毛利額：點選優先；未點選（或點選那邊沒資料）督導有資料用督導，沒有用總部
+  let gpSide: PickSide | null = null;
+  if (row.pick_gp === 'hq' && hqG != null) gpSide = 'hq';
+  else if (row.pick_gp === 'sup' && supAmt) gpSide = 'sup';
+  else gpSide = supAmt ? 'sup' : hqG != null ? 'hq' : null;
+  const gp = gpSide === 'hq' ? (hqG as number) : gpSide === 'sup' ? (supAmt as SupAmounts).gp : 0;
+
+  // 毛利率：點選那邊可用才採用；否則改用另一邊並視為未定案
+  const avail = (s: PickSide) => (s === 'hq' ? hqM != null : supM != null);
+  let marginSide: PickSide | null = null;
+  let undecidedMargin = false;
+  const pick = row.pick_revenue;
+  if (pick && avail(pick)) marginSide = pick;
+  else {
+    undecidedMargin = true;
+    marginSide = avail('sup') ? 'sup' : avail('hq') ? 'hq' : null;
+  }
+  const margin = marginSide === 'hq' ? hqM : marginSide === 'sup' ? supM : null;
+
+  const hqTarget = !!hq && gpSide === 'hq' && marginSide === 'hq';
+  let revenue = 0;
+  let ev = 0;
+  if (hqTarget) revenue = hqRevenue(hq as HqMonth, days);
+  else if (margin != null) {
+    ev = eventBonus(hq);
+    revenue = Math.round(gp / margin + ev);
+  }
+  return { gpSide, marginSide, undecidedMargin, gp, margin, hqTarget, eventBonus: ev, revenue };
+}
+
 /** 單店單月算一格。開幕前月份回 null（不顯示）。side：hq 總部、sup 督導、final 定案。 */
 export function calcStoreMonth(row: StoreMonthRow, side: PnlSide, ctx: CalcContext): PnlLine | null {
   const month = row.month;
@@ -510,6 +617,11 @@ export function calcStoreMonth(row: StoreMonthRow, side: PnlSide, ctx: CalcConte
     l.days = d;
     l.gp = hqGp(hq, d);
     l.revenue = hqRevenue(hq, d);
+    const gm = hqMargin(hq);
+    if (gm != null) {
+      l.mgGp = l.gp;
+      l.mgRev = l.gp / gm;
+    }
     l.marks.event = hqHasEvent(hq) ? 1 : 0;
     return finishLine(l);
   }
@@ -525,17 +637,23 @@ export function calcStoreMonth(row: StoreMonthRow, side: PnlSide, ctx: CalcConte
 
   let rev = supAmt?.revenue ?? 0;
   let gp = supAmt?.gp ?? 0;
+  let dec: FinalDecision | null = null;
+  const supPicked = row.pick_revenue === 'sup' || row.pick_gp === 'sup';
   if (side === 'final') {
-    const hqRev = hq ? hqRevenue(hq, days) : null;
-    const hqG = hq ? hqGp(hq, days) : null;
-    if (row.pick_revenue === 'hq' && hqRev != null) rev = hqRev;
-    else if (!supAmt && hqRev != null) rev = hqRev;
-    if (row.pick_gp === 'hq' && hqG != null) gp = hqG;
-    else if (!supAmt && hqG != null) gp = hqG;
-    if (!row.pick_revenue) l.marks.undecidedRevenue = 1;
+    dec = decideFinal(row, hq, supAmt, days);
+    rev = dec.revenue;
+    gp = dec.gp;
+    if (dec.undecidedMargin) l.marks.undecidedMargin = 1;
     if (!row.pick_gp) l.marks.undecidedGp = 1;
-    if (row.sup_changed_after_pick && (row.pick_revenue === 'sup' || row.pick_gp === 'sup')) l.marks.supChanged = 1;
-  } else if (row.sup_changed_after_pick && (row.pick_revenue === 'sup' || row.pick_gp === 'sup')) {
+    if (dec.hqTarget) l.marks.finalHqTarget = 1;
+    else l.marks.finalReverse = 1;
+    l.eventBonus = dec.eventBonus;
+    if (dec.margin != null && dec.margin > 0) {
+      l.mgGp = dec.gp;
+      l.mgRev = dec.gp / dec.margin;
+    }
+    if (row.sup_changed_after_pick && supPicked) l.marks.supChanged = 1;
+  } else if (row.sup_changed_after_pick && supPicked) {
     l.marks.supChanged = 1;
   }
 
@@ -554,11 +672,20 @@ export function calcStoreMonth(row: StoreMonthRow, side: PnlSide, ctx: CalcConte
     return finishLine(l);
   }
 
-  l.oneOff = side === 'final' && row.pick_gp === 'hq' ? 0 : supAmt.oneOff;
-  if (supAmt.estimated) l.marks.estimated = side === 'final' && row.pick_revenue === 'hq' ? 0 : 1;
-  if (supAmt.derived) l.marks.derived = side === 'final' && row.pick_revenue === 'hq' ? 0 : 1;
-  if (supAmt.missingGp && !(side === 'final' && row.pick_gp === 'hq')) l.marks.missingGp = 1;
+  const gpFromHq = dec ? dec.gpSide === 'hq' : false;
+  const marginFromHq = dec ? dec.marginSide === 'hq' : false;
+  l.oneOff = gpFromHq ? 0 : supAmt.oneOff;
+  if (supAmt.estimated) l.marks.estimated = marginFromHq ? 0 : 1;
+  if (supAmt.derived) l.marks.derived = marginFromHq ? 0 : 1;
+  if (supAmt.missingGp && !gpFromHq) l.marks.missingGp = 1;
   fillLine(l, rev, gp, sup, row.fixed_override ?? null, tpl);
+  if (side === 'sup') {
+    const m = supMargin(supAmt);
+    if (m != null) {
+      l.mgGp = supAmt.gp;
+      l.mgRev = supAmt.revenue;
+    }
+  }
   return finishLine(l);
 }
 
@@ -607,7 +734,8 @@ export function calcSelection(
 /* 定案進度與點選                                                       */
 /* ------------------------------------------------------------------ */
 
-export type PickItem = 'revenue' | 'gp';
+/** 可點選的項目：毛利額（gp）與營收毛利率（margin，對應資料庫欄位 pick_revenue）。營業額不可點，一律反推。 */
+export type PickItem = 'margin' | 'gp';
 export interface PickCell {
   store_id: string;
   month: number;
@@ -615,18 +743,32 @@ export interface PickCell {
 }
 
 export interface PickableCell extends PickCell {
+  /** 已點選且該側仍可用才算已點；毛利率點選那邊已無可用毛利率時回 null（視為未定案） */
   picked: PickSide | null;
-  /** 這個店月有沒有總部資料／督導資料（沒有那一側就不能選那一側） */
+  /** 這一格有沒有總部／督導可選（毛利額：有資料；毛利率：要有可用毛利率）。沒有的那側不能選。 */
   hasHq: boolean;
   hasSup: boolean;
   /** 督導數字在點選之後又變了（要重新點選確認） */
   supChanged: boolean;
 }
 
-/** 這一格能不能選這一側：該側要有資料 */
+/** 這一格能不能選這一側：該側要有資料（毛利率格要有可用毛利率） */
 export const cellHasSide = (c: PickableCell, side: PickSide): boolean => (side === 'hq' ? c.hasHq : c.hasSup);
 
-/** 範圍內「要點選的格子」：每個可見店月有營業額、毛利額兩格；沒有任何資料來源的店月不算 */
+/** 單一店月兩邊的毛利率（小數；沒有可用毛利率為 null），供畫面與點選判斷 */
+export function rowMargins(row: StoreMonthRow, year: number): { hq: number | null; sup: number | null } {
+  const hq = row.hq ?? null;
+  const sup = effectiveSup(row.sup ?? null, row.manual ?? null);
+  if (!isMonthVisible(hq, year, row.month)) return { hq: null, sup: null };
+  const days = effectiveDays(hq, year, row.month, sup?.file_days ?? null);
+  const amt = sup ? supRevenueGp(sup, hq, days, manualHints(row.manual)) : null;
+  return { hq: hqMargin(hq), sup: supMargin(amt) };
+}
+
+/**
+ * 範圍內「要點選的格子」：每個可見店月有毛利額、毛利率兩格；沒有任何資料來源的店月不算；
+ * 毛利率兩邊都沒有可用毛利率的店月不算（無從點選）。
+ */
 export function pickableCells(
   rows: StoreMonthRow[],
   year: number,
@@ -640,9 +782,28 @@ export function pickableCells(
     if (ms && !ms.has(r.month)) continue;
     if (!r.hq && !r.sup && !r.manual) continue;
     if (!isMonthVisible(r.hq ?? null, year, r.month)) continue;
-    const side = { hasHq: !!r.hq, hasSup: !!(r.sup || r.manual), supChanged: !!r.sup_changed_after_pick };
-    out.push({ store_id: r.store_id, month: r.month, item: 'revenue', picked: r.pick_revenue ?? null, ...side });
-    out.push({ store_id: r.store_id, month: r.month, item: 'gp', picked: r.pick_gp ?? null, ...side });
+    const supChanged = !!r.sup_changed_after_pick;
+    out.push({
+      store_id: r.store_id,
+      month: r.month,
+      item: 'gp',
+      picked: r.pick_gp ?? null,
+      hasHq: !!r.hq,
+      hasSup: !!(r.sup || r.manual),
+      supChanged,
+    });
+    const mg = rowMargins(r, year);
+    if (mg.hq == null && mg.sup == null) continue;
+    const pk = r.pick_revenue ?? null;
+    out.push({
+      store_id: r.store_id,
+      month: r.month,
+      item: 'margin',
+      picked: pk === 'hq' ? (mg.hq != null ? 'hq' : null) : pk === 'sup' ? (mg.sup != null ? 'sup' : null) : null,
+      hasHq: mg.hq != null,
+      hasSup: mg.sup != null,
+      supChanged,
+    });
   }
   return out;
 }
@@ -707,7 +868,7 @@ export function planPickToggle(
   const cells = pickableCells(rows, year, sel).filter((c) => c.item === item && cellHasSide(c, side));
   if (cells.length === 0) return [];
   const allOn = cells.every((c) => c.picked === side);
-  const key = item === 'revenue' ? 'pick_revenue' : 'pick_gp';
+  const key = item === 'margin' ? 'pick_revenue' : 'pick_gp';
   return cells.map((c) => ({
     type: 'pick' as const,
     store_id: c.store_id,
@@ -715,29 +876,6 @@ export function planPickToggle(
     key,
     value: allOn ? null : side,
   }));
-}
-
-/** 批次：範圍內營業額與毛利額一起設成 hq／sup，或清除（side = null） */
-export function planBulkPick(
-  rows: StoreMonthRow[],
-  year: number,
-  sel: { storeIds?: string[] | null; months?: number[] | null },
-  side: PickSide | null,
-): PickOp[] {
-  const out: PickOp[] = [];
-  for (const c of pickableCells(rows, year, sel)) {
-    if (side && !cellHasSide(c, side)) continue;
-    // 已是同一側就略過；但督導數字已變更的格子要讓使用者能重新確認
-    if (c.picked === side && !(side === 'sup' && c.supChanged)) continue;
-    out.push({
-      type: 'pick',
-      store_id: c.store_id,
-      month: c.month,
-      key: c.item === 'revenue' ? 'pick_revenue' : 'pick_gp',
-      value: side,
-    });
-  }
-  return out;
 }
 
 /* ------------------------------------------------------------------ */
@@ -763,13 +901,13 @@ export interface LockSnapshot {
     supervisor_name: string | null;
     months: Record<
       number,
-      { pick_revenue: PickSide | null; pick_gp: PickSide | null; final: Record<string, number | null> }
+      { pick_margin: PickSide | null; pick_gp: PickSide | null; final: Record<string, number | null> }
     >;
   }>;
 }
 
 const SNAPSHOT_KEYS: Array<AdditiveKey | 'gpMargin' | 'opGpMargin' | 'daily' | 'expenseRate' | 'netRate'> = [
-  ...ADDITIVE_KEYS,
+  ...ADDITIVE_KEYS.filter((k) => k !== 'mgGp' && k !== 'mgRev'),
   'gpMargin',
   'opGpMargin',
   'daily',
@@ -787,7 +925,7 @@ const roundSnap = (k: string, v: number | null): number | null => {
 
 /**
  * 鎖定快照：每店每月定案損益全部科目、點選結果、督導名稱與範本值。
- * 未點選的格子以督導值定案（與 calcStoreMonth('final') 一致）。伺服器端鎖定時用本函式重算，不信任前端。
+ * 未點選的格子依定案規則（督導有資料用督導）；營業額由毛利額與毛利率反推（與 calcStoreMonth('final') 一致）。pick_margin 的值取自 pick_revenue。伺服器端鎖定時用本函式重算，不信任前端。
  */
 export function buildLockSnapshot(args: {
   year: number;
@@ -818,7 +956,7 @@ export function buildLockSnapshot(args: {
       if (!l) continue;
       const fin: Record<string, number | null> = {};
       for (const k of SNAPSHOT_KEYS) fin[k] = roundSnap(k, l[k]);
-      months[r.month] = { pick_revenue: r.pick_revenue ?? null, pick_gp: r.pick_gp ?? null, final: fin };
+      months[r.month] = { pick_margin: r.pick_revenue ?? null, pick_gp: r.pick_gp ?? null, final: fin };
     }
     if (Object.keys(months).length === 0) continue;
     snap.stores.push({

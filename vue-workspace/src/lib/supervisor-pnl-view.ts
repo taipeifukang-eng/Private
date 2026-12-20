@@ -24,7 +24,7 @@ import type {
 
 export const UNASSIGNED_LABEL = "未指派";
 export type PeriodKind = "m" | "q" | "y";
-export type PickItem = "revenue" | "gp";
+export type PickItem = "margin" | "gp";
 
 /** API 回傳的門市（規格第 6 節 GET） */
 export interface PnlStoreInfo {
@@ -176,7 +176,7 @@ export function computeColumns(
 
 export type SelState = "" | "sel" | "part";
 
-/** 一欄某科目（營業額／毛利額）已選哪一側：全部＝sel、部分＝part、沒有＝空字串。 */
+/** 一欄某科目（營收毛利率／毛利額）已選哪一側：全部＝sel、部分＝part、沒有＝空字串。 */
 export function pickState(
   rows: StoreMonthRow[],
   year: number,
@@ -191,16 +191,7 @@ export function pickState(
   return on === 0 ? "" : on === cells.length ? "sel" : "part";
 }
 
-/** 批次範圍：目前期間或全年 12 個月；門市＝目前範圍內所有店 */
-export function bulkSelection(
-  scopeStoreIds: string[],
-  range: "p" | "y",
-  current: number[],
-): { storeIds: string[]; months: number[] } {
-  return { storeIds: scopeStoreIds, months: range === "y" ? [...ALL_MONTHS] : [...current] };
-}
-
-/** 點選操作在 API 傳輸時的 key：RPC 要 revenue／gp，前端計算庫用 pick_revenue／pick_gp。 */
+/** 點選操作在 API 傳輸時的 key：API 要 margin／gp（margin＝營收毛利率，資料庫欄位 pick_revenue），前端計算庫用 pick_revenue／pick_gp。 */
 export interface WireOp {
   type: "pick" | "manual" | "fixed_override";
   store_id: string;
@@ -215,7 +206,7 @@ export function toWireOps(ops: AnyOp[]): WireOp[] {
     type: o.type,
     store_id: o.store_id,
     month: o.month,
-    key: o.type === "pick" ? String(o.key).replace(/^pick_/, "") : o.key,
+    key: o.type === "pick" ? (String(o.key) === "pick_revenue" ? "margin" : String(o.key).replace(/^pick_/, "")) : o.key,
     value: o.value,
   }));
 }
@@ -251,7 +242,9 @@ export function applyOpsToRows(rows: StoreMonthRow[], ops: AnyOp[], year: number
     const k = `${op.store_id}|${op.month}`;
     const row = map.get(k) ?? blankRow(year, op.store_id, op.month);
     if (op.type === "pick") {
-      const field = String(op.key).startsWith("pick_") ? String(op.key) : `pick_${op.key}`;
+      const k = String(op.key);
+      // margin（API 鍵名）與 revenue 都對應資料庫欄位 pick_revenue
+      const field = k === "margin" || k === "pick_margin" ? "pick_revenue" : k.startsWith("pick_") ? k : `pick_${k}`;
       (row as unknown as Record<string, unknown>)[field] = op.value ?? null;
       row.sup_changed_after_pick = false;
     } else {
@@ -294,19 +287,19 @@ export function exceptionKeys(byStore: Map<string, StoreMonthRow[]>, storeIds: s
 
 export const fmtInt = (v: number | null | undefined): string =>
   v == null || !Number.isFinite(v) ? "—" : Math.round(v).toLocaleString("zh-TW");
-export const fmtPct = (v: number | null | undefined): string =>
-  v == null || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(1)}%`;
+export const fmtPct = (v: number | null | undefined, digits = 1): string =>
+  v == null || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(digits)}%`;
 const fmtDec1 = (v: number): string => (Math.round(v * 10) / 10).toLocaleString("zh-TW", { maximumFractionDigits: 1 });
 
 /** 一格顯示文字（總部欄、督導欄、定案欄共用）；空白回 "—"，範本空白科目回 "空白"。 */
-export function fmtCell(row: PnlRowDef, line: PnlLine): string {
+export function fmtCell(row: PnlRowDef, line: PnlLine, side?: PnlSide): string {
   if (row.composite === "headcount") {
     const [a, b, c, d] = headcountParts(line);
     return [a, b, c, d].map(fmtDec1).join("／");
   }
-  const v = rowValue(row, line);
+  const v = rowValue(row, line, side);
   if (v == null) return row.blankWhenZero ? "空白" : "—";
-  if (row.fmt === "ratio") return fmtPct(v);
+  if (row.fmt === "ratio") return fmtPct(v, row.digits ?? 1);
   if (row.fmt === "days") return fmtDec1(v);
   return fmtInt(v);
 }
@@ -314,15 +307,15 @@ export function fmtCell(row: PnlRowDef, line: PnlLine): string {
 /** 差異（督導 − 總部）。ratio 以百分點，其他為差額。 */
 export function diffValue(row: PnlRowDef, sup: PnlLine, hq: PnlLine): number | null {
   if (!row.diff) return null;
-  const a = rowValue(row, sup);
-  const b = rowValue(row, hq);
+  const a = rowValue(row, sup, "sup");
+  const b = rowValue(row, hq, "hq");
   if (a == null || b == null) return null;
   return row.fmt === "ratio" ? (a - b) * 100 : a - b;
 }
 export function fmtDiff(row: PnlRowDef, v: number | null): string {
   if (v == null || !Number.isFinite(v)) return "—";
   const sign = v > 0 ? "+" : "";
-  if (row.fmt === "ratio") return `${sign}${v.toFixed(1)}pt`;
+  if (row.fmt === "ratio") return `${sign}${v.toFixed(row.digits ?? 1)}pt`;
   if (row.fmt === "days") return `${sign}${fmtDec1(v)}`;
   return `${sign}${fmtInt(v)}`;
 }
@@ -349,15 +342,27 @@ export function cellTags(rowId: string, line: PnlLine, side: PnlSide): CellTag[]
   const tags: CellTag[] = [];
   if (rowId === "revenue") {
     if (side === "hq" && m.event > 0) tags.push({ text: cnt("含活動", m.event, line.n), cls: "info" });
-    if (side !== "hq") {
+    if (side === "sup") {
       if (m.estimated > 0) tags.push({ text: cnt("暫估", m.estimated, line.n), cls: "warn" });
       if (m.derived > 0) tags.push({ text: cnt("推算", m.derived, line.n), cls: "info" });
     }
+    // 定案版營業額：兩項都採總部＝總部目標，其餘由毛利額與毛利率反推
+    if (side === "final" && line.n > 0) {
+      if (m.finalHqTarget >= line.n) tags.push({ text: "總部目標", cls: "info" });
+      else tags.push({ text: "反推", cls: "info" });
+    }
   }
+  // 督導毛利率格：營業額是推算或暫估的，毛利率同樣加註
+  if (rowId === "gpMargin" && side === "sup") {
+    if (m.estimated > 0) tags.push({ text: cnt("暫估", m.estimated, line.n), cls: "warn" });
+    if (m.derived > 0) tags.push({ text: cnt("推算", m.derived, line.n), cls: "info" });
+  }
+  // 採用後營業額（反推）：活動月且不是兩項都採總部時，加註含活動 +E
+  if (rowId === "adopted" && line.eventBonus > 0) tags.push({ text: `含活動 +${fmtInt(line.eventBonus)}`, cls: "info" });
   if (rowId === "net" && side === "final" && m.noSup > 0)
     tags.push({ text: m.noSup >= line.n ? "無督導資料，淨利僅為總部毛利" : `含無督導資料${m.noSup}`, cls: "warn" });
   if (rowId === "gp" && side !== "hq" && m.missingGp > 0) tags.push({ text: cnt("缺漏", m.missingGp, line.n), cls: "alert" });
-  if ((rowId === "revenue" || rowId === "gp") && side !== "hq" && m.supChanged > 0)
+  if ((rowId === "gpMargin" || rowId === "gp") && side !== "hq" && m.supChanged > 0)
     tags.push({ text: cnt("督導數字已變更", m.supChanged, line.n), cls: "alert" });
   if (rowId === "rentHouse" && side !== "hq") {
     if (m.rentCarried > 0) tags.push({ text: cnt("沿用", m.rentCarried, line.n), cls: "info" });
@@ -368,7 +373,9 @@ export function cellTags(rowId: string, line: PnlLine, side: PnlSide): CellTag[]
 
 /** 定案版某格是否為「未定案」（灰斜體） */
 export function isUndecided(rowId: string, line: PnlLine): boolean {
-  if (rowId === "revenue") return line.marks.undecidedRevenue > 0;
+  // 營業額由毛利額與毛利率反推：任一項未點選就是未定案
+  if (rowId === "revenue" || rowId === "adopted") return line.marks.undecidedMargin > 0 || line.marks.undecidedGp > 0;
+  if (rowId === "gpMargin") return line.marks.undecidedMargin > 0;
   if (rowId === "gp") return line.marks.undecidedGp > 0;
   return false;
 }
@@ -474,12 +481,13 @@ export type AoaSheet = { name: string; aoa: Array<Array<string | number>> };
 export type ExportView = "cmp" | "final";
 
 /** Excel 儲存格值：金額與數量給數字，比率給百分比文字，空白給空字串。 */
-export function exportCell(row: PnlRowDef, line: PnlLine, empty = false): string | number {
+export function exportCell(row: PnlRowDef, line: PnlLine, empty = false, side?: PnlSide): string | number {
   if (empty) return "";
   if (row.composite === "headcount") return fmtCell(row, line);
-  const v = rowValue(row, line);
+  if (row.special === "adopted") return line.n > 0 ? Math.round(line.revenue) : "";
+  const v = rowValue(row, line, side);
   if (v == null) return "";
-  if (row.fmt === "ratio") return fmtPct(v);
+  if (row.fmt === "ratio") return fmtPct(v, row.digits ?? 1);
   if (row.fmt === "days") return Math.round(v * 10) / 10;
   return Math.round(v);
 }
@@ -495,7 +503,7 @@ export function buildPeriodSheet(args: {
   periodTitle: string;
 }): AoaSheet {
   const { view } = args;
-  const cols = computeColumns(args.defs, args.rows, args.months, args.ctx, view === "cmp" ? ["hq", "sup"] : ["final"]);
+  const cols = computeColumns(args.defs, args.rows, args.months, args.ctx, view === "cmp" ? ["hq", "sup", "final"] : ["final"]);
   const header: Array<string | number> = [`科目（${args.periodTitle}）`];
   for (const c of cols) {
     if (view === "cmp") header.push(`${c.label}（督導）`, `${c.label}（總部）`);
@@ -507,13 +515,20 @@ export function buildPeriodSheet(args: {
       aoa.push([row.label]);
       continue;
     }
+    // 採用後營業額（反推）只在對照版：數字放督導欄（畫面上是兩欄合併），總部欄留白
+    if (row.special === "adopted" && view !== "cmp") continue;
     const line: Array<string | number> = [row.label];
     for (const c of cols) {
       if (view === "cmp") {
-        line.push(exportCell(row, c.sup, sideEmpty(c.sup, "sup")));
-        line.push(row.hq ? exportCell(row, c.hq, sideEmpty(c.hq, "hq")) : "");
+        if (row.special === "adopted") {
+          line.push(exportCell(row, c.final, c.final.n === 0));
+          line.push("");
+          continue;
+        }
+        line.push(exportCell(row, c.sup, sideEmpty(c.sup, "sup"), "sup"));
+        line.push(row.hq ? exportCell(row, c.hq, sideEmpty(c.hq, "hq"), "hq") : "");
       } else {
-        line.push(exportCell(row, c.final, sideEmpty(c.final, "final")));
+        line.push(exportCell(row, c.final, sideEmpty(c.final, "final"), "final"));
       }
     }
     aoa.push(line);
@@ -522,27 +537,29 @@ export function buildPeriodSheet(args: {
   const tagRows: Array<Array<string | number>> = [];
   for (const row of PNL_ROWS) {
     if (row.kind === "sec") continue;
+    if (row.special === "adopted" && view !== "cmp") continue;
     const cells: string[] = [];
     let any = false;
     for (const c of cols) {
-      const sides: PnlSide[] = view === "cmp" ? ["sup", "hq"] : ["final"];
+      const sides: PnlSide[] = row.special === "adopted" ? ["final"] : view === "cmp" ? ["sup", "hq"] : ["final"];
       for (const sd of sides) {
         const t = sideEmpty(c[sd], sd) ? [] : cellTags(row.id, c[sd], sd).map((x) => x.text);
         if (t.length) any = true;
         cells.push(t.join("、"));
+        if (row.special === "adopted") cells.push("");
       }
     }
     if (any) tagRows.push([`標示：${row.label}`, ...cells]);
   }
   if (tagRows.length) {
     aoa.push([]);
-    aoa.push(["標示說明（暫估＝營業額用總部毛利率推算；推算＝依檔內公式推得；沿用＝租金沿用前月）"]);
+    aoa.push(["標示說明（暫估＝營業額用總部毛利率推算；推算＝依檔內公式推得；沿用＝租金沿用前月；反推＝營業額由毛利額÷營收毛利率反推；總部目標＝毛利額、毛利率都採總部）"]);
     aoa.push(...tagRows);
   }
   if (view === "final") {
-    const und = cols.map((c) => c.final.marks.undecidedRevenue + c.final.marks.undecidedGp);
+    const und = cols.map((c) => c.final.marks.undecidedMargin + c.final.marks.undecidedGp);
     aoa.push([]);
-    aoa.push(["未點選格數（營業額＋毛利額，未點選暫用督導數字）", ...und]);
+    aoa.push(["未點選格數（營收毛利率採用＋毛利額，未點選暫用督導數字）", ...und]);
   }
   return { name: args.name, aoa };
 }

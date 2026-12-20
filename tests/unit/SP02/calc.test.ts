@@ -7,16 +7,20 @@ import {
   calcSelection,
   calcStoreMonth,
   effectiveDays,
+  eventBonus,
+  hqMargin,
+  pickableCells,
+  supMargin,
   hqRevenue,
   isMonthVisible,
   listUndecided,
   normalizeTemplate,
-  planBulkPick,
   planPickToggle,
   progressStats,
   quarterMonths,
   sumLines,
 } from '@/lib/workspace/supervisor-pnl/calc';
+import * as calcModule from '@/lib/workspace/supervisor-pnl/calc';
 import { PNL_ROWS, rowValue } from '@/lib/workspace/supervisor-pnl/rows';
 import type { HqMonth, StoreMonthRow, SupMonth } from '@/lib/workspace/supervisor-pnl/types';
 
@@ -330,15 +334,18 @@ describe('定案欄與點選', () => {
   it('未點選 = 督導值並標未定；點總部則該項換成總部值', () => {
     const none = calcStoreMonth(row(), 'final', ctx)!;
     const sp = calcStoreMonth(row(), 'sup', ctx)!;
-    expect(none.revenue).toBeCloseTo(sp.revenue, 9);
+    // 未點選：毛利額與毛利率都用督導，營業額 = 毛利額 ÷ 督導毛利率（等於督導營業額，四捨五入到元）
+    expect(none.revenue).toBeCloseTo(sp.revenue, 0);
     expect(none.gp).toBe(sp.gp);
-    expect(none.marks.undecidedRevenue).toBe(1);
+    expect(none.marks.undecidedMargin).toBe(1);
     expect(none.marks.undecidedGp).toBe(1);
+    expect(none.marks.finalReverse).toBe(1);
 
+    // 毛利額採督導、毛利率採總部（32%）：961000 ÷ 0.32
     const r = calcStoreMonth(row({ pick_revenue: 'hq', pick_gp: 'sup' }), 'final', ctx)!;
-    expect(r.revenue).toBeCloseTo(3390000, 6);
+    expect(r.revenue).toBe(Math.round((31000 * 31) / 0.32));
     expect(r.gp).toBe(31000 * 31);
-    expect(r.marks.undecidedRevenue).toBe(0);
+    expect(r.marks.undecidedMargin).toBe(0);
     expect(r.marks.undecidedGp).toBe(0);
     expect(r.expenses).toBe(sp.expenses); // 其餘同督導
     expect(r.tax).toBeCloseTo(r.gp * 0.05, 6);
@@ -412,10 +419,11 @@ describe('季、年、區彙總', () => {
 
   it('範圍內有未點選格時，彙總的未定計數 > 0', () => {
     const y = calcPeriod(rows, 'final', ctx);
-    expect(y.marks.undecidedRevenue).toBe(24);
-    const picked = rows.map((r) => ({ ...r, pick_revenue: 'hq' as const, pick_gp: 'sup' as const }));
+    expect(y.marks.undecidedMargin).toBe(24);
+    const picked = rows.map((r) => ({ ...r, pick_revenue: 'hq' as const, pick_gp: 'hq' as const }));
     const y2 = calcPeriod(picked, 'final', ctx);
-    expect(y2.marks.undecidedRevenue).toBe(0);
+    expect(y2.marks.undecidedMargin).toBe(0);
+    expect(y2.marks.finalHqTarget).toBe(24);
     expect(y2.revenue).toBeCloseTo(12 * (2900000 + 1900000), 6);
   });
 
@@ -424,7 +432,9 @@ describe('季、年、區彙總', () => {
     const daysRow = PNL_ROWS.find((r) => r.id === 'days')!;
     expect(rowValue(daysRow, y)).toBe(12 * 30);
     const pickIds = PNL_ROWS.filter((r) => r.pick).map((r) => r.pick);
-    expect(pickIds).toEqual(['revenue', 'gp']);
+    expect(pickIds).toEqual(['gp', 'margin']);
+    // 營業額列不可點
+    expect(PNL_ROWS.find((r) => r.id === 'revenue')!.pick).toBeUndefined();
     const ids = PNL_ROWS.map((r) => r.id);
     expect(ids.indexOf('oneOff')).toBe(ids.indexOf('gp') + 1);
     expect(rowValue(PNL_ROWS.find((r) => r.id === 'repair')!, y)).toBeNull();
@@ -437,7 +447,7 @@ describe('定案進度、批次點選、鎖定快照', () => {
   // 另一家 5 月才開幕：1～4 月不算
   for (let m = 1; m <= 12; m++) rows.push(row({ store_id: 'c', month: m, hq: hq({ opening_date: '2027-05-17' }) }));
 
-  it('進度統計：每個可見店月 2 格（營業額、毛利額）', () => {
+  it('進度統計：每個可見店月 2 格（毛利額、營收毛利率）', () => {
     const all = progressStats(rows, 2027);
     expect(all.total).toBe((12 + 12 + 8) * 2);
     expect(all.done).toBe(0);
@@ -445,21 +455,22 @@ describe('定案進度、批次點選、鎖定快照', () => {
     expect(q1.total).toBe(2 * 3 * 2);
   });
 
-  it('點選：整批已是同一側就取消，否則全設；批次可清除', () => {
-    const ops = planPickToggle(rows, 2027, { storeIds: ['a'], months: [1, 2, 3] }, 'revenue', 'hq');
+  it('點選：整批已是同一側就取消，否則全設；已移除批次點選', () => {
+    const ops = planPickToggle(rows, 2027, { storeIds: ['a'], months: [1, 2, 3] }, 'margin', 'hq');
     expect(ops).toHaveLength(3);
     expect(ops.every((o) => o.key === 'pick_revenue' && o.value === 'hq')).toBe(true);
     const picked = rows.map((r) => (r.store_id === 'a' && r.month <= 3 ? { ...r, pick_revenue: 'hq' as const } : r));
-    const off = planPickToggle(picked, 2027, { storeIds: ['a'], months: [1, 2, 3] }, 'revenue', 'hq');
+    const off = planPickToggle(picked, 2027, { storeIds: ['a'], months: [1, 2, 3] }, 'margin', 'hq');
     expect(off.every((o) => o.value === null)).toBe(true);
-    const bulk = planBulkPick(picked, 2027, { storeIds: ['a'], months: [1] }, 'sup');
-    expect(bulk).toHaveLength(2);
-    expect(planBulkPick(picked, 2027, { storeIds: ['a'], months: [1] }, null)).toHaveLength(1);
+    expect(planPickToggle(rows, 2027, { storeIds: ['a'], months: [1] }, 'gp', 'sup')[0].key).toBe('pick_gp');
+    // 整批點選已移除
+    expect((calcModule as Record<string, unknown>).planBulkPick).toBeUndefined();
   });
 
   it('列出未點選格；鎖定快照用定案值並含督導名稱與範本', () => {
     const picked = rows.map((r) => (r.store_id === 'a' ? { ...r, pick_revenue: 'hq' as const, pick_gp: 'hq' as const } : r));
     expect(listUndecided(picked, 2027)).toHaveLength((12 + 8) * 2);
+    expect(listUndecided(picked, 2027).every((c) => c.item === 'margin' || c.item === 'gp')).toBe(true);
     const snap = buildLockSnapshot({
       year: 2027,
       template: ctx.template,
@@ -473,9 +484,178 @@ describe('定案進度、批次點選、鎖定快照', () => {
     expect(snap.stores).toHaveLength(2);
     expect(snap.stores[0].supervisor_name).toBe('王甲');
     expect(snap.stores[0].months[1].pick_gp).toBe('hq');
+    // 快照記錄 pick_margin（值取自 pick_revenue）與定案營業額；不再有 pick_revenue 鍵
+    expect(snap.stores[0].months[1].pick_margin).toBe('hq');
+    expect('pick_revenue' in snap.stores[0].months[1]).toBe(false);
+    expect(snap.stores[0].months[1].final.revenue).toBe(Math.round(hqRevenue(hq(), 31)));
+    expect(snap.stores[1].months[5].pick_margin).toBeNull();
     expect(snap.stores[0].months[1].final.gp).toBe(35000 * 31);
     expect(Object.keys(snap.stores[1].months)).toHaveLength(8); // 5～12 月
     expect(snap.template.tax_rate).toBe(5);
     expect(snap.stores[0].months[1].final.gpMargin).toBeCloseTo((35000 * 31) / 3390000, 4);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 規格第 9 節：毛利率點選與營業額反推                                    */
+/* ------------------------------------------------------------------ */
+
+// 惠國店 4 月（活動月）與 1 月（非活動月）
+const hgApr = (): HqMonth => hq({ daily_gp: 21500, days: 30, revenue_json: 2280000, gross_margin_pct: 34, event_revenue: 450000 });
+const hgJan = (): HqMonth => hq({ daily_gp: 20000, days: 31, revenue_json: 1820000, gross_margin_pct: 34, event_revenue: 0 });
+const supApr = (): SupMonth => sup({ daily_gp: null, gp_file: 660000, file_days: 30, revenue_file: 2000000, revenue_source: 'file', implied_margin: null, issues: ['GP_ONLY'] });
+const supJan = (): SupMonth => sup({ daily_gp: null, gp_file: 635500, file_days: 31, revenue_file: 1925758, revenue_source: 'derived', implied_margin: 0.33, issues: ['GP_ONLY'] });
+const hgRow = (month: number, over: Partial<StoreMonthRow> = {}): StoreMonthRow =>
+  row({ month, hq: month === 4 ? hgApr() : hgJan(), sup: month === 4 ? supApr() : supJan(), ...over });
+const finalRev = (r: StoreMonthRow) => calcStoreMonth(r, 'final', ctx)!;
+
+describe('毛利率與活動加成 E', () => {
+  it('總部毛利率 = JSON 毛利率 ÷ 100；≤ 0 為 null', () => {
+    expect(hqMargin(hgApr())).toBeCloseTo(0.34, 12);
+    expect(hqMargin(hq({ gross_margin_pct: 0 }))).toBeNull();
+    expect(hqMargin(null)).toBeNull();
+  });
+
+  it('督導毛利率 = 督導毛利額 ÷ 督導營業額；營業額 ≤ 0 或無資料為 null', () => {
+    expect(supMargin({ revenue: 2000000, gp: 660000 })).toBeCloseTo(0.33, 12);
+    expect(supMargin({ revenue: 0, gp: 660000 })).toBeNull();
+    expect(supMargin(null)).toBeNull();
+    const l = calcStoreMonth(hgRow(4), 'sup', ctx)!;
+    expect(l.pickMargin).toBeCloseTo(0.33, 12);
+    expect(calcStoreMonth(hgRow(4), 'hq', ctx)!.pickMargin).toBeCloseTo(0.34, 12);
+  });
+
+  it('E 只在活動月：惠國 4 月 382,941；1 月 0；毛利率 ≤ 0 為 0；不依營業天數縮放', () => {
+    expect(eventBonus(hgApr())).toBeCloseTo(382941.18, 2);
+    expect(eventBonus(hgJan())).toBe(0);
+    expect(eventBonus(hq({ ...hgApr(), gross_margin_pct: 0 }))).toBe(0);
+    expect(eventBonus(null)).toBe(0);
+  });
+
+  it('彙總的可點選毛利率 = Σ毛利額 ÷ Σ(毛利額 ÷ 各自毛利率)', () => {
+    const rs = [hgRow(4), hgRow(1)];
+    const y = calcPeriod(rs, 'hq', ctx);
+    const g4 = 21500 * 30;
+    const g1 = 20000 * 31;
+    expect(y.pickMargin).toBeCloseTo((g4 + g1) / (g4 / 0.34 + g1 / 0.34), 12);
+    const s = calcPeriod(rs, 'sup', ctx);
+    expect(s.pickMargin).toBeCloseTo(s.gp / s.revenue, 12);
+    // 兩店不同毛利率：加權
+    const mixed = calcPeriod([hgRow(4), hgRow(4, { store_id: 'x', hq: hq({ ...hgApr(), gross_margin_pct: 30 }) })], 'hq', ctx);
+    expect(mixed.pickMargin).toBeCloseTo((2 * 645000) / (645000 / 0.34 + 645000 / 0.3), 12);
+  });
+});
+
+describe('定案營業額反推（規格 9.4 驗收數字，惠國店）', () => {
+  it('4 月：毛利額督導 660,000 ＋ 毛利率總部 34% = 2,324,118', () => {
+    const l = finalRev(hgRow(4, { pick_gp: 'sup', pick_revenue: 'hq' }));
+    expect(l.revenue).toBe(2324118);
+    expect(l.eventBonus).toBeCloseTo(382941.18, 2);
+    expect(l.marks.finalReverse).toBe(1);
+    expect(l.marks.undecidedMargin).toBe(0);
+    expect(l.gp).toBe(660000);
+  });
+  it('4 月：兩項都採總部 = 2,280,000（總部目標）', () => {
+    const l = finalRev(hgRow(4, { pick_gp: 'hq', pick_revenue: 'hq' }));
+    expect(l.revenue).toBeCloseTo(2280000, 6);
+    expect(l.marks.finalHqTarget).toBe(1);
+    expect(l.eventBonus).toBe(0);
+  });
+  it('4 月：毛利額總部 645,000 ＋ 毛利率督導 33% = 2,337,487', () => {
+    const l = finalRev(hgRow(4, { pick_gp: 'hq', pick_revenue: 'sup' }));
+    expect(l.revenue).toBe(2337487);
+  });
+  it('4 月：兩項都採督導 = 2,000,000 ＋ E = 2,382,941', () => {
+    const l = finalRev(hgRow(4, { pick_gp: 'sup', pick_revenue: 'sup' }));
+    expect(l.revenue).toBe(2382941);
+  });
+  it('1 月：兩項都採總部 = 1,820,000（不是 1,823,529）', () => {
+    const l = finalRev(hgRow(1, { pick_gp: 'hq', pick_revenue: 'hq' }));
+    expect(l.revenue).toBeCloseTo(1820000, 6);
+    expect(l.revenue).not.toBeCloseTo(1823529, 0);
+  });
+  it('1 月：毛利額督導 635,500 ＋ 毛利率總部 34% = 1,869,118（非活動月無 E）', () => {
+    const l = finalRev(hgRow(1, { pick_gp: 'sup', pick_revenue: 'hq' }));
+    expect(l.revenue).toBe(1869118);
+    expect(l.eventBonus).toBe(0);
+  });
+
+  it('稅與營業毛利率用反推後的營業額與採用的毛利額', () => {
+    const l = finalRev(hgRow(4, { pick_gp: 'sup', pick_revenue: 'hq' }));
+    expect(l.tax).toBeCloseTo(660000 * 0.05, 6);
+    expect(l.opRevenue).toBe(l.revenue + l.nhPoints);
+    expect(l.gpMargin).toBeCloseTo(660000 / 2324118, 9);
+  });
+
+  it('未點選：毛利額、毛利率都用督導（督導有可用毛利率），標未定', () => {
+    const l = finalRev(hgRow(4));
+    expect(l.marks.undecidedMargin).toBe(1);
+    expect(l.marks.undecidedGp).toBe(1);
+    expect(l.revenue).toBe(2382941);
+  });
+
+  it('點選那邊毛利率失效（督導營業額 0）：改用另一邊並視為未定案', () => {
+    // 督導重交後營業額變 0：督導毛利率不可用，點選督導的格子改用總部毛利率並標未定案
+    const dec = calcModule.decideFinal(
+      { pick_revenue: 'sup', pick_gp: 'sup' },
+      hgApr(),
+      { revenue: 0, gp: 660000, oneOff: 0, estimated: false, derived: false, missingGp: false },
+      30,
+    );
+    expect(dec.marginSide).toBe('hq');
+    expect(dec.undecidedMargin).toBe(true);
+    expect(dec.revenue).toBe(2324118);
+  });
+
+  it('兩邊都沒有可用毛利率：營業額 0', () => {
+    const l = finalRev(row({ hq: hq({ gross_margin_pct: 0 }), sup: null, pick_gp: 'hq', pick_revenue: 'hq' }));
+    expect(l.revenue).toBe(0);
+  });
+
+  it('沒有督導資料：毛利額、毛利率都落到總部，營業額 = 總部營業額目標', () => {
+    const l = finalRev(hgRow(4, { sup: null }));
+    expect(l.revenue).toBeCloseTo(2280000, 6);
+    expect(l.marks.finalHqTarget).toBe(1);
+  });
+
+  it('區彙總：定案營業額相加，活動加成 E 彙總', () => {
+    const rs = [hgRow(4, { pick_gp: 'sup', pick_revenue: 'hq' }), hgRow(1, { pick_gp: 'sup', pick_revenue: 'hq' })];
+    const y = calcPeriod(rs, 'final', ctx);
+    expect(y.revenue).toBe(2324118 + 1869118);
+    expect(y.eventBonus).toBeCloseTo(382941.18, 2);
+  });
+});
+
+describe('點選格：營收毛利率與毛利額', () => {
+  it('每個店月兩格：gp 與 margin（不再有 revenue）', () => {
+    const cells = pickableCells([hgRow(4)], 2027);
+    expect(cells.map((c) => c.item).sort()).toEqual(['gp', 'margin']);
+  });
+
+  it('某邊沒有可用毛利率：該邊不可點（hasHq / hasSup 為 false）', () => {
+    const noSupMargin = hgRow(4, { sup: sup({ ...supApr(), revenue_file: null, revenue_source: 'file', implied_margin: null, gp_file: null, daily_gp: null, issues: [] }) });
+    const m1 = pickableCells([noSupMargin], 2027).find((c) => c.item === 'margin')!;
+    expect(m1.hasSup).toBe(false);
+    expect(m1.hasHq).toBe(true);
+    const badHq = hgRow(4, { hq: hq({ ...hgApr(), gross_margin_pct: 0 }) });
+    const m2 = pickableCells([badHq], 2027).find((c) => c.item === 'margin')!;
+    expect(m2.hasHq).toBe(false);
+    expect(m2.hasSup).toBe(true);
+    // 點不可用的那邊：不產生操作
+    expect(planPickToggle([badHq], 2027, { storeIds: ['s1'], months: [4] }, 'margin', 'hq')).toEqual([]);
+    expect(planPickToggle([badHq], 2027, { storeIds: ['s1'], months: [4] }, 'margin', 'sup')).toHaveLength(1);
+  });
+
+  it('點選的那邊後來失效：該格視為未點選', () => {
+    const r = hgRow(4, { hq: hq({ ...hgApr(), gross_margin_pct: 0 }), pick_revenue: 'hq' });
+    expect(pickableCells([r], 2027).find((c) => c.item === 'margin')!.picked).toBeNull();
+    expect(progressStats([r], 2027).done).toBe(0);
+    const l = calcStoreMonth(r, 'final', ctx)!;
+    expect(l.marks.undecidedMargin).toBe(1);
+  });
+
+  it('兩邊都沒有可用毛利率的店月不列入點選格', () => {
+    const r = row({ hq: hq({ gross_margin_pct: 0 }), sup: null });
+    expect(pickableCells([r], 2027).map((c) => c.item)).toEqual(['gp']);
   });
 });
