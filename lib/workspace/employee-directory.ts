@@ -13,6 +13,8 @@ type EmployeeSource = {
   /** 人員類別：store 門市人員／hq 總部人員；舊資料或沒有此欄位一律視為 store。 */
   staff_type?: string | null;
   org_unit_id?: string | null;
+  /** 主檔僱用型態：full_time 正職／part_time 兼職；沒有主檔列或空值為 null。 */
+  employment_type?: string | null;
   /** 關聯讀出的門市與單位（GET 清單用）；沒帶時 store_name／org_unit_label 為 null。 */
   store?: { store_name?: string | null } | null;
   org_unit?: { code?: string | null; name?: string | null } | null;
@@ -90,7 +92,7 @@ export function employeeDirectory(storeEmployees: EmployeeSource[], allStatuses:
       current_position: preferred.current_position || fallback.current_position,
       newbie_level: preferred.newbie_level || (preferred.current_position ? null : fallback.newbie_level) || null,
       // 類別、門市、單位一律跟著被選中的那一列（在職列優先，再取 last_movement_date 最新）。
-      staff_type: preferred.staff_type, org_unit_id: preferred.org_unit_id, store: preferred.store, org_unit: preferred.org_unit,
+      staff_type: preferred.staff_type, employment_type: preferred.employment_type, org_unit_id: preferred.org_unit_id, store: preferred.store, org_unit: preferred.org_unit,
     });
   }
 
@@ -188,6 +190,7 @@ export function employeeDirectory(storeEmployees: EmployeeSource[], allStatuses:
       current_status: currentStatus,
       is_active: currentStatus !== 'resigned',
       staff_type: (emp.staff_type === 'hq' ? 'hq' : 'store') as 'store' | 'hq',
+      employment_type: (emp.employment_type === 'full_time' || emp.employment_type === 'part_time' ? emp.employment_type : null) as 'full_time' | 'part_time' | null,
       store_name: emp.store?.store_name || null,
       org_unit_id: emp.org_unit_id || null,
       org_unit_label: emp.org_unit?.code ? [emp.org_unit.code, emp.org_unit.name].filter(Boolean).join(' ') : null,
