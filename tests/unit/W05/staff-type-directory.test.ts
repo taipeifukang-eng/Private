@@ -28,6 +28,22 @@ describe('employeeDirectory 人員類別', () => {
   });
 });
 
+describe('employeeDirectory 正職／兼職', () => {
+  const mk = (o: any) => ({ ...base, employee_code: 'FK6', employee_name: 'F', start_date: null, current_position: '店員', ...o });
+  it('帶出主檔 employment_type；同員編多列跟著被選中的在職列', () => {
+    const a = employeeDirectory([mk({ is_active: false, employment_status: 'resigned', last_movement_date: '2026-12-01', employment_type: 'full_time' }), mk({ is_active: true, last_movement_date: '2026-01-01', employment_type: 'part_time' })], [], [])[0];
+    expect(a.employment_type).toBe('part_time');
+    const b = employeeDirectory([mk({ is_active: true, employment_type: 'full_time' })], [], [])[0];
+    expect(b.employment_type).toBe('full_time');
+  });
+  it('空值、未知值、沒有主檔列（月結或異動補出的人）皆為 null', () => {
+    const rows = employeeDirectory([mk({ is_active: true, employment_type: null }), mk({ employee_code: 'FK7', is_active: true, employment_type: 'other' })],
+      [{ employee_code: 'FK8', employee_name: 'G', position: '店員', year_month: '2026-01', monthly_status: 'full_month', start_date: null }],
+      [{ employee_code: 'FK9', employee_name: 'H', movement_type: 'onboarding', new_value: null, movement_date: '2026-02-01' }]);
+    expect(rows.map(r => r.employment_type)).toEqual([null, null, null, null]);
+  });
+});
+
 describe('parseStaffType', () => {
   it('沒帶回 undefined、合法值原樣、其他回 null', () => {
     expect(parseStaffType(undefined)).toBeUndefined();
