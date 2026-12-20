@@ -135,10 +135,13 @@ function goHandle(r: any) {
   }
   // 補丁 171：F（主檔門市與異動不同）要看的是調店異動，不是編輯員工（員工編輯不能改門市、也可能開到停用的舊列）→ 導到人員異動紀錄並說明要找哪個員編。
   if (r.item === "F") {
-    work.open("movement-history");
     const d = r.data || {};
     const names = Array.isArray(d.exp_store_names) && d.exp_store_names.length ? d.exp_store_names.join("、") : "";
-    message.value = `已開啟「人員異動紀錄」，請找 ${r.employee_code} ${r.employee_name || ""} 的入職／調店紀錄${names ? `（依異動應在「${names}」${d.exp_store_date ? `，異動日 ${d.exp_store_date}` : ""}）` : ""}。門市要更正請在異動紀錄修改或補登調店，不是改員工資料。`;
+    const hint = `主檔門市與異動不同：請找 ${r.employee_code} ${r.employee_name || ""} 的入職／調店紀錄${names ? `（依異動應在「${names}」${d.exp_store_date ? `，異動日 ${d.exp_store_date}` : ""}）` : ""}。門市要更正請在異動紀錄修改或補登調店，不是改員工資料。`;
+    // 提示與篩選帶到異動紀錄分頁：月份＝依異動應在門市的異動日所在月份（沒有就全部月份），並標亮這位員工的列。
+    const t = work.open("movement-history");
+    t.payload = { hint, employee_code: r.employee_code, month: /^\d{4}-\d{2}/.test(String(d.exp_store_date || "")) ? String(d.exp_store_date).slice(0, 7) : "" };
+    message.value = `已開啟「人員異動紀錄」並帶入 ${r.employee_code} 的提示。`;
     return;
   }
   const emp = props.employees.find((e: any) => String(e.employee_code).toUpperCase() === r.employee_code);
