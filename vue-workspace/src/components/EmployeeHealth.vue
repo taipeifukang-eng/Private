@@ -133,6 +133,14 @@ function goHandle(r: any) {
     work.open("monthly");
     return;
   }
+  // 補丁 171：F（主檔門市與異動不同）要看的是調店異動，不是編輯員工（員工編輯不能改門市、也可能開到停用的舊列）→ 導到人員異動紀錄並說明要找哪個員編。
+  if (r.item === "F") {
+    work.open("movement-history");
+    const d = r.data || {};
+    const names = Array.isArray(d.exp_store_names) && d.exp_store_names.length ? d.exp_store_names.join("、") : "";
+    message.value = `已開啟「人員異動紀錄」，請找 ${r.employee_code} ${r.employee_name || ""} 的入職／調店紀錄${names ? `（依異動應在「${names}」${d.exp_store_date ? `，異動日 ${d.exp_store_date}` : ""}）` : ""}。門市要更正請在異動紀錄修改或補登調店，不是改員工資料。`;
+    return;
+  }
   const emp = props.employees.find((e: any) => String(e.employee_code).toUpperCase() === r.employee_code);
   if (emp) emit("edit", emp);
   else message.value = `員工名冊裡找不到 ${r.employee_code}，請到員工管理搜尋或確認是否在可見範圍。`;

@@ -70,6 +70,7 @@ export const S_REASON_LABELS: Record<string, string> = {
   store: "門市",
   start: "到職日",
   gone: "已離職仍在名單",
+  resign: "離職但名單狀態不是離職",
 };
 type HealthRow = { item: string; fixable?: boolean; data?: Record<string, any> | null };
 /** 「依異動更新主檔」的列：H 且來源是升職異動或尚未初始化的升職（呼叫補丁 168 的同步函式）。 */

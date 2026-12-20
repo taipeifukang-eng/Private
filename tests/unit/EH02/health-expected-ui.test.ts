@@ -16,7 +16,7 @@ describe('項目與白話', () => {
   });
   it('新增 4 個跳過原因都有白話；S 的 5 個原因碼都有白話', () => {
     for (const k of ['not_latest_month', 'not_fixable', 'expected_changed', 'sync_no_effect']) expect(FIX_SKIP_LABELS[k], k).toBeTruthy();
-    expect(Object.keys(S_REASON_LABELS).sort()).toEqual(['acting', 'gone', 'pos', 'start', 'store']);
+    expect(Object.keys(S_REASON_LABELS).sort()).toEqual(['acting', 'gone', 'pos', 'resign', 'start', 'store']);
     expect(Object.keys(POS_SOURCE_LABELS).sort()).toEqual(['none', 'part_time', 'promotion', 'revert', 'roster_history']);
   });
 });

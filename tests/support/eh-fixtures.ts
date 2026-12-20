@@ -53,7 +53,7 @@ export async function ehMaster(code: string, name: string, storeId: string | nul
   return String(data.id);
 }
 
-export type RosterOpt = { position?: string; type?: 'full_time' | 'part_time'; pharmacist?: boolean; status?: 'draft' | 'submitted' | 'confirmed'; start_date?: string | null; acting?: boolean };
+export type RosterOpt = { position?: string; type?: 'full_time' | 'part_time'; pharmacist?: boolean; status?: 'draft' | 'submitted' | 'confirmed'; start_date?: string | null; acting?: boolean; monthly_status?: string };
 /** 建立名單列（保留月份或劇本月份、測試員編範圍），回傳列 id。 */
 export async function ehRoster(storeId: string, month: string, code: string, name: string, o: RosterOpt = {}): Promise<string> {
   assertCode(code);
@@ -62,7 +62,7 @@ export async function ehRoster(storeId: string, month: string, code: string, nam
   const type = o.type ?? 'full_time';
   const { data, error } = await adminDb().from('monthly_staff_status').insert({
     year_month: month, store_id: storeId, employee_code: code, employee_name: name, position: o.position ?? '專員', employment_type: type,
-    is_pharmacist: o.pharmacist ?? false, monthly_status: 'full_month', work_days: type === 'full_time' ? dim : null, total_days_in_month: dim,
+    is_pharmacist: o.pharmacist ?? false, monthly_status: o.monthly_status ?? 'full_month', work_days: type === 'full_time' ? dim : null, total_days_in_month: dim,
     work_hours: 0, status: o.status ?? 'draft', start_date: o.start_date ?? null, is_acting_manager: o.acting ?? false,
   }).select('id').single();
   if (error) throw new Error(`建立名單列 ${code} 失敗：${error.message}`);
