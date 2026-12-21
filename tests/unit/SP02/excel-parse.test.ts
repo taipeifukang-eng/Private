@@ -355,3 +355,172 @@ describe.skipIf(!fs.existsSync(DIR))('真檔：所有檔案共通', () => {
     }
   });
 });
+
+/* ---------- 依標籤找列（插列／刪列） ---------- */
+
+const TEMPLATE_LABELS: Record<number, [string, string]> = {
+  2: ['科目名稱', ''], 3: ['營業收入', ''], 4: ['', '銷貨收入-門市'], 5: ['', '健保處方點值'], 6: ['營業收入合計', ''],
+  7: ['營業毛利', ''], 8: ['', '門市毛利'], 9: ['', '門市毛利率'], 10: ['', '費用率'], 11: ['', '營業淨利率'],
+  12: ['', '健保毛利合計'], 13: ['', '一般箋(70/張)'], 14: ['', '慢箋(120/張)'], 15: ['營業毛利合計', ''],
+  16: ['來客數', ''], 17: ['', '門市來客數'], 18: ['', '處方箋張數 (一般)'], 19: ['', '處方箋張數 (慢箋)'],
+  20: ['營業費用', ''], 21: ['', '員工人數'], 22: ['', '藥師-人數'], 23: ['', '非藥師-人數'], 24: ['', '行政-人數'],
+  25: ['', '工讀生-人數'], 26: ['', '用人費用'], 27: ['110000', '藥師'], 28: ['55000', '非藥師'], 29: ['48500', '行政'],
+  30: ['21000', '工讀生'], 31: ['', '加班費'], 32: ['', '獎金'], 33: ['', '用人費用小計'], 34: ['', '租金成本'],
+  35: ['', '租金支出-房屋(含稅)'], 36: ['', '租金支出-其他(管理費)'], 37: ['', '租金成本小計'],
+  38: ['98000/月/店', '各項攤提'], 39: ['', '水電費用'], 40: ['', '電信網路'], 41: ['', '修繕費'], 42: ['', '行銷費'],
+  43: ['', '交際費(敦親睦鄰.年節禮盒)'], 44: ['', '文具用品(ex:印表機.墨水.紙...)'], 45: ['', '雜項費用'],
+  46: ['營業費用合計', ''], 47: ['費用率', ''], 48: ['營業淨利', ''],
+};
+const TEMPLATE_VALUES: Record<string, unknown> = {
+  C2: { t: 's', v: '甲店' }, D2: { t: 's', v: '乙店' },
+  C3: { t: 'n', v: 0.3 },
+  C7: { t: 'n', v: 18000 }, C8: { t: 'n', v: 558000, f: 'C7*31' }, C4: { t: 'n', v: 1900000 },
+  D7: { t: 'n', v: 20000 }, D8: { t: 'n', v: 620000, f: 'D7*31' }, D4: { t: 'n', v: 2000000 },
+  C18: { t: 'n', v: 1200 }, C19: { t: 'n', v: 300 }, D18: { t: 'n', v: 1500 }, D19: { t: 'n', v: 400 },
+  C22: { t: 'n', v: 2 }, C23: { t: 'n', v: 1 }, C24: { t: 'n', v: 1 }, C25: { t: 'n', v: 3 },
+  D22: { t: 'n', v: 3 }, D23: { t: 'n', v: 2 }, D24: { t: 'n', v: 0 }, D25: { t: 'n', v: 1 },
+  C31: { t: 'n', v: 5000 }, C32: { t: 'n', v: 8000 }, D31: { t: 'n', v: 6000 }, D32: { t: 'n', v: 9000 },
+  C35: { t: 'n', v: 60000 }, C36: { t: 'n', v: 3000 }, D35: { t: 'n', v: 70000 }, D36: { t: 'n', v: 4000 },
+  C41: { t: 'n', v: 1000 }, C42: { t: 'n', v: 1500 }, C43: { t: 'n', v: 800 }, C44: { t: 'n', v: 500 },
+  D41: { t: 'n', v: 1100 }, D42: { t: 'n', v: 1600 }, D43: { t: 'n', v: 900 }, D44: { t: 'n', v: 600 },
+};
+function templateSheet(): Record<string, any> {
+  const ws: Record<string, any> = { A1: { t: 's', v: '管理報表2027年1月份' } };
+  for (const [r, [a, b]] of Object.entries(TEMPLATE_LABELS)) {
+    if (a) ws[`A${r}`] = { t: 's', v: a };
+    if (b) ws[`B${r}`] = { t: 's', v: b };
+  }
+  for (const [k, v] of Object.entries(TEMPLATE_VALUES)) ws[k] = { ...(v as object) };
+  return ws;
+}
+/** 在第 at 列插入一列（at 以後的列往下移），可附標籤 */
+function insertRow(ws: Record<string, any>, at: number, label?: [string, string]) {
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(ws)) {
+    const m = /^([A-Z]+)(\d+)$/.exec(k);
+    if (m && Number(m[2]) >= at) out[`${m[1]}${Number(m[2]) + 1}`] = v;
+    else out[k] = v;
+  }
+  if (label) {
+    if (label[0]) out[`A${at}`] = { t: 's', v: label[0] };
+    if (label[1]) out[`B${at}`] = { t: 's', v: label[1] };
+  }
+  return out;
+}
+function deleteRow(ws: Record<string, any>, at: number) {
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(ws)) {
+    const m = /^([A-Z]+)(\d+)$/.exec(k);
+    if (m && Number(m[2]) === at) continue;
+    if (m && Number(m[2]) > at) out[`${m[1]}${Number(m[2]) - 1}`] = v;
+    else out[k] = v;
+  }
+  return out;
+}
+const parseOne = (ws: Record<string, any>) =>
+  parseSupervisorWorkbook({ SheetNames: ['202701管報'], Sheets: { '202701管報': ws } }, { year: 2027, supervisorLabel: '甲' });
+const blocks = (r: ParsedSupFile) => r.issues.filter((i) => i.level === 'block' && i.code !== 'SHEET_MISSING');
+
+describe('依標籤找列', () => {
+  const base = parseOne(templateSheet());
+  it('標準範本：2 家店、無 block、無 ROW_SHIFTED', () => {
+    expect(base.stores.map((s) => s.rawName)).toEqual(['甲店', '乙店']);
+    expect(blocks(base)).toEqual([]);
+    expect(codes(base).has('ROW_SHIFTED')).toBe(false);
+    const m = base.stores[0].months[1];
+    expect(m.daily_gp).toBe(18000);
+    expect(m.gp_file).toBe(558000);
+    expect(m.revenue_file).toBe(1900000);
+    expect(m.rx_general).toBe(1200);
+    expect(m.rx_chronic).toBe(300);
+    expect([m.hc_pharmacist, m.hc_staff, m.hc_admin, m.hc_parttime]).toEqual([2, 1, 1, 3]);
+    expect([m.overtime, m.bonus, m.rent_house, m.rent_other]).toEqual([5000, 8000, 60000, 3000]);
+    expect([m.repair, m.marketing, m.entertainment, m.stationery]).toEqual([1000, 1500, 800, 500]);
+  });
+
+  it('(a) 第 9～17 列之間插入「門市淨毛利率」：讀值相同、無 block、有 ROW_SHIFTED info', () => {
+    const r = parseOne(insertRow(templateSheet(), 10, ['', '門市淨毛利率']));
+    expect(blocks(r)).toEqual([]);
+    expect(r.stores).toEqual(base.stores);
+    const sh = r.issues.filter((i) => i.code === 'ROW_SHIFTED');
+    expect(sh).toHaveLength(1);
+    expect(sh[0].level).toBe('info');
+  });
+
+  it('插列後訊息與儲存格位置用實際列號', () => {
+    const ws = insertRow(templateSheet(), 10, ['', '門市淨毛利率']);
+    ws.C19 = { t: 'e', v: 7, w: '#REF!' }; // 實際第 19 列＝範本第 18 列（處方箋一般）
+    const r = parseOne(ws);
+    const e = r.issues.find((i) => i.code === 'ERROR_CELL')!;
+    expect(e.cell).toBe('C19');
+    expect(e.message).toContain('C19');
+  });
+
+  it('(b) 刪掉非必要列（第 17 列門市來客數、第 10 列費用率）仍正確讀到', () => {
+    for (const at of [17, 10]) {
+      const r = parseOne(deleteRow(templateSheet(), at));
+      expect(blocks(r), `刪第 ${at} 列`).toEqual([]);
+      expect(r.stores).toEqual(base.stores);
+      expect(codes(r).has('ROW_SHIFTED')).toBe(true);
+    }
+  });
+
+  it('(b2) 刪掉選用的第 7 列、修繕費列 → warn 略過，其餘照讀', () => {
+    const r = parseOne(deleteRow(templateSheet(), 7));
+    expect(blocks(r)).toEqual([]);
+    expect(r.issues.some((i) => i.code === 'LABEL_MISMATCH' && i.level === 'warn')).toBe(true);
+    expect(r.stores[0].months[1].rx_general).toBe(1200);
+    expect(r.stores[0].months[1].gp_file).toBe(558000);
+    const r2 = parseOne(deleteRow(templateSheet(), 41));
+    expect(blocks(r2)).toEqual([]);
+    expect(r2.stores[0].months[1].repair).toBeNull();
+    expect(r2.stores[0].months[1].marketing).toBe(1500);
+  });
+
+  it('(c) 必要列（處方箋慢箋）整列不見 → block，訊息指出找不到哪一項', () => {
+    const r = parseOne(deleteRow(templateSheet(), 19));
+    expect(r.stores).toEqual([]);
+    const b = blocks(r);
+    expect(b).toHaveLength(1);
+    expect(b[0].code).toBe('LABEL_MISMATCH');
+    expect(b[0].message).toContain('找不到');
+    expect(b[0].message).toContain('處方箋張數 (慢箋)');
+  });
+
+  it('(d) 混淆列不會誤抓：門市淨毛利率插在第 8 列上方；藥師人數列與薪資單價列', () => {
+    const r = parseOne(insertRow(templateSheet(), 8, ['', '門市淨毛利率']));
+    expect(blocks(r)).toEqual([]);
+    expect(r.stores).toEqual(base.stores);
+    // 第 7 列仍是營業毛利（日均），不會被「淨毛利率」搶走
+    expect(r.stores[0].months[1].daily_gp).toBe(18000);
+    // 人數列被刪掉時不會改抓薪資單價列（藥師／非藥師）
+    const ws = templateSheet();
+    ws.B27 = { t: 's', v: '藥師' };
+    ws.C27 = { t: 'n', v: 99 };
+    const r2 = parseOne(deleteRow(ws, 22));
+    expect(r2.stores).toEqual([]);
+    expect(blocks(r2)[0].message).toContain('藥師-人數');
+  });
+
+  it('搜尋範圍上限：同名列離太遠不抓', () => {
+    const ws = templateSheet();
+    let w = deleteRow(ws, 36); // 管理費列消失
+    w = deleteRow(w, 41); w = deleteRow(w, 41); w = deleteRow(w, 41); w = deleteRow(w, 41);
+    const r = parseOne(w);
+    expect(blocks(r).some((b) => b.message.includes('租金支出-其他'))).toBe(true);
+  });
+
+  const realFile = '葉宸延';
+  it.skipIf(!available(realFile))('(e) 真檔（葉宸延）每張月表在第 10 列插一列後，讀值與原檔完全相同', () => {
+    const wb = XLSX.readFile(file(realFile), { cellFormula: true }) as unknown as WorkbookLike;
+    const orig = parseSupervisorWorkbook(wb, { year: 2027, fileName: `督導-門市管理報表-${realFile}.xlsx` });
+    const shifted: WorkbookLike = { SheetNames: wb.SheetNames, Sheets: { ...wb.Sheets } };
+    for (const n of wb.SheetNames) {
+      if (/^\d{6}管報$/.test(n.trim())) shifted.Sheets[n] = insertRow(wb.Sheets[n], 10, ['', '門市淨毛利率']);
+    }
+    const r = parseSupervisorWorkbook(shifted, { year: 2027, fileName: `督導-門市管理報表-${realFile}.xlsx` });
+    expect(r.stores).toEqual(orig.stores);
+    expect(r.issues.filter((i) => i.code === 'ROW_SHIFTED').length).toBeGreaterThan(0);
+    expect(orig.issues.some((i) => i.code === 'ROW_SHIFTED')).toBe(false);
+  });
+});
