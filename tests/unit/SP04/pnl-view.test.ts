@@ -395,6 +395,37 @@ describe('督導重交前後差', () => {
   });
 });
 
+describe('採用後金額列（營業收入合計／營業毛利合計／營業淨利／稅／稅後損益）', () => {
+  const NEW = [
+    ['opRevenue', 'adoptedOpRevenue', '採用後營業收入合計'],
+    ['opGp', 'adoptedOpGp', '採用後營業毛利合計'],
+    ['net', 'adoptedNet', '採用後營業淨利'],
+    ['tax', 'adoptedTax', '採用後營業稅／所得稅'],
+    ['after', 'adoptedAfter', '採用後稅後損益'],
+  ] as const;
+  it('各在原列正下方，取 final 金額，未定案判斷同採用後營業額', () => {
+    const ids = PNL_ROWS.map((r) => r.id);
+    const cs = computeColumns(buildColumnDefs(groupBySupervisor(STORES.slice(0, 2)), 'all'), [row('s1', 4, { pick_revenue: 'hq', pick_gp: 'hq' }), row('s2', 4, {})], [4], ctx, ['hq', 'sup', 'final']);
+    for (const [base, id, label] of NEW) {
+      expect(ids[ids.indexOf(base) + 1]).toBe(id);
+      const r = PNL_ROWS.find((x) => x.id === id)!;
+      expect(r.label).toBe(label);
+      expect(r.special).toBe('adopted');
+      expect(r.key).toBe(base);
+      expect(r.fmt).toBe('amount');
+      for (const c of cs) {
+        if (c.final.n === 0) continue;
+        expect(rowValue(r, c.final)).toBe((c.final as any)[base]);
+        expect(isUndecided(id, c.final)).toBe(isUndecided('adopted', c.final));
+        expect(cellTags(id, c.final, 'final')).toEqual([]);
+      }
+    }
+    // 點選總部後，採用後營業毛利合計與督導欄不同（跟著點選變）
+    const s1 = cs.find((c) => c.key === 's1')!;
+    expect(s1.final.opGp).not.toBe(s1.sup.opGp);
+  });
+});
+
 describe('採用後比率列（營業毛利率／費用率／營業淨利率）', () => {
   const NEW = [
     ['opGpMargin', 'adoptedOpGpMargin', '採用後營業毛利率（含健保）', 'opGpMargin'],

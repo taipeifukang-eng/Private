@@ -68,8 +68,11 @@ function adoptedText(c: PnlColumn, row: PnlRowDef): string {
   return c.final.n === 0 ? "—" : fmtInt(c.final.revenue);
 }
 function neg(row: PnlRowDef, c: PnlColumn, side: PnlSide): string {
-  if (row.id !== "net" && row.id !== "after") return "";
-  const v = lineOf(c, side)[row.id as "net" | "after"];
+  // 採用後淨利／稅後損益列帶 key，跟原列一樣依正負上色
+  const k = row.key ?? row.id;
+  if (k !== "net" && k !== "after") return "";
+  if (side === "final" && c.final.n === 0) return "";
+  const v = lineOf(c, side)[k as "net" | "after"];
   return v < 0 ? "neg" : v > 0 ? "pos" : "";
 }
 function tags(row: PnlRowDef, c: PnlColumn, side: PnlSide) {
@@ -174,7 +177,7 @@ watch(() => [props.columns, props.view, props.diff, props.focus, props.dense], (
                 :key="c.key"
                 :colspan="span"
                 class="ad"
-                :class="[colCls(c), { und: isUndecided(row.id, c.final) }]"
+                :class="[colCls(c), { und: isUndecided(row.id, c.final) }, neg(row, c, 'final')]"
                 :title="isUndecided(row.id, c.final) ? '毛利額或營收毛利率尚未點選' : undefined"
               >
                 {{ adoptedText(c, row) }}
