@@ -269,6 +269,14 @@ describe('毛利率、稅、人事、其他費用', () => {
     expect(l.opGpMargin).toBeCloseTo(num / den, 12);
   });
 
+  it('處方箋張數先四捨五入成整數再算點值與健保毛利（新店 1 月實例）', () => {
+    const r = calcStoreMonth(row({ sup: sup({ rx_general: 789.8181818181819, rx_chronic: 1183.249062899902 }) }), 'sup', ctx)!;
+    expect(r.rxGeneral).toBe(790);
+    expect(r.rxChronic).toBe(1183);
+    expect(r.nhPoints).toBe(1124050);
+    expect(r.nhGp).toBe(790 * 70 + 1183 * 120);
+  });
+
   it('人事費用系統重算：人數×單價 + 加班費 + 獎金', () => {
     expect(l.payPharmacist).toBe(2 * 110000);
     expect(l.payStaff).toBe(4 * 55000);

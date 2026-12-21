@@ -473,8 +473,9 @@ function fillLine(
 ): void {
   line.revenue = rev;
   line.gp = gp;
-  line.rxGeneral = n0(s.rx_general);
-  line.rxChronic = n0(s.rx_chronic);
+  // 督導 Excel 的張數常是公式算出的小數（畫面只顯示整數）；先四捨五入成整數張再算點值與健保毛利，原始值照存
+  line.rxGeneral = Math.round(n0(s.rx_general));
+  line.rxChronic = Math.round(n0(s.rx_chronic));
   line.hcPharmacist = n0(s.hc_pharmacist);
   line.hcStaff = n0(s.hc_staff);
   line.hcAdmin = n0(s.hc_admin);
