@@ -54,27 +54,92 @@ export function supervisorLabelFromFileName(fileName: string | null | undefined)
   return label || null;
 }
 
-/** 每列的標籤驗證：[列號, 標籤規則, 是否必要（不符就整張表不讀）] */
-const LABEL_CHECKS: Array<[number, RegExp, boolean]> = [
-  [2, /科目名稱/, true],
-  [4, /銷貨收入/, true],
-  [7, /毛利|日均/, false],
-  [8, /門市毛利/, true],
-  [18, /處方箋.*一般/, true],
-  [19, /處方箋.*慢/, true],
-  [22, /藥師/, true],
-  [23, /非藥師/, true],
-  [24, /行政/, true],
-  [25, /工讀/, true],
-  [31, /加班/, true],
-  [32, /獎金/, true],
-  [35, /房屋/, true],
-  [36, /管理費|其他/, true],
-  [41, /修繕/, false],
-  [42, /行銷/, false],
-  [43, /交際/, false],
-  [44, /文具/, false],
+/**
+ * 依標籤找列：範本列號只用來表示「順序」與顯示，實際列號靠 A|B 欄文字比對。
+ * [範本列號, 標籤規則, 是否必要, 項目名稱]。第 3、7 列另有專用找法（見 locateRows）。
+ */
+const ROW_ITEMS: Array<[number, RegExp, boolean, string]> = [
+  [2, /科目名稱/, true, '科目名稱'],
+  [4, /銷貨收入.*門市/, true, '銷貨收入-門市'],
+  [8, /門市毛利(?!率)/, true, '門市毛利'],
+  [18, /處方箋.*一般/, true, '處方箋張數 (一般)'],
+  [19, /處方箋.*慢/, true, '處方箋張數 (慢箋)'],
+  [22, /(?<!非)藥師.*人數/, true, '藥師-人數'],
+  [23, /非藥師.*人數/, true, '非藥師-人數'],
+  [24, /行政.*人數/, true, '行政-人數'],
+  [25, /工讀.*人數/, true, '工讀生-人數'],
+  [31, /加班/, true, '加班費'],
+  [32, /獎金/, true, '獎金'],
+  [35, /房屋/, true, '租金支出-房屋'],
+  [36, /管理費|其他/, true, '租金支出-其他(管理費)'],
+  [41, /修繕/, false, '修繕費'],
+  [42, /行銷/, false, '行銷費'],
+  [43, /交際/, false, '交際費'],
+  [44, /文具/, false, '文具用品'],
 ];
+
+/** 找不到第 4 列「銷貨收入-門市」時的退路（舊範本只寫「銷貨收入」） */
+const REV_FALLBACK_RE = /銷貨收入(?!.*合計)/;
+const ROW3_RE = /營業收入|銷貨收入/;
+const ROW7_RE = /營業毛利|日均/;
+/** 從上一個找到的列往下最多找幾列，避免抓到很遠的同名列 */
+const SEARCH_WINDOW = 15;
+
+export interface RowLocation {
+  /** 範本列號 → 檔案實際列號（找不到的不在內） */
+  map: Record<number, number>;
+  /** 必要列找不到：項目名稱 */
+  missingRequired: Array<{ tplRow: number; name: string }>;
+  /** 選用列找不到 */
+  missingOptional: Array<{ tplRow: number; name: string }>;
+  /** 實際列號與範本不同的項目數 */
+  shifted: boolean;
+}
+
+/** 依標籤文字建立「範本列號 → 實際列號」對照；rowText(r) 回傳「A|B」文字 */
+export function locateRows(rowText: (row: number) => string, maxRow = 120): RowLocation {
+  const map: Record<number, number> = {};
+  const missingRequired: RowLocation['missingRequired'] = [];
+  const missingOptional: RowLocation['missingOptional'] = [];
+  const find = (re: RegExp, from: number, to: number): number | null => {
+    const end = Math.min(to, maxRow);
+    for (let r = Math.max(1, from); r <= end; r++) if (re.test(rowText(r))) return r;
+    return null;
+  };
+  let prev = 0;
+  const miss = (tplRow: number, required: boolean, name: string) =>
+    (required ? missingRequired : missingOptional).push({ tplRow, name });
+
+  for (const [tplRow, re, required, name] of ROW_ITEMS) {
+    let hit = find(re, prev + 1, prev + SEARCH_WINDOW);
+    if (hit == null && tplRow === 4) hit = find(REV_FALLBACK_RE, prev + 1, prev + SEARCH_WINDOW);
+    if (hit == null) {
+      miss(tplRow, required, name);
+      continue;
+    }
+    map[tplRow] = hit;
+    prev = hit;
+    if (tplRow === 4) {
+      // 第 3 列：第 4 列正上方的標題列（找不到就當沒有）
+      const above = hit - 1;
+      if (map[2] != null && above > map[2] && ROW3_RE.test(rowText(above))) map[3] = above;
+    }
+  }
+  // 第 7 列：第 4 列與第 8 列之間的「營業毛利／日均」列（不含「率」）
+  if (map[4] != null && map[8] != null) {
+    for (let r = map[4] + 1; r < map[8]; r++) {
+      const t = rowText(r);
+      if (ROW7_RE.test(t) && !/率/.test(t)) {
+        map[7] = r;
+        break;
+      }
+    }
+  }
+  if (map[7] == null) miss(7, false, '營業毛利（日均）');
+
+  const shifted = Object.entries(map).some(([k, v]) => Number(k) !== v);
+  return { map, missingRequired, missingOptional, shifted };
+}
 
 const FIRST_STORE_COL = 2; // C
 const LAST_STORE_COL = 12; // M
@@ -121,9 +186,9 @@ export function parseGpFormula(
 }
 
 /** 第 4 列公式是否由第 8 列推算（C8/0.33、C8/28%、C8*2.96、C8/C3 …） */
-export function isDerivedRevenueFormula(f: string | undefined): boolean {
+export function isDerivedRevenueFormula(f: string | undefined, gpRow = 8): boolean {
   if (!f) return false;
-  return /^[A-Z]+8[*/]/.test(stripRef(f.replace(/^=/, '')));
+  return new RegExp(`^[A-Z]+${gpRow}[*/]`).test(stripRef(f.replace(/^=/, '')));
 }
 
 function emptySup(label: string | null): SupMonth {
@@ -246,32 +311,29 @@ export function parseSupervisorWorkbook(wb: WorkbookLike, opts: ParseExcelOption
     const sheet = rawSheet.trim();
     const ws = wb.Sheets[rawSheet];
     if (!ws) continue;
-    const cell = (col: number, row: number): CellLike | undefined => ws[`${colName(col)}${row}`];
-    const rowText = (row: number) => `${textOf(ws[`A${row}`])}|${textOf(ws[`B${row}`])}`;
+    const rawText = (row: number) => `${textOf(ws[`A${row}`])}|${textOf(ws[`B${row}`])}`;
+    const loc = locateRows(rawText);
+    /** 範本列號 → 實際列號（找不到回 null） */
+    const R = (tpl: number): number | null => loc.map[tpl] ?? null;
+    const cell = (col: number, tpl: number): CellLike | undefined => {
+      const r = R(tpl);
+      return r == null ? undefined : ws[`${colName(col)}${r}`];
+    };
 
-    // 列號＋標籤雙重驗證
     let sheetOk = true;
     const skipRows = new Set<number>();
-    for (const [row, re, required] of LABEL_CHECKS) {
-      if (!re.test(rowText(row))) {
-        if (required) {
-          sheetOk = false;
-          push('LABEL_MISMATCH', 'block', `第 ${row} 列標籤不符（讀到「${rowText(row).replace('|', ' ')}」），這張表不讀`, {
-            sheet,
-            cell: `A${row}`,
-            month,
-          });
-        } else {
-          skipRows.add(row);
-          push('LABEL_MISMATCH', 'warn', `第 ${row} 列標籤不符（讀到「${rowText(row).replace('|', ' ')}」），該列略過`, {
-            sheet,
-            cell: `A${row}`,
-            month,
-          });
-        }
-      }
+    for (const m of loc.missingRequired) {
+      sheetOk = false;
+      push('LABEL_MISMATCH', 'block', `找不到「${m.name}」這一列（範本在第 ${m.tplRow} 列），這張表不讀`, { sheet, month });
+    }
+    for (const m of loc.missingOptional) {
+      skipRows.add(m.tplRow);
+      push('LABEL_MISMATCH', 'warn', `找不到「${m.name}」這一列（範本在第 ${m.tplRow} 列），該列略過`, { sheet, month });
     }
     if (!sheetOk) continue;
+    if (loc.shifted) {
+      push('ROW_SHIFTED', 'info', '這張表的列位置與範本不同（多了或少了列），已依標籤文字對應讀取', { sheet, month });
+    }
 
     // 店欄：第 2 列有文字且不是「合計」的欄（C～M）
     const storeCols: Array<{ col: number; raw: string }> = [];
@@ -281,7 +343,7 @@ export function parseSupervisorWorkbook(wb: WorkbookLike, opts: ParseExcelOption
       if (!t && cc?.f && /!/.test(cc.f)) {
         // 王建貴：='2027年報'!C2，快取為空時退而讀年報表同欄
         const fallback = wb.Sheets[`${year}年報`] ?? wb.Sheets[`${year}年報 `];
-        t = textOf(fallback?.[`${colName(c)}2`]);
+        t = textOf(fallback?.[`${colName(c)}${R(2)}`]);
       }
       if (!t || t === '合計') continue;
       storeCols.push({ col: c, raw: t });
@@ -307,10 +369,12 @@ export function parseSupervisorWorkbook(wb: WorkbookLike, opts: ParseExcelOption
       const sup = emptySup(label);
       st.months[month] = sup;
       const seenCodes = new Set<string>();
+      /** row 是範本列號，這裡換成檔案實際列號 */
       const note = (code: string, level: IssueLevel, message: string, row: number | null) => {
+        const actual = row ? R(row) : null;
         push(code, level, message, {
           sheet,
-          cell: row ? `${colName(col)}${row}` : null,
+          cell: actual ? `${colName(col)}${actual}` : null,
           store: raw,
           month,
         });
@@ -328,7 +392,7 @@ export function parseSupervisorWorkbook(wb: WorkbookLike, opts: ParseExcelOption
       const readNum = (row: number): number | null => {
         const c = cell(col, row);
         if (!c) return null;
-        const addr = `${colName(col)}${row}`;
+        const addr = `${colName(col)}${R(row)}`;
         if (c.t === 'e') {
           note('ERROR_CELL', 'warn', `${addr} 是錯誤值（${c.w ?? '#ERR'}），已視為空白`, row);
           return null;
@@ -337,7 +401,7 @@ export function parseSupervisorWorkbook(wb: WorkbookLike, opts: ParseExcelOption
           if (c.f) note('FORMULA_NO_CACHE', 'warn', `${addr} 是公式但沒有計算結果（檔案沒重算過），已視為空白`, row);
           return null;
         }
-        if (c.f && (row === 18 || row === 19)) {
+        if (c.f && (row === 18 || row === 19)) { // 範本列號（18/19 = 處方箋）
           if (c.f.includes('[')) note('EXTERNAL_LINK', 'info', `${addr} 引用外部檔案，改用檔內快取值`, row);
           else if (c.f.includes('!')) note('CROSS_SHEET_FORMULA', 'info', `${addr} 引用其他工作表，改用快取值`, row);
         }
@@ -396,9 +460,9 @@ export function parseSupervisorWorkbook(wb: WorkbookLike, opts: ParseExcelOption
         if (tm) {
           daily = Number(tm[1].replace(/,/g, ''));
           dailyIndependent = true;
-          note('GP_TEXT', 'warn', `${colName(col)}7 是文字「${t}」，已取出日均 ${daily}`, 7);
+          note('GP_TEXT', 'warn', `${colName(col)}${R(7)} 是文字「${t}」，已取出日均 ${daily}`, 7);
         } else if (t) {
-          note('TEXT_IN_NUMBER', 'warn', `${colName(col)}7 是文字「${t}」，無法取出日均`, 7);
+          note('TEXT_IN_NUMBER', 'warn', `${colName(col)}${R(7)} 是文字「${t}」，無法取出日均`, 7);
         }
       }
       if (daily == null && gpFile != null && fileDays > 0) {
@@ -440,7 +504,7 @@ export function parseSupervisorWorkbook(wb: WorkbookLike, opts: ParseExcelOption
       const revFile = pos(readNum(4));
       if (revFile != null) {
         sup.revenue_file = revFile;
-        sup.revenue_source = isDerivedRevenueFormula(revCell?.f) ? 'derived' : 'file';
+        sup.revenue_source = isDerivedRevenueFormula(revCell?.f, R(8) ?? 8) ? 'derived' : 'file';
         if (gpFile != null) sup.implied_margin = gpFile / revFile;
         if (sup.revenue_source === 'derived') {
           note(
@@ -459,7 +523,7 @@ export function parseSupervisorWorkbook(wb: WorkbookLike, opts: ParseExcelOption
           sup.revenue_file = null;
           sup.revenue_source = 'derived';
           sup.implied_margin = margin;
-          note('REVENUE_DERIVED', 'info', `營業額空白，以第 3 列毛利率 ${(margin * 100).toFixed(1)}% 推算`, 3);
+          note('REVENUE_DERIVED', 'info', `營業額空白，以第 ${R(3)} 列毛利率 ${(margin * 100).toFixed(1)}% 推算`, 3);
         } else {
           sup.revenue_source = 'estimated';
           if (gpFile != null || daily != null) {
