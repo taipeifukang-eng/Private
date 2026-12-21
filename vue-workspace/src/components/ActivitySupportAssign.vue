@@ -6,7 +6,7 @@ import { computed, onMounted, ref } from "vue";
 import { campaignApi } from "../campaign-api";
 import CampaignStaffSearch from "./CampaignStaffSearch.vue";
 import type { WorkTab } from "../stores";
-import { scheduleDates, supportConflicts, normalizeActivityDates, type SupportAssignment } from "../../../lib/workspace/campaign-rules";
+import { scheduleDates, supportConflicts, normalizeActivityDates, crossSupportWarnings, type SupportAssignment, type CrossAssignment } from "../../../lib/workspace/campaign-rules";
 
 const props = defineProps<{ campaign: any; managedStores: { id: string; store_code: string; store_name: string }[]; schedules: any[]; canAssign: boolean; tab: WorkTab }>();
 const emit = defineEmits<{ changed: [] }>();
@@ -15,7 +15,7 @@ const error = ref("");
 const message = ref("");
 const requests = ref<any[]>([]);
 const assigned = ref<Record<string, any[]>>({});
-const editing = ref<{ req: any; rows: any[]; version: string; baseline: string; requestId: string; others: any[] } | null>(null);
+const editing = ref<{ req: any; rows: any[]; version: string; baseline: string; requestId: string; others: any[]; cross: CrossAssignment[]; crossCodes: string[]; crossTruncated: boolean } | null>(null);
 const datesByStore = computed<Record<string, string[]>>(() => {
   const out: Record<string, string[]> = Object.fromEntries(props.schedules.map((s: any) => [s.store_id, scheduleDates(s)]));
   // 支援門市的管理者看不到請求門市的排程時，改用請求資料附帶的日期（開幕多天才有）
@@ -61,10 +61,21 @@ async function start(req: any) {
     if (props.campaign.campaign_type === "opening") {
       try { others = ((await campaignApi("supportStaff", { campaign_id: props.campaign.id })).data || []).filter((x: any) => x.support_request_id !== req.id); } catch { others = []; }
     }
-    editing.value = { req, rows, version: r.version, baseline: JSON.stringify(rows), requestId: crypto.randomUUID(), others };
+    // 跨活動提醒：開啟編輯器時取一次（只查目前已指派的人），之後在前端比對；新增人員時再補查那一位（不是每次按鍵）。失敗就不提醒，不影響儲存。
+    const cross = await fetchCross(req.id, rows.map((x: any) => x.employee_code));
+    editing.value = { req, rows, version: r.version, baseline: JSON.stringify(rows), requestId: crypto.randomUUID(), others, cross: cross.rows, crossCodes: rows.map((x: any) => x.employee_code), crossTruncated: cross.truncated };
     props.tab.dirty = false;
   } catch (e) {
     error.value = (e as Error).message;
+  }
+}
+async function fetchCross(requestId: string, codes: string[]): Promise<{ rows: CrossAssignment[]; truncated: boolean }> {
+  if (props.campaign.campaign_type !== "opening" || !codes.length) return { rows: [], truncated: false };
+  try {
+    const r = await campaignApi("crossWarnings", { campaign_id: props.campaign.id, scope: "support", support_request_id: requestId, employee_codes: codes.join(",") });
+    return { rows: r.rows || [], truncated: !!r.truncated };
+  } catch {
+    return { rows: [], truncated: false };
   }
 }
 function touch() {
@@ -78,6 +89,14 @@ function add(p: any) {
   if (!e || e.rows.some((x) => x.employee_code === p.employee_code)) return;
   e.rows.push({ employee_code: p.employee_code, employee_name: p.employee_name, position: p.position || p.current_position || "", support_dates: (datesByStore.value[e.req.requesting_store_id] || []).slice() });
   touch();
+  if (!e.crossCodes.includes(p.employee_code)) {
+    e.crossCodes.push(p.employee_code);
+    void fetchCross(e.req.id, [p.employee_code]).then((c) => {
+      if (editing.value !== e) return;
+      e.cross.push(...c.rows);
+      if (c.truncated) e.crossTruncated = true;
+    });
+  }
 }
 function toggleDay(row: any, d: string) {
   const has = row.support_dates.includes(d);
@@ -92,6 +111,11 @@ const conflicts = computed(() => {
   const mine: SupportAssignment[] = e.rows.map((r) => ({ employee_code: r.employee_code, employee_name: r.employee_name, requesting_store_id: store, dates: r.support_dates || [] }));
   const theirs: SupportAssignment[] = e.others.filter((x) => Array.isArray(x.support_dates)).map((x) => ({ employee_code: x.employee_code, employee_name: x.employee_name, requesting_store_id: x.requesting_store_id, dates: x.support_dates.map((d: string) => String(d).slice(0, 10)) }));
   return supportConflicts(mine, theirs);
+});
+const crossWarnings = computed(() => {
+  const e = editing.value;
+  if (!e || !e.cross.length) return [];
+  return crossSupportWarnings(e.rows.map((r) => ({ employee_code: r.employee_code, employee_name: r.employee_name, support_dates: r.support_dates || [] })), e.cross);
 });
 function remove(i: number) {
   const e = editing.value;
@@ -170,6 +194,8 @@ async function save() {
       </ul>
       <p v-if="emptyDays" role="alert" class="notice error">每位支援人員至少要選 1 天支援日。</p>
       <p v-for="c in conflicts" :key="c.employee_code + c.date" role="alert" class="notice error" data-testid="support-conflict">{{ c.employee_code }} {{ c.employee_name }} 在 {{ c.date }} 已支援其他門市，同一人同一天不能支援兩間門市。</p>
+      <p v-for="w in crossWarnings" :key="w.message" role="status" class="notice" data-testid="support-cross-warning">提醒：{{ w.message }}仍可儲存。</p>
+      <p v-if="editing.crossTruncated" role="status" class="notice" data-testid="support-cross-truncated">提醒資料不完整，跨活動提醒可能漏列。</p>
       <p v-if="campaign.campaign_type === 'opening'" class="hint">即時提醒只比對您看得到的其他指派，最終以儲存時的檢查為準。</p>
       <p v-if="!editing.rows.length">尚未選擇任何人員（儲存後會清空此請求的指派）。</p>
       <div class="dialog-actions">

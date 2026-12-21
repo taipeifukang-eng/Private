@@ -165,7 +165,7 @@ describe('結構：遷移與補丁一致、程式有接上', () => {
     expect(prod).toContain("SET LOCAL lock_timeout = '10s'");
     expect(prod).toContain('02b9613de5b3f62e08d715654cc4b00a');
     expect(prod).toContain('9f820db91e387fa71f363a28f4e6c143');
-    expect(prod).toContain('正式區未套用');
+    expect(prod).toContain('已套用正式區');
   });
   it('DB CHECK 與觸發器規則（S1、S4）', () => {
     expect(dev).toContain("CHECK (campaign_type IN ('promotion','inventory','opening'))");
