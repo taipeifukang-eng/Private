@@ -127,7 +127,7 @@ describe('API（app/api/workspace/monthly/route.ts）', () => {
   it('單店初始化只留給管理員且走新函式；店長 403 並提示由總部統一初始化', () => {
     const i = route.indexOf('if (body.action === "initialize")');
     const block = route.slice(i, i + 700);
-    expect(block).toContain('if (!ctx.isAdmin) throw new WorkspaceError(403, "每月名單改由總部統一初始化")');
+    expect(block).toContain('if (!ctx.isAdmin) throw new WorkspaceError(403, "每月名單改由總部統一初始化，請聯絡總部營業部：李玹瑩")');
     expect(block).toContain('"workspace_roster_init_month"');
     expect(block).toContain('p_store: body.store');
   });
@@ -145,7 +145,7 @@ describe('API（app/api/workspace/monthly/route.ts）', () => {
 describe('舊版與主檔備援不再從主檔建名單', () => {
   it('initializeMonthlyStatus 在本月沒有資料時直接報錯，不再建名單', () => {
     const actions = read('app/store/actions.ts');
-    expect(actions).toContain('每月名單改由總部統一初始化，請聯絡總部人資');
+    expect(actions).toContain('每月名單改由總部統一初始化，請聯絡總部營業部：李玹瑩');
     const i = actions.indexOf('export async function initializeMonthlyStatus');
     expect(i).toBeGreaterThan(0);
     const body = actions.slice(i, i + 6000);

@@ -1488,7 +1488,7 @@ export async function initializeMonthlyStatus(yearMonth: string, storeId: string
     }
 
     // 每月名單改由總部「全門市初始化」統一建立（有權限檢查與次月 1 號時間檢查）；舊頁不再自行建立名單。
-    return { success: false, error: '每月名單改由總部統一初始化，請聯絡總部人資' };
+    return { success: false, error: '每月名單改由總部統一初始化，請聯絡總部營業部：李玹瑩' };
   } catch (error: any) {
     console.error('Unexpected error:', error);
     return { success: false, error: error.message };
