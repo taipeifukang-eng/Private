@@ -440,3 +440,133 @@ export function planLegacyScheduleSync(existing: ExistingScheduleRow[], incoming
   }
   return { deleteStoreIds, inserts, updates };
 }
+
+// ---------------------------------------------------------------------------
+// 開幕活動後續（2026-12-17）：跨活動衝突提醒（F1）與縮減日期前確認（F3）。只提醒、不阻擋。
+// ---------------------------------------------------------------------------
+/** 支援日：有 support_dates 用它；舊資料沒有就用該門市排程日期。 */
+export function effectiveSupportDates(row: { support_dates?: string[] | null }, fallbackScheduleDates: string[] | null | undefined): string[] {
+  const own = normalizeActivityDates(row.support_dates);
+  return own.length ? own : normalizeActivityDates(fallbackScheduleDates);
+}
+
+/** 伺服器回給前端的跨活動資料（一人一天一列，只含提醒需要的最少欄位）。 */
+export type CrossAssignment = {
+  employee_code: string;
+  date: string;
+  /** support＝其他啟用中活動的支援人員；own＝本活動某門市的本店人員。 */
+  kind: "support" | "own";
+  campaign_name: string;
+  store_code?: string | null;
+  store_name?: string | null;
+};
+export type CrossSupportWarning = {
+  employee_code: string;
+  employee_name: string;
+  date: string;
+  kind: "support" | "own";
+  campaign_name: string;
+  store_label: string;
+  message: string;
+};
+/**
+ * F1(b)：支援人員指派時，同一員工同一天若已在其他啟用中活動被指派支援，或是本活動某門市的本店人員，就提醒。
+ * 員編比對忽略大小寫與前後空白。只提醒，仍可儲存；本活動內「同人同天支援兩間店」另由 supportConflicts 與伺服器擋下。
+ */
+export function crossSupportWarnings(
+  mine: { employee_code: string; employee_name?: string | null; support_dates?: string[] | null }[],
+  others: CrossAssignment[],
+): CrossSupportWarning[] {
+  const key = (c: string) => String(c || "").trim().toUpperCase();
+  const out: CrossSupportWarning[] = [];
+  const seen = new Set<string>();
+  for (const m of mine) {
+    const days = normalizeActivityDates(m.support_dates);
+    for (const o of others) {
+      if (key(o.employee_code) !== key(m.employee_code)) continue;
+      const d = String(o.date).slice(0, 10);
+      if (!days.includes(d)) continue;
+      const store = [o.store_code, o.store_name].filter(Boolean).join(" ") || "其他門市";
+      const k = `${key(m.employee_code)}|${d}|${o.kind}|${o.campaign_name}|${store}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const who = `${m.employee_code} ${m.employee_name || ""}`.trim();
+      const message =
+        o.kind === "own"
+          ? `${who} 在 ${d} 是本活動 ${store} 的本店人員，同一天又被指派支援。`
+          : `${who} 在 ${d} 已在「${o.campaign_name}」被指派支援 ${store}。`;
+      out.push({ employee_code: m.employee_code, employee_name: m.employee_name || "", date: d, kind: o.kind, campaign_name: o.campaign_name, store_label: store, message });
+    }
+  }
+  return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.employee_code.localeCompare(b.employee_code)));
+}
+
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000);
+const sameDates = (a: string[], b: string[]) => a.length === b.length && a.every((d, i) => d === b[i]);
+/** 整組平移：天數相同、最早日不同、每一天位移都相同（與 trg_campaign_schedules_trim_support 相同判斷）。 */
+export function isWholeShift(oldDates: string[], newDates: string[]): boolean {
+  const o = normalizeActivityDates(oldDates);
+  const n = normalizeActivityDates(newDates);
+  if (!o.length || o.length !== n.length || n[0] === o[0]) return false;
+  const delta = daysBetween(o[0], n[0]);
+  return n.every((d, i) => daysBetween(o[i], d) === delta);
+}
+export type SupportTrimResult = { kind: "same" | "removed" | "trimmed"; dates: string[]; lost: string[] };
+/**
+ * 模擬資料庫觸發器 trg_campaign_schedules_trim_support 對「一位支援人員」的處理（排程日期由 oldDates 改成 newDates）：
+ * 1) 整組平移：支援日（必須是舊日期子集）跟著平移同樣天數，人不會消失；
+ * 2) 支援日是空值或等於舊的全部日期：改成新的全部日期（不算少）；
+ * 3) 與新日期完全沒有交集：整筆移除；
+ * 4) 其餘取交集，少掉的天數放在 lost。
+ */
+export function simulateSupportTrim(oldDates: string[], newDates: string[], supportDates: string[] | null | undefined): SupportTrimResult {
+  const o = normalizeActivityDates(oldDates);
+  const n = normalizeActivityDates(newDates);
+  const original = supportDates == null ? null : normalizeActivityDates(supportDates);
+  if (sameDates(o, n)) return { kind: "same", dates: original ?? n, lost: [] };
+  let cur = original;
+  if (isWholeShift(o, n) && cur && cur.every((d) => o.includes(d))) {
+    const delta = daysBetween(o[0], n[0]);
+    cur = normalizeActivityDates(cur.map((d) => addDays(d, delta)));
+  }
+  if (cur == null || sameDates(cur, o)) return { kind: "same", dates: n, lost: [] };
+  if (!cur.some((d) => n.includes(d))) return { kind: "removed", dates: [], lost: cur };
+  const kept = cur.filter((d) => n.includes(d));
+  const lost = cur.filter((d) => !n.includes(d));
+  return { kind: lost.length ? "trimmed" : "same", dates: kept, lost };
+}
+
+export type ShrinkSupportRow = { employee_code: string; employee_name?: string | null; requesting_store_id: string; support_dates?: string[] | null };
+export type ScheduleShrinkImpact = {
+  store_id: string;
+  removed: { employee_code: string; employee_name: string; dates: string[] }[];
+  trimmed: { employee_code: string; employee_name: string; lost: string[]; kept: string[] }[];
+};
+/**
+ * F3：儲存排程前，列出每間門市因日期刪減而受影響的支援人員（整筆移除、少掉哪幾天）。
+ * 只看「舊排程與新排程都有」的門市；新增或刪除整間門市不在此範圍。沒有受影響人員的門市不會出現在結果中。
+ */
+export function planScheduleShrinkImpact(
+  oldRows: { store_id: string; activity_date?: string | null; activity_dates?: string[] | null }[],
+  newRows: { store_id: string; activity_date?: string | null; activity_dates?: string[] | null }[],
+  support: ShrinkSupportRow[],
+): ScheduleShrinkImpact[] {
+  const before = new Map(oldRows.map((r) => [r.store_id, scheduleDates(r)]));
+  const out: ScheduleShrinkImpact[] = [];
+  for (const r of newRows) {
+    const o = before.get(r.store_id);
+    if (!o) continue;
+    const n = scheduleDates(r);
+    if (sameDates(o, n)) continue;
+    const impact: ScheduleShrinkImpact = { store_id: r.store_id, removed: [], trimmed: [] };
+    for (const s of support) {
+      if (s.requesting_store_id !== r.store_id) continue;
+      const res = simulateSupportTrim(o, n, s.support_dates);
+      const name = s.employee_name || "";
+      if (res.kind === "removed") impact.removed.push({ employee_code: s.employee_code, employee_name: name, dates: res.lost });
+      else if (res.kind === "trimmed") impact.trimmed.push({ employee_code: s.employee_code, employee_name: name, lost: res.lost, kept: res.dates });
+    }
+    if (impact.removed.length || impact.trimmed.length) out.push(impact);
+  }
+  return out;
+}
