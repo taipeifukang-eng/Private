@@ -63,7 +63,8 @@ function cellText(row: PnlRowDef, c: PnlColumn, side: PnlSide): string {
   return fmtCell(row, line, side);
 }
 /** 採用後營業額（反推）：每店兩欄合併顯示定案營業額 */
-function adoptedText(c: PnlColumn): string {
+function adoptedText(c: PnlColumn, row: PnlRowDef): string {
+  if (row.key) return c.final.n === 0 ? "—" : fmtCell(row, c.final, "final");
   return c.final.n === 0 ? "—" : fmtInt(c.final.revenue);
 }
 function neg(row: PnlRowDef, c: PnlColumn, side: PnlSide): string {
@@ -173,11 +174,11 @@ watch(() => [props.columns, props.view, props.diff, props.focus, props.dense], (
                 :key="c.key"
                 :colspan="span"
                 class="ad"
-                :class="[colCls(c), { und: isUndecided('adopted', c.final) }]"
-                :title="isUndecided('adopted', c.final) ? '毛利額或營收毛利率尚未點選' : undefined"
+                :class="[colCls(c), { und: isUndecided(row.id, c.final) }]"
+                :title="isUndecided(row.id, c.final) ? '毛利額或營收毛利率尚未點選' : undefined"
               >
-                {{ adoptedText(c) }}
-                <span v-for="t in cellTags('adopted', c.final, 'final')" :key="t.text" class="tag" :class="t.cls">{{ t.text }}</span>
+                {{ adoptedText(c, row) }}
+                <span v-for="t in cellTags(row.id, c.final, 'final')" :key="t.text" class="tag" :class="t.cls">{{ t.text }}</span>
               </td>
             </tr>
             <tr v-else :class="[row.kind, { ind: row.kind === 'ind' }]">

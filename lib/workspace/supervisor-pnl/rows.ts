@@ -21,7 +21,7 @@ export interface PnlRowDef {
   pick?: 'margin' | 'gp';
   /** 比率顯示的小數位數（預設 1） */
   digits?: number;
-  /** 特殊列：採用後營業額（反推），只在對照版顯示，每店兩欄合併 */
+  /** 特殊列：採用後營業額（反推）與採用後比率列（帶 key／fmt），只在對照版顯示，每店兩欄合併 */
   special?: 'adopted';
   /** 屬於統一費用範本（淡黃底；可有門市例外） */
   template?: boolean;
@@ -48,8 +48,11 @@ export const PNL_ROWS: PnlRowDef[] = [
   { id: 'nhGp', kind: 'ind', label: '健保毛利（一般×70＋慢×120）', key: 'nhGp', fmt: 'amount' },
   { id: 'opGp', kind: 'tot', label: '營業毛利合計', key: 'opGp', fmt: 'amount' },
   { id: 'opGpMargin', kind: 'ratio', label: '營業毛利率（含健保）', key: 'opGpMargin', fmt: 'ratio' },
+  { id: 'adoptedOpGpMargin', kind: 'ind', label: '採用後營業毛利率（含健保）', key: 'opGpMargin', fmt: 'ratio', special: 'adopted' },
   { id: 'expenseRateGp', kind: 'ratio', label: '費用率（÷營業收入合計）', key: 'expenseRate', fmt: 'ratio' },
+  { id: 'adoptedExpenseRate', kind: 'ind', label: '採用後費用率', key: 'expenseRate', fmt: 'ratio', special: 'adopted' },
   { id: 'netRateGp', kind: 'ratio', label: '營業淨利率', key: 'netRate', fmt: 'ratio' },
+  { id: 'adoptedNetRate', kind: 'ind', label: '採用後營業淨利率', key: 'netRate', fmt: 'ratio', special: 'adopted' },
 
   { id: 'sec-volume', kind: 'sec', label: '營運量' },
   { id: 'days', kind: 'muted', label: '營業天數（總部設定）', key: 'days', fmt: 'days', hq: true, diff: true },

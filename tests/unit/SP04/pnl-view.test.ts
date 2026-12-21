@@ -14,6 +14,7 @@ import {
   exceptionKeys,
   exportFileName,
   fmtCell,
+  fmtPct,
   fmtDiff,
   groupBySupervisor,
   indexRowsByStore,
@@ -33,7 +34,7 @@ import {
 } from '@/vue-workspace/src/lib/supervisor-pnl-view';
 import * as viewModule from '@/vue-workspace/src/lib/supervisor-pnl-view';
 import * as calcModule from '@/lib/workspace/supervisor-pnl/calc';
-import { PNL_ROWS } from '@/lib/workspace/supervisor-pnl/rows';
+import { PNL_ROWS, rowValue } from '@/lib/workspace/supervisor-pnl/rows';
 
 const YEAR = 2027;
 const ctx = { year: YEAR, template: DEFAULT_TEMPLATE };
@@ -391,6 +392,71 @@ describe('督導重交前後差', () => {
     ]);
     expect(diffSupUploads(null, b)).toEqual([]);
     expect(diffSupUploads(a, a)).toEqual([]);
+  });
+});
+
+describe('採用後比率列（營業毛利率／費用率／營業淨利率）', () => {
+  const NEW = [
+    ['opGpMargin', 'adoptedOpGpMargin', '採用後營業毛利率（含健保）', 'opGpMargin'],
+    ['expenseRateGp', 'adoptedExpenseRate', '採用後費用率', 'expenseRate'],
+    ['netRateGp', 'adoptedNetRate', '採用後營業淨利率', 'netRate'],
+  ] as const;
+  const cols = () =>
+    computeColumns(buildColumnDefs(groupBySupervisor(STORES.slice(0, 2)), 'all'), [row('s1', 4, {}), row('s2', 4, {})], [4], ctx, ['hq', 'sup', 'final']);
+  it('三列各在原比率列正下方，標籤正確且為採用後（special adopted、ratio）', () => {
+    const ids = PNL_ROWS.map((r) => r.id);
+    for (const [base, id, label, key] of NEW) {
+      expect(ids[ids.indexOf(base) + 1]).toBe(id);
+      const r = PNL_ROWS.find((x) => x.id === id)!;
+      expect(r.label).toBe(label);
+      expect(r.special).toBe('adopted');
+      expect(r.key).toBe(key);
+      expect(r.fmt).toBe('ratio');
+    }
+    expect(ids.indexOf('adoptedOpGpMargin')).toBeLessThan(ids.indexOf('adoptedExpenseRate'));
+    expect(ids.indexOf('adoptedExpenseRate')).toBeLessThan(ids.indexOf('adoptedNetRate'));
+  });
+  it('取 final 值；小計與合計比率由加總金額重算，不是各店比率相加', () => {
+    const cs = cols();
+    for (const c of cs) {
+      if (c.final.n === 0) continue;
+      const r = PNL_ROWS.find((x) => x.id === 'adoptedOpGpMargin')!;
+      expect(rowValue(r, c.final)).toBeCloseTo(c.final.opGp / c.final.opRevenue, 12);
+      expect(fmtCell(r, c.final, 'final')).toBe(fmtPct(c.final.opGp / c.final.opRevenue, 1));
+    }
+    const stores = cs.filter((c) => c.kind === 'store' && c.final.n > 0);
+    const agg = cs.find((c) => c.kind === 'total')!;
+    if (stores.length >= 2) {
+      const gp = stores.reduce((t, c) => t + c.final.opGp, 0);
+      const rev = stores.reduce((t, c) => t + c.final.opRevenue, 0);
+      expect(agg.final.opGpMargin).toBeCloseTo(gp / rev, 12);
+    }
+  });
+  it('未定案：毛利額或毛利率未點選時三列都標未定案，點選後解除', () => {
+    const c0 = computeColumns(buildColumnDefs(groupBySupervisor(STORES.slice(0, 1)), 'all'), [row('s1', 4, {})], [4], ctx, ['hq', 'sup', 'final'])[0];
+    const c1 = computeColumns(buildColumnDefs(groupBySupervisor(STORES.slice(0, 1)), 'all'), [row('s1', 4, { pick_revenue: 'sup', pick_gp: 'sup' })], [4], ctx, ['hq', 'sup', 'final'])[0];
+    for (const [, id] of NEW) {
+      expect(isUndecided(id, c0.final)).toBe(isUndecided('adopted', c0.final));
+      expect(isUndecided(id, c1.final)).toBe(isUndecided('adopted', c1.final));
+      expect(cellTags(id, c0.final, 'final')).toEqual([]);
+    }
+  });
+  it('匯出：對照版含三列（數字在督導欄、總部欄空白、百分比文字），位置同畫面；定案版沒有', () => {
+    const g = groupBySupervisor(STORES.slice(0, 1));
+    const rows = fullRows(['s1']);
+    const cmp = buildExportSheets({ year: YEAR, view: 'cmp', groups: g, rows, template: DEFAULT_TEMPLATE })[0];
+    const fin = buildExportSheets({ year: YEAR, view: 'final', groups: g, rows, template: DEFAULT_TEMPLATE })[0];
+    const col = computeColumns(buildColumnDefs(g, 'all'), rows, [4], ctx, ['hq', 'sup', 'final'])[0];
+    const labels = cmp.aoa.map((r) => r[0]);
+    for (const [base, id, label, key] of NEW) {
+      const i = labels.indexOf(label);
+      expect(i).toBeGreaterThan(-1);
+      expect(labels[i - 1]).toBe(PNL_ROWS.find((r) => r.id === base)!.label);
+      expect(cmp.aoa[i][1]).toBe(fmtPct((col.final as any)[key], 1));
+      expect(cmp.aoa[i][2]).toBe('');
+      expect(fin.aoa.find((r) => r[0] === label)).toBeUndefined();
+      void id;
+    }
   });
 });
 
