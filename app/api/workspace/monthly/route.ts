@@ -360,7 +360,7 @@ export async function POST(request: Request) {
     await requireStore(ctx, "monthly", body.store);
     if (body.action === "initialize") {
       // 每月名單改由總部統一初始化；單店初始化只留給管理員，同樣走新函式（受次月 1 號時間檢查）。
-      if (!ctx.isAdmin) throw new WorkspaceError(403, "每月名單改由總部統一初始化");
+      if (!ctx.isAdmin) throw new WorkspaceError(403, "每月名單改由總部統一初始化，請聯絡總部營業部：李玹瑩");
       const res = await ctx.admin.rpc("workspace_roster_init_month", {
         p_actor: ctx.user.id,
         p_month: month,
