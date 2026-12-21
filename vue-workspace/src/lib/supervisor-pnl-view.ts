@@ -374,7 +374,7 @@ export function cellTags(rowId: string, line: PnlLine, side: PnlSide): CellTag[]
 /** 定案版某格是否為「未定案」（灰斜體） */
 export function isUndecided(rowId: string, line: PnlLine): boolean {
   // 營業額由毛利額與毛利率反推：任一項未點選就是未定案
-  if (rowId === "revenue" || rowId === "adopted") return line.marks.undecidedMargin > 0 || line.marks.undecidedGp > 0;
+  if (rowId === "revenue" || rowId.startsWith("adopted")) return line.marks.undecidedMargin > 0 || line.marks.undecidedGp > 0;
   if (rowId === "gpMargin") return line.marks.undecidedMargin > 0;
   if (rowId === "gp") return line.marks.undecidedGp > 0;
   return false;
@@ -485,7 +485,8 @@ export type ExportView = "cmp" | "final";
 export function exportCell(row: PnlRowDef, line: PnlLine, empty = false, side?: PnlSide): string | number {
   if (empty) return "";
   if (row.composite === "headcount") return fmtCell(row, line);
-  if (row.special === "adopted") return line.n > 0 ? Math.round(line.revenue) : "";
+  if (row.special === "adopted" && !row.key) return line.n > 0 ? Math.round(line.revenue) : "";
+  if (row.special === "adopted" && line.n === 0) return "";
   const v = rowValue(row, line, side);
   if (v == null) return "";
   if (row.fmt === "ratio") return fmtPct(v, row.digits ?? 1);
