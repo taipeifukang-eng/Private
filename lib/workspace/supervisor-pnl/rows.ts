@@ -39,6 +39,7 @@ export const PNL_ROWS: PnlRowDef[] = [
   { id: 'adopted', kind: 'ind', label: '採用後營業額（反推）', fmt: 'amount', special: 'adopted' },
   { id: 'nhPoints', kind: 'ind', label: '健保處方點值', key: 'nhPoints', fmt: 'amount' },
   { id: 'opRevenue', kind: 'tot', label: '營業收入合計', key: 'opRevenue', fmt: 'amount' },
+  { id: 'adoptedOpRevenue', kind: 'ind', label: '採用後營業收入合計', key: 'opRevenue', fmt: 'amount', special: 'adopted' },
 
   { id: 'sec-gp', kind: 'sec', label: '營業毛利' },
   { id: 'daily', kind: 'muted', label: '日均毛利', key: 'daily', fmt: 'daily', hq: true, diff: true },
@@ -47,6 +48,7 @@ export const PNL_ROWS: PnlRowDef[] = [
   { id: 'gpMargin', kind: 'ratio', label: '營收毛利率', key: 'gpMargin', fmt: 'ratio', digits: 2, hq: true, pick: 'margin', diff: true },
   { id: 'nhGp', kind: 'ind', label: '健保毛利（一般×70＋慢×120）', key: 'nhGp', fmt: 'amount' },
   { id: 'opGp', kind: 'tot', label: '營業毛利合計', key: 'opGp', fmt: 'amount' },
+  { id: 'adoptedOpGp', kind: 'ind', label: '採用後營業毛利合計', key: 'opGp', fmt: 'amount', special: 'adopted' },
   { id: 'opGpMargin', kind: 'ratio', label: '營業毛利率（含健保）', key: 'opGpMargin', fmt: 'ratio' },
   { id: 'adoptedOpGpMargin', kind: 'ind', label: '採用後營業毛利率（含健保）', key: 'opGpMargin', fmt: 'ratio', special: 'adopted' },
   { id: 'expenseRateGp', kind: 'ratio', label: '費用率（÷營業收入合計）', key: 'expenseRate', fmt: 'ratio' },
@@ -87,9 +89,12 @@ export const PNL_ROWS: PnlRowDef[] = [
   { id: 'expenses', kind: 'tot', label: '營業費用合計', key: 'expenses', fmt: 'amount' },
   { id: 'expenseRate', kind: 'ratio', label: '費用率（÷營業收入合計）', key: 'expenseRate', fmt: 'ratio' },
   { id: 'net', kind: 'tot', label: '營業淨利', key: 'net', fmt: 'amount' },
+  { id: 'adoptedNet', kind: 'ind', label: '採用後營業淨利', key: 'net', fmt: 'amount', special: 'adopted' },
   { id: 'netRate', kind: 'ratio', label: '營業淨利率', key: 'netRate', fmt: 'ratio' },
   { id: 'tax', kind: 'ind', label: '營業稅／所得稅（營收毛利額×稅率）', key: 'tax', fmt: 'amount' },
+  { id: 'adoptedTax', kind: 'ind', label: '採用後營業稅／所得稅', key: 'tax', fmt: 'amount', special: 'adopted' },
   { id: 'after', kind: 'tot', label: '稅後損益', key: 'after', fmt: 'amount' },
+  { id: 'adoptedAfter', kind: 'ind', label: '採用後稅後損益', key: 'after', fmt: 'amount', special: 'adopted' },
 ];
 
 /** 取一個格子的顯示用數值（處理人數、天數的「每店」換算）。回 null 表示空白。 */
