@@ -41,16 +41,18 @@ export const PNL_ROWS: PnlRowDef[] = [
   { id: 'opRevenue', kind: 'tot', label: '營業收入合計', key: 'opRevenue', fmt: 'amount' },
 
   { id: 'sec-gp', kind: 'sec', label: '營業毛利' },
+  { id: 'daily', kind: 'muted', label: '日均毛利', key: 'daily', fmt: 'daily', hq: true, diff: true },
   { id: 'gp', kind: 'ind', label: '營收毛利額', key: 'gp', fmt: 'amount', hq: true, pick: 'gp', diff: true },
   { id: 'oneOff', kind: 'ind', label: '一次性加項（已含在毛利額內）', key: 'oneOff', fmt: 'amount' },
   { id: 'gpMargin', kind: 'ratio', label: '營收毛利率', key: 'gpMargin', fmt: 'ratio', digits: 2, hq: true, pick: 'margin', diff: true },
   { id: 'nhGp', kind: 'ind', label: '健保毛利（一般×70＋慢×120）', key: 'nhGp', fmt: 'amount' },
   { id: 'opGp', kind: 'tot', label: '營業毛利合計', key: 'opGp', fmt: 'amount' },
   { id: 'opGpMargin', kind: 'ratio', label: '營業毛利率（含健保）', key: 'opGpMargin', fmt: 'ratio' },
+  { id: 'expenseRateGp', kind: 'ratio', label: '費用率（÷營業收入合計）', key: 'expenseRate', fmt: 'ratio' },
+  { id: 'netRateGp', kind: 'ratio', label: '營業淨利率', key: 'netRate', fmt: 'ratio' },
 
   { id: 'sec-volume', kind: 'sec', label: '營運量' },
   { id: 'days', kind: 'muted', label: '營業天數（總部設定）', key: 'days', fmt: 'days', hq: true, diff: true },
-  { id: 'daily', kind: 'muted', label: '日均毛利', key: 'daily', fmt: 'daily', hq: true, diff: true },
   { id: 'rxGeneral', kind: 'muted', label: '處方箋－一般（張）', key: 'rxGeneral', fmt: 'count' },
   { id: 'rxChronic', kind: 'muted', label: '處方箋－慢箋（張）', key: 'rxChronic', fmt: 'count' },
 
