@@ -38,3 +38,20 @@ export function permissionLabel(p: ScopePermission): string {
   if (p.code === "activity.campaign.view_own") return "查看自己管理門市";
   return (p.action && (ACTION_NAMES as Record<string, string>)[p.action]) || p.description || p.action || "";
 }
+
+/** 同一功能同時授予兩個以上查看範圍的清單（權限頁列出衝突位置用）。 */
+export function scopeConflicts<T extends ScopePermission & { module: string; feature: string }>(
+  permissions: T[],
+  normalizeModule: (name: string) => string = (name) => name,
+): { key: string; module: string; feature: string; permissions: T[] }[] {
+  const found = new Map<string, { key: string; module: string; feature: string; permissions: T[] }>();
+  for (const p of permissions) {
+    if (!p.granted || !isScopePermission(p)) continue;
+    const module = normalizeModule(p.module);
+    const key = `${module}.${p.feature}`;
+    const item = found.get(key) ?? { key, module, feature: p.feature, permissions: [] };
+    item.permissions.push(p);
+    found.set(key, item);
+  }
+  return [...found.values()].filter((c) => c.permissions.length > 1);
+}

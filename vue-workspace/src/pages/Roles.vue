@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
 import { api } from "../api";
 import { useSession, useWorkspace, type WorkTab } from "../stores";
 import Modal from "../components/Modal.vue";
 import { MODULE_NAMES, FEATURE_NAMES } from "../../../types/rbac";
-import { isScopePermission, preferredScopePermission, permissionLabel } from "../role-scope";
+import { isScopePermission, preferredScopePermission, permissionLabel, scopeConflicts } from "../role-scope";
 import { ADMIN_GRANT_WARNING, roleAssignmentNeedsAdminConfirm } from "../../../lib/workspace/user-management-rules";
 const props = defineProps<{ tab: WorkTab }>();
 const session = useSession(),
@@ -115,14 +115,26 @@ const basicLabel = (ps: any[]) => {
   const p = preferredScope(ps);
   return p ? label(p) : "進入功能";
 };
-const conflicts = computed(() => {
-  const features = new Map<string, any[]>();
-  for (const p of permissions.value.filter((p) => p.granted && scope(p))) {
-    const key = normalizeModule(p.module) + "." + p.feature;
-    features.set(key, [...(features.get(key) || []), p]);
-  }
-  return [...features.values()].filter((ps) => ps.length > 1);
-});
+const conflicts = computed(() => scopeConflicts(permissions.value, normalizeModule));
+const moduleConflicts = (module: string) =>
+  conflicts.value.filter((c) => c.module === module).length;
+const grantedScopeLabels = (ps: any[]) =>
+  ps.filter((p) => p.granted && scope(p)).map(label).join("、");
+const permissionPanel = ref<HTMLElement>();
+/** 從衝突清單跳到該功能：先清掉篩選，再展開所屬模組並捲到位置。 */
+async function goToConflict(key: string) {
+  permissionView.value = "all";
+  permissionSearch.value = "";
+  await nextTick();
+  const el = [
+    ...(permissionPanel.value?.querySelectorAll<HTMLElement>("[data-feature-key]") || []),
+  ].find((e) => e.dataset.featureKey === key);
+  if (!el) return;
+  const details = el.closest("details");
+  if (details) details.open = true;
+  el.scrollIntoView({ block: "center" });
+  el.focus({ preventScroll: true });
+}
 const label = permissionLabel;
 const groups = computed(() => {
   const result: Record<string, Record<string, any[]>> = {};
@@ -559,7 +571,7 @@ onMounted(load);
           </button>
         </div>
       </form>
-      <section v-else-if="section === 'permissions' && !detailLoading">
+      <section v-else-if="section === 'permissions' && !detailLoading" ref="permissionPanel">
         <div class="filters">
           <label
             >搜尋權限<input
@@ -592,13 +604,20 @@ onMounted(load);
             檢視變更並儲存
           </button>
         </div>
-        <p v-if="conflicts.length" class="error" role="alert">
-          原設定有
-          {{
-            conflicts.length
-          }}
-          個功能同時授予多個查看範圍。可於各功能重新擇一；未操作的項目仍保留原設定。
-        </p>
+        <div v-if="conflicts.length" class="error" role="alert" data-testid="scope-conflicts">
+          下列 {{ conflicts.length }} 個功能同時授予多個查看範圍，請各選一個；未操作的項目仍保留原設定。
+          <ul class="conflict-list">
+            <li v-for="c in conflicts" :key="c.key">
+              <span
+                ><strong
+                  >{{ MODULE_NAMES[c.module] || c.module }}／{{
+                    FEATURE_NAMES[c.feature] || c.feature
+                  }}</strong
+                >：{{ grantedScopeLabels(c.permissions) }}</span
+              ><button type="button" @click="goToConflict(c.key)">前往</button>
+            </li>
+          </ul>
+        </div>
         <p v-if="permissionView !== 'all' || permissionSearch" class="muted">
           目前僅顯示符合篩選的權限。<button
             @click="
@@ -614,11 +633,18 @@ onMounted(load);
           :key="module"
           :open="expanded || !!permissionSearch || permissionView !== 'all'"
         >
-          <summary>{{ MODULE_NAMES[module] || module }}</summary>
+          <summary>
+            {{ MODULE_NAMES[module] || module
+            }}<span v-if="moduleConflicts(String(module))" class="conflict-tag"
+              >{{ moduleConflicts(String(module)) }} 個功能範圍重複</span
+            >
+          </summary>
           <section
             v-for="(ps, feature) in features"
             :key="feature"
             class="feature"
+            tabindex="-1"
+            :data-feature-key="module + '.' + feature"
           >
             <div class="feature-heading">
               <strong
@@ -687,7 +713,11 @@ onMounted(load);
                   "
                   class="error"
                 >
-                  已授予多個範圍，請重新擇一。
+                  目前同時授予：{{
+                    grantedScopeLabels(
+                      featurePermissions(String(module), String(feature)),
+                    )
+                  }}。請重新擇一。
                 </p>
                 <div class="permission-grid">
                   <label
@@ -997,6 +1027,30 @@ th {
   color: #a32a23;
   background: var(--soft);
   padding: 12px;
+}
+.conflict-list {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.conflict-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+}
+.conflict-list button {
+  flex-shrink: 0;
+}
+.conflict-tag {
+  margin-left: 10px;
+  font-size: 12px;
+  color: #a32a23;
+}
+.feature:focus {
+  outline: 2px solid #a32a23;
+  outline-offset: -2px;
 }
 .notice {
   padding: 12px;
