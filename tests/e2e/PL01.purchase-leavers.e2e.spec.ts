@@ -41,11 +41,13 @@ test.beforeAll(async () => {
   let n = 0;
   const sale = (date: string, amount: number, member: string, name: string, status: string, code: string | null) => ({
     year_month: date.slice(0, 7), store_id: store.id, store_code: 'ZT01', sale_date: date, sale_sequence: `ZTPL-${(n += 1)}`, member_code: member, member_name: name, product_code: `P${n}`, product_name: `測試品${n}`,
-    quantity: 1, total_amount: amount, employee_code: code, employee_name: code ? name : null, match_status: status,
+    quantity: 1, gross_profit: 1, total_amount: amount, employee_code: code, employee_name: code ? name : null, match_status: status,
   });
+  // 親屬卡：離職日當天 1 筆、離職後 1 筆
+  const family = [sale('2099-05-20', 88, 'FKFFP59901', '(親)ZT甲眷', 'unmatched', null), sale('2099-05-25', 33, 'FKFFP59901', '(親)ZT甲眷', 'unmatched', null)].map((x) => ({ ...x, gross_profit: 5 }));
   const bulk = Array.from({ length: 1100 }, () => sale('2099-05-10', 1, A, 'ZT離職甲', 'employee_code', A)); // 超過一次 1000 列的上限
   const r = await db.from('employee_purchase_sales').insert([
-    ...bulk,
+    ...bulk, ...family,
     sale('2099-05-20', 400, A, 'ZT離職甲', 'employee_code', A), sale('2099-05-21', 70, A, 'ZT離職甲', 'employee_code', A),
     sale('2099-02-19', 9000, A, 'ZT離職甲', 'employee_code', A), sale('2099-05-05', 55, '0900', 'ZT離職甲', 'employee_name', A),
     sale('2099-04-01', 200, B, 'ZT離職乙', 'employee_code', B), sale('2099-05-02', 300, B, 'ZT離職乙', 'employee_code', B),
@@ -77,12 +79,15 @@ test('API：權限、參數與金額', async () => {
   expect(res.status(), await res.text()).toBe(200);
   const mine = (await res.json()).rows.filter((r: any) => CODES.includes(r.employee_code));
   expect(mine.map((r: any) => r.employee_code), '沒有員購的丙不列出').toEqual([A, B]);
-  expect(mine[0]).toMatchObject({ store_code: 'ZT01', resigned_on: '2099-05-20', returned_on: null, before_count: 1101, before_amount: 1500, after_count: 1, after_amount: 70, pending_count: 1, pending_amount: 55 });
+  expect(mine[0]).toMatchObject({ store_code: 'ZT01', resigned_on: '2099-05-20', returned_on: null, before_count: 1101, before_amount: 1500, before_profit: 1101, after_count: 1, after_amount: 70, after_profit: 1, pending_count: 1, pending_amount: 55,
+    family_before_count: 1, family_before_amount: 88, family_before_profit: 5, family_after_count: 1, family_after_amount: 33, family_amount: 121 });
   expect(mine[1]).toMatchObject({ returned_on: '2099-05-01', before_count: 1, before_amount: 200, after_count: 0 });
   const all = (await (await api.get(API, { params: { ...q, window: 'all' } })).json()).rows.find((r: any) => r.employee_code === A);
   expect(all.before_amount).toBe(10500);
   const d = await (await api.get(`${API}/detail`, { params: { id: mine[0].id, window: '3' } })).json();
   expect(d.items.filter((i: any) => i.bucket === 'before').reduce((s: number, i: any) => s + i.amount, 0)).toBe(1500);
+  expect(d.items.filter((i: any) => i.bucket === 'before').reduce((s: number, i: any) => s + i.profit, 0)).toBe(1101);
+  expect(d.months.find((m: any) => m.month === '2099-05')).toMatchObject({ family_before_amount: 88, family_after_amount: 33 });
   expect((await api.get(`${API}/detail`, { params: { id: '00000000-0000-4000-8000-000000000000' } })).status()).toBe(404);
   await api.dispose();
 });
@@ -113,7 +118,22 @@ test('畫面：沒有權限看不到分頁；有權限可查詢、看明細、�
   await expect(row).toContainText('1,500');
   await expect(row).toContainText('70（1 筆）');
   await expect(row).toContainText('55（1 筆）');
+  await expect(row).toContainText('88（1 筆）');
+  await expect(row.locator('.bad.after')).toHaveText('離職後 33（1 筆）');
   await expect(box.locator('tbody tr', { hasText: B })).toContainText('已復職 2099-05-01');
+  // 欄位排序：第一次大到小、第二次小到大、第三次還原。
+  const codes = async () => (await box.locator('tbody tr td:nth-child(2)').allTextContents()).filter((c) => CODES.includes(c));
+  const amount = box.locator('th', { hasText: '離職前金額' });
+  await expect(box.locator('th button')).toHaveCount(11);
+  await amount.getByRole('button').click();
+  await expect(amount).toHaveAttribute('aria-sort', 'descending');
+  expect(await codes()).toEqual([A, B]);
+  await amount.getByRole('button').click();
+  await expect(amount).toHaveAttribute('aria-sort', 'ascending');
+  expect(await codes()).toEqual([B, A]);
+  await amount.getByRole('button').click();
+  await expect(amount).toHaveAttribute('aria-sort', 'none');
+  expect(await codes()).toEqual([A, B]);
   expect(await noPageOverflow(page)).toBe(true);
   await page.screenshot({ path: `tests/reports/pl01-${info.project.name}.png` });
   if (info.project.name === 'desktop-1440') { await page.setViewportSize({ width: 1920, height: 1080 }); await page.screenshot({ path: 'tests/reports/pl01-1080.png' }); }
@@ -126,7 +146,9 @@ test('畫面：沒有權限看不到分頁；有權限可查詢、看明細、�
 
   await row.getByRole('button', { name: '查看明細' }).click();
   await expect(page.getByTestId('leavers-months').locator('tbody tr')).toContainText(['2099-05'], { timeout: 40_000 });
-  await expect(page.getByTestId('leavers-items')).toContainText('離職後');
+  await expect(page.getByTestId('leavers-items')).toContainText('親屬・離職後');
+  await expect(page.getByTestId('leavers-items').locator('th', { hasText: '毛利' })).toHaveCount(1);
+  await expect(page.getByTestId('leavers-months')).toContainText('毛利 1,101');
   await page.screenshot({ path: `tests/reports/pl01-detail-${info.project.name}.png` });
   await page.getByRole('dialog').getByRole('button', { name: '關閉' }).click();
   await page.getByRole('button', { name: '每月統計' }).click();

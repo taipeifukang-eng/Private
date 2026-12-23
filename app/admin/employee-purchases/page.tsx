@@ -95,6 +95,7 @@ export default function EmployeePurchasesPage() {
   const [matchedCount, setMatchedCount] = useState(0);
   const [unmatchedCount, setUnmatchedCount] = useState(0);
   const [latestBatch, setLatestBatch] = useState<LatestBatch>(null);
+  const [importMismatch, setImportMismatch] = useState<{ saved_count: number; saved_amount: number; file_count: number; file_amount: number } | null>(null);
   const [selectedEmployee, setSelectedEmployee] = useState<PurchaseRow | null>(null);
   const [employeeDetails, setEmployeeDetails] = useState<EmployeePurchaseDetail[]>([]);
   const [loadingEmployeeDetails, setLoadingEmployeeDetails] = useState(false);
@@ -195,6 +196,7 @@ export default function EmployeePurchasesPage() {
       setMatchedCount(data.matched_count || 0);
       setUnmatchedCount(data.unmatched_count || 0);
       setLatestBatch(data.latest_batch || null);
+      setImportMismatch(data.import_mismatch || null);
     } catch (error) {
       const text = error instanceof Error ? error.message : '載入失敗';
       setMessage({ type: 'error', text });
@@ -244,7 +246,7 @@ export default function EmployeePurchasesPage() {
     }
   }
 
-  async function handleImport() {
+  async function handleImport(allowSkipped = false) {
     if (!file) {
       setMessage({ type: 'error', text: '請先選擇 POS 匯出的 Excel 檔案' });
       return;
@@ -255,6 +257,7 @@ export default function EmployeePurchasesPage() {
     try {
       const formData = new FormData();
       formData.set('file', file);
+      if (allowSkipped) formData.set('allow_skipped', '1');
 
       const response = await fetch('/api/employee-purchases/import', {
         method: 'POST',
@@ -262,6 +265,13 @@ export default function EmployeePurchasesPage() {
         body: formData,
       });
       const data = await response.json();
+      if (data.needs_confirm) {
+        const reasons = data.skipped_rows.slice(0, 10).map((item: { row: number; reason: string }) => `第 ${item.row} 列：${item.reason}`).join('\n');
+        const proceed = window.confirm(`有 ${data.skipped} 列無法匯入，金額共 ${formatMoney(data.skipped_amount)}。\n${reasons}${data.skipped > 10 ? '\n…' : ''}\n\n按「確定」匯入其餘 ${data.importable} 列；按「取消」不匯入，原本資料不變。`);
+        if (proceed) await handleImport(true);
+        else setMessage({ type: 'error', text: '已取消匯入，原本的資料沒有變更' });
+        return;
+      }
       if (!response.ok || !data.success) {
         throw new Error(data.error || '匯入失敗');
       }
@@ -270,7 +280,7 @@ export default function EmployeePurchasesPage() {
       const importedYearMonth = data.year_month || yearMonth;
       setMessage({
         type: 'success',
-        text: `匯入完成：歸屬月份 ${importedYearMonth}，${data.imported} 筆，已比對 ${data.matched} 筆，未比對 ${data.unmatched} 筆，總金額 ${formatMoney(data.total_amount)}${warningText}`,
+        text: `匯入完成：歸屬月份 ${importedYearMonth}，${data.imported} 筆，已比對 ${data.matched} 筆，親屬 ${data.family} 筆，關係戶 ${data.relation} 筆，未比對 ${data.unmatched} 筆，總金額 ${formatMoney(data.total_amount)}${warningText}`,
       });
       setFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -352,7 +362,7 @@ export default function EmployeePurchasesPage() {
 
               <button
                 type="button"
-                onClick={handleImport}
+                onClick={() => handleImport()}
                 disabled={importing || !file}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:bg-gray-300 disabled:cursor-not-allowed"
               >
@@ -389,6 +399,12 @@ export default function EmployeePurchasesPage() {
             </div>
           </section>
         </div>
+
+        {importMismatch && (
+          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            這個月存了 {importMismatch.saved_count.toLocaleString('zh-TW')} 筆（{formatMoney(importMismatch.saved_amount)}），最後匯入的檔案是 {importMismatch.file_count.toLocaleString('zh-TW')} 筆（{formatMoney(importMismatch.file_amount)}），金額可能不正確，請重新匯入這個月的檔案。
+          </div>
+        )}
 
         <section className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm">
           <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">

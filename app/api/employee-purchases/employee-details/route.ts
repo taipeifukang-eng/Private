@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
 import { hasAnyPermission } from '@/lib/permissions/check';
+import { cardKind, familyCardOf } from '@/lib/purchase-card';
 
 type SaleRow = {
   id: string;
@@ -83,10 +84,13 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: false, error: '缺少員工識別資料' }, { status: 400 });
     }
 
+    // 員工的明細也列出親屬卡的購買，逐列標示是本人還是親屬。
+    const familyCard = familyCardOf(employeeCode);
     const candidates: SaleRow[] = [];
     if (employeeCode) {
       candidates.push(...await loadRowsByField(yearMonth, 'employee_code', employeeCode));
       candidates.push(...await loadRowsByField(yearMonth, 'member_code', employeeCode));
+      if (familyCard) candidates.push(...await loadRowsByField(yearMonth, 'member_code', familyCard));
     }
     if (!employeeCode && employeeName) {
       candidates.push(...await loadRowsByField(yearMonth, 'employee_name', employeeName));
@@ -96,12 +100,13 @@ export async function GET(request: NextRequest) {
     const uniqueRows = Array.from(new Map(candidates.map((row) => [row.id, row])).values())
       .filter((row) => {
         if (employeeCode) {
-          return sameText(row.employee_code, employeeCode) || sameText(row.member_code, employeeCode);
+          return sameText(row.employee_code, employeeCode) || sameText(row.member_code, employeeCode) || (!!familyCard && sameText(row.member_code, familyCard));
         }
         return sameText(row.employee_name, employeeName) || sameText(row.member_name, employeeName);
       });
 
     const detailMap = new Map<string, {
+      buyer: 'self' | 'family' | 'relation';
       purchase_store_code: string;
       purchase_store_name: string;
       product_code: string;
@@ -116,8 +121,10 @@ export async function GET(request: NextRequest) {
       const store = getStore(row);
       const productCode = row.product_code || '';
       const productName = row.product_name || '';
-      const key = `${store.code}::${productCode}::${productName}`;
+      const buyer = cardKind(row.member_code);
+      const key = `${buyer}::${store.code}::${productCode}::${productName}`;
       const detail = detailMap.get(key) || {
+        buyer,
         purchase_store_code: store.code,
         purchase_store_name: store.name,
         product_code: productCode,

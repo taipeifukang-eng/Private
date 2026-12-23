@@ -1,4 +1,5 @@
 import { WorkspaceError, checked, type Context } from './server';
+import { familyBase, familyCardOf } from '@/lib/purchase-card';
 import {
   LEAVERS_PERMISSION, LEAVER_WINDOWS, REHIRE_TYPES, buildStints, detailStint, leaverCode, monthRange, monthsBefore, summarizeStint,
   type LeaverDetailSale, type LeaverMovement, type LeaverSale, type LeaverStint, type LeaverWindow,
@@ -7,7 +8,7 @@ import {
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const PAGE = 1000;
 const CHUNK = 40;
-const SALE_COLS = 'id,year_month,sale_date,total_amount,employee_code,employee_name,member_code,member_name,match_status';
+const SALE_COLS = 'id,year_month,sale_date,total_amount,gross_profit,employee_code,employee_name,member_code,member_name,match_status';
 
 /** PostgREST 一次最多回 1000 列，要分頁讀完。 */
 async function all<T>(page: (from: number, to: number) => PromiseLike<{ data: any; error: unknown }>): Promise<T[]> {
@@ -47,8 +48,9 @@ async function salesOf<T extends LeaverSale>(ctx: Context, stints: LeaverStint[]
   if (!stints.length) return [];
   const since = window === 'all' ? null : stints.map((s) => monthsBefore(s.resignedOn, Number(window))).sort()[0];
   const codes = uniq(stints.map((s) => s.code));
+  const cards = uniq([...codes, ...codes.map(familyCardOf)]);
   const names = uniq(stints.map((s) => s.name));
-  const jobs = ([['employee_code', codes], ['member_code', codes], ['member_name', names]] as const).flatMap(([field, values]) =>
+  const jobs = ([['employee_code', codes], ['member_code', cards], ['member_name', names]] as const).flatMap(([field, values]) =>
     chunks([...values]).map((part) => () => all<T>((a, b) => {
       let q = ctx.admin.from('employee_purchase_sales').select(cols).in(field, part);
       if (since) q = q.gte('sale_date', since);
@@ -80,12 +82,12 @@ export async function listLeavers(ctx: Context, q: URLSearchParams) {
   // 依員編與姓名分組，避免每個人都掃全部購買。
   const index = new Map<string, LeaverSale[]>();
   for (const s of sales)
-    for (const key of uniq([`c:${leaverCode(s.employee_code)}`, `c:${leaverCode(s.member_code)}`, `n:${String(s.member_name || '').trim()}`]))
+    for (const key of uniq([`c:${leaverCode(s.employee_code)}`, `c:${familyBase(s.member_code) || leaverCode(s.member_code)}`, `n:${String(s.member_name || '').trim()}`]))
       index.set(key, [...(index.get(key) || []), s]);
 
   const hits = stints
     .map((s) => ({ s, t: summarizeStint(s, Array.from(new Set([...(index.get(`c:${s.code}`) || []), ...(index.get(`n:${s.name.trim()}`) || [])])), window) }))
-    .filter(({ t }) => t.before_count + t.after_count + t.pending_count > 0);
+    .filter(({ t }) => t.before_count + t.after_count + t.pending_count + t.family_before_count + t.family_after_count > 0);
 
   const storeIds = uniq(hits.map(({ s }) => s.storeId));
   const codes = uniq(hits.map(({ s }) => s.code));
@@ -103,7 +105,7 @@ export async function listLeavers(ctx: Context, q: URLSearchParams) {
       .sort((a, b) => b.year_month.localeCompare(a.year_month))[0];
     return {
       id: s.id, store_code: store?.store_code || '', store_name: store?.short_name || store?.store_name || '', employee_code: s.code, employee_name: s.name,
-      position: last?.position || '', resigned_on: s.resignedOn, returned_on: s.returnedOn, ...t,
+      position: last?.position || '', resigned_on: s.resignedOn, returned_on: s.returnedOn, ...t, family_amount: t.family_before_amount + t.family_after_amount,
     };
   }).sort((a, b) => b.resigned_on.localeCompare(a.resigned_on) || a.employee_code.localeCompare(b.employee_code));
 

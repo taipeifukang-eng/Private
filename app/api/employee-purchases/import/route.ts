@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { randomUUID } from 'node:crypto';
 import * as XLSX from 'xlsx';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
 import { hasPermission } from '@/lib/permissions/check';
 import { createStoreCodeMatcher } from '@/lib/store-code-match';
+import { cardKind, familyBase } from '@/lib/purchase-card';
 
 const REQUIRED_HEADERS = [
   '門市代號',
@@ -116,14 +118,6 @@ function buildRowsFromWorksheet(sheet: XLSX.WorkSheet) {
     })
     .filter(({ row }) => Object.values(row).some((value) => value !== null && value !== ''))
     .filter(({ row }) => !isTotalRow(row));
-}
-
-function chunk<T>(items: T[], size: number) {
-  const chunks: T[][] = [];
-  for (let index = 0; index < items.length; index += size) {
-    chunks.push(items.slice(index, index + size));
-  }
-  return chunks;
 }
 
 export async function POST(request: NextRequest) {
@@ -243,6 +237,7 @@ export async function POST(request: NextRequest) {
     });
 
     const errors: string[] = [];
+    const skippedRows: { row: number; amount: number; reason: string }[] = [];
     const records = parsedRows.map(({ row, rowNumber }) => {
       const storeCode = normalizeStoreCode(getCell(row, '門市代號'));
       const memberCode = normalizeCode(getCell(row, '會員編號'));
@@ -251,19 +246,28 @@ export async function POST(request: NextRequest) {
       const storeMatch = matchStore(getCell(row, '門市代號'));
       const storeId = storeMatch.storeId;
 
+      const reasons: string[] = [];
       if (storeMatch.storeId === null) {
         const rawStoreCode = normalizeText(getCell(row, '門市代號'));
-        errors.push(storeMatch.candidates.length > 1
-          ? `第 ${rowNumber} 列：門市代號「${rawStoreCode}」對應多個門市（${storeMatch.candidates.join('、')}）`
-          : `第 ${rowNumber} 列：找不到門市代號「${rawStoreCode}」`);
+        reasons.push(storeMatch.candidates.length > 1
+          ? `門市代號「${rawStoreCode}」對應多個門市（${storeMatch.candidates.join('、')}）`
+          : `找不到門市代號「${rawStoreCode}」`);
       }
-      if (!saleDate) errors.push(`第 ${rowNumber} 列：銷售日期格式無法解析`);
+      if (!saleDate) reasons.push('銷售日期格式無法解析');
+      if (reasons.length > 0) {
+        errors.push(...reasons.map((reason) => `第 ${rowNumber} 列：${reason}`));
+        skippedRows.push({ row: rowNumber, amount: parseNumber(getCell(row, '總金額')), reason: reasons.join('；') });
+      }
+
+      // 親屬卡與關係戶卡不是員工本人，不用姓名去配員工；歸戶在查詢時依卡號判斷（補丁 174）。
+      const kind = cardKind(memberCode);
+      const canMatchName = kind === 'self' && !!memberName;
 
       let matchedStaff = memberCode ? staffByCode.get(memberCode) : null;
       let matchStatus: 'employee_code' | 'employee_name' | 'ambiguous' | 'unmatched' = matchedStaff ? 'employee_code' : 'unmatched';
       let matchedEmployee = memberCode ? employeeByCode.get(memberCode) : null;
 
-      if (!matchedStaff && memberName) {
+      if (!matchedStaff && canMatchName) {
         const nameMatches = staffByName.get(normalizeName(memberName)) || [];
         if (nameMatches.length === 1) {
           matchedStaff = nameMatches[0];
@@ -273,7 +277,7 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      if (!matchedEmployee && memberName) {
+      if (!matchedEmployee && canMatchName) {
         const employeeNameMatches = employeeByName.get(normalizeName(memberName)) || [];
         if (employeeNameMatches.length === 1) {
           matchedEmployee = employeeNameMatches[0];
@@ -296,7 +300,6 @@ export async function POST(request: NextRequest) {
         null;
 
       return {
-        batch_id: null as string | null,
         year_month: yearMonth,
         store_id: storeId,
         store_code: storeCode || null,
@@ -337,6 +340,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: `沒有可匯入資料。${errors.slice(0, 5).join('；')}`, errors }, { status: 400 });
     }
 
+    // 有列無法匯入時先回報，由使用者決定要不要繼續；此時還沒有寫入任何資料。
+    if (skippedRows.length > 0 && formData.get('allow_skipped') !== '1') {
+      return NextResponse.json({
+        success: false,
+        needs_confirm: true,
+        error: `有 ${skippedRows.length} 列無法匯入，尚未寫入任何資料`,
+        year_month: yearMonth,
+        importable: validRecords.length,
+        skipped: skippedRows.length,
+        skipped_amount: skippedRows.reduce((sum, item) => sum + item.amount, 0),
+        skipped_rows: skippedRows,
+      }, { status: 409 });
+    }
+
     const mismatchedMonthRecords = validRecords.filter((record) => record.sale_date?.slice(0, 7) !== yearMonth);
     if (mismatchedMonthRecords.length > 0) {
       return NextResponse.json({
@@ -346,42 +363,53 @@ export async function POST(request: NextRequest) {
     }
 
     const matchedCount = validRecords.filter((record) => record.match_status === 'employee_code' || record.match_status === 'employee_name').length;
+    // 歸戶後的分類筆數，只用在匯入結果與匯入紀錄。
+    const relationCount = validRecords.filter((record) => cardKind(record.member_code) === 'relation').length;
+    const familyCount = validRecords.filter((record) => {
+      const base = familyBase(record.member_code);
+      return !!base && (employeeByCode.has(base) || staffByCode.has(base));
+    }).length;
+    const unmatchedCount = validRecords.length - matchedCount - familyCount - relationCount;
     const totalAmount = validRecords.reduce((sum, record) => sum + Number(record.total_amount || 0), 0);
 
-    const { data: batch, error: batchError } = await admin
-      .from('employee_purchase_import_batches')
-      .insert({
+    // 整月換新在資料庫同一個交易內完成並核對筆數與金額；不符或中途失敗就整筆取消，原本資料不變（補丁 174）。
+    const batchId = randomUUID();
+    const { error: replaceError } = await admin.rpc('employee_purchase_replace_month', {
+      p_batch: {
+        id: batchId,
         year_month: yearMonth,
         file_name: file.name,
         imported_by: user.id,
         row_count: validRecords.length,
         matched_count: matchedCount,
-        unmatched_count: validRecords.length - matchedCount,
+        unmatched_count: unmatchedCount,
         total_amount: totalAmount,
         notes: errors.length ? errors.slice(0, 20).join('；') : null,
-      })
-      .select('id')
-      .single();
-    if (batchError) throw batchError;
-
-    const { error: deleteError } = await admin
-      .from('employee_purchase_sales')
-      .delete()
-      .eq('year_month', yearMonth);
-    if (deleteError) throw deleteError;
-
-    const insertRows = validRecords.map((record) => ({ ...record, batch_id: batch.id }));
-    for (const group of chunk(insertRows, 500)) {
-      const { error: insertError } = await admin.from('employee_purchase_sales').insert(group);
-      if (insertError) throw insertError;
+      },
+      p_rows: validRecords,
+    });
+    if (replaceError) {
+      console.error('Error replacing employee purchase month:', replaceError);
+      // 連線中斷時可能其實已經寫完，用匯入紀錄確認，避免報錯結果。
+      const { data: saved, error: savedError } = await admin
+        .from('employee_purchase_import_batches').select('id').eq('id', batchId).maybeSingle();
+      if (savedError) {
+        return NextResponse.json({ success: false, error: `無法確認 ${yearMonth} 是否匯入成功，請重新查詢該月份，看最後匯入時間有沒有更新` }, { status: 500 });
+      }
+      if (!saved) {
+        const reason = String(replaceError.message || '').startsWith('筆數或金額不符') ? replaceError.message : '寫入資料庫時發生錯誤';
+        return NextResponse.json({ success: false, error: `匯入失敗，${yearMonth} 原本的資料沒有變更。原因：${reason}` }, { status: 500 });
+      }
     }
 
     return NextResponse.json({
       success: true,
       imported: validRecords.length,
-      skipped: parsedRows.length - validRecords.length,
+      skipped: skippedRows.length,
       matched: matchedCount,
-      unmatched: validRecords.length - matchedCount,
+      unmatched: unmatchedCount,
+      family: familyCount,
+      relation: relationCount,
       total_amount: totalAmount,
       year_month: yearMonth,
       errors,

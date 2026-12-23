@@ -72,11 +72,10 @@ assertIncludes(page, 'product_name', 'page should display purchased product name
 assertIncludes(page, '毛利加總', 'page should show gross profit total for employee detail rows');
 assertIncludes(page, 'detail.gross_profit', 'page should display gross profit for each purchased product detail');
 
-assertIncludes(api, 'summary_by_position', 'query API should return position summary');
+assertIncludes(api, 'import_mismatch', 'query API should report saved rows that differ from the last import');
 assertIncludes(api, 'employee_purchase.view', 'query API should require employee purchase view/import permission');
-assertIncludes(api, "rpc('employee_purchase_position_summary'", 'query API should use DB-side position summary');
-assertIncludes(api, "rpc('employee_purchase_month_stats'", 'query API should use DB-side monthly stats');
-assertIncludes(api, "rpc('employee_purchase_employee_summary'", 'query API should use DB-side employee summary rows');
+assertIncludes(api, "rpc('employee_purchase_month_groups'", 'query API should use DB-side month groups');
+assertIncludes(api, 'buildMonthView', 'query API should build summary, stats and rows from DB-side groups');
 if (api.includes('function fetchAllPurchases') || api.includes('while (true)')) {
   throw new Error('query API must not fetch all purchase rows in Node');
 }
@@ -108,7 +107,8 @@ assertIncludes(importApi, 'getYearMonthFromSaleDate', 'import API should infer y
 assertIncludes(importApi, '銷售日期包含多個月份', 'import API should reject files with multiple sale months');
 assertIncludes(importApi, 'mismatchedMonthRecords', 'import API should guard against mismatched sale month records');
 assertIncludes(importApi, 'year_month: yearMonth', 'import API should return inferred year month');
-assertIncludes(importApi, ".delete()", 'import API should replace same-month detail rows');
+assertIncludes(importApi, "rpc('employee_purchase_replace_month'", 'import API should replace same-month rows atomically');
+assertIncludes(importApi, 'needs_confirm', 'import API should ask before skipping rows');
 assertIncludes(importApi, 'isTotalRow', 'import API should exclude POS total rows');
 assertIncludes(importApi, '合計', 'import API should recognize POS total row labels');
 assertIncludes(importApi, '!isTotalRow(row)', 'import API should filter total rows before importing');
