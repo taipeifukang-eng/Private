@@ -9,7 +9,7 @@ import { addManual, ensureSummary, readMonth, registerFixtureRows, runIdOrThrow,
 // 2026-12-01 每月人員狀態「已送審」到「已確認」之前仍可補登與編輯（照舊版；使用者問卷決定）。
 // 角色接力劇本（桌機 1440、手機 390 各一次；ZT01、保留月份 2099-09／2099-10，測後由 sweeper 清除）：
 //  1. 店長（臨時帳號：被指派 ZT01、可編輯／送審／補登）送審。
-//  2. 送審後：交通費視窗照舊版只列有金額的人，「新增一列」從本月名冊挑人並存檔；提示「本月已送審…」。
+//  2. 送審後：交通費視窗自動列出本月名冊（2026-12-23 起），移除的人可用「新增一列」從本月名冊加回並存檔；提示「本月已送審…」。
 //     誤餐費、支援時數、人員列編輯、手動新增員工都能存；手動新增的人直接是「已送審」。刪除人員仍 409（W01a-q1）。
 //  3. 審核者（store_manager，有確認權限）看到新交通費並確認。
 //  4. 確認後：補登按鈕消失、API 409。
@@ -84,7 +84,11 @@ test('送審後仍可補登交通費（舊版新增一列）、誤餐費、支�
       await transportBtn.click();
       const dlg = page.getByRole('dialog', { name: '交通費用' });
       await expect(dlg.getByTestId('submitted-hint')).toHaveText('本月已送審，修改後審核者會看到最新資料。');
-      await expect(dlg.locator('tbody tr')).toHaveText(['尚無紀錄。']);
+      await expect(dlg.locator('tbody tr')).toHaveCount(2);
+      const at = [codes.a, codes.b].sort().indexOf(codes.a);
+      await expect(dlg.getByRole('combobox', { name: '選擇人員' }).nth(at)).toHaveValue(codes.a);
+      await dlg.getByRole('button', { name: '移除此列' }).first().click();
+      await dlg.getByRole('button', { name: '移除此列' }).first().click();
       await dlg.getByRole('button', { name: '新增一列' }).click();
       const picker = dlg.getByRole('combobox', { name: '選擇人員' });
       await expect(picker.locator('option')).toHaveCount(3); // 請選擇＋兩位名冊人員
@@ -97,11 +101,12 @@ test('送審後仍可補登交通費（舊版新增一列）、誤餐費、支�
       let rows = await dbRows(zt01, month);
       expect(rows.find((r) => r.employee_code === codes.a)).toMatchObject({ monthly_transport_expense: 120, transport_expense_notes: '支援分店往返' });
       expect(Number(rows.find((r) => r.employee_code === codes.b)!.monthly_transport_expense || 0)).toBe(0);
-      // 重開：只列有金額的人（甲），乙仍在下拉可選
+      // 重開：兩人都列出，甲帶出已存金額、乙為 0
       await transportBtn.click();
-      await expect(dlg.locator('tbody tr')).toHaveCount(1);
-      await expect(dlg.getByRole('combobox', { name: '選擇人員' })).toHaveValue(codes.a);
-      await shot(page, '03-重開只列有金額的人', mobile);
+      await expect(dlg.locator('tbody tr')).toHaveCount(2);
+      await expect(dlg.getByRole('spinbutton', { name: '交通費' }).nth(at)).toHaveValue('120');
+      await expect(dlg.getByRole('spinbutton', { name: '交通費' }).nth(1 - at)).toHaveValue('0');
+      await shot(page, '03-重開列出全部人員', mobile);
       await dlg.getByRole('button', { name: '關閉' }).click();
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), '頁面層級水平溢出').toBeLessThanOrEqual(0);
     } finally {

@@ -5,6 +5,7 @@ import { useWorkspace, type WorkTab } from '../stores';
 import Modal from './Modal.vue';
 import MonthlyQuarter from './MonthlyQuarter.vue';
 import { checkEmployeeId, employmentTypeForEmployeeId, isValidEmployeeId, EMPLOYMENT_TYPE_BY_CODE_LABEL } from '../../../lib/workspace/employee-id-rule';
+import { isSkipped, nameRowInError, springCategory, toSave, withPrefill } from '../allowance-prefill';
 import ActivityPlan from './ActivityPlan.vue';
 import { checkEventDate, checkReasonStatus, expectedStatusForReason, notesPlaceholderForReason, reasonRequiresEventDate, suggestReasonForStatus, withEventDatePrefix } from '../../../lib/monthly-staff/reason-status';
 const quarterMode=ref<'quarterBonuses'|'quarterPerformance'|''>('');
@@ -91,6 +92,9 @@ async function open(kind:string) {
     else { unmappedExpected.value=unmapped.value.map(x=>({...x})); }
    }
    if(kind==='transport'&&!pendingMode.value){ transportRoster.value=entries.value.map(r=>({...r})); entries.value=entries.value.filter(r=>Number(r.monthly_transport_expense)>0).map(r=>({...r,monthly_transport_expense:Number(r.monthly_transport_expense)||0,transport_expense_notes:r.transport_expense_notes || ''})); }
+   // 2026-12-23 自動列出名單（本月名冊未初始化時用上個月的）；沒填的列不會存。名冊已建的交通費列出本月名冊。
+   const roster=kind==='transport'&&!pendingMode.value?transportRoster.value:r.roster||[];
+   prefillMonth.value=roster.length?(r.rosterMonth||context.month):''; entries.value=withPrefill(kind,entries.value,roster);
   } else if(kind==='stats'||kind==='supportHours') {
    const r=await read('meta'); if(sequence!==openSequence)return; meta.value=r;
    for(const [key] of kind==='stats'?statsFields:supportFields) form.value[key]=r.stats[key] ?? 0;
@@ -116,6 +120,12 @@ const previewRows = computed(()=>{
 });
 const previewTotal = computed(()=>previewRows.value.reduce((n,r)=>n+r.total,0));
 const transportRoster = ref<any[]>([]);
+const prefillMonth = ref('');
+// 自動帶出的列沒填內容時不檢查必填，讓只填幾個人也能存檔。
+const need = (r:any)=>!isSkipped(mode.value,r);
+// 同一人多天出勤或多次誤餐：在該列下面再加一筆，不用重新找人。
+function repeat(index:number){ const r=entries.value[index]; entries.value.splice(index+1,0,mode.value==='spring'?{employee_code:r.employee_code,employee_name:r.employee_name,attendance_date:'',category:r.category,bonus_amount:SPRING_AMOUNT[r.category]}:{employee_code:r.employee_code,employee_name:r.employee_name,record_date:'',work_hours:'',meal_period:'',employee_type:r.employee_type}); selectedIndex.value=-1; }
+function onDate(r:any){ if(mode.value!=='spring')return; if(!r.attendance_date&&r.auto) r.bonus_amount=0; else if(r.attendance_date&&!Number(r.bonus_amount)) category(r); }
 // 交通費暫存：pendingMode＝本店本月沒有名冊列，視窗直接編輯暫存；unmapped＝名冊已建但仍未併入的暫存（找不到對應的人）。
 const pendingMode = ref(false), unmapped = ref<any[]>([]), unmappedExpected = ref<any[]>([]);
 async function removeUnmapped(code:string){
@@ -151,23 +161,25 @@ function onManualDate(){if(form.value.partial_month_event_date)form.value.notes=
 const manualTypeText = computed(() => isValidEmployeeId(form.value?.employee_code) ? (employmentTypeForEmployeeId(form.value.employee_code)==='part_time' ? EMPLOYMENT_TYPE_BY_CODE_LABEL : '正職（依員編）') : '依員編判斷（請先填寫正確員編）');
 function choose(e:any) {
  const r=mode.value==='manual'?form.value:entries.value[selectedIndex.value];
- r.employee_code=e.employee_code; r.employee_name=e.employee_name;
+ r.employee_code=e.employee_code; r.employee_name=e.employee_name; delete r.auto;
  if(mode.value==='manual'){r.is_pharmacist=!!e.is_pharmacist; if(props.options.positions?.includes(e.position))r.position=e.position;}
- if(mode.value==='spring'){r.category=e.is_pharmacist?'藥師':['主任','副店長','店長','督導','代理店長','督導(代理店長)'].includes(e.position)?'主管':'專員';category(r);}
+ if(mode.value==='spring'){r.category=springCategory(e);category(r);}
+ if(mode.value==='meal'&&!r.employee_type) r.employee_type=e.is_pharmacist?'藥師':'非藥師';
  candidates.value=[];query.value='';selectedIndex.value=-1;
 }
-function category(r:any){r.bonus_amount=({藥師:2500,主管:2000,專員:1500} as any)[r.category];}
+const SPRING_AMOUNT:Record<string,number>={藥師:2500,主管:2000,專員:1500};
+function category(r:any){r.bonus_amount=SPRING_AMOUNT[r.category];}
 async function save() {
  if(!writable.value||dialogLoading.value||!ready.value)return false;
- props.tab.busy=true; dialogError.value='';
+ props.tab.busy=true; dialogError.value=''; let sent:any[]=[];
  try {
   const body:any={...context,op:fields[mode.value]?(mode.value==='transport'&&pendingMode.value?'transportPending':'allowance'):mode.value};
-  if(fields[mode.value]){ if(mode.value==='transport'&&entries.value.some(e=>!e.employee_code)) throw Error('請為每一列選擇人員，或移除空白列'); if(!(mode.value==='transport'&&pendingMode.value))body.kind=mode.value;body.records=mode.value==='transport'&&!pendingMode.value?transportRecords():entries.value;body.expected=expected.value;}
+  if(fields[mode.value]){ if(mode.value==='transport'&&entries.value.some(e=>!e.employee_code)) throw Error('請為每一列選擇人員，或移除空白列'); if(!(mode.value==='transport'&&pendingMode.value))body.kind=mode.value;body.records=mode.value==='transport'&&!pendingMode.value?transportRecords():toSave(mode.value,entries.value);body.expected=expected.value;sent=body.records;}
   else if(mode.value==='manual'){const id=checkEmployeeId(form.value.employee_code);if(!id.ok)throw Error(id.message);if(!manualReasonIssue.value.ok)throw Error(manualReasonIssue.value.message);if(!manualDateIssue.value.ok)throw Error(manualDateIssue.value.message);form.value.employee_code=id.code;form.value.employment_type=employmentTypeForEmployeeId(id.code);body.employee=form.value;body.requestId=requestId;}
   else {body.updates=form.value;body.version=meta.value.version;}
   await api('monthly/tools',{method:'POST',body:JSON.stringify(body)});
   props.tab.dirty=false;baseline=snapshot();message.value=`${titles[mode.value]}已儲存`;mode.value='';emit('refresh');return true;
- }catch(e){dialogError.value=(e as Error).message;return false;}
+ }catch(e){dialogError.value=nameRowInError((e as Error).message,sent);return false;}
  finally {props.tab.busy=false;}
 }
 props.tab.save=save;
@@ -248,18 +260,20 @@ async function activity(r:any){const sequence=++openSequence;dialogLoading.value
      <p v-if="mode==='stats'" class="muted" data-testid="stats-rx-hint">一般箋、慢箋張數改由業績管理處方箋提供</p>
      <template v-if="fields[mode]">
       <p v-if="mode==='support'" class="muted">此處登記額外單品獎金；人員原有的上月單品獎金仍保留，匯出時依舊版規則合併。</p>
+      <p v-if="prefillMonth" class="notice" data-testid="allowance-prefilled">已自動列出 {{prefillMonth}} 的人員名單，只要填有{{titles[mode].replace('上個月','').replace('登記','')}}的人；沒填的人不會存。人員有異動時，可新增或移除。</p>
+      <p v-else class="muted" data-testid="allowance-no-roster">本月和上個月都沒有人員名單可以帶入，請自行新增。</p>
       <div class="module-table"><table><thead><tr><th>員編／姓名</th><th v-for="[,label] in fields[mode]">{{label}}</th><th>操作</th></tr></thead><tbody>
        <tr v-for="(r,index) in entries" :key="index"><td><select v-if="mode==='transport'&&!pendingMode" v-model="r.employee_code" aria-label="選擇人員" required @change="pickTransport(r)"><option value="">請選擇本月名冊人員</option><option v-for="p in transportChoices(r.employee_code)" :key="p.employee_code" :value="p.employee_code">{{p.employee_code}} {{p.employee_name}}</option></select><template v-else><span>{{r.employee_code}} {{r.employee_name}}</span><button type="button" @click="selectedIndex=index;query='';candidates=[]">{{r.employee_name?'更換人員':'選擇人員'}}</button></template></td>
         <td v-for="[key,label,type] in fields[mode]" :key="key">
-         <select v-if="type==='category'" v-model="r[key]" :aria-label="label" @change="category(r)"><option>藥師</option><option>主管</option><option>專員</option></select>
-         <select v-else-if="type==='period'" v-model="r[key]" :aria-label="label" required><option value="">請選擇</option><option>中餐</option><option>晚餐</option><option>晚晚餐</option></select>
+         <select v-if="type==='category'" v-model="r[key]" :aria-label="label" @change="(!r.auto||r.attendance_date)&&category(r)"><option>藥師</option><option>主管</option><option>專員</option></select>
+         <select v-else-if="type==='period'" v-model="r[key]" :aria-label="label" :required="need(r)"><option value="">請選擇</option><option>中餐</option><option>晚餐</option><option>晚晚餐</option></select>
          <select v-else-if="type==='employeeType'" v-model="r[key]" :aria-label="label" required><option value="">請選擇</option><option>藥師</option><option>非藥師</option></select>
-         <input v-else-if="type==='number'" v-model.number="r[key]" type="number" min="0" step="any" required :aria-label="label" />
-         <input v-else v-model="r[key]" :type="type" :aria-label="label" :required="key!=='transport_expense_notes'" />
-        </td><td><button type="button" @click="entries.splice(index,1)">移除此列</button></td></tr>
+         <input v-else-if="type==='number'" v-model.number="r[key]" type="number" min="0" step="any" :required="need(r)" :aria-label="label" />
+         <input v-else v-model="r[key]" :type="type" :aria-label="label" :required="need(r)&&(key!=='transport_expense_notes'||Number(r.monthly_transport_expense)>0)" @change="onDate(r)" />
+        </td><td><button v-if="(mode==='spring'||mode==='meal')&&r.employee_code" type="button" @click="repeat(index)">再加一筆</button> <button type="button" @click="entries.splice(index,1)">移除此列</button></td></tr>
        <tr v-if="!entries.length"><td :colspan="fields[mode].length+2">尚無紀錄。</td></tr>
       </tbody></table></div>
-      <p v-if="mode==='transport'&&!pendingMode" class="muted">只列出本月有交通費的人員；按「新增一列」從本月名冊挑人。移除的人員存檔後交通費歸零。</p>
+      <p v-if="mode==='transport'&&!pendingMode" class="muted">移除的人員存檔後交通費歸零；要加回來請按「新增一列」從本月名冊挑人。</p>
       <p v-if="mode==='transport'&&pendingMode" class="notice" data-testid="transport-pending-mode">本月名冊還沒初始化，這裡填的交通費會先暫存（只限本店人員，依員編對應）；名冊初始化時會自動帶入，不需要再填一次。</p>
       <p v-else-if="mode==='transport'&&!transportChoices('').length" class="muted" data-testid="transport-all-listed">本月名冊的人員都已列出，直接修改上方金額即可。</p>
       <button type="button" :disabled="mode==='transport'&&!pendingMode&&!transportChoices('').length" @click="add">{{mode==='transport'&&!pendingMode?'新增一列':'新增一筆'}}</button>
@@ -286,7 +300,7 @@ async function activity(r:any){const sequence=++openSequence;dialogLoading.value
     <p class="notice" v-if="!rows.length" data-testid="preview-uninit">本月人員名冊尚未初始化。單品獎金、育才、春節、誤餐費可以先填，資料會依員編先存著，名冊初始化後直接生效；交通費也可以先填，會暫存起來，名冊初始化時自動帶入。</p>
     <p class="muted">以下為本店已儲存的內容（不含他店支援填寫的部分）；各欄位請用上方對應按鈕修改。</p>
     <div class="module-table"><table data-testid="allowance-preview"><thead><tr><th>員編</th><th>姓名</th><th>上月單品獎金</th><th>育才獎金</th><th>春節出勤獎金</th><th>誤餐費</th><th>交通費</th><th>合計</th></tr></thead><tbody>
-     <tr v-for="r in previewRows" :key="r.employee_code"><td>{{r.employee_code}}</td><td>{{r.employee_name}}</td><td>{{fmt(r.support)}}</td><td>{{fmt(r.talent)}}<small v-if="r.talentTarget" class="muted"> {{r.talentTarget}}</small></td><td>{{fmt(r.spring)}}</td><td>{{fmt(r.meal)}}<small v-if="r.mealCount" class="muted"> {{r.mealCount}} 次</small></td><td>{{fmt(r.transport)}}<small v-if="r.transportNote" class="muted"> {{r.transportNote}}</small><small v-if="r.transportPending" class="muted" :data-testid="'preview-transport-pending'"> （{{r.transportPending}}）</small></td><td><strong>{{fmt(r.total)}}</strong></td></tr>
+     <tr v-for="r in previewRows" :key="r.employee_code"><td>{{r.employee_code}}</td><td>{{r.employee_name}}</td><td>{{fmt(r.support||null)}}</td><td>{{fmt(r.talent||null)}}<small v-if="r.talentTarget" class="muted"> {{r.talentTarget}}</small></td><td>{{fmt(r.spring||null)}}</td><td>{{fmt(r.meal||null)}}<small v-if="r.mealCount" class="muted"> {{r.mealCount}} 次</small></td><td>{{fmt(r.transport||null)}}<small v-if="r.transportNote" class="muted"> {{r.transportNote}}</small><small v-if="r.transportPending" class="muted" :data-testid="'preview-transport-pending'"> （{{r.transportPending}}）</small></td><td><strong>{{fmt(r.total)}}</strong></td></tr>
      <tr v-if="previewRows.length"><td colspan="7">合計</td><td><strong data-testid="preview-total">{{fmt(previewTotal)}}</strong></td></tr>
     </tbody></table></div>
     <p v-if="!previewRows.length" data-testid="preview-empty">本月尚未填寫任何獎金或津貼。</p>

@@ -75,10 +75,13 @@ test.describe('W01e 暫存交通費劇本', () => {
         page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
         await openQuery(page);
         await expect(page.getByText('0 位人員')).toBeVisible();
-        // 1. 店長在未初始化月份填交通費（畫面，人員從主檔選）
+        // 1. 店長在未初始化月份填交通費（畫面，自動列出上個月名冊）
         await page.getByRole('button', { name: '交通費用', exact: true }).click();
         const dlg = page.getByRole('dialog', { name: '交通費用' });
         await expect(dlg.getByTestId('transport-pending-mode')).toBeVisible();
+        await expect(dlg.getByTestId('allowance-prefilled')).toContainText(PREV);
+        await expect(dlg.locator('tbody tr')).toHaveCount(1);
+        await dlg.getByRole('button', { name: '移除此列' }).click();
         await dlg.getByRole('button', { name: '新增一筆' }).click();
         await dlg.getByRole('button', { name: '選擇人員' }).click();
         // 挑人只列本店：他店人員搜不到
