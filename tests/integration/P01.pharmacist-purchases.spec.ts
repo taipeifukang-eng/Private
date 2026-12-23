@@ -70,13 +70,13 @@ test.describe('員工購物：權限與參數', () => {
     const view = await as('employee_purchase_view');
     const viewRes = await view.get(PURCHASES, { params: { year_month: MONTH } });
     expect(viewRes.status()).toBe(200);
-    expect((await viewRes.json()).capabilities).toEqual({ import: false });
+    expect((await viewRes.json()).capabilities).toEqual({ import: false, leavers: false });
     const blocked = await view.post(`${PURCHASES}/import`, { multipart: { file: xlsxFile(posBuffer([])) } });
     expect(blocked.status()).toBe(403);
     const edit = await as('employee_purchase_edit');
     const editRes = await edit.get(PURCHASES, { params: { year_month: MONTH } });
     expect(editRes.status()).toBe(200);
-    expect((await editRes.json()).capabilities).toEqual({ import: true });
+    expect((await editRes.json()).capabilities).toEqual({ import: true, leavers: false });
     // 員工、藥師等其他角色也不行
     for (const role of ['employee', 'pharmacist']) {
       const api = await as(role);

@@ -76,7 +76,7 @@ test('員工購物主流程：查詢、職稱篩選、月份自動查詢、明�
       // 未比對的員工：以會員編號與名稱呈現、職稱為「未比對職稱」，認列門市為總部；仍可查看明細
       const unmatched = p.locator('.module-table tbody tr', { hasText: '測試未比對甲' });
       await expect(unmatched).toContainText('未比對職稱');
-      await expect(unmatched).toContainText('0000 總部');
+      await expect(unmatched).toContainText('0000 '); // 總部名稱會被改，只認代號
       await unmatched.getByRole('button', { name: '查看明細' }).click();
       await expect(dialog.locator('[data-detail-totals]')).toHaveText('購買筆數 1 · 數量加總 1 · 金額加總 50 · 毛利加總 5', { timeout: 30_000 });
       await dialog.getByRole('button', { name: '關閉' }).click();
