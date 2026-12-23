@@ -1,5 +1,5 @@
 -- 正式區補丁 172：總務店名改用簡稱＋期初建檔單位依品類（內容與 DEV 遷移 20261222100000_ga_store_name_and_units.sql 相同）。
--- **只寫、尚未套用**；套用前要使用者逐次同意，並先跑 172_ga_store_name_and_units.precheck.readonly.sql。
+-- 2026-12-23 經使用者同意已套用正式區；重跑前先跑 172_ga_store_name_and_units.precheck.readonly.sql。
 -- 前置：120、124、125、128 已套用（五支函式的 md5 守衛見下）。還原：172_ga_store_name_and_units.rollback.sql；驗證：.verify.sql。可重複執行。
 BEGIN;
 SET LOCAL lock_timeout = '10s';
