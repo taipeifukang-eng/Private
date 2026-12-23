@@ -22,6 +22,40 @@ export async function editableMonth(ctx: Context, store: string, month: string) 
   if (summary?.store_status === 'confirmed' || locked?.length)
     throw new WorkspaceError(409, '此月份已確認，請先取消確認再修改');
 }
+/** 前一個月（YYYY-MM）。 */
+export function previousMonth(month: string) {
+  const year = Number(month.slice(0, 4)), m = Number(month.slice(5));
+  return m === 1 ? `${year - 1}-12` : `${year}-${String(m - 1).padStart(2, '0')}`;
+}
+type RosterRow = { employee_code?: string | null; employee_name?: string | null; position?: string | null; is_pharmacist?: boolean | null };
+/** 獎金／津貼視窗預先帶出的人員：去掉沒有員編或姓名的列、員編轉大寫去重，依員編排序。 */
+export function prefillPeople(rows: RosterRow[]) {
+  const by = new Map<string, { employee_code: string; employee_name: string; position: string | null; is_pharmacist: boolean }>();
+  for (const r of rows) {
+    const code = (r.employee_code || '').trim().toUpperCase(), name = (r.employee_name || '').trim();
+    if (code && name && !by.has(code)) by.set(code, { employee_code: code, employee_name: name, position: r.position ?? null, is_pharmacist: !!r.is_pharmacist });
+  }
+  return Array.from(by.values()).sort((a, b) => a.employee_code.localeCompare(b.employee_code));
+}
+/**
+ * 預先帶出的名單（只讀，按儲存才寫入）。單品獎金填的是上個月的獎金：先用上個月名冊；
+ * 其他項目填的是本月：本月名冊已建就用本月，還沒初始化才用上個月。
+ */
+export async function allowanceRoster(ctx: Context, store: string, month: string, kind: string) {
+  const prev = previousMonth(month);
+  for (const from of kind === 'support' ? [prev, month] : [month, prev]) {
+    let people = prefillPeople(checked(await ctx.admin.from('monthly_staff_status').select('employee_code,employee_name,position,is_pharmacist').eq('store_id', store).eq('year_month', from)) || []);
+    if (!people.length) continue;
+    if (kind === 'transport') {
+      // 暫存交通費只收本店主檔人員：已調走的人不帶出，避免填了存不進去。
+      const master = checked(await ctx.admin.from('store_employees').select('employee_code').eq('store_id', store).neq('staff_type', 'hq').in('employee_code', people.map((p) => p.employee_code))) || [];
+      const own = new Set((master as any[]).map((m) => String(m.employee_code).toUpperCase()));
+      people = people.filter((p) => own.has(p.employee_code));
+    }
+    return { roster: people, rosterMonth: from };
+  }
+  return { roster: [], rosterMonth: null };
+}
 export function validateAllowance(kind: string, rows: any[], month: string) {
   const tool = toolFor(kind);
   if (!Array.isArray(rows) || rows.length > 1500) throw new WorkspaceError(400, '資料筆數不正確');

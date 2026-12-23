@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { checked, checkOrigin, failed, respond, uuid, WorkspaceError } from '@/lib/workspace/server';
 import { moduleContext, requireStore, monthValue } from '@/lib/workspace/modules';
 import { buildMonthlyMeta, fetchMonthlyRx } from '@/lib/workspace/monthly-meta';
-import { monthlyTools, toolFor, permit, editableMonth, validateAllowance, validateTransportPending, normalizePendingExpected } from '@/lib/workspace/monthly-tools';
+import { monthlyTools, toolFor, permit, editableMonth, validateAllowance, validateTransportPending, normalizePendingExpected, allowanceRoster } from '@/lib/workspace/monthly-tools';
 import { getStoreMonthlySummary, exportMonthlyStatusForBonus } from '@/app/store/actions';
 import { POST as pdfData } from '@/app/api/export-single-item-bonus-pdf/route';
 import { GET as bonusDetails } from '@/app/api/monthly-status/bonus-details/route';
@@ -60,9 +60,9 @@ export async function GET(request: Request) {
       if (kind === 'transport') {
         // 名單未初始化時交通費存在暫存表；名冊已建但暫存仍未併入的是「未對應」。rosterExists＝本店本月有沒有名冊列。
         const pending = checked(await ctx.admin.from('monthly_transport_pending').select('employee_code,employee_name,monthly_transport_expense,transport_expense_notes').eq('store_id',store).eq('year_month',month).is('merged_at',null).order('employee_code')) || [];
-        return respond({ records, expected: records, rosterExists: records.length > 0, pending });
+        return respond({ records, expected: records, rosterExists: records.length > 0, pending, ...(records.length ? {} : await allowanceRoster(ctx, store, month, kind)) });
       }
-      return respond({ records, expected: records });
+      return respond({ records, expected: records, ...(await allowanceRoster(ctx, store, month, kind)) });
     }
     const url = new URL(request.url);
     url.searchParams.set('year_month', month); url.searchParams.set('store_id', store);
