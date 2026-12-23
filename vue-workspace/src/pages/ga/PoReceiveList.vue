@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import GaShell from "../../components/ga/GaShell.vue";
 import { useGaGuard, useRefreshOnActivate } from "../../lib/ga";
 import { confirmDeliveries, loadDeliveryList, remainingText, reportDelivery, type DeliveryList, type DeliveryRow } from "../../lib/ga-po-delivery";
@@ -21,11 +21,17 @@ const note = ref("");
 const reportFor = ref("");
 const reportText = ref("");
 const reportError = ref("");
+const reportForm = ref<HTMLFormElement[]>([]); // v-for 內的 ref 是陣列；同時最多只有一張表單
 let seq = 0;
 
 const rows = computed<DeliveryRow[]>(() => data.value?.rows || []);
 const confirmable = computed(() => rows.value.filter((r) => r.can_confirm));
 const pickedIds = computed(() => confirmable.value.filter((r) => picked[r.id]).map((r) => r.id));
+// 底部確認列是 sticky，回報異常表單展開時會蓋住「送出異常回報」，所以展開時先收起（勾選與備註保留）。
+const showBar = computed(() => scope.value === "OPEN" && confirmable.value.length > 0 && !reportFor.value);
+// 切換分頁或重載後那一列不見了，要收掉表單狀態，否則底部列會一直不出現。
+// 載入失敗（data 為 null）不算，重新載入成功後表單與已打的說明要回來。
+watch(rows, (list) => { if (data.value && reportFor.value && !list.some((r) => r.id === reportFor.value && r.can_report)) reportFor.value = ""; });
 
 async function load() {
   if (!allowed.value) return;
@@ -67,7 +73,15 @@ async function confirm() {
     busy.value = false;
   }
 }
-function openReport(id: string) { reportFor.value = id; reportText.value = ""; reportError.value = ""; }
+async function openReport(id: string) {
+  reportFor.value = id;
+  reportText.value = "";
+  reportError.value = "";
+  await nextTick();
+  const form = reportForm.value[0];
+  form?.querySelector("textarea")?.focus({ preventScroll: true });
+  form?.scrollIntoView({ block: "center" });
+}
 async function submitReport() {
   if (busy.value) return;
   reportError.value = "";
@@ -108,7 +122,7 @@ const dayText = (s: string) => String(s || "").slice(0, 10);
     <p v-if="!loading && data && !rows.length" class="muted" data-testid="pr-empty">{{ scope === "OPEN" ? "目前沒有待確認的到貨。" : "最近沒有已完成的紀錄。" }}</p>
 
     <label v-if="scope === 'OPEN' && confirmable.length > 1" class="pr-all"><input type="checkbox" :checked="pickedIds.length === confirmable.length" data-testid="pr-all" @change="toggleAll(($event.target as HTMLInputElement).checked)" /> 全選（{{ confirmable.length }} 筆）</label>
-    <ul class="pr-list" :class="{ 'has-bar': scope === 'OPEN' && confirmable.length }" aria-label="待收貨清單">
+    <ul class="pr-list" :class="{ 'has-bar': showBar }" aria-label="待收貨清單">
       <li v-for="r in rows" :key="r.id" class="pr-row" :class="{ reported: r.status === 'REPORTED' }" data-testid="pr-row">
         <div class="pr-head">
           <label v-if="r.can_confirm" class="pr-pick"><input v-model="picked[r.id]" type="checkbox" :data-testid="'pr-check-' + r.id" /><span class="sr-only">勾選 {{ r.po_no }}</span></label>
@@ -129,7 +143,7 @@ const dayText = (s: string) => String(s || "").slice(0, 10);
         <div v-if="r.can_report" class="pr-actions">
           <button type="button" :disabled="busy" :data-testid="'pr-report-' + r.id" @click="openReport(r.id)">回報異常</button>
         </div>
-        <form v-if="reportFor === r.id" class="pr-report" :data-testid="'pr-report-form-' + r.id" @submit.prevent="submitReport">
+        <form v-if="reportFor === r.id" ref="reportForm" class="pr-report" :data-testid="'pr-report-form-' + r.id" @submit.prevent="submitReport">
           <label>異常說明（必填）<textarea v-model="reportText" rows="3" maxlength="500" data-testid="pr-report-text-input" placeholder="例如：少 1 台、外箱破損" /></label>
           <p v-if="reportError" class="field-error" role="alert" data-testid="pr-report-error">{{ reportError }}</p>
           <div class="pr-actions">
@@ -140,7 +154,7 @@ const dayText = (s: string) => String(s || "").slice(0, 10);
       </li>
     </ul>
 
-    <div v-if="scope === 'OPEN' && confirmable.length" class="pr-bar" data-testid="pr-bar">
+    <div v-if="showBar" class="pr-bar" data-testid="pr-bar">
       <label>備註（選填）<input v-model="note" maxlength="200" data-testid="pr-note" placeholder="例如：已貼好標籤" /></label>
       <button type="button" class="primary" :disabled="busy || !pickedIds.length" data-testid="pr-confirm" @click="confirm">{{ busy ? "處理中…" : `確認收貨（已選 ${pickedIds.length} 筆）` }}</button>
     </div>

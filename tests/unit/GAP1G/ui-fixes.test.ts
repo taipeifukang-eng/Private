@@ -60,3 +60,18 @@ describe('4 買受人下拉：沒有預設公司仍列出可選公司', () => {
     expect(src('components/ga/PayeeBuyerFields.vue')).toContain('buyerBlankLabel(companies)');
   });
 });
+
+describe('5 回報異常表單與底部確認列；沒有工單權限不讀工單', () => {
+  it('表單展開時底部列與留白一起收起，重載後該列不見要清掉表單狀態', () => {
+    const page = src('pages/ga/PoReceiveList.vue');
+    expect(page).toContain('confirmable.value.length > 0 && !reportFor.value');
+    expect(page).toContain('<div v-if="showBar" class="pr-bar"');
+    expect(page).toContain("'has-bar': showBar");
+    expect(page).toContain('watch(rows,');
+  });
+  it('工單摘要只在有工單權限時發請求，仍會通知上層載入完成', () => {
+    const wos = src('components/ga/WorkOrderSummary.vue');
+    expect(wos).toMatch(/if \(canOpen\.value\) \{\s*try \{ data\.value = \(await api/);
+    expect(wos).toMatch(/\}\s*await nextTick\(\);\s*emit\("loaded"\)/);
+  });
+});
