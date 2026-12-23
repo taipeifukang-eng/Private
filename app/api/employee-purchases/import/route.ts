@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
 import { hasPermission } from '@/lib/permissions/check';
+import { createStoreCodeMatcher } from '@/lib/store-code-match';
 
 const REQUIRED_HEADERS = [
   '門市代號',
@@ -169,14 +170,10 @@ export async function POST(request: NextRequest) {
     const admin = createAdminClient();
     const { data: stores, error: storesError } = await admin
       .from('stores')
-      .select('id, store_code');
+      .select('id, store_code, is_active');
     if (storesError) throw storesError;
 
-    const storeMap = new Map<string, string>();
-    (stores || []).forEach((store: any) => {
-      storeMap.set(normalizeStoreCode(store.store_code), store.id);
-      storeMap.set(normalizeCode(store.store_code), store.id);
-    });
+    const matchStore = createStoreCodeMatcher(stores || []);
 
     const { data: staffRows, error: staffError } = await admin
       .from('monthly_staff_status')
@@ -251,9 +248,15 @@ export async function POST(request: NextRequest) {
       const memberCode = normalizeCode(getCell(row, '會員編號'));
       const memberName = normalizeText(getCell(row, '會員名稱'));
       const saleDate = parseDate(getCell(row, '銷售日期'));
-      const storeId = storeMap.get(storeCode) || null;
+      const storeMatch = matchStore(getCell(row, '門市代號'));
+      const storeId = storeMatch.storeId;
 
-      if (!storeId) errors.push(`第 ${rowNumber} 列：找不到門市代號「${normalizeText(getCell(row, '門市代號'))}」`);
+      if (storeMatch.storeId === null) {
+        const rawStoreCode = normalizeText(getCell(row, '門市代號'));
+        errors.push(storeMatch.candidates.length > 1
+          ? `第 ${rowNumber} 列：門市代號「${rawStoreCode}」對應多個門市（${storeMatch.candidates.join('、')}）`
+          : `第 ${rowNumber} 列：找不到門市代號「${rawStoreCode}」`);
+      }
       if (!saleDate) errors.push(`第 ${rowNumber} 列：銷售日期格式無法解析`);
 
       let matchedStaff = memberCode ? staffByCode.get(memberCode) : null;
