@@ -122,7 +122,7 @@ export const FEATURE_NAMES: Record<string, string> = {
   department_marketing: '行銷部', department_merchandise: '商品部', edit_meal: '膳食費編輯',
   edit_support_bonus: '單品獎金', edit_support_hours: '支援時數編輯', edit_talent: '人才培育編輯',
   edit_transport: '交通費編輯', employee: '員工資料', employee_batch: '員工批次作業',
-  employee_movement: '人員異動', employee_purchase: '員工購物',
+  employee_movement: '人員異動', employee_purchase: '員工購物', employee_purchase_leavers: '離職前員購',
   service_center: '總務服務中心',
   request: '總務需求',
   maintenance_request: '維修需求',
