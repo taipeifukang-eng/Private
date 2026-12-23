@@ -26,8 +26,11 @@ export function nextSort(current: { key: string; direction: SortDirection }, key
   return { key, direction: -1 };
 }
 
-function sortValue(row: PurchaseRow, key: string): string | number | undefined {
-  if (key === 'recognized_store') return `${row.recognized_store_code || ''} ${row.recognized_store_name || ''}`.trim();
+function sortValue(row: object, key: string): string | number | undefined {
+  if (key === 'recognized_store') {
+    const r = row as PurchaseRow;
+    return `${r.recognized_store_code || ''} ${r.recognized_store_name || ''}`.trim();
+  }
   return (row as Record<string, string | number | undefined>)[key];
 }
 
@@ -37,7 +40,7 @@ export function filterRows(rows: PurchaseRow[], query: string): PurchaseRow[] {
   return rows.filter((r) => [r.employee_code, r.employee_name, r.recognized_store_code, r.recognized_store_name].some((x) => String(x || '').toLowerCase().includes(q)));
 }
 
-export function sortRows(rows: PurchaseRow[], key: string, direction: SortDirection): PurchaseRow[] {
+export function sortRows<T extends object>(rows: T[], key: string, direction: SortDirection): T[] {
   if (!key || !direction) return rows;
   return [...rows].sort((a, b) => {
     const left = sortValue(a, key);

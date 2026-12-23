@@ -27,6 +27,8 @@ const modal = ref(""),
   detailLoading = ref(false),
   permissions = ref<any[]>([]),
   savedIds = ref<string[]>([]),
+  // 伺服器比對用的原始授權，含已停用、畫面上不顯示的權限；只用畫面上的會被誤判成「已被其他管理者更新」。
+  expectedIds = ref<string[]>([]),
   users = ref<any[]>([]),
   codes = ref(""),
   userSearch = ref(""),
@@ -216,6 +218,7 @@ async function selectSection(s: string) {
       const d = await api<any>(url() + "/permissions");
       permissions.value = d.permissions;
       savedIds.value = ids.value.slice();
+      expectedIds.value = d.expectedPermissionIds || ids.value.slice();
     }
     if (s === "users") users.value = (await api<any>(url() + "/users")).users;
   } catch (e: any) {
@@ -338,10 +341,11 @@ async function savePermissions() {
   if (
     await perform(url() + "/permissions", "POST", {
       permissionIds: ids.value,
-      expectedPermissionIds: savedIds.value,
+      expectedPermissionIds: expectedIds.value,
     })
   ) {
     savedIds.value = ids.value.slice();
+    expectedIds.value = ids.value.slice();
     confirm.value = "";
     await load();
     return true;

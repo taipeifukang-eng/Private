@@ -92,7 +92,7 @@ export async function seedPurchases(admin: APIRequestContext, month: string, tag
   const r1 = await addManual(admin, ids.ZT01, month, { name: 'ZT員購甲', code: codes.a, position: '專員' });
   const r2 = await addManual(admin, ids.ZT02, month, { name: 'ZT員購乙', code: codes.b, position: '店長' });
   const pos = standardPos(month, codes);
-  const res = await admin.post('/api/workspace/employee-purchases/import', { multipart: { file: xlsxFile(posBuffer(pos.rows, pos.extra), `p01-${month}.xlsx`) } });
+  const res = await admin.post('/api/workspace/employee-purchases/import', { multipart: { file: xlsxFile(posBuffer(pos.rows, pos.extra), `p01-${month}.xlsx`), allow_skipped: '1' } });
   if (res.status() !== 200) throw new Error(`匯入員購測試檔失敗 HTTP ${res.status()} ${(await res.text()).slice(0, 160)}`);
   const result = await res.json();
   await registerPurchases(month, [ids.ZT01, ids.ZT02]);

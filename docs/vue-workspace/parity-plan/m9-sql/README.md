@@ -848,3 +848,10 @@
 - 檔案：`173_purchase_leavers_permission.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`；DEV 遷移 `supabase/workspace-dev/20261223100000_purchase_leavers_permission(.rollback).sql`；`node scripts/apply-workspace-purchase-leavers-dev.cjs`（加 `--rollback` 還原）。
 - 程式先部署也安全：權限碼不存在時沒有人看得到分頁。
 - 測試：`tests/unit/PL01/purchase-leavers.test.ts`、`tests/e2e/PL01.purchase-leavers.e2e.spec.ts`（年份 2099、員編 FKF5 9901～9903）。
+
+## 174：員購親屬卡歸戶、關係戶分類、安全匯入（2026-12-23 寫好，DEV 已套用；2026-12-23 使用者同意後已套用正式區，verify 4 欄全 true）
+- 只新增兩支函式，不改資料、資料表與舊函式：`employee_purchase_month_groups(text)`（查詢當下依卡號分成本人／親屬／親屬（找不到員工）／關係戶；登入者可呼叫，函式內檢查員購查看或匯入權限）、`employee_purchase_replace_month(jsonb, jsonb)`（同一交易換掉整月並核對筆數與金額，不符就整筆取消；只有 service_role 能呼叫）。
+- **要先套用補丁再部署程式**（新版頁面與匯入都會呼叫這兩支函式）。還原時相反：先退程式再跑 rollback。
+- 卡號規則：親屬卡＝員編數字前插入 `FP`（`FKFP1178`→`FK1178`），關係戶＝`FKRS`＋數字；與 `lib/purchase-card.ts` 相同，要一起改（`tests/unit/PL02` 會檢查）。
+- 檔案：`174_purchase_family_cards_and_safe_import.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`（4 欄全 true）；DEV 遷移 `supabase/workspace-dev/20261223110000_purchase_family_cards_and_safe_import(.rollback).sql`；`node scripts/apply-workspace-purchase-family-cards-dev.cjs`（加 `--rollback` 還原）。
+- 測試：`tests/unit/PL02/purchase-month.test.ts`、`tests/e2e/PL02.purchase-family-import.e2e.spec.ts`。

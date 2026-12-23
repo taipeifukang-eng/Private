@@ -40,7 +40,19 @@ describe('離職前員購：比對', () => {
   });
   it('加總分三類，待確認不混進金額；退貨負數照扣', () => {
     const t = summarizeStint(one(), [sale('2026-11-01', 100), sale('2026-11-02', -30), sale('2026-11-20', 50), sale('2026-11-03', 999, { member_code: 'X', match_status: 'employee_name' })], '3');
-    expect(t).toEqual({ before_count: 2, before_amount: 70, after_count: 1, after_amount: 50, pending_count: 1, pending_amount: 999 });
+    expect(t).toMatchObject({ before_count: 2, before_amount: 70, after_count: 1, after_amount: 50, pending_count: 1, pending_amount: 999, family_before_count: 0, family_after_count: 0 });
+  });
+  it('毛利分類加總；明細商品與各月也有毛利', () => {
+    const list = [sale('2026-11-01', 100, { gross_profit: 30 }), sale('2026-11-02', -20, { gross_profit: '-5' }), sale('2026-11-20', 50, { gross_profit: 8 })];
+    expect(summarizeStint(one(), list, '3')).toMatchObject({ before_profit: 25, after_profit: 8 });
+    const d = detailStint(one(), list.map((x) => ({ ...x, product_code: 'P', product_name: '品', quantity: 1, store_label: '0009' })), '3');
+    expect(d.items.map((i) => [i.bucket, i.profit, i.amount])).toEqual([['before', 25, 80], ['after', 8, 50]]);
+    expect(d.months[0]).toMatchObject({ before_profit: 25, after_profit: 8 });
+  });
+  it('親屬卡：另外列離職前後，不計入本人；別人的親屬卡與關係戶卡不列', () => {
+    const card = (member_code: string, o: Partial<LeaverSale> = {}) => ({ employee_code: null, employee_name: null, member_code, member_name: '(親)王小明', match_status: 'unmatched', ...o });
+    const t = summarizeStint(one(), [sale('2026-11-15', 100), sale('2026-11-15', 40, card('fkfp1', { gross_profit: 9 })), sale('2026-11-16', 60, card('FKFP1')), sale('2026-11-10', 7, card('FKFP2')), sale('2026-11-10', 7, card('FKRS1', { member_name: '王小明' }))], '3');
+    expect(t).toMatchObject({ before_amount: 100, after_count: 0, pending_count: 0, family_before_count: 1, family_before_amount: 40, family_before_profit: 9, family_after_count: 1, family_after_amount: 60 });
   });
   it('明細：各月金額與商品合計和主表一致', () => {
     const list = [sale('2026-10-01', 100), sale('2026-11-02', 40), sale('2026-11-20', 50)].map((x) => ({ ...x, product_code: 'P', product_name: '品', quantity: 1, store_label: '0009' }));

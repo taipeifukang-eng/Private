@@ -3,6 +3,8 @@ import { apiForUser, setupM5Users, type M5User } from '../support/m5-fixtures';
 import { createAdminLevelRole, createAuthUser, createPlainRole, deleteAdminLevelRole, profileRole, userRoleRows } from '../support/m5-org-fixtures';
 import { applyProjectViewport, noPageOverflow } from '../support/w04-ui';
 import { openFromMenu } from '../support/m3-fixtures';
+import { loginAs } from '../support/auth';
+import { adminDb } from '../support/w05-fixtures';
 
 // P06 e2e（M5 Q13、Q14）：把人改成管理員、或加進管理員等級角色之前，畫面先跳出醒目確認；取消就不會寫入。
 // 重置密碼按鈕只有舊式身分為管理員的人看得到。桌機 1440 與手機 390 各跑一次。
@@ -147,5 +149,53 @@ test('Q13 角色管理：加進一般角色直接成功；加進管理員等級�
     expect(errors, errors.join('\n')).toEqual([]);
   } finally {
     await ctx.close();
+  }
+});
+
+test('角色權限：角色帶有已停用的權限時，儲存不會被誤判成「已被其他管理者更新」；真的被別人改過才擋', async ({ browser }, testInfo) => {
+  test.setTimeout(240_000);
+  const db = adminDb();
+  const code = 'zt.p06inactive.view', tag = testInfo.project.name.replace(/\W/g, '');
+  const role = await createPlainRole(`p06perm${tag}`);
+  const ctx = await loginAs(browser, 'admin');
+  try {
+    await db.from('permissions').delete().eq('code', code);
+    const added = await db.from('permissions').insert({ module: 'zt', feature: 'p06inactive', code, action: 'view', description: '自動測試：已停用權限', is_active: false }).select('id').single();
+    expect(added.error).toBeNull();
+    expect((await db.from('role_permissions').insert({ role_id: role.id, permission_id: added.data!.id, is_allowed: true })).error).toBeNull();
+    const granted = async () => ((await db.from('role_permissions').select('permissions(code)').eq('role_id', role.id)).data as any[]).map((r) => r.permissions.code);
+
+    const page = await ctx.newPage();
+    await applyProjectViewport(page, testInfo);
+    await openFromMenu(page, '角色權限管理');
+    await page.getByLabel('搜尋角色').fill(role.code);
+    await page.locator('tbody tr', { hasText: role.code }).getByRole('button').first().click();
+    const dialog = page.getByRole('dialog').first();
+    await dialog.getByRole('button', { name: '權限設定' }).click();
+    const save = async (search: string) => {
+      await dialog.getByLabel('搜尋權限').fill(search);
+      const box = dialog.locator('input[data-permission-id]').first();
+      await box.evaluate((el) => { const d = el.closest('details'); if (d) d.open = true; });
+      await box.click();
+      await dialog.getByRole('button', { name: '檢視變更並儲存' }).click();
+      await page.getByRole('button', { name: '確認儲存權限' }).click();
+    };
+    // 連續存兩次都要成功
+    await save('employee_purchase.view');
+    await expect.poll(granted, { timeout: 30_000 }).toContain('employee_purchase.view');
+    await expect(page.getByText('已被其他管理者更新')).toHaveCount(0);
+    await save('employee_purchase.import');
+    await expect.poll(granted, { timeout: 30_000 }).toContain('employee_purchase.import');
+    // 真的有人在別處改過：仍要擋下
+    const other = await db.from('permissions').select('id').eq('code', 'employee_purchase.leavers').single();
+    expect((await db.from('role_permissions').insert({ role_id: role.id, permission_id: other.data!.id, is_allowed: true })).error).toBeNull();
+    await save('employee_purchase.import');
+    await expect(page.getByText('已被其他管理者更新')).toBeVisible({ timeout: 30_000 });
+    expect(await granted()).toContain('employee_purchase.leavers');
+  } finally {
+    await ctx.close();
+    await db.from('role_permissions').delete().eq('role_id', role.id);
+    await db.from('permissions').delete().eq('code', code);
+    await db.from('roles').delete().eq('id', role.id);
   }
 });

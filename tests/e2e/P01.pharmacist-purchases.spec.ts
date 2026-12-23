@@ -88,7 +88,7 @@ test('員工購物主流程：查詢、職稱篩選、月份自動查詢、明�
       await p.getByLabel('搜尋員工或門市').fill('');
       await p.getByRole('button', { name: /^消費總額/ }).click();
       await expect(p.locator('th[aria-sort="descending"]')).toContainText('消費總額');
-      const amounts = await p.locator('.module-table tbody tr td:nth-child(6)').allTextContents();
+      const amounts = await p.locator('.module-table tbody tr td:nth-child(8)').allTextContents();
       const nums = amounts.map((t) => Number(t.replace(/,/g, '')));
       expect(nums).toEqual([...nums].sort((a, b) => b - a));
       await p.getByRole('button', { name: /^消費總額/ }).click();
@@ -113,7 +113,13 @@ test('員工購物主流程：查詢、職稱篩選、月份自動查詢、明�
       await imp.locator('input[type=file]').setInputFiles(xlsxFile(posBuffer(pos.rows.slice(0, 2).concat(pos.rows.slice(4)), pos.extra), 'p01-e2e.xlsx'));
       await imp.getByLabel(/我確認以此檔案覆蓋/).check();
       await submit.click();
-      await expect(p.getByRole('status').filter({ hasText: '匯入完成' })).toContainText(`歸屬月份 ${month}，2 筆，已比對 2 筆，未比對 0 筆，跳過 1 筆，總金額 200`, { timeout: 60_000 });
+      // 有列無法匯入：先列出筆數、金額與原因，確認後才寫入
+      const skippedBox = imp.getByTestId('import-skipped');
+      await expect(skippedBox).toContainText('有 1 列無法匯入，金額共 10', { timeout: 60_000 });
+      await expect(skippedBox).toContainText('找不到門市代號「ZZ999」');
+      await expect(p.locator('.totals')).toContainText('450');
+      await skippedBox.getByRole('button', { name: '仍要匯入其餘 2 列' }).click();
+      await expect(p.getByRole('status').filter({ hasText: '匯入完成' })).toContainText(`歸屬月份 ${month}，2 筆，已比對 2 筆，親屬 0 筆，關係戶 0 筆，未比對 0 筆，跳過 1 筆，總金額 200`, { timeout: 60_000 });
       await expect(p.getByText('匯入警告（1）')).toBeVisible();
       await p.getByText('匯入警告（1）').click();
       await expect(p.getByText(/找不到門市代號「ZZ999」/)).toBeVisible();
