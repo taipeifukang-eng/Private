@@ -843,7 +843,7 @@
 - **170**（資料表與函式）：`170_supervisor_pnl_tables.sql`／`.rollback.sql`／`.verify.sql`／`.precheck.readonly.sql`；DEV 對應 `supabase/workspace-dev/20261219110000_supervisor_pnl_tables.sql`（本文逐字相同；檔頭註解有各函式的參數格式）。新增 6 張表（`supervisor_pnl_years`、`_template`、`_store_months`、`_uploads`、`_locks`、`_store_aliases`；RLS 開、無 policy、只授權 `service_role`）、7 支寫入函式（`workspace_supervisor_pnl_import_hq`／`import_sup`／`save`／`template`／`lock`／`unlock`／`alias`；SECURITY DEFINER、只授權 `service_role`、樂觀鎖 `row_version`、例外 `WORKSPACE_LOCKED`／`WORKSPACE_CONFLICT`／`WORKSPACE_INVALID`、集合式寫入）與 2 支內部輔助函式（`_open_year`、`_sig`）、別名種子「千鎂→芊美」（以 `stores.short_name` 為「芊美」或「芊美店」查，查不到不插）。
 - 檔案與測試：`node scripts/apply-workspace-supervisor-pnl-dev.cjs`（加 `--rollback` 還原；套用後自動跑兩支 verify）；`tests/integration/SP01.supervisor-pnl-db.spec.ts`（`tests/support/sp-fixtures.ts`，年度用保留年份 2099、門市用 ZT01～ZT03）；`tests/unit/SP01/supervisor-pnl-sql-static.test.ts`。正式區套用前跑兩支 precheck，套用後跑兩支 verify（全部應為 true、`holder_roles` 應為 0）。
 
-## 173：離職前員購權限碼（2026-12-23 寫好，DEV 已套用；**正式區未套用，套用要使用者逐次同意**）
+## 173：離職前員購權限碼（2026-12-23 寫好，DEV 已套用；**2026-12-23 經使用者同意已套用正式區**，verify：啟用、holder_roles=0）
 - 新增 `employee_purchase.leavers`（員工購物「離職前員購」分頁：查看、明細、匯出），**不授權任何角色，管理員不自動通過**，套用後由使用者在權限設定勾選；使用者另需有 `employee_purchase.view` 或 `.import` 才進得了員工購物頁。只新增權限碼，不改資料表與函式。
 - 檔案：`173_purchase_leavers_permission.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`；DEV 遷移 `supabase/workspace-dev/20261223100000_purchase_leavers_permission(.rollback).sql`；`node scripts/apply-workspace-purchase-leavers-dev.cjs`（加 `--rollback` 還原）。
 - 程式先部署也安全：權限碼不存在時沒有人看得到分頁。
