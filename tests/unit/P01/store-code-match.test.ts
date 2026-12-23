@@ -17,6 +17,13 @@ describe('員工購物匯入：門市代號忽略後面的英文', () => {
     for (const code of ['0099B', 'ZZ999', 'ZT1', '', null]) expect(match(code)).toEqual({ storeId: null, candidates: [] });
   });
 
+  it('橫線＋英文也忽略：0000-D 算總部 0000；橫線後不是純英文就不猜', () => {
+    const m = createStoreCodeMatcher([store('0000'), store('0009')]);
+    for (const code of ['0000-D', '0000-d', '0000 - D', '0000D']) expect(m(code)).toEqual({ storeId: 'id-0000' });
+    expect(m('0009-B')).toEqual({ storeId: 'id-0009' });
+    for (const code of ['0000-', '0000-1', '0009-10', '0000-D1']) expect(m(code)).toEqual({ storeId: null, candidates: [] });
+  });
+
   it('同數字有多間：完全相符優先，其次唯一營業中的門市，仍分不出來就不猜', () => {
     const m = createStoreCodeMatcher([store('0030A'), store('0030B'), store('0031A', false), store('0031B')]);
     expect(m('0030A')).toEqual({ storeId: 'id-0030A' });

@@ -1,4 +1,4 @@
-// 匯入檔的門市代號比對：先完全相符，再忽略數字後面的英文（POS 的 0009B 與系統的 0009 視為同一間）。
+// 匯入檔的門市代號比對：先完全相符，再忽略數字後面的英文，中間有橫線也算（POS 的 0009B 與系統的 0009、0000-D 與總部 0000 視為同一間）。
 
 export interface StoreCodeRow {
   id: string;
@@ -10,9 +10,9 @@ export type StoreCodeMatch = { storeId: string } | { storeId: null; candidates: 
 
 const normalize = (value: unknown) => String(value ?? '').trim().toUpperCase().replace(/\s+/g, '');
 
-/** 0009B、0009、9、9.0 → "9"；不是「數字＋英文」的代號回傳 null，只能完全相符。 */
+/** 0009B、0009-B、0009、9、9.0 → "9"；不是「數字＋英文」的代號回傳 null，只能完全相符。 */
 function numericKey(code: string): string | null {
-  const match = code.match(/^(\d+)(?:\.0+)?[A-Z]*$/);
+  const match = code.match(/^(\d+)(?:\.0+)?(?:-?[A-Z]+)?$/);
   return match ? String(Number(match[1])) : null;
 }
 
