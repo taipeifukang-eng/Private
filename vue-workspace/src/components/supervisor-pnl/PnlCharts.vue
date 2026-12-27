@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 圖表分頁：營業額、毛利、淨利三張圓餅（全區＝每片一個督導區；選督導＝每片一家門市）＋數字表＋下載 PNG。
+// 圖表分頁：合計三張（營業額、毛利、淨利）＋營收與健保分開的四張圓餅（全區＝每片一個督導區；選督導＝每片一家門市）＋數字表＋下載 PNG。
 // 已鎖定：用鎖定當時的快照（之後督導換區、改名都不影響）。未鎖定：只有管理權限者看得到預覽。
 import { computed, ref, watch } from "vue";
 import PnlSeg from "./PnlSeg.vue";
@@ -11,7 +11,7 @@ import {
   chartFileName,
   chartScopes,
   chartSvg,
-  CHART_METRICS,
+  CHART_GROUPS,
   fmtFull,
   fmtShare,
   fmtShort,
@@ -87,17 +87,21 @@ function setPer(v: string) {
 }
 
 const chart = computed(() => (snap.value ? buildChart(snap.value, isAll.value ? null : scope.value, periodMonths(per.value, pick.value)) : null));
-const pies = computed(() =>
+const groups = computed(() =>
   chart.value
-    ? CHART_METRICS.map((m) => {
-        const pie = pieOf(chart.value!, m.key);
-        return { ...m, pie, arcs: layoutPie(pie) };
-      })
+    ? CHART_GROUPS.map((g) => ({
+        ...g,
+        pies: g.metrics.map((m) => {
+          const pie = pieOf(chart.value!, m.key);
+          return { ...m, pie, arcs: layoutPie(pie) };
+        }),
+      }))
     : [],
 );
+const pies = computed(() => groups.value.flatMap((g) => g.pies));
 const unit = computed(() => (isAll.value ? "督導區" : "門市"));
 
-/* ---------------- 滑過提示：三張圖同一個督導區／門市一起突顯 ---------------- */
+/* ---------------- 滑過提示：每張圖同一個督導區／門市一起突顯 ---------------- */
 const hover = ref<string | null>(null);
 const tip = ref<{ x: number; y: number; arc: PieArc; title: string } | null>(null);
 function move(e: PointerEvent, arc: PieArc, title: string) {
@@ -157,7 +161,7 @@ async function download() {
   <div class="pnl-charts">
     <div v-if="!allowed" class="empty">
       <p>{{ data.year }} 年度尚未鎖定。</p>
-      <p class="muted">鎖定整年（定案）後，這裡會顯示各督導區的營業額、毛利、淨利圓餅圖。</p>
+      <p class="muted">鎖定整年（定案）後，這裡會顯示各督導區的營業額、毛利、淨利，以及營收與健保分開的圓餅圖。</p>
     </div>
     <template v-else>
       <div v-if="error" class="notice error" role="alert">{{ error }} <button v-if="!snap" type="button" @click="refresh">重試</button></div>
@@ -187,39 +191,42 @@ async function download() {
         <h2>{{ scopeName }}・{{ plabel }}<span class="muted">每一片是一{{ isAll ? "個督導區，點一下看該區各門市" : "家門市" }}</span></h2>
         <p v-if="!chart.items.length" class="empty muted">這個期間沒有數字。</p>
         <template v-else>
-          <div class="pies">
-            <figure v-for="p in pies" :key="p.key" :data-metric="p.key">
-              <figcaption>
-                <b>{{ p.title }}　<span :class="{ neg: p.pie.total < 0 }">{{ fmtShort(p.pie.total) }}</span></b>
-                <span class="muted">{{ p.source }}</span>
-              </figcaption>
-              <svg v-if="p.arcs.length" :viewBox="`0 0 ${PIE_W} ${PIE_H}`" role="img" :aria-label="`${p.title}圓餅圖，數字見下方表格`">
-                <g
-                  v-for="a in p.arcs"
-                  :key="a.key"
-                  :class="{ dim: hover !== null && hover !== a.key, link: isAll }"
-                  @pointermove="move($event, a, p.title)"
-                  @pointerleave="leave"
-                  @click="open(a.key)"
-                >
-                  <path :d="a.path" class="slice" :style="{ fill: `var(--pie-${a.color})` }" />
-                  <template v-if="a.label">
-                    <polyline :points="a.label.line" class="lead" />
-                    <text :x="a.label.x" :y="a.label.y - 2" :text-anchor="a.label.anchor" class="nm">{{ a.label.name }}</text>
-                    <text :x="a.label.x" :y="a.label.y + 14" :text-anchor="a.label.anchor" class="am">{{ a.label.share }}・{{ a.label.amount }}</text>
-                  </template>
-                </g>
-              </svg>
-              <p v-else class="empty muted">{{ p.pie.losses.length ? "本期全部虧損，沒有圓餅可畫" : "本期沒有數字" }}</p>
-              <div v-if="p.pie.losses.length" class="loss">
-                <p><b>虧損 {{ p.pie.losses.length }} {{ isAll ? "個督導區" : "家門市" }}</b><span class="muted">未畫入圓餅；百分比為占獲利合計</span></p>
-                <ul>
-                  <li v-for="l in p.pie.losses" :key="l.item.key"><span>{{ l.item.name }}</span><span>{{ fmtFull(l.value) }}</span></li>
-                </ul>
-                <p class="muted">獲利合計 {{ fmtFull(p.pie.positive) }}，虧損合計 {{ fmtFull(p.pie.lossTotal) }}</p>
-              </div>
-            </figure>
-          </div>
+          <section v-for="g in groups" :key="g.id" class="grp">
+            <h3>{{ g.title }}</h3>
+            <div class="pies" :class="g.id">
+              <figure v-for="p in g.pies" :key="p.key" :data-metric="p.key">
+                <figcaption>
+                  <b>{{ p.title }}　<span :class="{ neg: p.pie.total < 0 }">{{ fmtShort(p.pie.total) }}</span></b>
+                  <span class="muted">{{ p.source }}</span>
+                </figcaption>
+                <svg v-if="p.arcs.length" :viewBox="`0 0 ${PIE_W} ${PIE_H}`" role="img" :aria-label="`${p.title}圓餅圖，數字見下方表格`">
+                  <g
+                    v-for="a in p.arcs"
+                    :key="a.key"
+                    :class="{ dim: hover !== null && hover !== a.key, link: isAll }"
+                    @pointermove="move($event, a, p.title)"
+                    @pointerleave="leave"
+                    @click="open(a.key)"
+                  >
+                    <path :d="a.path" class="slice" :style="{ fill: `var(--pie-${a.color})` }" />
+                    <template v-if="a.label">
+                      <polyline :points="a.label.line" class="lead" />
+                      <text :x="a.label.x" :y="a.label.y - 2" :text-anchor="a.label.anchor" class="nm">{{ a.label.name }}</text>
+                      <text :x="a.label.x" :y="a.label.y + 14" :text-anchor="a.label.anchor" class="am">{{ a.label.share }}・{{ a.label.amount }}</text>
+                    </template>
+                  </g>
+                </svg>
+                <p v-else class="empty muted">{{ p.pie.losses.length ? "本期全部虧損，沒有圓餅可畫" : "本期沒有數字" }}</p>
+                <div v-if="p.pie.losses.length" class="loss">
+                  <p><b>虧損 {{ p.pie.losses.length }} {{ isAll ? "個督導區" : "家門市" }}</b><span class="muted">未畫入圓餅；百分比為占獲利合計</span></p>
+                  <ul>
+                    <li v-for="l in p.pie.losses" :key="l.item.key"><span>{{ l.item.name }}</span><span>{{ fmtFull(l.value) }}</span></li>
+                  </ul>
+                  <p class="muted">獲利合計 {{ fmtFull(p.pie.positive) }}，虧損合計 {{ fmtFull(p.pie.lossTotal) }}</p>
+                </div>
+              </figure>
+            </div>
+          </section>
 
           <div class="tbl">
             <table>
@@ -336,6 +343,33 @@ h2 .muted {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
   gap: 16px;
+}
+/* 容器查詢放在這層，不能放 .pnl-charts：會讓 position: fixed 的提示框改以它定位 */
+.grp {
+  container-type: inline-size;
+}
+.grp + .grp {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+h3 {
+  font-size: 15px;
+  margin: 0 0 8px;
+}
+/* 四張只排 4 或 2 或 1 欄，不會剩一張落單 */
+.pies.split {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@container (max-width: 1560px) {
+  .pies.split {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 760px) {
+  .pies.split {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 figure {
   margin: 0;

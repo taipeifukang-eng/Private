@@ -1,16 +1,39 @@
 // 各督導損益表「圖表」分頁的純邏輯（不含 Vue、不碰網路，Vitest 直接測）：
-// 快照 → 督導區／門市三項數字（營業收入合計、營業毛利合計、營業淨利，皆含健保）→ 圓餅切片與標籤位置 → 下載用的 SVG。
+// 快照 → 督導區／門市七項數字（含健保的合計三項＋拆成門市營收與健保的四項）→ 圓餅切片與標籤位置 → 下載用的 SVG。
 // 未鎖定的預覽也先用 buildLockSnapshot 組成同樣的快照再進來，所以預覽與鎖定後的圖用同一套數字。
 import type { LockSnapshot } from "../../../lib/workspace/supervisor-pnl/calc";
 import { ALL_MONTHS } from "../../../lib/workspace/supervisor-pnl/calc";
 import { UNASSIGNED_LABEL } from "./supervisor-pnl-view";
 
-export type ChartMetric = "opRevenue" | "opGp" | "net";
-export const CHART_METRICS: Array<{ key: ChartMetric; title: string; source: string }> = [
-  { key: "opRevenue", title: "營業額", source: "營業收入合計（含健保）" },
-  { key: "opGp", title: "毛利", source: "營業毛利合計（含健保）" },
-  { key: "net", title: "淨利", source: "營業淨利（稅前）" },
+export type ChartMetric = "opRevenue" | "opGp" | "net" | "revenue" | "gp" | "nhPoints" | "nhGp";
+export interface MetricDef {
+  key: ChartMetric;
+  title: string;
+  source: string;
+}
+/** 第一排是合計，第二排把營業額與毛利拆成門市營收、健保兩塊（營收＋健保＝合計）。 */
+export const CHART_GROUPS: Array<{ id: "total" | "split"; title: string; metrics: MetricDef[] }> = [
+  {
+    id: "total",
+    title: "合計（含健保）",
+    metrics: [
+      { key: "opRevenue", title: "營業額", source: "營業收入合計（含健保）" },
+      { key: "opGp", title: "毛利", source: "營業毛利合計（含健保）" },
+      { key: "net", title: "淨利", source: "營業淨利（稅前）" },
+    ],
+  },
+  {
+    id: "split",
+    title: "營收與健保分開看",
+    metrics: [
+      { key: "revenue", title: "營收營業額", source: "門市營收（不含健保）" },
+      { key: "gp", title: "營收毛利額", source: "門市營收毛利（不含健保）" },
+      { key: "nhPoints", title: "健保營業額", source: "健保處方點值" },
+      { key: "nhGp", title: "健保毛利額", source: "健保毛利（一般×70＋慢×120）" },
+    ],
+  },
 ];
+export const CHART_METRICS: MetricDef[] = CHART_GROUPS.flatMap((g) => g.metrics);
 
 /** 分類色：固定順序不循環，第 9 個起用灰階（圖上有直接標名稱，不只靠顏色）。 */
 export const PIE_LIGHT = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647", "#8a8f94", "#5f656b"];
@@ -34,7 +57,7 @@ export interface ChartData {
 
 type SnapStore = LockSnapshot["stores"][number];
 const supKey = (s: SnapStore) => s.supervisor_name?.trim() || "";
-const zero = (): Values => ({ opRevenue: 0, opGp: 0, net: 0 });
+const zero = (): Values => ({ opRevenue: 0, opGp: 0, net: 0, revenue: 0, gp: 0, nhPoints: 0, nhGp: 0 });
 function sumStores(stores: SnapStore[], months: number[]): Values {
   const out = zero();
   for (const s of stores)
@@ -77,7 +100,7 @@ export function buildChart(snap: LockSnapshot, scope: string | null, months: num
       color: colorSlot(i),
       values: sumStores(g.stores, months),
     }))
-    // 該期間還沒開幕（三項都是 0）的不列
+    // 該期間還沒開幕（各項都是 0）的不列
     .filter((it) => CHART_METRICS.some(({ key }) => it.values[key] !== 0));
   const totals = zero();
   for (const it of items) for (const { key } of CHART_METRICS) totals[key] += it.values[key];
@@ -207,12 +230,11 @@ export function layoutPie(pie: PieData): PieArc[] {
   return arcs.map((a) => a.arc);
 }
 
-/* ---------------- 下載用 SVG（淺色，1600 寬） ---------------- */
+/* ---------------- 下載用 SVG（淺色，2000 寬：第二排四張圓餅各需 480） ---------------- */
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 export function chartSvg(args: { title: string; subtitle: string; itemHeader: string; chart: ChartData }): { svg: string; width: number; height: number } {
-  const W = 1600;
+  const W = 2000;
   const PAD = 40;
-  const colW = (W - PAD * 2) / 3;
   const INK = "#272c27";
   const MUTED = "#687066";
   const RED = "#a3372d";
@@ -223,37 +245,43 @@ export function chartSvg(args: { title: string; subtitle: string; itemHeader: st
   text(PAD, 94, args.subtitle, { fill: MUTED });
 
   const pies = CHART_METRICS.map((m) => ({ m, pie: pieOf(args.chart, m.key) }));
-  let bottom = 0;
-  pies.forEach(({ m, pie }, i) => {
-    const mid = PAD + colW * (i + 0.5);
-    text(mid, 140, `${m.title}　${fmtShort(pie.total)}`, { size: 22, weight: 700, anchor: "middle" });
-    text(mid, 164, m.source, { size: 14, fill: MUTED, anchor: "middle" });
-    out.push(`<g transform="translate(${r1(mid - PIE_W / 2)} 172)">`);
-    for (const a of layoutPie(pie)) {
-      out.push(`<path d="${a.path}" fill="${PIE_LIGHT[a.color]}" stroke="#fff" stroke-width="2"/>`);
-      if (!a.label) continue;
-      out.push(`<polyline points="${a.label.line}" fill="none" stroke="#b5bbb0"/>`);
-      text(a.label.x, a.label.y - 2, a.label.name, { size: 14, weight: 600, anchor: a.label.anchor });
-      text(a.label.x, a.label.y + 14, `${a.label.share}・${a.label.amount}`, { size: 13, fill: MUTED, anchor: a.label.anchor });
-    }
-    if (!pie.slices.length) text(PIE_W / 2, PIE_H / 2, pie.losses.length ? "本期全部虧損，沒有圓餅可畫" : "本期沒有數字", { fill: MUTED, anchor: "middle" });
-    out.push("</g>");
-    let y = 172 + PIE_H + 24;
-    if (pie.losses.length) {
-      const x0 = mid - 170;
-      const x1 = mid + 170;
-      text(x0, y, `虧損 ${pie.losses.length} 個（未畫入圓餅，百分比為占獲利合計）`, { size: 14, weight: 700, fill: RED });
-      for (const l of pie.losses) {
-        y += 24;
-        text(x0, y, l.item.name, { size: 15, fill: RED });
-        text(x1, y, fmtFull(l.value), { size: 15, fill: RED, anchor: "end" });
+  let bottom = 94;
+  for (const g of CHART_GROUPS) {
+    const top = bottom + 46;
+    text(PAD, top, g.title, { size: 20, weight: 700 });
+    const colW = (W - PAD * 2) / g.metrics.length;
+    pies.filter(({ m }) => g.metrics.includes(m)).forEach(({ m, pie }, i) => {
+      const mid = PAD + colW * (i + 0.5);
+      text(mid, top + 34, `${m.title}　${fmtShort(pie.total)}`, { size: 22, weight: 700, anchor: "middle" });
+      text(mid, top + 58, m.source, { size: 14, fill: MUTED, anchor: "middle" });
+      out.push(`<g transform="translate(${r1(mid - PIE_W / 2)} ${top + 66})">`);
+      for (const a of layoutPie(pie)) {
+        out.push(`<path d="${a.path}" fill="${PIE_LIGHT[a.color]}" stroke="#fff" stroke-width="2"/>`);
+        if (!a.label) continue;
+        out.push(`<polyline points="${a.label.line}" fill="none" stroke="#b5bbb0"/>`);
+        text(a.label.x, a.label.y - 2, a.label.name, { size: 14, weight: 600, anchor: a.label.anchor });
+        text(a.label.x, a.label.y + 14, `${a.label.share}・${a.label.amount}`, { size: 13, fill: MUTED, anchor: a.label.anchor });
       }
-    }
-    bottom = Math.max(bottom, y);
-  });
+      if (!pie.slices.length) text(PIE_W / 2, PIE_H / 2, pie.losses.length ? "本期全部虧損，沒有圓餅可畫" : "本期沒有數字", { fill: MUTED, anchor: "middle" });
+      out.push("</g>");
+      let y = top + 66 + PIE_H + 24;
+      if (pie.losses.length) {
+        const x0 = mid - 170;
+        const x1 = mid + 170;
+        text(x0, y, `虧損 ${pie.losses.length} 個（未畫入圓餅，百分比為占獲利合計）`, { size: 14, weight: 700, fill: RED });
+        for (const l of pie.losses) {
+          y += 24;
+          text(x0, y, l.item.name, { size: 15, fill: RED });
+          text(x1, y, fmtFull(l.value), { size: 15, fill: RED, anchor: "end" });
+        }
+      }
+      bottom = Math.max(bottom, y);
+    });
+  }
 
-  // 數字表：名稱＋三組（金額、占比）
-  const cols = [560, 690, 930, 1060, 1390, W - PAD - 10];
+  // 數字表：名稱＋每張圖一組（金額、占比）
+  const setW = (W - PAD - 10 - 280) / pies.length;
+  const cols = pies.flatMap((_, i) => [280 + setW * (i + 1) - 78, 280 + setW * (i + 1)]);
   let y = bottom + 50;
   const rule = (yy: number, c = "#dce0d6") => out.push(`<line x1="${PAD}" x2="${W - PAD}" y1="${yy}" y2="${yy}" stroke="${c}"/>`);
   text(PAD + 10, y, args.itemHeader, { weight: 700 });
