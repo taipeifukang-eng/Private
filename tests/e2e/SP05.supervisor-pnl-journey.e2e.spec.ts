@@ -322,6 +322,26 @@ test.describe('SP05 各督導損益表（多角色劇本）', () => {
       expect(digits(await cmpCell(page, '水電費用', c2, 'sup').innerText())).toBe(99_000); // 例外不被覆蓋
       await expect(cmpCell(page, '水電費用', c2, 'sup')).toContainText('例外');
 
+      // ---- 圖表：未鎖定只有管理者看得到預覽 ----
+      await tab(page, '圖表').click();
+      await expect(page.locator('.pnl-charts .preview')).toContainText('尚未鎖定');
+      await expect(page.locator('.pies figure')).toHaveCount(3);
+      // 測試門市淨利全為負：淨利不畫圓餅，改列虧損清單
+      await expect(page.locator('.pies figure[data-metric="net"] svg')).toHaveCount(0);
+      await expect(page.locator('.pies figure[data-metric="net"] .loss li').first()).toContainText('-');
+      await expect(page.locator('.pies figure[data-metric="opRevenue"] svg .am').first()).toHaveText(/億|萬/);
+      const previewTotals = await page.locator('.pnl-charts tfoot').innerText();
+      expect(await noPageOverflow(page), '圖表頁不應讓整頁橫向溢出').toBe(true);
+      await shot(page, testInfo, 'C02-圖表預覽', true);
+      // 檢視角色在鎖定前看不到
+      const early = await pageForUser(browser, await vw.storageState(), testInfo);
+      await openPnl(early.page);
+      await tab(early.page, '圖表').click();
+      await expect(early.page.getByText(`${SPJ_YEAR} 年度尚未鎖定。`)).toBeVisible();
+      await expect(early.page.locator('.pies')).toHaveCount(0);
+      await early.ctx.close();
+      await tab(page, '損益表').click();
+
       // ---- 鎖定 ----
       await page.getByRole('button', { name: '鎖定整年' }).click();
       const lockDlg = page.getByRole('dialog', { name: '鎖定整年' });
@@ -339,6 +359,24 @@ test.describe('SP05 各督導損益表（多角色劇本）', () => {
       await tab(page, '統一費用範本').click();
       await expect(page.getByRole('button', { name: /^儲存並套用到所有門市/ })).toHaveCount(0);
       await shot(page, testInfo, 'D02-已鎖定');
+      // 圖表：改讀鎖定快照，數字與鎖定前預覽相同；檢視角色也看得到
+      const late = await pageForUser(browser, await vw.storageState(), testInfo);
+      const lateErrors = collect(late.page);
+      await openPnl(late.page);
+      for (const p of [page, late.page]) {
+        await tab(p, '圖表').click();
+        await expect(p.locator('.pies figure')).toHaveCount(3);
+        await expect(p.locator('.pnl-charts .preview')).toHaveCount(0);
+        expect(await p.locator('.pnl-charts tfoot').innerText()).toBe(previewTotals);
+      }
+      const firstSup = late.page.locator('.pnl-charts tbody .lnk').first();
+      await firstSup.click();
+      await expect(late.page.locator('.pnl-charts h2')).toContainText('每一片是一家門市');
+      const [png] = await Promise.all([late.page.waitForEvent('download'), late.page.getByRole('button', { name: '下載圖片' }).click()]);
+      expect(png.suggestedFilename()).toMatch(/^督導圓餅圖_2099_.+_全年\.png$/);
+      expect(fs.readFileSync(await png.path()).subarray(1, 4).toString()).toBe('PNG');
+      expect(lateErrors).toEqual([]);
+      await late.ctx.close();
       // API 寫入被擋（409）
       body = await load();
       expect(body.locked).toBe(true);

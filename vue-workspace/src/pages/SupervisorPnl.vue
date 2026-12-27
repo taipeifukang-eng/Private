@@ -4,6 +4,7 @@
 // 計算全在 lib/workspace/supervisor-pnl/（與 API、Vitest 共用）；本頁的前端純邏輯在 lib/supervisor-pnl-view.ts。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Modal from "../components/Modal.vue";
+import PnlCharts from "../components/supervisor-pnl/PnlCharts.vue";
 import PnlEditDialog from "../components/supervisor-pnl/PnlEditDialog.vue";
 import PnlHistory from "../components/supervisor-pnl/PnlHistory.vue";
 import PnlImport from "../components/supervisor-pnl/PnlImport.vue";
@@ -61,7 +62,7 @@ const needReload = ref(false);
 const saving = ref(false);
 const latest = useLatest();
 
-const section = ref<"pl" | "import" | "tpl" | "hist">("pl");
+const section = ref<"pl" | "chart" | "import" | "tpl" | "hist">("pl");
 const scope = ref("all");
 const per = ref<PeriodKind>("m");
 const pick = ref(0);
@@ -347,6 +348,7 @@ const hasData = computed(() => shown.value.length > 0);
 
     <div v-if="!focus" class="pnl-tabs" role="tablist">
       <button type="button" role="tab" :class="{ on: section === 'pl' }" :aria-selected="section === 'pl'" @click="section = 'pl'">損益表</button>
+      <button type="button" role="tab" :class="{ on: section === 'chart' }" :aria-selected="section === 'chart'" @click="section = 'chart'">圖表</button>
       <button v-if="canManage" type="button" role="tab" :class="{ on: section === 'import' }" :aria-selected="section === 'import'" @click="section = 'import'">匯入</button>
       <button type="button" role="tab" :class="{ on: section === 'tpl' }" :aria-selected="section === 'tpl'" @click="section = 'tpl'">統一費用範本</button>
       <button type="button" role="tab" :class="{ on: section === 'hist' }" :aria-selected="section === 'hist'" @click="section = 'hist'">上傳與鎖定紀錄</button>
@@ -400,6 +402,7 @@ const hasData = computed(() => shown.value.length > 0);
         </div>
       </template>
 
+      <PnlCharts v-else-if="data && section === 'chart'" :key="data.year" :data="data" :locked-at-text="lockedAtText" />
       <PnlImport
         v-else-if="data && section === 'import' && canManage"
         :key="year"
