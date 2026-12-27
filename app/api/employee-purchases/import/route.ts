@@ -5,6 +5,7 @@ import { createAdminClient, createClient } from '@/lib/supabase/server';
 import { hasPermission } from '@/lib/permissions/check';
 import { createStoreCodeMatcher } from '@/lib/store-code-match';
 import { cardKind, familyBase } from '@/lib/purchase-card';
+import { importFailureReason } from '@/lib/purchase-import-error';
 
 const REQUIRED_HEADERS = [
   '門市代號',
@@ -119,6 +120,9 @@ function buildRowsFromWorksheet(sheet: XLSX.WorkSheet) {
     .filter(({ row }) => Object.values(row).some((value) => value !== null && value !== ''))
     .filter(({ row }) => !isTotalRow(row));
 }
+
+// 整月約 5,000 筆，寫入上限由補丁 175 放寬到 60 秒，網站端也要等得夠久。
+export const maxDuration = 120;
 
 export async function POST(request: NextRequest) {
   try {
@@ -397,7 +401,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: false, error: `無法確認 ${yearMonth} 是否匯入成功，請重新查詢該月份，看最後匯入時間有沒有更新` }, { status: 500 });
       }
       if (!saved) {
-        const reason = String(replaceError.message || '').startsWith('筆數或金額不符') ? replaceError.message : '寫入資料庫時發生錯誤';
+        const reason = importFailureReason(replaceError);
         return NextResponse.json({ success: false, error: `匯入失敗，${yearMonth} 原本的資料沒有變更。原因：${reason}` }, { status: 500 });
       }
     }
