@@ -325,7 +325,7 @@ test.describe('SP05 各督導損益表（多角色劇本）', () => {
       // ---- 圖表：未鎖定只有管理者看得到預覽 ----
       await tab(page, '圖表').click();
       await expect(page.locator('.pnl-charts .preview')).toContainText('尚未鎖定');
-      await expect(page.locator('.pies figure')).toHaveCount(3);
+      await expect(page.locator('.pies figure')).toHaveCount(7);
       // 測試門市淨利全為負：淨利不畫圓餅，改列虧損清單
       await expect(page.locator('.pies figure[data-metric="net"] svg')).toHaveCount(0);
       await expect(page.locator('.pies figure[data-metric="net"] .loss li').first()).toContainText('-');
@@ -365,7 +365,7 @@ test.describe('SP05 各督導損益表（多角色劇本）', () => {
       await openPnl(late.page);
       for (const p of [page, late.page]) {
         await tab(p, '圖表').click();
-        await expect(p.locator('.pies figure')).toHaveCount(3);
+        await expect(p.locator('.pies figure')).toHaveCount(7);
         await expect(p.locator('.pnl-charts .preview')).toHaveCount(0);
         expect(await p.locator('.pnl-charts tfoot').innerText()).toBe(previewTotals);
       }

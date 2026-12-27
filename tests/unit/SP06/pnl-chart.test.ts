@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { LockSnapshot } from '@/lib/workspace/supervisor-pnl/calc';
-import { buildChart, chartFileName, chartScopes, chartSvg, colorSlot, fmtShort, layoutPie, PIE_H, pieOf, shareText } from '@/vue-workspace/src/lib/supervisor-pnl-chart';
+import { buildChart, CHART_GROUPS, chartFileName, chartScopes, chartSvg, colorSlot, fmtShort, layoutPie, PIE_H, pieOf, shareText } from '@/vue-workspace/src/lib/supervisor-pnl-chart';
 
-// 每店每月 [營業收入合計, 營業毛利合計, 營業淨利]
+// 每店每月 [營業收入合計, 營業毛利合計, 營業淨利]；健保固定占營業額 40%、毛利 20%，其餘為門市營收
 const store = (id: string, sup: string | null, months: Record<number, [number, number, number]>): LockSnapshot['stores'][number] => ({
   store_id: id, code: id, short_name: `店${id}`, supervisor_name: sup,
-  months: Object.fromEntries(Object.entries(months).map(([m, [opRevenue, opGp, net]]) => [m, { pick_margin: null, pick_gp: null, final: { opRevenue, opGp, net } }])) as any,
+  months: Object.fromEntries(Object.entries(months).map(([m, [opRevenue, opGp, net]]) => [m, { pick_margin: null, pick_gp: null, final: { opRevenue, opGp, net, revenue: opRevenue * 0.6, gp: opGp * 0.8, nhPoints: opRevenue * 0.4, nhGp: opGp * 0.2 } }])) as any,
 });
 const snap = (stores: LockSnapshot['stores']): LockSnapshot => ({ version: 1, year: 2027, template: {} as any, undecided_count: 0, stores });
 const S = snap([
@@ -18,13 +18,26 @@ const S = snap([
 describe('SP06 督導圓餅圖', () => {
   it('全區依督導加總，未指派另成一組，順序依全年營業額', () => {
     const c = buildChart(S, null, [1, 2]);
-    expect(c.items.map((i) => [i.name, i.storeCount, i.values])).toEqual([
+    expect(c.items.map((i) => [i.name, i.storeCount, { opRevenue: i.values.opRevenue, opGp: i.values.opGp, net: i.values.net }])).toEqual([
       ['乙', 1, { opRevenue: 410, opGp: 95, net: 41 }],
       ['甲', 2, { opRevenue: 300, opGp: 80, net: 5 }],
       ['未指派', 1, { opRevenue: 20, opGp: 6, net: 3 }],
     ]);
-    expect(c.totals).toEqual({ opRevenue: 730, opGp: 181, net: 49 });
+    expect(c.totals).toMatchObject({ opRevenue: 730, opGp: 181, net: 49 });
     expect(chartScopes(S).map((s) => [s.key, s.count])).toEqual([['乙', 1], ['甲', 2], ['', 1]]);
+  });
+  it('營收與健保分開：四項各自加總，且營收＋健保＝合計', () => {
+    expect(CHART_GROUPS.map((g) => g.metrics.map((m) => m.key))).toEqual([['opRevenue', 'opGp', 'net'], ['revenue', 'gp', 'nhPoints', 'nhGp']]);
+    const c = buildChart(S, null, [1, 2]);
+    expect(c.totals.revenue).toBeCloseTo(438);
+    expect(c.totals.nhPoints).toBeCloseTo(292);
+    for (const v of [c.totals, ...c.items.map((i) => i.values)]) {
+      expect(v.revenue + v.nhPoints).toBeCloseTo(v.opRevenue);
+      expect(v.gp + v.nhGp).toBeCloseTo(v.opGp);
+    }
+    expect(pieOf(c, 'nhGp').slices.reduce((t, x) => t + x.share, 0)).toBeCloseTo(1);
+    const { svg } = chartSvg({ title: '', subtitle: '', itemHeader: '督導區', chart: c });
+    for (const t of ['營收營業額', '營收毛利額', '健保營業額', '健保毛利額']) expect(svg).toContain(t);
   });
   it('切換期間順序與顏色不變，還沒開幕的不列', () => {
     expect(buildChart(S, null, [2]).items.map((i) => [i.name, i.color])).toEqual([['乙', 0], ['甲', 1], ['未指派', 2]]);
