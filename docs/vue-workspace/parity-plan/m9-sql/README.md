@@ -863,3 +863,9 @@
 - 卡號規則：親屬卡＝員編數字前插入 `FP`（`FKFP1178`→`FK1178`），關係戶＝`FKRS`＋數字；與 `lib/purchase-card.ts` 相同，要一起改（`tests/unit/PL02` 會檢查）。
 - 檔案：`174_purchase_family_cards_and_safe_import.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`（4 欄全 true）；DEV 遷移 `supabase/workspace-dev/20261223110000_purchase_family_cards_and_safe_import(.rollback).sql`；`node scripts/apply-workspace-purchase-family-cards-dev.cjs`（加 `--rollback` 還原）。
 - 測試：`tests/unit/PL02/purchase-month.test.ts`、`tests/e2e/PL02.purchase-family-import.e2e.spec.ts`。
+
+## 175：員購匯入放寬時間上限（2026-12-27 寫好，DEV 已套用；**2026-12-27 經使用者同意已套用正式區**，verify 3 欄全 true）
+- 原因：網站連線（authenticator）單次最多 8 秒；DEV 以 5,025 筆走網站路徑實測最久 5.9 秒，正式區 2026-01 匯入失敗、原資料不變（研判為超時，未取得正式區錯誤代碼）。
+- 只對 `employee_purchase_replace_month(jsonb, jsonb)` 設 `statement_timeout = '60s'`，不改資料與函式內容。**之後若重跑 174，要再跑一次 175**（重建函式會清掉設定）。
+- 補丁與程式先後都可以；程式另把超時、同時匯入與錯誤代碼顯示在失敗訊息。
+- 檔案：`175_purchase_import_timeout.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`（3 欄全 true）；DEV 遷移 `supabase/workspace-dev/20261227100000_purchase_import_timeout(.rollback).sql`；`node scripts/apply-workspace-purchase-import-timeout-dev.cjs`（加 `--rollback` 還原）。
