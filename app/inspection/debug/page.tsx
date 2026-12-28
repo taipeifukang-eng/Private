@@ -1,5 +1,6 @@
 'use client';
 
+import { displayEmail } from '@/lib/workspace/line-login/rules';
 import { createClient } from '@/lib/supabase/client';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -171,7 +172,7 @@ export default function InspectionListDebugPage() {
             <h2 className="text-xl font-semibold mb-4">👤 用戶資訊</h2>
             <div className="bg-gray-50 p-4 rounded font-mono text-sm">
               <div><strong>用戶 ID:</strong> {user.id}</div>
-              <div><strong>Email:</strong> {user.email}</div>
+              <div><strong>Email:</strong> {displayEmail(user.email)}</div>
             </div>
           </div>
         )}

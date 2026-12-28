@@ -6,6 +6,7 @@ import { signIn } from '@/app/auth/actions';
 import { LogIn, Mail, Lock, Activity } from 'lucide-react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
+import { safeRedirectPath as safeLineRedirect } from '@/lib/workspace/auth-public';
 
 export default function LoginPage() {
   const isDevLogin = process.env.NEXT_PUBLIC_SUPABASE_URL === 'https://mjpdfpxqttbhzeimmtqr.supabase.co';
@@ -17,6 +18,47 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [storeCount, setStoreCount] = useState<number | null>(null);
+  const [lineEnabled, setLineEnabled] = useState(false);
+  const [lineBusy, setLineBusy] = useState(false);
+
+  useEffect(() => {
+    // 查不到開關狀態就當作沒開，畫面維持原樣。
+    fetch('/api/workspace/auth/line/status', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => setLineEnabled(data?.enabled === true))
+      .catch(() => setLineEnabled(false));
+    // 從 LINE 按上一頁回來時（瀏覽器直接還原畫面），按鈕要能再按。
+    const restore = (e: PageTransitionEvent) => {
+      if (e.persisted) setLineBusy(false);
+    };
+    window.addEventListener('pageshow', restore);
+    return () => window.removeEventListener('pageshow', restore);
+  }, []);
+
+  const handleLineLogin = async () => {
+    setError('');
+    setLineBusy(true);
+    try {
+      const redirect = safeLineRedirect(new URLSearchParams(window.location.search).get('redirect')) || '/';
+      const res = await fetch('/api/workspace/auth/line/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ purpose: 'login', redirect }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '服務暫時無法使用，請重試');
+      // 目前的網址不是正式對外網址：帶著同一個路徑換過去，使用者在那邊再按一次。
+      if (data.switchOrigin) {
+        window.location.assign(data.switchOrigin + window.location.pathname + window.location.search + window.location.hash);
+        return;
+      }
+      if (!data.url) throw new Error('無法開啟 LINE，請稍後再試');
+      window.location.assign(data.url);
+    } catch (err: any) {
+      setError(err.message || '發生錯誤');
+      setLineBusy(false);
+    }
+  };
 
   useEffect(() => {
     const supabase = createClient();
@@ -84,6 +126,25 @@ export default function LoginPage() {
           <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
             {error}
           </div>
+        )}
+
+        {lineEnabled && (
+          <>
+            <button
+              type="button"
+              onClick={handleLineLogin}
+              disabled={lineBusy}
+              data-testid="line-start"
+              className="w-full py-3 bg-[#06C755] hover:bg-[#05b34c] text-white rounded-xl disabled:opacity-60 disabled:cursor-not-allowed transition-all font-bold tracking-wider shadow-lg"
+            >
+              {lineBusy ? '正在開啟 LINE…' : '使用 LINE 登入'}
+            </button>
+            <div className="flex items-center gap-3 my-5 text-xs text-slate-400">
+              <span className="flex-1 border-t border-slate-200" />
+              或使用帳號密碼
+              <span className="flex-1 border-t border-slate-200" />
+            </div>
+          </>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">

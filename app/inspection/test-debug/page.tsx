@@ -1,3 +1,4 @@
+import { displayEmail } from '@/lib/workspace/line-login/rules';
 import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 
@@ -116,7 +117,7 @@ export default async function InspectionDebugPage() {
       <div className="max-w-6xl mx-auto space-y-6">
         <div className="bg-white rounded-lg shadow p-6">
           <h1 className="text-2xl font-bold mb-4">巡店系統診斷報告</h1>
-          <p className="text-gray-600">當前用戶: {user.email}</p>
+          <p className="text-gray-600">當前用戶: {displayEmail(user.email)}</p>
           <p className="text-gray-600">用戶 ID: {user.id}</p>
         </div>
 

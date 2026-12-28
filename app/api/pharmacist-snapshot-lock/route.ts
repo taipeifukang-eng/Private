@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
 import { hasPermission } from '@/lib/permissions/check';
+import { displayEmail } from '@/lib/workspace/line-login/rules';
 
 // GET /api/pharmacist-snapshot-lock?year_months=2026-01,2026-02,...
 // 回傳哪些月份已關帳
@@ -52,7 +53,7 @@ export async function POST(req: NextRequest) {
     .select('full_name')
     .eq('id', user.id)
     .single();
-  const lockedBy = profile?.full_name || user.email || user.id;
+  const lockedBy = profile?.full_name || displayEmail(user.email) || user.id;
 
   const { error } = await adminSupabase
     .from('pharmacist_snapshot_locks')

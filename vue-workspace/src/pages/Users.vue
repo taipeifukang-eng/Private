@@ -8,6 +8,14 @@ import {
   REGISTER_PATH,
   compatRoleNeedsAdminConfirm,
 } from "../../../lib/workspace/user-management-rules";
+// LINE 登入開啟時才會用到（伺服器回 lineLogin: true）；未開啟時畫面維持原樣。
+import LineAccountDialog from "../components/users/LineAccountDialog.vue";
+import LineInviteDialog from "../components/users/LineInviteDialog.vue";
+import LineStatusCell from "../components/users/LineStatusCell.vue";
+import SelfBindDialog from "../components/users/SelfBindDialog.vue";
+import UserActionsDialog from "../components/users/UserActionsDialog.vue";
+import UserCreateDialog from "../components/users/UserCreateDialog.vue";
+import { LINE_STATUS_TEXT, day, inviteBlocked, lineStatus } from "../components/users/line-users";
 const props = defineProps<{ tab: WorkTab }>();
 const users = ref<any[]>([]),
   caps = ref<Record<string, boolean>>({}),
@@ -32,7 +40,17 @@ const users = ref<any[]>([]),
   copyMessage = ref(""),
   pendingOnly = ref(false),
   pendingCount = ref(0),
-  adminConfirm = ref(false);
+  adminConfirm = ref(false),
+  lineOn = ref(false),
+  currentIsAdminLevel = ref(false),
+  lineFilter = ref(""),
+  resignedOnly = ref(false),
+  lineDialog = ref<{ kind: string; user?: any } | null>(null),
+  createDialog = ref<InstanceType<typeof UserCreateDialog>>(),
+  warning = ref("");
+const resignedActive = (u: any) => !!u.is_resigned && !u.is_disabled && u.has_auth !== false;
+const resignedCount = computed(() => users.value.filter(resignedActive).length);
+const accountText = (u: any) => (lineOn.value && (u.is_line_only || !u.email) ? "未填" : u.email);
 const roleNames: Record<string, string> = {
   admin: "管理員",
   manager: "主管",
@@ -52,6 +70,8 @@ const filtered = computed(() =>
       (u) =>
         (!role.value || u.role === role.value) &&
         (!pendingOnly.value || u.is_pending_activation) &&
+        (!lineFilter.value || lineStatus(u) === lineFilter.value) &&
+        (!resignedOnly.value || resignedActive(u)) &&
         [u.email, u.full_name, u.employee_code].some((v) =>
           String(v || "")
             .toLowerCase()
@@ -81,7 +101,7 @@ const pages = computed(() =>
       Math.min(page.value, pages.value) * 50,
     ),
   );
-watch([search, role, pendingOnly], () => (page.value = 1));
+watch([search, role, pendingOnly, lineFilter, resignedOnly], () => (page.value = 1));
 const permissions = computed(() =>
   (detail.value?.effective_permissions || []).filter((p: any) =>
     [
@@ -107,8 +127,9 @@ const modalTitle = computed(
 );
 const time = (v: any) =>
   v ? new Date(v).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) : "—";
-async function load() {
-  loading.value = true;
+// silent：視窗開著時在背景更新清單，不把表格換成載入中。
+async function load(silent = false) {
+  if (!silent) loading.value = true;
   error.value = "";
   try {
     const r = await api("users");
@@ -116,6 +137,9 @@ async function load() {
     caps.value = r.capabilities;
     currentUser.value = r.currentUser;
     pendingCount.value = r.pendingCount || 0;
+    lineOn.value = r.lineLogin === true;
+    currentIsAdminLevel.value = r.currentUserIsAdminLevel === true;
+    if (!resignedCount.value) resignedOnly.value = false;
     if (!pendingCount.value) pendingOnly.value = false;
   } catch (e) {
     error.value = (e as Error).message;
@@ -176,8 +200,42 @@ async function copy(text: string) {
     copyMessage.value = "無法自動複製，請選取內容後手動複製。";
   }
 }
+const setBusy = (value: boolean) => (props.tab.busy = value);
+const setDirty = (value: boolean) => (props.tab.dirty = value);
+function openLine(kind: string, user?: any) {
+  message.value = warning.value = "";
+  lineDialog.value = { kind, user };
+}
+function pickAction(action: string) {
+  const user = lineDialog.value?.user;
+  if (["invite", "unbind", "signout", "disable", "enable"].includes(action)) {
+    openLine(action, user);
+  } else {
+    lineDialog.value = null;
+    open(action, user);
+  }
+}
+async function lineDone(text: string, warn: string) {
+  lineDialog.value = null;
+  message.value = text;
+  warning.value = warn;
+  await load();
+}
+function findAccount(employeeCode: string) {
+  lineDialog.value = null;
+  role.value = lineFilter.value = "";
+  pendingOnly.value = resignedOnly.value = false;
+  search.value = employeeCode;
+}
+async function inviteCreated(id: string, employeeCode: string) {
+  await load(true);
+  const user = users.value.find((u) => (id ? u.id === id : u.employee_code === employeeCode));
+  if (user) openLine("invite", user);
+  else findAccount(employeeCode);
+}
 async function save() {
   if (props.tab.busy) return false;
+  if (lineDialog.value?.kind === "create") return (await createDialog.value?.submit()) ?? true;
   if (!["edit", "role", "reset", "delete"].includes(modal.value)) return true;
   dialogError.value = "";
   // M5 Q13：把人改成管理員前，先顯示醒目確認（後端規則不變）。
@@ -251,7 +309,7 @@ function showDetail(user: any) {
 }
 props.tab.save = save;
 onBeforeUnmount(() => delete props.tab.save);
-onMounted(load);
+onMounted(() => load());
 const validationLabels: Record<string, string> = {
   can_view_users: "查看使用者",
   can_view_roles: "查看角色",
@@ -270,8 +328,18 @@ const validationLabels: Record<string, string> = {
       <p class="muted">管理登入帳號、基本資料及權限範圍</p>
     </div>
     <div class="module-actions">
-      <button :disabled="loading || tab.busy" @click="load">重新整理</button
+      <button :disabled="loading || tab.busy" @click="load()">重新整理</button
+      ><button
+        v-if="lineOn"
+        class="primary"
+        data-testid="add-user-button"
+        :disabled="!caps.create"
+        :title="caps.create ? undefined : '沒有新增使用者的權限'"
+        @click="openLine('create')"
+      >
+        新增使用者</button
       ><a
+        v-else
         class="button-link primary"
         data-testid="add-user-link"
         :href="REGISTER_PATH"
@@ -283,6 +351,16 @@ const validationLabels: Record<string, string> = {
   </header>
   <p v-if="error" class="notice error" role="alert">{{ error }}</p>
   <p v-if="message" class="notice" role="status">{{ message }}</p>
+  <p v-if="warning" class="notice error" role="alert">{{ warning }}</p>
+  <p v-if="lineOn && resignedCount" class="notice error" data-testid="resigned-notice">
+    有 {{ resignedCount }} 位已離職的同仁帳號還可以登入，請確認後停用。<button
+      type="button"
+      :aria-pressed="resignedOnly"
+      @click="resignedOnly = !resignedOnly"
+    >
+      {{ resignedOnly ? "顯示全部" : "只看這些人" }}
+    </button>
+  </p>
   <div class="user-counts" aria-label="使用者統計">
     <button :aria-pressed="role === ''" @click="role = ''">
       總使用者 <strong>{{ users.length }}</strong></button
@@ -312,20 +390,32 @@ const validationLabels: Record<string, string> = {
           {{ name }}
         </option>
       </select></label
+    ><label v-if="lineOn"
+      >LINE 狀態<select v-model="lineFilter" data-testid="line-filter">
+        <option value="">全部</option>
+        <option v-for="(name, key) in LINE_STATUS_TEXT" :value="key">{{ name }}</option>
+      </select></label
     ><span>{{ filtered.length }} 位使用者</span>
   </div>
   <p v-if="loading" role="status">載入使用者…</p>
-  <div v-else class="module-table">
+  <div v-else class="module-table" :class="{ 'line-table': lineOn }">
     <table>
       <thead>
         <tr>
           <th>員工編號／姓名</th>
           <th>登入帳號</th>
           <th>部門／職位</th>
-          <th>相容角色</th>
-          <th>RBAC 角色／有效權限</th>
-          <th>門市範圍</th>
-          <th>帳號狀態／建立時間</th>
+          <template v-if="lineOn">
+            <th>角色與門市範圍</th>
+            <th>LINE</th>
+            <th>帳號狀態</th>
+          </template>
+          <template v-else>
+            <th>相容角色</th>
+            <th>RBAC 角色／有效權限</th>
+            <th>門市範圍</th>
+            <th>帳號狀態／建立時間</th>
+          </template>
           <th>操作</th>
         </tr>
       </thead>
@@ -343,56 +433,91 @@ const validationLabels: Record<string, string> = {
               >待開通</small
             >
           </td>
-          <td>{{ u.email }}</td>
+          <td :class="{ account: lineOn }">{{ accountText(u) }}</td>
           <td>{{ u.department || "—" }}<br />{{ u.job_title || "—" }}</td>
-          <td>
-            {{ roleNames[u.role] || u.role
-            }}<small v-if="u.is_admin_compatibility">管理員相容權限</small>
-          </td>
-          <td>
-            <div
-              v-for="r in u.rbac_roles.filter((r: any) => r.is_current)"
-              :key="r.id"
-            >
-              {{ r.name }}
-            </div>
-            <small>{{ u.effective_permission_count }} 項有效權限</small>
-          </td>
-          <td>{{ u.store_scope_count }} 間</td>
-          <td>
-            {{
-              u.has_auth === false
-                ? "無登入帳號"
-                : u.is_disabled
-                  ? "停用登入"
-                  : "可登入"
-            }}<br /><small>{{ time(u.created_at) }}</small>
-          </td>
-          <td>
-            <div class="row-actions">
-              <button @click="showDetail(u)">角色與權限</button
-              ><button v-if="caps.edit" @click="open('edit', u)">編輯</button
-              ><button
-                v-if="caps.change_role"
-                :disabled="u.id === currentUser"
-                @click="open('role', u)"
+          <template v-if="lineOn">
+            <td>
+              {{ roleNames[u.role] || u.role
+              }}<small v-if="u.is_admin_compatibility">管理員相容權限</small>
+              <div v-for="r in u.rbac_roles.filter((r: any) => r.is_current)" :key="r.id">
+                {{ r.name }}
+              </div>
+              <small>{{ u.effective_permission_count }} 項權限・{{ u.store_scope_count }} 間門市</small>
+            </td>
+            <td><LineStatusCell :user="u" /></td>
+            <td>
+              <span :class="{ 'text-danger': u.is_disabled }">{{
+                u.has_auth === false ? "無登入帳號" : u.is_disabled ? "停用登入" : "可登入"
+              }}</span
+              ><small v-if="u.is_resigned" class="pending-tag">已離職</small
+              ><small>{{ day(u.created_at) }} 建立</small>
+            </td>
+            <td>
+              <div class="line-actions">
+                <button @click="showDetail(u)">角色與權限</button
+                ><button v-if="caps.edit" @click="open('edit', u)">編輯</button
+                ><button
+                  v-if="u.id === currentUser && currentIsAdminLevel && lineStatus(u) !== 'bound'"
+                  data-testid="self-bind"
+                  @click="openLine('self', u)"
+                >
+                  綁定我的 LINE</button
+                ><button v-else-if="!inviteBlocked(u, caps)" data-testid="row-invite" @click="openLine('invite', u)">
+                  {{ lineStatus(u) === "invited" ? "重新邀請" : "LINE 邀請" }}</button
+                ><button data-testid="row-manage" @click="openLine('actions', u)">帳號管理</button>
+              </div>
+            </td>
+          </template>
+          <template v-else>
+            <td>
+              {{ roleNames[u.role] || u.role
+              }}<small v-if="u.is_admin_compatibility">管理員相容權限</small>
+            </td>
+            <td>
+              <div
+                v-for="r in u.rbac_roles.filter((r: any) => r.is_current)"
+                :key="r.id"
               >
-                變更角色</button
-              ><button v-if="caps.reset" @click="open('reset', u)">
-                重置密碼</button
-              ><button
-                v-if="caps.delete"
-                class="danger"
-                :disabled="u.id === currentUser"
-                @click="open('delete', u)"
-              >
-                刪除
-              </button>
-            </div>
-          </td>
+                {{ r.name }}
+              </div>
+              <small>{{ u.effective_permission_count }} 項有效權限</small>
+            </td>
+            <td>{{ u.store_scope_count }} 間</td>
+            <td>
+              {{
+                u.has_auth === false
+                  ? "無登入帳號"
+                  : u.is_disabled
+                    ? "停用登入"
+                    : "可登入"
+              }}<br /><small>{{ time(u.created_at) }}</small>
+            </td>
+            <td>
+              <div class="row-actions">
+                <button @click="showDetail(u)">角色與權限</button
+                ><button v-if="caps.edit" @click="open('edit', u)">編輯</button
+                ><button
+                  v-if="caps.change_role"
+                  :disabled="u.id === currentUser"
+                  @click="open('role', u)"
+                >
+                  變更角色</button
+                ><button v-if="caps.reset" @click="open('reset', u)">
+                  重置密碼</button
+                ><button
+                  v-if="caps.delete"
+                  class="danger"
+                  :disabled="u.id === currentUser"
+                  @click="open('delete', u)"
+                >
+                  刪除
+                </button>
+              </div>
+            </td>
+          </template>
         </tr>
         <tr v-if="!visible.length">
-          <td colspan="8">沒有符合條件的使用者。</td>
+          <td :colspan="lineOn ? 7 : 8">沒有符合條件的使用者。</td>
         </tr>
       </tbody>
     </table>
@@ -410,7 +535,7 @@ const validationLabels: Record<string, string> = {
     @cancel="close"
   >
     <p v-if="target">
-      {{ target.employee_code }} {{ target.full_name }} · {{ target.email }}
+      {{ target.employee_code }} {{ target.full_name }} · {{ accountText(target) }}
     </p>
     <p v-if="dialogError" class="notice error" role="alert">
       {{ dialogError
@@ -653,6 +778,45 @@ const validationLabels: Record<string, string> = {
       </button>
     </div></Modal
   >
+  <template v-if="lineDialog">
+    <UserCreateDialog
+      v-if="lineDialog.kind === 'create'"
+      ref="createDialog"
+      :can-invite="!!caps.line"
+      @close="lineDialog = null"
+      @created="load(true)"
+      @invite="inviteCreated"
+      @find="findAccount"
+      @busy="setBusy"
+      @dirty="setDirty"
+    />
+    <UserActionsDialog
+      v-else-if="lineDialog.kind === 'actions'"
+      :user="lineDialog.user"
+      :caps="caps"
+      :current-user="currentUser"
+      @close="lineDialog = null"
+      @pick="pickAction"
+    />
+    <LineInviteDialog
+      v-else-if="lineDialog.kind === 'invite'"
+      :key="lineDialog.user.id"
+      :user="lineDialog.user"
+      @close="lineDialog = null"
+      @changed="load(true)"
+      @busy="setBusy"
+    />
+    <SelfBindDialog v-else-if="lineDialog.kind === 'self'" @close="lineDialog = null" @busy="setBusy" />
+    <LineAccountDialog
+      v-else
+      :user="lineDialog.user"
+      :action="lineDialog.kind as 'unbind' | 'signout' | 'disable' | 'enable'"
+      :is-self="lineDialog.user.id === currentUser"
+      @close="lineDialog = null"
+      @done="lineDone"
+      @busy="setBusy"
+    />
+  </template>
   <Modal v-if="discard" title="放棄未儲存內容？" @cancel="discard = false"
     ><p>關閉後將清除這次編輯內容。</p>
     <div class="dialog-actions">
@@ -706,6 +870,27 @@ const validationLabels: Record<string, string> = {
   gap: 8px;
   flex-wrap: wrap;
   min-width: 220px;
+}
+/* LINE 欄位開啟時欄位合併、內距收窄，1366 寬也放得下；操作按鈕兩兩一排 */
+.line-table th,
+.line-table td {
+  padding: 10px;
+}
+.account {
+  max-width: 210px;
+  overflow-wrap: anywhere;
+}
+.line-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 112px);
+  gap: 6px;
+}
+.line-actions button {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.text-danger {
+  color: var(--danger);
 }
 td small {
   display: block;

@@ -1,5 +1,6 @@
 'use client';
 
+import { displayEmail } from '@/lib/workspace/line-login/rules';
 import { createClient } from '@/lib/supabase/client';
 import { useEffect, useState } from 'react';
 import { User } from '@supabase/supabase-js';
@@ -149,7 +150,7 @@ export default function DiagnosticPage() {
           </h2>
           <div className="bg-gray-50 p-4 rounded font-mono text-sm">
             <div><strong>用戶 ID:</strong> {user?.id || 'N/A'}</div>
-            <div><strong>Email:</strong> {user?.email || 'N/A'}</div>
+            <div><strong>Email:</strong> {displayEmail(user?.email) || 'N/A'}</div>
           </div>
         </div>
 

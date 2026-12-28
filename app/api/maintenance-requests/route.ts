@@ -7,6 +7,7 @@ import {
   SHARED_MAINTENANCE_REQUEST_UPDATE_CODES,
   SHARED_MAINTENANCE_REQUEST_VIEW_ALL_CODES,
 } from '@/lib/general-affairs/maintenance-permissions';
+import { displayEmail } from '@/lib/workspace/line-login/rules';
 
 export const dynamic = 'force-dynamic';
 
@@ -202,7 +203,7 @@ export async function POST(request: NextRequest) {
       .eq('id', user.id)
       .single();
 
-    const reporterName = profile?.full_name || user.email || 'Unknown';
+    const reporterName = profile?.full_name || displayEmail(user.email) || 'Unknown';
 
     const insertPayload: Record<string, any> = {
       store_id,

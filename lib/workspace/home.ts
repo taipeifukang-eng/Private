@@ -9,6 +9,7 @@ import {
   monthBirthdays, onboardingList, pickHomeTasks, summarizeBonus, taipeiDate, transferPendingScope,
   type AnnualFeeRecord, type BirthdayRow, type OnboardingRow,
 } from "./home-rules";
+import { displayEmail } from "./line-login/rules";
 
 const PAGE = 500;
 /** 分頁讀完（舊版沒分頁，超過 1000 列會被截斷；資料量小時結果相同）。order 用於穩定分頁。 */
@@ -51,7 +52,7 @@ export async function loadHome(ctx: Context, now: Date = new Date()) {
   ]);
 
   return {
-    name: profile?.full_name || ctx.user.email || "使用者",
+    name: profile?.full_name || displayEmail(ctx.user.email) || "使用者",
     yearMonth: today.yearMonth,
     month: today.month,
     employeeCode,

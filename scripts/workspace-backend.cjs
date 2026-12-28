@@ -32,13 +32,15 @@ if (!build) {
     process.exit(2);
   }
 }
+// 本機要另開一個埠時用 WORKSPACE_PORT（未設時維持原本的 3002／3100）。
+const port = e.WORKSPACE_PORT || (integrated ? "3002" : "3100");
 const child = spawn(
   process.execPath,
   [
     require.resolve("next/dist/bin/next"),
     ...(build
       ? ["build"]
-      : ["dev", "-H", "127.0.0.1", "-p", integrated ? "3002" : "3100"]),
+      : ["dev", "-H", "127.0.0.1", "-p", port]),
   ],
   {
     stdio: "inherit",
@@ -50,7 +52,7 @@ const child = spawn(
       // 本機/測試後端預設對所有角色開放（正式區預設 admin_only，見 lib/workspace/site-gate.ts）
       WORKSPACE_AUDIENCE: e.WORKSPACE_AUDIENCE || "all",
       WORKSPACE_ORIGIN: integrated
-        ? "http://localhost:3002"
+        ? `http://localhost:${port}`
         : "http://localhost:5173",
       WORKSPACE_USE_EXISTING_SESSION: integrated ? "true" : "false",
       NEXT_TELEMETRY_DISABLED: "1",
