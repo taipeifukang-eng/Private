@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LockSnapshot } from '@/lib/workspace/supervisor-pnl/calc';
-import { buildChart, CHART_GROUPS, chartFileName, chartScopes, chartSvg, colorSlot, fmtShort, layoutPie, PIE_H, pieOf, shareText } from '@/vue-workspace/src/lib/supervisor-pnl-chart';
+import { buildChart, CHART_GROUPS, chartFileName, CHART_RATES, chartScopes, chartSvg, colorSlot, fmtShort, layoutPie, PIE_H, pieOf, rateOf, shareText } from '@/vue-workspace/src/lib/supervisor-pnl-chart';
 
 // 每店每月 [營業收入合計, 營業毛利合計, 營業淨利]；健保固定占營業額 40%、毛利 20%，其餘為門市營收
 const store = (id: string, sup: string | null, months: Record<number, [number, number, number]>): LockSnapshot['stores'][number] => ({
@@ -38,6 +38,24 @@ describe('SP06 督導圓餅圖', () => {
     expect(pieOf(c, 'nhGp').slices.reduce((t, x) => t + x.share, 0)).toBeCloseTo(1);
     const { svg } = chartSvg({ title: '', subtitle: '', itemHeader: '督導區', chart: c });
     for (const t of ['營收營業額', '營收毛利額', '健保營業額', '健保毛利額']) expect(svg).toContain(t);
+  });
+  it('比率：各列與合計（用加總重算），毛利率－費用率＝淨利率', () => {
+    expect(CHART_RATES.map((r) => r.title)).toEqual(['營業毛利率', '營業費用率', '淨利率']);
+    const c = buildChart(S, null, [1, 2]);
+    const texts = (v: (typeof c)['totals']) => CHART_RATES.map((r) => rateOf(r, v).text);
+    expect(texts(c.items[0].values)).toEqual(['23.2%', '13.2%', '10.0%']);
+    expect(texts(c.totals)).toEqual(['24.8%', '18.1%', '6.7%']); // 181/730、132/730、49/730，不是各列平均
+    for (const v of [c.totals, ...c.items.map((i) => i.values)]) {
+      const [gross, expense, net] = CHART_RATES.map((r) => r.part(v) / v.opRevenue);
+      expect(gross - expense).toBeCloseTo(net);
+    }
+    const loss = buildChart(S, '甲', [1]).items[1].values;
+    expect(rateOf(CHART_RATES[2], loss)).toEqual({ text: '-40.0%', neg: true });
+    expect(rateOf(CHART_RATES[2], { ...loss, net: -0.001 })).toEqual({ text: '0.0%', neg: false });
+    expect(CHART_RATES.map((r) => rateOf(r, { ...loss, opRevenue: 0 }).text)).toEqual(['—', '—', '—']);
+    const { svg } = chartSvg({ title: '', subtitle: '', itemHeader: '督導區', chart: c });
+    for (const r of CHART_RATES) expect(svg).toContain(`>${r.title}</text>`);
+    expect(svg).toContain('>24.8%</text>');
   });
   it('切換期間順序與顏色不變，還沒開幕的不列', () => {
     expect(buildChart(S, null, [2]).items.map((i) => [i.name, i.color])).toEqual([['乙', 0], ['甲', 1], ['未指派', 2]]);

@@ -12,11 +12,13 @@ import {
   chartScopes,
   chartSvg,
   CHART_GROUPS,
+  CHART_RATES,
   fmtFull,
   fmtShare,
   fmtShort,
   layoutPie,
   pieOf,
+  rateOf,
   PIE_H,
   PIE_W,
   shareText,
@@ -98,7 +100,6 @@ const groups = computed(() =>
       }))
     : [],
 );
-const pies = computed(() => groups.value.flatMap((g) => g.pies));
 const unit = computed(() => (isAll.value ? "督導區" : "門市"));
 
 /* ---------------- 滑過提示：每張圖同一個督導區／門市一起突顯 ---------------- */
@@ -233,7 +234,10 @@ async function download() {
               <thead>
                 <tr>
                   <th>{{ unit }}</th>
-                  <template v-for="p in pies" :key="p.key"><th class="n">{{ p.title }}</th><th class="n">{{ p.pie.losses.length ? "占獲利" : "占比" }}</th></template>
+                  <template v-for="g in groups" :key="g.id">
+                    <template v-for="p in g.pies" :key="p.key"><th class="n">{{ p.title }}</th><th class="n">{{ p.pie.losses.length ? "占獲利" : "占比" }}</th></template>
+                    <template v-if="g.id === 'total'"><th v-for="c in CHART_RATES" :key="c.title" class="n" :title="c.hint">{{ c.title }}</th></template>
+                  </template>
                 </tr>
               </thead>
               <tbody>
@@ -243,16 +247,22 @@ async function download() {
                     <button v-if="isAll" type="button" class="lnk" :title="`看${it.name}督導區各門市`" @click="open(it.key)">{{ it.name }}（{{ it.storeCount }} 店）</button>
                     <template v-else>{{ it.name }}</template>
                   </td>
-                  <template v-for="p in pies" :key="p.key">
-                    <td class="n" :class="{ neg: it.values[p.key] < 0 }">{{ fmtFull(it.values[p.key]) }}</td>
-                    <td class="n">{{ shareText(it.values[p.key], p.pie) }}</td>
+                  <template v-for="g in groups" :key="g.id">
+                    <template v-for="p in g.pies" :key="p.key">
+                      <td class="n" :class="{ neg: it.values[p.key] < 0 }">{{ fmtFull(it.values[p.key]) }}</td>
+                      <td class="n">{{ shareText(it.values[p.key], p.pie) }}</td>
+                    </template>
+                    <template v-if="g.id === 'total'"><td v-for="c in CHART_RATES" :key="c.title" class="n" :class="{ neg: rateOf(c, it.values).neg }">{{ rateOf(c, it.values).text }}</td></template>
                   </template>
                 </tr>
               </tbody>
               <tfoot>
                 <tr>
                   <td>合計</td>
-                  <template v-for="p in pies" :key="p.key"><td class="n" :class="{ neg: p.pie.total < 0 }">{{ fmtFull(p.pie.total) }}</td><td></td></template>
+                  <template v-for="g in groups" :key="g.id">
+                    <template v-for="p in g.pies" :key="p.key"><td class="n" :class="{ neg: p.pie.total < 0 }">{{ fmtFull(p.pie.total) }}</td><td></td></template>
+                    <template v-if="g.id === 'total'"><td v-for="c in CHART_RATES" :key="c.title" class="n" :class="{ neg: rateOf(c, chart.totals).neg }">{{ rateOf(c, chart.totals).text }}</td></template>
+                  </template>
                 </tr>
               </tfoot>
             </table>
