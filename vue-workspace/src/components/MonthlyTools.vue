@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch, onBeforeUnmount } from 'vue';
+import { computed, nextTick, ref, watch, onBeforeUnmount } from 'vue';
 import { api } from '../api';
 import { useWorkspace, type WorkTab } from '../stores';
 import Modal from './Modal.vue';
 import MonthlyQuarter from './MonthlyQuarter.vue';
 import { checkEmployeeId, employmentTypeForEmployeeId, isValidEmployeeId, EMPLOYMENT_TYPE_BY_CODE_LABEL } from '../../../lib/workspace/employee-id-rule';
-import { isSkipped, nameRowInError, springCategory, toSave, withPrefill } from '../allowance-prefill';
+import { addMealRow, assignMealPerson, groupMeal, hasContent, isSkipped, mealCards, mealError, nameRowInError, newMealPerson, removeMealRow, springCategory, toSave, withPrefill } from '../allowance-prefill';
 import ActivityPlan from './ActivityPlan.vue';
 import { checkEventDate, checkReasonStatus, expectedStatusForReason, notesPlaceholderForReason, reasonRequiresEventDate, suggestReasonForStatus, withEventDatePrefix } from '../../../lib/monthly-staff/reason-status';
 const quarterMode=ref<'quarterBonuses'|'quarterPerformance'|''>('');
@@ -95,6 +95,7 @@ async function open(kind:string) {
    // 2026-12-23 自動列出名單（本月名冊未初始化時用上個月的）；沒填的列不會存。名冊已建的交通費列出本月名冊。
    const roster=kind==='transport'&&!pendingMode.value?transportRoster.value:r.roster||[];
    prefillMonth.value=roster.length?(r.rosterMonth||context.month):''; entries.value=withPrefill(kind,entries.value,roster);
+   if(kind==='meal') entries.value=groupMeal(entries.value);
   } else if(kind==='stats'||kind==='supportHours') {
    const r=await read('meta'); if(sequence!==openSequence)return; meta.value=r;
    for(const [key] of kind==='stats'?statsFields:supportFields) form.value[key]=r.stats[key] ?? 0;
@@ -123,8 +124,23 @@ const transportRoster = ref<any[]>([]);
 const prefillMonth = ref('');
 // 自動帶出的列沒填內容時不檢查必填，讓只填幾個人也能存檔。
 const need = (r:any)=>!isSkipped(mode.value,r);
-// 同一人多天出勤或多次誤餐：在該列下面再加一筆，不用重新找人。
-function repeat(index:number){ const r=entries.value[index]; entries.value.splice(index+1,0,mode.value==='spring'?{employee_code:r.employee_code,employee_name:r.employee_name,attendance_date:'',category:r.category,bonus_amount:SPRING_AMOUNT[r.category]}:{employee_code:r.employee_code,employee_name:r.employee_name,record_date:'',work_hours:'',meal_period:'',employee_type:r.employee_type}); selectedIndex.value=-1; }
+// 同一人多天出勤：在該列下面再加一筆，不用重新找人。
+function repeat(index:number){ const r=entries.value[index]; entries.value.splice(index+1,0,{employee_code:r.employee_code,employee_name:r.employee_name,attendance_date:'',category:r.category,bonus_amount:SPRING_AMOUNT[r.category]}); selectedIndex.value=-1; }
+// 誤餐費照舊版：一人一張卡，卡內可加好幾列日期。列的位置一變動就收起人員搜尋，避免選到別張卡。
+const mealList = ref<HTMLElement>(), errorBox = ref<HTMLElement>();
+const cards = computed(()=>mode.value==='meal'?mealCards(entries.value):[]);
+const mealCount = computed(()=>entries.value.filter(r=>hasContent('meal',r)).length);
+const mealEl = (group:string, selector:string)=>mealList.value?.querySelector<HTMLElement>(`[data-group="${group}"] ${selector}`);
+function resetPicker(){ selectedIndex.value=-1; query.value=''; candidates.value=[]; }
+async function addRow(group:string){ resetPicker(); entries.value=addMealRow(entries.value,group); await nextTick(); mealEl(group,'[data-testid="meal-row"]:last-of-type input')?.focus(); }
+function removeRow(index:number){ resetPicker(); entries.value=removeMealRow(entries.value,index); }
+async function addPerson(){ resetPicker(); const r=newMealPerson(); entries.value.push(r); await nextTick(); mealEl(r.group,'.meal-pick')?.focus(); }
+// 卡裡有填寫或已存的紀錄時，先確認再整張移除；空白卡直接移除。
+const removing = ref<{group:string;label:string;count:number}|null>(null);
+function removePerson(group:string){ resetPicker(); const card=cards.value.find(c=>c.group===group)!, count=card.rows.filter(x=>!isSkipped('meal',x.row)).length; if(count) removing.value={group,count,label:card.code?`${card.code} ${card.name}`:'尚未選擇人員'}; else dropPerson(group); }
+function dropPerson(group:string){ removing.value=null; entries.value=entries.value.filter(r=>r.group!==group); }
+async function pickMeal(group:string){ resetPicker(); selectedIndex.value=entries.value.findIndex(r=>r.group===group); await nextTick(); mealEl(group,'.meal-picker input')?.focus(); }
+function setMealType(group:string, type:string){ for(const r of entries.value) if(r.group===group) r.employee_type=type; }
 function onDate(r:any){ if(mode.value!=='spring')return; if(!r.attendance_date&&r.auto) r.bonus_amount=0; else if(r.attendance_date&&!Number(r.bonus_amount)) category(r); }
 // 交通費暫存：pendingMode＝本店本月沒有名冊列，視窗直接編輯暫存；unmapped＝名冊已建但仍未併入的暫存（找不到對應的人）。
 const pendingMode = ref(false), unmapped = ref<any[]>([]), unmappedExpected = ref<any[]>([]);
@@ -147,7 +163,7 @@ function add() { const r:any={employee_code:'',employee_name:''}; for(const [key
 async function search(index:number) {
  selectedIndex.value=index; const seq=++searchSequence; candidates.value=[];
  if(!query.value.trim())return;
- try {const r=await read('employees',mode.value==='transport'?{q:query.value,scope:'store'}:{q:query.value}); if(seq===searchSequence)candidates.value=r.records;}catch(e){dialogError.value=(e as Error).message;}
+ try {const r=await read('employees',mode.value==='transport'?{q:query.value,scope:'store'}:mode.value==='manual'?{q:query.value}:{q:query.value,scope:'all'}); if(seq===searchSequence)candidates.value=r.records;}catch(e){dialogError.value=(e as Error).message;}
 }
 // 手動新增：非整月原因（8 種）、異動日期（選了原因就必填）、狀態與原因要對得上（規格第 1 節、R6、X8）。
 const manualRow = computed(()=>({year_month:props.tab.month,employment_type:isValidEmployeeId(form.value?.employee_code)?employmentTypeForEmployeeId(form.value.employee_code):'full_time',monthly_status:form.value?.monthly_status,partial_month_reason:form.value?.partial_month_reason,partial_month_event_date:form.value?.partial_month_event_date,work_days:Number(form.value?.work_days)}));
@@ -159,12 +175,15 @@ function onManualReason(){const s=expectedStatusForReason(form.value.partial_mon
 function onManualStatus(){const r=suggestReasonForStatus(form.value.monthly_status,form.value.partial_month_reason);if(r)form.value.partial_month_reason=r;}
 function onManualDate(){if(form.value.partial_month_event_date)form.value.notes=withEventDatePrefix(form.value.notes,form.value.partial_month_event_date);}
 const manualTypeText = computed(() => isValidEmployeeId(form.value?.employee_code) ? (employmentTypeForEmployeeId(form.value.employee_code)==='part_time' ? EMPLOYMENT_TYPE_BY_CODE_LABEL : '正職（依員編）') : '依員編判斷（請先填寫正確員編）');
-function choose(e:any) {
+async function choose(e:any) {
+ if(mode.value==='meal'){
+  const result=assignMealPerson(entries.value,entries.value[selectedIndex.value].group,e);
+  entries.value=result.rows; resetPicker(); await nextTick(); mealEl(result.group,'.meal-pick')?.focus(); return;
+ }
  const r=mode.value==='manual'?form.value:entries.value[selectedIndex.value];
  r.employee_code=e.employee_code; r.employee_name=e.employee_name; delete r.auto;
  if(mode.value==='manual'){r.is_pharmacist=!!e.is_pharmacist; if(props.options.positions?.includes(e.position))r.position=e.position;}
  if(mode.value==='spring'){r.category=springCategory(e);category(r);}
- if(mode.value==='meal'&&!r.employee_type) r.employee_type=e.is_pharmacist?'藥師':'非藥師';
  candidates.value=[];query.value='';selectedIndex.value=-1;
 }
 const SPRING_AMOUNT:Record<string,number>={藥師:2500,主管:2000,專員:1500};
@@ -174,12 +193,13 @@ async function save() {
  props.tab.busy=true; dialogError.value=''; let sent:any[]=[];
  try {
   const body:any={...context,op:fields[mode.value]?(mode.value==='transport'&&pendingMode.value?'transportPending':'allowance'):mode.value};
+  if(mode.value==='meal'){ const problem=mealError(entries.value); if(problem) throw Error(problem); }
   if(fields[mode.value]){ if(mode.value==='transport'&&entries.value.some(e=>!e.employee_code)) throw Error('請為每一列選擇人員，或移除空白列'); if(!(mode.value==='transport'&&pendingMode.value))body.kind=mode.value;body.records=mode.value==='transport'&&!pendingMode.value?transportRecords():toSave(mode.value,entries.value);body.expected=expected.value;sent=body.records;}
   else if(mode.value==='manual'){const id=checkEmployeeId(form.value.employee_code);if(!id.ok)throw Error(id.message);if(!manualReasonIssue.value.ok)throw Error(manualReasonIssue.value.message);if(!manualDateIssue.value.ok)throw Error(manualDateIssue.value.message);form.value.employee_code=id.code;form.value.employment_type=employmentTypeForEmployeeId(id.code);body.employee=form.value;body.requestId=requestId;}
   else {body.updates=form.value;body.version=meta.value.version;}
   await api('monthly/tools',{method:'POST',body:JSON.stringify(body)});
   props.tab.dirty=false;baseline=snapshot();message.value=`${titles[mode.value]}已儲存`;mode.value='';emit('refresh');return true;
- }catch(e){dialogError.value=nameRowInError((e as Error).message,sent);return false;}
+ }catch(e){dialogError.value=nameRowInError((e as Error).message,sent); if(mode.value==='meal') void nextTick(()=>errorBox.value?.scrollIntoView({block:'nearest'})); return false;}
  finally {props.tab.busy=false;}
 }
 props.tab.save=save;
@@ -252,7 +272,7 @@ async function activity(r:any){const sequence=++openSequence;dialogLoading.value
   <div class="monthly-dialog">
    <p class="muted">{{tab.title}} · {{context.month}}</p>
    <p v-if="dialogLoading" role="status">載入中…</p>
-   <p v-if="dialogError" class="notice error" role="alert">{{dialogError}}</p>
+   <p v-if="dialogError" ref="errorBox" class="notice error" role="alert">{{dialogError}}</p>
    <p v-if="locked && writable" class="notice">此月份已確認，目前僅供查看。請先取消確認再修改。</p>
    <p v-if="submittedHint && writable && !locked" class="notice" data-testid="submitted-hint">本月已送審，修改後審核者會看到最新資料。</p>
    <form v-if="!dialogLoading && writable" @submit.prevent="save">
@@ -262,21 +282,42 @@ async function activity(r:any){const sequence=++openSequence;dialogLoading.value
       <p v-if="mode==='support'" class="muted">此處登記額外單品獎金；人員原有的上月單品獎金仍保留，匯出時依舊版規則合併。</p>
       <p v-if="prefillMonth" class="notice" data-testid="allowance-prefilled">已自動列出 {{prefillMonth}} 的人員名單，只要填有{{titles[mode].replace('上個月','').replace('登記','')}}的人；沒填的人不會存。人員有異動時，可新增或移除。</p>
       <p v-else class="muted" data-testid="allowance-no-roster">本月和上個月都沒有人員名單可以帶入，請自行新增。</p>
-      <div class="module-table"><table><thead><tr><th>員編／姓名</th><th v-for="[,label] in fields[mode]">{{label}}</th><th>操作</th></tr></thead><tbody>
+      <div v-if="mode==='meal'" ref="mealList" class="meal-list">
+       <div v-for="card in cards" :key="card.group" class="meal-card" role="group" :aria-label="card.code?`${card.code} ${card.name}`:'尚未選擇人員'" data-testid="meal-person" :data-group="card.group">
+        <div class="meal-head">
+         <strong>{{card.code?`${card.code} ${card.name}`:'尚未選擇人員'}}</strong>
+         <label class="meal-type">身分<select :value="card.type" aria-label="身分" @change="setMealType(card.group,($event.target as HTMLSelectElement).value)"><option v-if="!card.type" value="">請選擇</option><option v-if="card.type==='mixed'" value="mixed" disabled>各筆不同</option><option>藥師</option><option>非藥師</option></select></label>
+         <button type="button" class="meal-pick" @click="pickMeal(card.group)">{{card.code?'更換人員':'選擇人員'}}</button>
+         <button type="button" @click="removePerson(card.group)">移除此人</button>
+        </div>
+        <div class="meal-rows">
+         <div v-for="{row:r,index} in card.rows" :key="index" class="meal-row" data-testid="meal-row">
+          <input v-model="r.record_date" @keydown.enter.prevent aria-label="日期（MM/DD）" placeholder="日期 MM/DD" />
+          <input v-model="r.work_hours" @keydown.enter.prevent aria-label="上班區間（HH:MM-HH:MM）" placeholder="上班區間 09:00-18:00" />
+          <select v-model="r.meal_period" aria-label="誤餐時段"><option value="">誤餐時段</option><option>中餐</option><option>晚餐</option><option>晚晚餐</option></select>
+          <button type="button" @click="removeRow(index)">移除此列</button>
+          <small v-if="card.type==='mixed'" class="muted">此筆身分：{{r.employee_type}}</small>
+         </div>
+         <button type="button" class="meal-add" @click="addRow(card.group)">新增日期列</button>
+        </div>
+        <section v-if="selectedIndex>=0 && entries[selectedIndex]?.group===card.group" class="monthly-picker meal-picker"><label>搜尋員編或姓名<input v-model="query" @keydown.enter.prevent @input="search(selectedIndex)" placeholder="輸入後顯示暫時候選名單" /></label><div class="monthly-candidates"><button v-for="e in candidates" type="button" @click="choose(e)">{{e.employee_code}} {{e.employee_name}}</button><p v-if="query&&!candidates.length">尚無搜尋結果</p></div><button type="button" @click="resetPicker">關閉搜尋</button></section>
+       </div>
+       <p v-if="!cards.length">尚無紀錄。</p>
+      </div>
+      <div v-else class="module-table"><table><thead><tr><th>員編／姓名</th><th v-for="[,label] in fields[mode]">{{label}}</th><th>操作</th></tr></thead><tbody>
        <tr v-for="(r,index) in entries" :key="index"><td><select v-if="mode==='transport'&&!pendingMode" v-model="r.employee_code" aria-label="選擇人員" required @change="pickTransport(r)"><option value="">請選擇本月名冊人員</option><option v-for="p in transportChoices(r.employee_code)" :key="p.employee_code" :value="p.employee_code">{{p.employee_code}} {{p.employee_name}}</option></select><template v-else><span>{{r.employee_code}} {{r.employee_name}}</span><button type="button" @click="selectedIndex=index;query='';candidates=[]">{{r.employee_name?'更換人員':'選擇人員'}}</button></template></td>
         <td v-for="[key,label,type] in fields[mode]" :key="key">
          <select v-if="type==='category'" v-model="r[key]" :aria-label="label" @change="(!r.auto||r.attendance_date)&&category(r)"><option>藥師</option><option>主管</option><option>專員</option></select>
-         <select v-else-if="type==='period'" v-model="r[key]" :aria-label="label" :required="need(r)"><option value="">請選擇</option><option>中餐</option><option>晚餐</option><option>晚晚餐</option></select>
-         <select v-else-if="type==='employeeType'" v-model="r[key]" :aria-label="label" required><option value="">請選擇</option><option>藥師</option><option>非藥師</option></select>
          <input v-else-if="type==='number'" v-model.number="r[key]" type="number" min="0" step="any" :required="need(r)" :aria-label="label" />
          <input v-else v-model="r[key]" :type="type" :aria-label="label" :required="need(r)&&(key!=='transport_expense_notes'||Number(r.monthly_transport_expense)>0)" @change="onDate(r)" />
-        </td><td><button v-if="(mode==='spring'||mode==='meal')&&r.employee_code" type="button" @click="repeat(index)">再加一筆</button> <button type="button" @click="entries.splice(index,1)">移除此列</button></td></tr>
+        </td><td><button v-if="mode==='spring'&&r.employee_code" type="button" @click="repeat(index)">再加一筆</button> <button type="button" @click="entries.splice(index,1)">移除此列</button></td></tr>
        <tr v-if="!entries.length"><td :colspan="fields[mode].length+2">尚無紀錄。</td></tr>
       </tbody></table></div>
       <p v-if="mode==='transport'&&!pendingMode" class="muted">移除的人員存檔後交通費歸零；要加回來請按「新增一列」從本月名冊挑人。</p>
       <p v-if="mode==='transport'&&pendingMode" class="notice" data-testid="transport-pending-mode">本月名冊還沒初始化，這裡填的交通費會先暫存（只限本店人員，依員編對應）；名冊初始化時會自動帶入，不需要再填一次。</p>
       <p v-else-if="mode==='transport'&&!transportChoices('').length" class="muted" data-testid="transport-all-listed">本月名冊的人員都已列出，直接修改上方金額即可。</p>
-      <button type="button" :disabled="mode==='transport'&&!pendingMode&&!transportChoices('').length" @click="add">{{mode==='transport'&&!pendingMode?'新增一列':'新增一筆'}}</button>
+      <button v-if="mode==='meal'" type="button" @click="addPerson">新增人員</button>
+      <button v-else type="button" :disabled="mode==='transport'&&!pendingMode&&!transportChoices('').length" @click="add">{{mode==='transport'&&!pendingMode?'新增一列':'新增一筆'}}</button>
       <div v-if="mode==='transport'&&!pendingMode&&unmapped.length" class="notice" data-testid="transport-unmapped"><strong>未對應名冊的暫存交通費（{{unmapped.length}} 筆）</strong>：下列人員先前在名冊建立前填過交通費，但初始化後不在本月名冊上，所以沒有帶入。可到「手動新增員工」把人加進名冊（會自動帶入），或移除。<ul><li v-for="u in unmapped" :key="u.employee_code">{{u.employee_code}} {{u.employee_name}}　{{fmt(u.monthly_transport_expense)}} 元　{{u.transport_expense_notes}}　<button type="button" :disabled="tab.busy||locked" @click="removeUnmapped(u.employee_code)">移除</button></li></ul></div>
      </template>
      <div v-else-if="mode==='stats'||mode==='supportHours'" class="monthly-form-grid"><label v-for="[key,label] in mode==='stats'?statsFields:supportFields">{{label}}<input type="number" min="0" step="any" v-model.number="form[key]" required /></label></div>
@@ -291,9 +332,9 @@ async function activity(r:any){const sequence=++openSequence;dialogLoading.value
       <label>工作天數<input type="number" min="0" max="31" step="0.5" v-model.number="form.work_days" required /></label><label>工作時數<input type="number" min="0" max="744" step="0.5" v-model.number="form.work_hours" required /></label>
       <label class="monthly-check"><input type="checkbox" v-model="form.is_pharmacist" /> 藥師</label><label>備註<input v-model="form.notes" maxlength="2000" :placeholder="notesPlaceholderForReason(form.partial_month_reason,'')" /></label>
      </div>
-     <section v-if="selectedIndex>=0" class="monthly-picker"><label>搜尋員編或姓名<input v-model="query" @input="search(selectedIndex)" placeholder="輸入後顯示暫時候選名單" /></label><div class="monthly-candidates"><button v-for="e in candidates" type="button" @click="choose(e)">{{e.employee_code}} {{e.employee_name}}</button><p v-if="query&&!candidates.length">尚無搜尋結果</p></div><button type="button" @click="selectedIndex=-1">關閉搜尋</button></section>
+     <section v-if="selectedIndex>=0 && mode!=='meal'" class="monthly-picker"><label>搜尋員編或姓名<input v-model="query" @input="search(selectedIndex)" placeholder="輸入後顯示暫時候選名單" /></label><div class="monthly-candidates"><button v-for="e in candidates" type="button" @click="choose(e)">{{e.employee_code}} {{e.employee_name}}</button><p v-if="query&&!candidates.length">尚無搜尋結果</p></div><button type="button" @click="selectedIndex=-1">關閉搜尋</button></section>
     </fieldset>
-    <div class="dialog-actions"><button type="button" @click="close()" :disabled="tab.busy">關閉</button><button v-if="!locked" class="primary" type="submit" :disabled="tab.busy||!ready">{{tab.busy?'儲存中…':'儲存'}}</button></div>
+    <div class="dialog-actions"><span v-if="mode==='meal'" class="meal-count" data-testid="meal-count">共 {{mealCount}} 筆</span><button type="button" @click="close()" :disabled="tab.busy">關閉</button><button v-if="!locked" class="primary" type="submit" :disabled="tab.busy||!ready">{{tab.busy?'儲存中…':'儲存'}}</button></div>
    </form>
    <template v-if="mode==='preview'&&!dialogLoading">
     <template v-if="!dialogError">
@@ -331,8 +372,9 @@ async function activity(r:any){const sequence=++openSequence;dialogLoading.value
   </div>
  </Modal>
  <MonthlyQuarter v-if="quarterMode" :kind="quarterMode" :store="context.store" :month="context.month" :store-label="tab.title" :bonus-fields="bonusFields" @close="quarterMode=''" />
+ <Modal v-if="removing" title="移除此人？" @cancel="removing=null"><p>{{removing.label}} 有 {{removing.count}} 筆誤餐費紀錄，移除後按「儲存」就會刪掉。</p><div class="dialog-actions"><button @click="removing=null">取消</button><button @click="dropPerson(removing.group)">確定移除</button></div></Modal>
  <Modal v-if="discard" title="放棄尚未儲存的內容？" @cancel="discard=false"><p>目前填寫的內容尚未儲存。</p><div class="dialog-actions"><button @click="discard=false">繼續編輯</button><button @click="close(true)">放棄並關閉</button></div></Modal>
 </template>
 <style scoped>
-.monthly-check{display:flex!important;align-items:center;gap:8px}.monthly-check input{width:18px!important;height:18px;min-height:18px;padding:0;flex:0 0 18px}.monthly-dialog .dialog-actions{position:sticky;bottom:-28px;background:var(--surface,#fff);padding:12px 0;margin-top:16px;border-top:1px solid var(--line,#d8dfd1)}.monthly-overview{border-block:1px solid var(--border,#d8dfd1);padding:20px 0;margin-bottom:16px;display:grid;grid-template-columns:minmax(0,3fr) minmax(250px,1fr);gap:28px}.monthly-section-title{display:flex;align-items:center;justify-content:space-between;gap:12px}.monthly-section-title h2{font-size:15px;margin:0}.monthly-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:18px 0 0}.monthly-stats dt{font-size:12px;color:var(--muted,#616d5a)}.monthly-stats dd{margin:5px 0 0;font-variant-numeric:tabular-nums;font-weight:600}.monthly-support .monthly-stats{grid-template-columns:1fr 1fr}.monthly-tools{flex-wrap:wrap}.monthly-dialog{width:min(1100px,calc(100vw - 100px));max-width:100%}.monthly-fieldset{border:0;padding:0;min-width:0}.monthly-form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.monthly-form-grid label{display:grid;gap:6px}.monthly-picker{border-block:1px solid #d8dfd1;padding:16px 0;margin-top:16px}.monthly-candidates{display:flex;flex-wrap:wrap;gap:8px;max-height:200px;overflow:auto;margin-block:12px}.monthly-dialog td input{min-width:100px;width:100%;max-width:250px}.monthly-dialog td{vertical-align:top}.monthly-dialog td button{display:block;margin-top:6px}.monthly-dialog label>input[type=file]{display:block;margin-block:12px}.monthly-dialog .module-table{margin-block:16px;max-height:55vh}.monthly-dialog input[type=checkbox]{width:auto}@media(max-width:900px){.monthly-overview{grid-template-columns:1fr}.monthly-stats{grid-template-columns:repeat(3,minmax(0,1fr))}.monthly-form-grid{grid-template-columns:1fr 1fr}}@media(max-width:600px){.monthly-stats,.monthly-form-grid{grid-template-columns:1fr 1fr}.monthly-dialog{width:100%}.monthly-section-title{align-items:flex-start}.monthly-dialog .dialog-actions{flex-wrap:wrap}}
+.monthly-check{display:flex!important;align-items:center;gap:8px}.monthly-check input{width:18px!important;height:18px;min-height:18px;padding:0;flex:0 0 18px}.monthly-dialog .dialog-actions{position:sticky;bottom:-28px;background:var(--surface,#fff);padding:12px 0;margin-top:16px;border-top:1px solid var(--line,#d8dfd1)}.monthly-overview{border-block:1px solid var(--border,#d8dfd1);padding:20px 0;margin-bottom:16px;display:grid;grid-template-columns:minmax(0,3fr) minmax(250px,1fr);gap:28px}.monthly-section-title{display:flex;align-items:center;justify-content:space-between;gap:12px}.monthly-section-title h2{font-size:15px;margin:0}.monthly-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:18px 0 0}.monthly-stats dt{font-size:12px;color:var(--muted,#616d5a)}.monthly-stats dd{margin:5px 0 0;font-variant-numeric:tabular-nums;font-weight:600}.monthly-support .monthly-stats{grid-template-columns:1fr 1fr}.monthly-tools{flex-wrap:wrap}.monthly-dialog{width:min(1100px,calc(100vw - 100px));max-width:100%}.monthly-fieldset{border:0;padding:0;min-width:0}.monthly-form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.monthly-form-grid label{display:grid;gap:6px}.monthly-picker{border-block:1px solid #d8dfd1;padding:16px 0;margin-top:16px}.monthly-candidates{display:flex;flex-wrap:wrap;gap:8px;max-height:200px;overflow:auto;margin-block:12px}.monthly-dialog td input{min-width:100px;width:100%;max-width:250px}.monthly-dialog td{vertical-align:top}.monthly-dialog td button{display:block;margin-top:6px}.monthly-dialog label>input[type=file]{display:block;margin-block:12px}.monthly-dialog .module-table{margin-block:16px;max-height:55vh}.monthly-dialog input[type=checkbox]{width:auto}.meal-list{display:grid;gap:8px;margin-block:12px}.meal-card{display:grid;grid-template-columns:330px minmax(0,1fr);gap:8px 16px;border:1px solid var(--line);border-radius:6px;padding:10px 12px}.meal-head{display:flex;flex-wrap:wrap;align-content:flex-start;align-items:center;gap:8px}.meal-head strong{flex:1 1 140px}.meal-type{display:flex;align-items:center;gap:6px;white-space:nowrap}.meal-type select{margin:0;width:112px}.meal-rows{display:grid;gap:6px;align-content:start;min-width:0}.meal-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr) auto;gap:8px}.meal-row input,.meal-row select{min-width:0}.meal-row small{grid-column:1/-1}.meal-add{justify-self:start}.meal-picker{grid-column:1/-1;margin:0}.meal-count{margin-right:auto;align-self:center}@media(max-width:900px){.monthly-overview{grid-template-columns:1fr}.monthly-stats{grid-template-columns:repeat(3,minmax(0,1fr))}.monthly-form-grid{grid-template-columns:1fr 1fr}.meal-card{grid-template-columns:minmax(0,1fr);padding:10px}.meal-list button{min-height:40px}}@media(max-width:600px){.monthly-stats,.monthly-form-grid{grid-template-columns:1fr 1fr}.monthly-dialog{width:100%}.monthly-section-title{align-items:flex-start}.monthly-dialog .dialog-actions{flex-wrap:wrap}.meal-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 </style>

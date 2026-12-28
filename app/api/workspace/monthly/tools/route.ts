@@ -37,18 +37,22 @@ export async function GET(request: Request) {
     }
     if (op === 'employees') {
       if (!ctx.has('monthly.status.add_employee', 'monthly.status.edit', ...Object.values(monthlyTools).map(t=>t.permission))) throw new WorkspaceError(403, '沒有選擇人員權限');
+      const storeOnly = p.get('scope') === 'store', includeHq = p.get('scope') === 'all';
+      if (includeHq) permit(ctx, monthlyTools.support.permission);
       const q = (p.get('q') || '').trim().slice(0,60).replace(/[%_,().]/g, '');
       if (!q) return respond({ records: [] });
       // Only a temporary, minimal picker; never expose the personnel master record.
       // scope=store（交通費暫存挑人）：只列本店人員（依主檔門市）；手動新增列不含在內。
-      const storeOnly = p.get('scope') === 'store';
-      let recordsQuery = ctx.admin.from('store_employees').select('employee_code,employee_name,position,is_pharmacist').neq('staff_type','hq').or(`employee_code.ilike.%${q}%,employee_name.ilike.%${q}%`);
+      // scope=all（單品獎金、育才、春節、誤餐費挑人）：含總部人員（例如督導），只限有獎金編輯權限的人。
+      // 不帶 scope（手動新增員工）：排除總部人員，避免誤加進門市名單。
+      let recordsQuery = ctx.admin.from('store_employees').select('employee_code,employee_name,position,is_pharmacist').or(`employee_code.ilike.%${q}%,employee_name.ilike.%${q}%`);
+      if (!includeHq) recordsQuery = recordsQuery.neq('staff_type','hq');
       if (storeOnly) recordsQuery = recordsQuery.eq('store_id', store);
       const records = checked(await recordsQuery.order('employee_code').limit(30));
       if (storeOnly) return respond({ records: records || [] });
       const manual = checked(await ctx.admin.from('monthly_staff_status').select('employee_code,employee_name,position,is_pharmacist').eq('is_manually_added',true).or(`employee_code.ilike.%${q}%,employee_name.ilike.%${q}%`).limit(30)) || [];
-      // 總部人員（staff_type='hq'）不進月結手動加人：手動列若員編屬於總部主檔、且沒有門市主檔列，一併排除。
-      const manualCodes = (manual as any[]).map(r => r.employee_code).filter(Boolean);
+      // 總部人員（staff_type='hq'）不進月結手動加人：手動列若員編屬於總部主檔、且沒有門市主檔列，一併排除（scope=all 不排除）。
+      const manualCodes = includeHq ? [] : (manual as any[]).map(r => r.employee_code).filter(Boolean);
       const hqCodes = new Set<string>(manualCodes.length ? (checked(await ctx.admin.from('store_employees').select('employee_code').eq('staff_type','hq').in('employee_code',manualCodes)) || []).map((r:any)=>r.employee_code) : []);
       const storeCodes = new Set<string>((records || []).map((r:any)=>r.employee_code));
       const byCode = new Map(); for (const r of [...(records || []),...(manual as any[]).filter(r => !hqCodes.has(r.employee_code) || storeCodes.has(r.employee_code))]) if(r.employee_code && !byCode.has(r.employee_code)) byCode.set(r.employee_code,r);
