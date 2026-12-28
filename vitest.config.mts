@@ -9,6 +9,8 @@ export default defineConfig({
   // 並把 envPrefix 改成不會撞到任何現有變數的值。
   envDir: path.join(root, 'tests', 'support', 'empty-env-dir'),
   envPrefix: 'VITEST_NEVER_EXPOSE_',
+  // tsconfig 的 jsx 是 preserve（給 Next 用），測試要渲染 .tsx 時改用自動執行期。
+  oxc: { jsx: { runtime: 'automatic' } },
   resolve: {
     alias: { '@': root },
   },

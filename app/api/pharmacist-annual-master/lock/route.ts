@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
 import { hasPermission } from '@/lib/permissions/check';
+import { displayEmail } from '@/lib/workspace/line-login/rules';
 
 /**
  * GET /api/pharmacist-annual-master/lock
@@ -72,7 +73,7 @@ export async function POST(req: NextRequest) {
     .select('full_name')
     .eq('id', user.id)
     .single();
-  const lockedBy = profile?.full_name || user.email || user.id;
+  const lockedBy = profile?.full_name || displayEmail(user.email) || user.id;
 
   // 檢查是否有該年度的主檔資料
   const { count } = await adminSupabase

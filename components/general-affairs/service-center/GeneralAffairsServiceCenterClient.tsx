@@ -80,6 +80,7 @@ import {
   GA_MAINTENANCE_REQUEST_VIEW_ALL,
   GA_MAINTENANCE_REQUEST_UPDATE,
 } from '@/lib/general-affairs/maintenance-permissions';
+import { displayEmail } from '@/lib/workspace/line-login/rules';
 
 type MaintenanceStatus = MaintenanceTicketStatus;
 type MaintenanceStatusValue = MaintenanceTicketStatus | LegacyMaintenanceStatus;
@@ -1553,7 +1554,7 @@ function GeneralAffairsServiceCenterPage({ initialView }: GeneralAffairsServiceC
           supabase.from('profiles').select('full_name').eq('id', user.id).single(),
         ]);
 
-        const name = profileRes.data?.full_name || user.email || '';
+        const name = profileRes.data?.full_name || displayEmail(user.email) || '';
         setProfileName(name);
         setForm((current) => ({ ...current, contactName: current.contactName || name }));
         setCanAccessService(accessAllowed);

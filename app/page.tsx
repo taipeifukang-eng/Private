@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation';
 import { ClipboardList, ArrowRight, Activity, Cake, ArrowRightLeft, FileText, BellRing, UserPlus } from 'lucide-react';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { hasPermission } from '@/lib/permissions/check';
+import { displayEmail } from '@/lib/workspace/line-login/rules';
 
 type MonthlyPharmacistRow = {
   employee_code: string;
@@ -870,7 +871,7 @@ export default async function HomePage() {
         {/* Welcome Header */}
         <div className="mb-4 sm:mb-6 lg:mb-8">
           <h1 className="text-xl sm:text-2xl lg:text-4xl font-bold text-gray-900 mb-2 break-words leading-tight">
-            歡迎回來, {user.profile?.full_name || user.email}
+            歡迎回來, {user.profile?.full_name || displayEmail(user.email)}
           </h1>
           <p className="text-xs sm:text-sm lg:text-base text-gray-600 break-words leading-relaxed">
             {user.profile?.role === 'admin' && '您是系統管理員，擁有完整的系統控制權限'}

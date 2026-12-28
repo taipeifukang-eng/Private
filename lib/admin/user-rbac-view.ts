@@ -1,3 +1,5 @@
+import { isInternalEmail } from '@/lib/workspace/line-login/rules';
+
 const ADMIN_LIKE_ROLE_CODES = new Set([
   'admin',
   'system_admin',
@@ -369,7 +371,8 @@ export async function getUserRbacDetail(adminSupabase: SupabaseAdminClient, user
   return {
     user: {
       id: profile.id,
-      email: profile.email || authUser?.email || null,
+      // 沒有 Email 的帳號用內部代號建立，不對外顯示
+      email: [profile.email, authUser?.email].find((value) => value && !isInternalEmail(value)) || null,
       full_name: profile.full_name,
       employee_code: profile.employee_code,
       legacy_role: profile.role,

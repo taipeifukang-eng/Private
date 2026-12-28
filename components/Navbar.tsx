@@ -601,7 +601,7 @@ export default function Navbar({ user, workspaceEnabled = false, workspaceLinks 
                 </div>
               </div>
               <div className="w-10 h-10 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center text-white font-semibold shrink-0">
-                {user.profile?.full_name?.[0]?.toUpperCase() || user.email[0].toUpperCase()}
+                {user.profile?.full_name?.[0]?.toUpperCase() || user.email[0]?.toUpperCase()}
               </div>
             </div>
 
@@ -632,7 +632,7 @@ export default function Navbar({ user, workspaceEnabled = false, workspaceLinks 
             <div className="px-3 py-2 mb-2 bg-gray-50 rounded-lg">
               <div className="flex items-center space-x-3">
                 <div className="w-8 h-8 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center text-white text-sm font-semibold shrink-0">
-                  {user.profile?.full_name?.[0]?.toUpperCase() || user.email[0].toUpperCase()}
+                  {user.profile?.full_name?.[0]?.toUpperCase() || user.email[0]?.toUpperCase()}
                 </div>
                 <div>
                   <div className="text-sm font-medium text-gray-900">

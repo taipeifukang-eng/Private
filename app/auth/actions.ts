@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { hasPermission } from '@/lib/permissions/check';
 import { resolveLoginEmail } from '@/lib/auth/dev-login';
+import { displayEmail, isInternalEmail } from '@/lib/workspace/line-login/rules';
 
 /**
  * Sign up a new user
@@ -165,7 +166,7 @@ export async function getAllUsers() {
           const profile = usersById.get(authUser.id);
           usersById.set(authUser.id, {
             ...profile,
-            email: profile.email || authUser.email || '',
+            email: displayEmail(profile.email || authUser.email),
             created_at: profile.created_at || authUser.created_at,
             is_disabled: Boolean(authUser.banned_until),
           });
@@ -174,11 +175,11 @@ export async function getAllUsers() {
 
         usersById.set(authUser.id, {
           id: authUser.id,
-          email: authUser.email || '',
+          email: displayEmail(authUser.email),
           full_name:
             (authUser.user_metadata?.full_name as string | undefined) ||
             (authUser.user_metadata?.name as string | undefined) ||
-            authUser.email ||
+            displayEmail(authUser.email) ||
             '未設定',
           role: 'member',
           department: null,
@@ -513,6 +514,12 @@ export async function requestPasswordReset(email: string) {
 export async function resetPassword(newPassword: string) {
   try {
     const supabase = createClient();
+
+    // 只用 LINE 的帳號沒有密碼登入，不能自己設一組。
+    const { data: current } = await supabase.auth.getUser();
+    if (isInternalEmail(current.user?.email)) {
+      return { success: false, error: '這個帳號只使用 LINE 登入，不能設定密碼' };
+    }
 
     const { error } = await supabase.auth.updateUser({
       password: newPassword,

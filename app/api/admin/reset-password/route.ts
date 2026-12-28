@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
 import { createClient as createServerClient } from '@/lib/supabase/server';
+import { displayEmail } from '@/lib/workspace/line-login/rules';
 
 // 使用 Service Role Key 創建管理員客戶端
 function createAdminClient() {
@@ -85,7 +86,7 @@ export async function POST(request: Request) {
       message: '密碼已成功重置',
       data: {
         userId: data.user.id,
-        email: data.user.email
+        email: displayEmail(data.user.email)
       }
     });
 
