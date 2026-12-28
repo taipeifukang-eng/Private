@@ -154,6 +154,19 @@ export const fmtShare = (s: number): string => `${(s * 100).toFixed(1)}%`;
 /** 某項在表格的占比；負數與沒有正數時為「—」 */
 export const shareText = (value: number, pie: PieData): string => (value > 0 && pie.positive > 0 ? fmtShare(value / pie.positive) : "—");
 
+/** 數字表的比率欄，排在第一組（合計）之後；營業費用＝營業毛利－營業淨利（同 calc.ts 的 expenses），故毛利率－費用率＝淨利率。 */
+export const CHART_RATES: Array<{ title: string; hint: string; part: (v: Values) => number }> = [
+  { title: "營業毛利率", hint: "營業毛利 ÷ 營業收入合計", part: (v) => v.opGp },
+  { title: "營業費用率", hint: "（營業毛利 − 營業淨利）÷ 營業收入合計", part: (v) => v.opGp - v.net },
+  { title: "淨利率", hint: "營業淨利 ÷ 營業收入合計", part: (v) => v.net },
+];
+/** 營業額不是正數時為「—」；先四捨五入到一位小數，避免出現 -0.0% */
+export function rateOf(rate: (typeof CHART_RATES)[number], v: Values): { text: string; neg: boolean } {
+  if (!(v.opRevenue > 0)) return { text: "—", neg: false };
+  const n = Math.round((rate.part(v) / v.opRevenue) * 1000) / 1000;
+  return { text: fmtShare(n === 0 ? 0 : n), neg: n < 0 };
+}
+
 /* ---------------- 圓餅幾何 ---------------- */
 export const PIE_W = 480;
 export const PIE_H = 350;
@@ -230,10 +243,10 @@ export function layoutPie(pie: PieData): PieArc[] {
   return arcs.map((a) => a.arc);
 }
 
-/* ---------------- 下載用 SVG（淺色，2000 寬：第二排四張圓餅各需 480） ---------------- */
+/* ---------------- 下載用 SVG（淺色，2240 寬：第二排四張圓餅各需 480，數字表另有三欄比率） ---------------- */
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 export function chartSvg(args: { title: string; subtitle: string; itemHeader: string; chart: ChartData }): { svg: string; width: number; height: number } {
-  const W = 2000;
+  const W = 2240;
   const PAD = 40;
   const INK = "#272c27";
   const MUTED = "#687066";
@@ -279,9 +292,21 @@ export function chartSvg(args: { title: string; subtitle: string; itemHeader: st
     });
   }
 
-  // 數字表：名稱＋每張圖一組（金額、占比）
-  const setW = (W - PAD - 10 - 280) / pies.length;
-  const cols = pies.flatMap((_, i) => [280 + setW * (i + 1) - 78, 280 + setW * (i + 1)]);
+  // 數字表：名稱＋每張圖一組（金額、占比）；第一組（合計）之後插入比率欄
+  const RATE_W = 110;
+  const lead = CHART_GROUPS[0].metrics.length;
+  const ratesW = RATE_W * CHART_RATES.length;
+  const setW = (W - PAD - 10 - 280 - ratesW) / pies.length;
+  const cols = pies.flatMap((_, i) => {
+    const right = 280 + setW * (i + 1) + (i < lead ? 0 : ratesW);
+    return [right - 78, right];
+  });
+  const rateX = (j: number) => 280 + setW * lead + RATE_W * (j + 1);
+  const rates = (yy: number, v: Values, weight = 400) =>
+    CHART_RATES.forEach((c, j) => {
+      const r = rateOf(c, v);
+      text(rateX(j), yy, r.text, { weight, anchor: "end", fill: r.neg ? RED : INK });
+    });
   let y = bottom + 50;
   const rule = (yy: number, c = "#dce0d6") => out.push(`<line x1="${PAD}" x2="${W - PAD}" y1="${yy}" y2="${yy}" stroke="${c}"/>`);
   text(PAD + 10, y, args.itemHeader, { weight: 700 });
@@ -289,6 +314,7 @@ export function chartSvg(args: { title: string; subtitle: string; itemHeader: st
     text(cols[i * 2], y, m.title, { weight: 700, anchor: "end" });
     text(cols[i * 2 + 1], y, pie.losses.length ? "占獲利" : "占比", { weight: 700, anchor: "end" });
   });
+  CHART_RATES.forEach((c, j) => text(rateX(j), y, c.title, { weight: 700, anchor: "end" }));
   rule(y + 12, "#687066");
   for (const it of args.chart.items) {
     y += 36;
@@ -299,11 +325,13 @@ export function chartSvg(args: { title: string; subtitle: string; itemHeader: st
       text(cols[i * 2], y, fmtFull(v), { anchor: "end", fill: v < 0 ? RED : INK });
       text(cols[i * 2 + 1], y, shareText(v, pie), { anchor: "end" });
     });
+    rates(y, it.values);
     rule(y + 12);
   }
   y += 36;
   text(PAD + 34, y, "合計", { weight: 700 });
   pies.forEach(({ pie }, i) => text(cols[i * 2], y, fmtFull(pie.total), { weight: 700, anchor: "end", fill: pie.total < 0 ? RED : INK }));
+  rates(y, args.chart.totals, 700);
   const H = y + 40;
   return {
     width: W,
