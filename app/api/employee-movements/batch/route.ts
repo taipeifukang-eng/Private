@@ -1,4 +1,5 @@
 import { getMovementDateError } from '@/lib/employee-movement-date';
+import { STATUS_MOVEMENT_TYPES, isSupersededMovement } from '@/lib/employee-movement-backfill';
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
 import { requirePermission } from '@/lib/permissions/check';
@@ -560,6 +561,28 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
+    // 補登過去的異動不得改壞主檔：寫入前先查這些人既有的狀態類異動（含本批被當成重複而跳過的；查詢失敗就整批不寫）
+    let existingStatusMovements: { employee_code: string; movement_type: string; movement_date: string }[] = [];
+    const statusRecords = movements.filter((movement) =>
+      (STATUS_MOVEMENT_TYPES as readonly string[]).includes(movement.movement_type)
+    );
+    if (statusRecords.length > 0) {
+      const earliestDate = statusRecords.map((movement) => movement.effective_date).sort()[0];
+      const { data: laterMovements, error: laterMovementsError } = await adminSupabase
+        .from('employee_movement_history')
+        .select('employee_code, movement_type, movement_date')
+        .in('employee_code', Array.from(new Set(statusRecords.map((movement) => movement.employee_code.toUpperCase()))))
+        .in('movement_type', [...STATUS_MOVEMENT_TYPES])
+        .gt('movement_date', earliestDate);
+      if (laterMovementsError) {
+        return NextResponse.json({
+          success: false,
+          error: `檢查既有異動記錄失敗：${laterMovementsError.message}`
+        }, { status: 500 });
+      }
+      existingStatusMovements = laterMovements || [];
+    }
+
     // 批次插入異動記錄
     const { data, error } = await adminSupabase
       .from('employee_movement_history')
@@ -579,6 +602,9 @@ export async function POST(request: NextRequest) {
     );
 
     for (const movement of employmentStatusMovements) {
+      // 已有較晚的狀態異動：只留歷史，主檔狀態以最新一筆為準（資料庫觸發器同規則）
+      if (isSupersededMovement(movement, existingStatusMovements)) continue;
+
       const employeeCode = movement.employee_code.toUpperCase();
       const nextStatus =
         movement.movement_type === 'resignation'
@@ -634,14 +660,20 @@ export async function POST(request: NextRequest) {
         const onboardingOrganizationUnitId = getOnboardingOrganizationUnitId(movement);
 
         if (existingCodeSet.has(employeeCode)) {
-          // 已存在時只更新必要欄位，避免覆蓋既有資料
+          // 已存在時只更新必要欄位，避免覆蓋既有資料；補登的入職已有較晚的狀態異動時只寫生日（到職日空白由觸發器補），不動到職日與姓名，也不把藥師身分改成否
+          const superseded = isSupersededMovement(
+            { employee_code: employeeCode, movement_type: 'onboarding', movement_date: movement.effective_date },
+            existingStatusMovements
+          );
           await adminSupabase
             .from('store_employees')
             .update({
-              employee_name: movement.employee_name,
               birthday,
-              start_date: movement.effective_date || null,
-              is_pharmacist: Boolean(movement.onboarding_is_pharmacist),
+              ...(superseded ? {} : {
+                employee_name: movement.employee_name,
+                start_date: movement.effective_date || null,
+                is_pharmacist: Boolean(movement.onboarding_is_pharmacist),
+              }),
               updated_at: new Date().toISOString(),
             })
             .eq('employee_code', employeeCode);

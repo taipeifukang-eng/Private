@@ -869,3 +869,11 @@
 - 只對 `employee_purchase_replace_month(jsonb, jsonb)` 設 `statement_timeout = '60s'`，不改資料與函式內容。**之後若重跑 174，要再跑一次 175**（重建函式會清掉設定）。
 - 補丁與程式先後都可以；程式另把超時、同時匯入與錯誤代碼顯示在失敗訊息。
 - 檔案：`175_purchase_import_timeout.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`（3 欄全 true）；DEV 遷移 `supabase/workspace-dev/20261227100000_purchase_import_timeout(.rollback).sql`；`node scripts/apply-workspace-purchase-import-timeout-dev.cjs`（加 `--rollback` 還原）。
+
+## 180：補登過去的人員異動不得改壞員工主檔（2026-12-28 寫好，DEV 未套用；**2026-12-28 使用者已在正式區執行**，verify 結果待使用者回貼）
+- 問題：`auto_handle_employee_movement()` 不看日期就改主檔，例如離職後補登較早的調店，新店會多一筆在職主檔列。
+- **觸發器**（以 168 版為底）：入職、調店、留停、復職、離職若已有日期更晚的同類異動，只寫歷史，主檔狀態、門市、最後異動不變（完全沒有主檔列的入職仍建列）；最新狀態是離職時停用該員所有在職列。過試用期不再寫回較舊的最後異動日。
+- **`workspace_movement_update()`**（以 143 版為底）：編輯最新一筆離職（只改備註也算）時，停用該員所有在職列。
+- **舊版「人員異動管理」**（`app/api/employee-movements/batch/route.ts`）存檔後會自己再寫主檔，已改用同一規則（`lib/employee-movement-backfill.ts`）；補登入職已有較晚異動時只寫生日，不改到職日、姓名與藥師身分。
+- 不修正已經錯掉的主檔（預檢會列人數）。之後若重跑 143、167、168，要再跑一次 180。
+- 檔案：`180_movement_backfill_master_guard` 有 `.sql`／`.precheck.readonly.sql`／`.verify.sql`（8 列全 true）／`.rollback.sql`；DEV 遷移 `supabase/workspace-dev/20261228120000_movement_backfill_master_guard(.rollback).sql`。測試：`tests/unit/MV180`。
