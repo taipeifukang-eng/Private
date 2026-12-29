@@ -44,7 +44,7 @@ describe('主管工作安排 DEV 遷移', () => {
     expect(sql).not.toMatch(/ALTER TABLE public\.(?!%I|work_planner_)/);
     expect(sql).not.toMatch(/DROP (TABLE|FUNCTION)/i);
     expect(sql).not.toMatch(/user_roles/);
-    expect(sql).toContain("VALUES ('高階主管') ON CONFLICT (name) DO NOTHING");
+    expect(sql).toContain("SELECT '高階主管' WHERE NOT EXISTS (SELECT 1 FROM public.work_planner_circles);");
   });
   it('三個權限碼與三個只勾單一碼的 DEV 角色', () => {
     for (const code of CODES) expect(sql).toContain(`'${code}'`);

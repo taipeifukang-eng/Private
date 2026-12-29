@@ -886,3 +886,13 @@
 - 出問題先關 `LINE_LOGIN_ENABLED`（資料保留），**不要直接跑 rollback**：rollback 會刪掉所有綁定、邀請與操作紀錄，沒有 Email 只用 LINE 的帳號會無法登入。
 - 檔案：`181_line_login.sql`／`.precheck.readonly.sql`／`.verify.sql`（全部 true）／`.rollback.sql`；DEV 遷移 `supabase/workspace-dev/20261229100000_line_login(.rollback).sql`。測試：`tests/unit/LL01/prod-patch.test.ts`（DEV 遷移若改動，本補丁要一起改，守衛與 verify 內的函式 md5 也要更新）。
 - DEV 驗證（2026-12-28，全部在會還原的交易裡）：主檔跑兩次與「先 rollback 再全新安裝」後 verify 125 項全過；rollback 跑兩次後物件歸零；缺欄位、外來函式、函式本文不同、資料表結構不同四種情況守衛都有擋下；測前測後四張表筆數與內容雜湊相同。
+
+## 183：主管工作安排資料庫（2026-12-29 寫好；DEV 已有同一版本的結構；**正式區尚未套用，套用要使用者同意**）
+- 只新增五張表（`work_planner_circles`、`_members`、`_projects`、`_tasks`、`_events`；RLS 開、無 policy、只有 `service_role`）、20 支 `work_planner_*` 函式、三個權限碼 `work_planner.board.view`／`.edit`／`.manage`，以及內建工作圈「高階主管」（只在完全沒有工作圈時新增）；不改任何既有物件。
+- 與 DEV 的差別：不建 DEV 測試角色、不授權給任何角色、不加任何成員。套用後沒有人看得到入口；要使用者自己在角色權限畫面勾權限，再到管理畫面加成員（規格見 `docs/vue-workspace/parity-plan/work-planner-spec.md`）。
+- 順序：precheck → 補丁 → verify → 部署程式 → 勾權限、加成員。**不先套補丁就部署程式**：權限碼不存在、沒有角色勾得到，一般看不到入口，API 一律拒絕；若有人先手動建了權限碼並勾選，因為沒有資料表，畫面會出現「資料讀取或寫入失敗」。
+- 前置守衛：實際讀寫的既有欄位（`profiles.id`；`roles` 的 `id`、`code`；`permissions` 的 `id`、`code`、`module`、`feature`、`action`、`description`、`is_active`；`role_permissions` 的 `role_id`、`permission_id`、`is_allowed`）缺少或型別不符、`permissions.code` 沒有唯一索引、三個權限碼已存在但用途不同、或已有同名但不是本補丁的資料表、索引、函式，整批中止。
+- precheck（唯讀，只回代碼與計數）要人工看：「網站程式依賴欄位（要確認）」（`profiles` 姓名／職稱／員編、`store_employees` 在職狀態、行事曆假日兩張表，`ok=false` 代表部署後畫面會出錯）、三個權限碼現況（已存在但停用會是 `ok=false`，補丁不會自動啟用）、已拿到授權的筆數（應為 0）、`permissions`／`role_permissions` 上的觸發器名稱（確認不會自動授權）。
+- verify 要在套用或重跑後立刻跑，`ok` 全部 true。重跑補丁不會修回被改掉的欄位預設值、外鍵、CHECK（日期範圍除外）或多出的 policy，只有 verify 抓得到。
+- 出問題先取消勾選三個權限（資料保留），**不要直接跑 rollback**。rollback 只要已有工作（含已刪除）或成員就中止，確認要刪時照檔頭說明打開 `work_planner.confirm_rollback`；會刪掉全部工作資料、三個權限碼與勾過的授權。
+- 檔案：`183_work_planner.sql`／`.precheck.readonly.sql`／`.verify.sql`／`.rollback.sql`；DEV 遷移 `supabase/workspace-dev/20261229110000_work_planner(.rollback).sql`。測試：`tests/unit/WP05-prod-patch/prod-patch.test.ts`（DEV 遷移若改動，本補丁要一起改，守衛與 verify 內的函式 md5 也要更新）。
