@@ -182,19 +182,21 @@ export function sortSections(sections: ListSection[]): ListSection[] {
 }
 
 export type ShownSection = ListSection & { total: number };
-/** 搜尋員編或姓名：只留下有符合人員的段落與符合的列；total 保留該店總人數。 */
+/** 搜尋員編或姓名：只留下有符合人員的段落與符合的列；total 保留該店人數（不含淡灰的當月離職、調出，使用者 2026-12-29 決定）。 */
 export function filterSections(sections: ListSection[], query: string): ShownSection[] {
   const q = query.trim().toLowerCase();
   const out: ShownSection[] = [];
   for (const s of sections) {
     const rows = q ? s.rows.filter((r) => r.employee_code.toLowerCase().includes(q) || r.employee_name.toLowerCase().includes(q)) : s.rows;
     if (q && !rows.length) continue;
-    out.push({ ...s, rows, total: s.rows.length });
+    out.push({ ...s, rows, total: activeCount(s.rows) });
   }
   return out;
 }
 
-export const sectionTitle = (s: { store_code: string; name: string; rows: unknown[]; total?: number }) => `${s.store_code} ${s.name}（${s.total ?? s.rows.length} 人）`;
+/** 標題人數不含淡灰列（當月離職、調出）。 */
+export const activeCount = (rows: { left?: boolean }[]) => rows.filter((r) => !r.left).length;
+export const sectionTitle = (s: { store_code: string; name: string; rows: { left?: boolean }[]; total?: number }) => `${s.store_code} ${s.name}（${s.total ?? activeCount(s.rows)} 人）`;
 export const LIST_HEADERS = ['員編', '姓名', '當月職位', '入職日期', '正兼職', '藥師', '新人階段', '造成的異動'] as const;
 export const HQ_ESTIMATE_NOTE = '總部名單是推算的：以員工主檔的總部人員套用異動，職位等資料是主檔目前值。';
 export const listCells = (r: ListRow) => [r.employee_code, r.employee_name, r.position, r.start_date, r.employment, r.pharmacist, r.level, r.movement_text];

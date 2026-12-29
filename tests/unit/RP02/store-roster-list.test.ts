@@ -82,6 +82,10 @@ describe('排序、段落、搜尋、匯出', () => {
     expect(sectionTitle(section)).toBe('0001 一店（6 人）');
     expect(sectionTitle(hq)).toBe('0000 總部（0 人）');
     expect(sortSections([hq, section]).map((s) => s.store_code)).toEqual(['0001', '0000']);
+    // 使用者決定：標題人數不含淡灰的當月離職、調出
+    const withLeft = { ...section, rows: section.rows.map((r, i) => ({ ...r, left: i < 2 })) };
+    expect(sectionTitle(withLeft)).toBe('0001 一店（4 人）');
+    expect(sectionTitle(filterSections([withLeft], 'e3')[0])).toBe('0001 一店（4 人）');
   });
   it('搜尋只留下有符合人員的段落，人數仍是該店總數', () => {
     expect(filterSections([section, hq], '')).toHaveLength(2);

@@ -187,7 +187,7 @@ test.describe('RP02 門市人員列表', () => {
       const options = await month.locator('option').allInnerTexts();
       expect(options.filter((o) => o.includes('預覽'))).toHaveLength(2);
       expect(options.filter((o) => !o.includes('預覽')).length).toBeLessThanOrEqual(12);
-      await expect(zt01.getByTestId('srl-title')).toHaveText(`ZT01 ${SHORT}（5 人）`, { timeout: 60_000 });
+      await expect(zt01.getByTestId('srl-title')).toHaveText(`ZT01 ${SHORT}（3 人）`, { timeout: 60_000 });
       expect((await zt01.locator('th').allInnerTexts()).map((t) => t.trim())).toEqual(['員編', '姓名', '當月職位', '入職日期', '正兼職', '藥師', '新人階段', '造成的異動']);
 
       // 排序：店長、組長、專員（員編順）、新人
@@ -226,14 +226,14 @@ test.describe('RP02 門市人員列表', () => {
       const wb = XLSX.readFile((await dl.path())!);
       expect(wb.SheetNames).toEqual(['門市人員列表']);
       const aoa = XLSX.utils.sheet_to_json<string[]>(wb.Sheets['門市人員列表'], { header: 1 });
-      const at = aoa.findIndex((r) => r[0] === `ZT01 ${SHORT}（5 人）`);
+      const at = aoa.findIndex((r) => r[0] === `ZT01 ${SHORT}（3 人）`);
       expect(at).toBeGreaterThanOrEqual(0);
       expect(aoa[at + 1][7]).toBe('造成的異動');
       expect(aoa[at + 2].slice(0, 4)).toEqual([P.boss, NAMES.boss, '店長', '2019-03-02']);
 
       // 單一門市
       await list.getByTestId('srl-store').selectOption(st.ZT01.id);
-      await expect(zt01.getByTestId('srl-title')).toHaveText(`ZT01 ${SHORT}（5 人）`, { timeout: 60_000 });
+      await expect(zt01.getByTestId('srl-title')).toHaveText(`ZT01 ${SHORT}（3 人）`, { timeout: 60_000 });
       await expect(list.getByTestId('srl-section')).toHaveCount(1);
       await list.getByTestId('srl-store').selectOption(hqId);
       await expect(section('0000').getByTestId('srl-title')).toBeVisible({ timeout: 60_000 });
@@ -243,7 +243,7 @@ test.describe('RP02 門市人員列表', () => {
       await list.getByTestId('srl-store').selectOption(st.ZT01.id);
       await month.selectOption(M1);
       await list.getByTestId('srl-run').click();
-      await expect(zt01.getByTestId('srl-title')).toHaveText(`ZT01 ${SHORT}（3 人）`, { timeout: 170_000 });
+      await expect(zt01.getByTestId('srl-title')).toHaveText(`ZT01 ${SHORT}（2 人）`, { timeout: 170_000 });
       await expect(row(P.res)).toHaveCount(0);
       await expect(row(P.out)).toHaveCount(0);
       await expect(row(P.lead)).toContainText(`離職 ${M1}-18`);
