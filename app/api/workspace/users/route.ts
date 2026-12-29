@@ -17,6 +17,9 @@ import {
 import { deleteUser } from "@/app/auth/actions";
 import { hasPermission } from "@/lib/permissions/check";
 import { isBanActive, isPendingActivation } from "@/lib/workspace/user-management-rules";
+import { assignableRoles, createLineUser, lineUserFields, searchEmployees } from "@/lib/workspace/line-login/admin";
+import { lineLoginConfig } from "@/lib/workspace/line-login/config";
+import { isInternalEmail } from "@/lib/workspace/line-login/rules";
 export const dynamic = "force-dynamic";
 async function access() {
   const ctx = await context();
@@ -46,6 +49,14 @@ export async function GET(request: NextRequest) {
       if (!detail) throw new WorkspaceError(404, "找不到使用者");
       return respond({ detail });
     }
+    // LINE 登入未開啟時，以下加的查詢與欄位一律不出現
+    const lineEnabled = lineLoginConfig() !== null;
+    if (lineEnabled) {
+      const keyword = request.nextUrl.searchParams.get("employees");
+      if (keyword !== null) return respond({ employees: await searchEmployees(ctx, keyword) });
+      if (request.nextUrl.searchParams.get("roles") === "1")
+        return respond({ roles: await assignableRoles(ctx) });
+    }
     const { data: profiles, error } = await ctx.admin
       .from("profiles")
       .select(
@@ -58,6 +69,7 @@ export async function GET(request: NextRequest) {
         { ...p, is_disabled: false, has_auth: false },
       ]),
     );
+    const authEmails = new Map<string, string>();
     for (let page = 1; ; page++) {
       const { data, error } = await ctx.admin.auth.admin.listUsers({
         page,
@@ -66,6 +78,7 @@ export async function GET(request: NextRequest) {
       if (error) throw error;
       for (const u of data.users) {
         const profile = rows.get(u.id);
+        authEmails.set(u.id, u.email || "");
         rows.set(u.id, {
           id: u.id,
           email: u.email || "",
@@ -97,18 +110,28 @@ export async function GET(request: NextRequest) {
         is_dev_test_account: isDevTestAccount(u.email),
       };
     }).map((u) => ({ ...u, is_pending_activation: isPendingActivation(u) }));
+    // 沒有 Email 的帳號用內部代號建立，畫面一律顯示空白
+    for (const u of users) if (isInternalEmail(u.email)) u.email = "";
     const codes = ["create", "edit", "delete", "change_role"];
     const flags = await Promise.all(
       codes.map((c) => hasPermission(ctx.user.id, "user.user." + c)),
     );
+    const listed = lineEnabled ? await lineUserFields(ctx.admin, users, authEmails) : users;
     return respond({
-      users,
+      users: listed,
+      ...(lineEnabled
+        ? {
+            lineLogin: true,
+            currentUserIsAdminLevel: listed.some((u: any) => u.id === ctx.user.id && u.is_admin_level),
+          }
+        : {}),
       // M5 Q15：待開通 = 沒有任何生效角色的有效帳號（站內通知，不另寄信）
       pendingCount: users.filter((u) => u.is_pending_activation).length,
       currentUser: ctx.user.id,
       capabilities: {
         ...Object.fromEntries(codes.map((c, i) => [c, flags[i]])),
         reset: rows.get(ctx.user.id)?.role === "admin",
+        ...(lineEnabled ? { line: rows.get(ctx.user.id)?.role === "admin" } : {}),
       },
     });
   } catch (e) {
@@ -172,7 +195,12 @@ export async function POST(request: NextRequest) {
     checkOrigin(request);
     const ctx = await access(),
       body = await request.json();
-    // M5 Q12：新增使用者改回連到公開註冊頁，由本人自己註冊；管理員直接建立帳號的功能已移除。
+    // LINE 登入開啟時，管理員可直接建立帳號（之後用 LINE 綁定登入）。
+    if (body.action === "create" && lineLoginConfig()) {
+      const user = await createLineUser(ctx, body);
+      return respond({ success: true, message: "已建立使用者", id: user.id, user });
+    }
+    // M5 Q12：未開啟時，新增使用者連到公開註冊頁，由本人自己註冊。
     if (body.action === "create")
       throw new WorkspaceError(
         400,

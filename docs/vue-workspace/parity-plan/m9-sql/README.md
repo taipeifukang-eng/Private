@@ -870,13 +870,22 @@
 - 補丁與程式先後都可以；程式另把超時、同時匯入與錯誤代碼顯示在失敗訊息。
 - 檔案：`175_purchase_import_timeout.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`（3 欄全 true）；DEV 遷移 `supabase/workspace-dev/20261227100000_purchase_import_timeout(.rollback).sql`；`node scripts/apply-workspace-purchase-import-timeout-dev.cjs`（加 `--rollback` 還原）。
 
-## 180：補登過去的人員異動不得改壞員工主檔（2026-12-28 寫好，DEV 未套用；**2026-12-28 使用者已在正式區執行**，verify 結果待使用者回貼）
+## 180：補登過去的人員異動不得改壞員工主檔（2026-12-28 寫好，DEV 未套用；**2026-12-28 使用者已在正式區執行**，verify 8 項全 true）
 - 問題：`auto_handle_employee_movement()` 不看日期就改主檔，例如離職後補登較早的調店，新店會多一筆在職主檔列。
 - **觸發器**（以 168 版為底）：入職、調店、留停、復職、離職若已有日期更晚的同類異動，只寫歷史，主檔狀態、門市、最後異動不變（完全沒有主檔列的入職仍建列）；最新狀態是離職時停用該員所有在職列。過試用期不再寫回較舊的最後異動日。
 - **`workspace_movement_update()`**（以 143 版為底）：編輯最新一筆離職（只改備註也算）時，停用該員所有在職列。
 - **舊版「人員異動管理」**（`app/api/employee-movements/batch/route.ts`）存檔後會自己再寫主檔，已改用同一規則（`lib/employee-movement-backfill.ts`）；補登入職已有較晚異動時只寫生日，不改到職日、姓名與藥師身分。
 - 不修正已經錯掉的主檔（預檢會列人數）。之後若重跑 143、167、168，要再跑一次 180。
 - 檔案：`180_movement_backfill_master_guard` 有 `.sql`／`.precheck.readonly.sql`／`.verify.sql`（8 列全 true）／`.rollback.sql`；DEV 遷移 `supabase/workspace-dev/20261228120000_movement_backfill_master_guard(.rollback).sql`。測試：`tests/unit/MV180`。
+
+## 181：LINE 登入資料庫（2026-12-28 寫好；DEV 已有同一版本；**2026-12-28 經使用者同意已套用正式區**，verify 125 項全 true；LINE_LOGIN_ENABLED 由使用者自行開啟）
+- 只新增四張表（`line_login_accounts`、`_invites`、`_states`、`_events`；RLS 開、無 policy、只有 `service_role`）與 18 支 `line_login_*` 函式；不改任何既有資料、資料表、函式與權限，不新增權限碼。
+- 套用後網站行為不變；要設定好環境變數且 `LINE_LOGIN_ENABLED="true"` 才會用到（規格見 `docs/vue-workspace/parity-plan/line-login-design.md`）。順序：precheck → 補丁 → verify → 部署程式與開關。
+- 前置守衛：函式讀寫的既有欄位（`auth.users` 的 `id`、`banned_until`；`profiles` 的 `id`、`role`、`employee_code`、`full_name`；`roles` 的 `id`、`code`；`user_roles` 的 `user_id`、`role_id`、`is_active`、`expires_at`）缺少或型別不符，或已有同名但不是本補丁的資料表、索引、函式，整批中止。
+- precheck（唯讀，只回代碼與人數）要人工看：「角色代碼」各列的啟用人數與是否被函式視為管理員等級；`ok=false` 代表代碼或名稱像管理員但不在函式清單內。清單寫死在函式與 `lib/workspace/user-management-rules.ts` 的 `ADMIN_LEVEL_ROLE_CODES`，要改兩邊一起改，並另出新版補丁。另看有登入帳號、無員編、無有效角色、員編重複的人數。
+- 出問題先關 `LINE_LOGIN_ENABLED`（資料保留），**不要直接跑 rollback**：rollback 會刪掉所有綁定、邀請與操作紀錄，沒有 Email 只用 LINE 的帳號會無法登入。
+- 檔案：`181_line_login.sql`／`.precheck.readonly.sql`／`.verify.sql`（全部 true）／`.rollback.sql`；DEV 遷移 `supabase/workspace-dev/20261229100000_line_login(.rollback).sql`。測試：`tests/unit/LL01/prod-patch.test.ts`（DEV 遷移若改動，本補丁要一起改，守衛與 verify 內的函式 md5 也要更新）。
+- DEV 驗證（2026-12-28，全部在會還原的交易裡）：主檔跑兩次與「先 rollback 再全新安裝」後 verify 125 項全過；rollback 跑兩次後物件歸零；缺欄位、外來函式、函式本文不同、資料表結構不同四種情況守衛都有擋下；測前測後四張表筆數與內容雜湊相同。
 
 ## 182：FKPT 主檔存成正職改兼職（**2026-12-29 經使用者同意已套用正式區**，verify 4 項全 true）
 - 補丁 167 之前，入職異動觸發器一律建成「新人／正職」；本補丁把 23 筆 FKPT 主檔（在職 5、離職 18）的 `employment_type` 改為 `part_time`，並把 FKPT102 的職位由「新人」改為「兼職助理」。不動每月名單與異動紀錄。

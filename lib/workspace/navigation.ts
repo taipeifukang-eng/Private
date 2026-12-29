@@ -36,6 +36,8 @@ export function workspaceNavigation(
     clinicSelfpay?: boolean;
     /** 各督導損益表入口（2026-12-19）：資料庫語意，只認 organization.supervisor_pnl.view／manage，管理員沒勾也看不到（與 API 一致）。 */
     supervisorPnl?: boolean;
+    /** 工作安排入口：資料庫語意，只認 work_planner.board.*，管理員沒勾也看不到（與 API 一致）。 */
+    workPlanner?: boolean;
     /** M9 N2：系統管理員切回舊版的頁面種類；這些項目拿掉 kind，選單改開舊版網址（label、href 不變）。 */
     fallbackKinds?: ReadonlySet<string>;
   } = {},
@@ -56,6 +58,12 @@ export function workspaceNavigation(
       items: [
         item("我的任務", "/my-tasks", ["task.view_own"], "my-tasks"),
         item("儀表板", "/dashboard", ["dashboard.view"], "dashboard"),
+        {
+          label: "工作安排",
+          href: "/work-planner",
+          kind: features.workPlanner ? ("work-planner" as WorkspaceNavKind) : undefined,
+          allowed: !!features.workPlanner,
+        },
         ...(features.taskManagement
           ? [item("任務管理", "/admin/templates", [], "task-management")]
           : []),

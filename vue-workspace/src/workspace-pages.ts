@@ -18,6 +18,7 @@ import Employees from "./pages/Employees.vue";
 import ImprovementDetail from "./pages/ImprovementDetail.vue";
 import Improvements from "./pages/Improvements.vue";
 import SupervisorPnl from "./pages/SupervisorPnl.vue";
+import WorkPlanner from "./pages/WorkPlanner.vue";
 import InspectionCompare from "./pages/InspectionCompare.vue";
 import InspectionDetail from "./pages/InspectionDetail.vue";
 import InspectionEditor from "./pages/InspectionEditor.vue";
@@ -130,6 +131,9 @@ import Login from "./pages/Login.vue";
 import Register from "./pages/Register.vue";
 import ForgotPassword from "./pages/ForgotPassword.vue";
 import ResetPassword from "./pages/ResetPassword.vue";
+import LineInvite from "./pages/LineInvite.vue";
+import LineBind from "./pages/LineBind.vue";
+import LineResult from "./pages/LineResult.vue";
 import {
   WORKSPACE_PAGE_META,
   isPageAllowed,
@@ -213,6 +217,7 @@ const components: Record<WorkTabKind, Component> = {
   "supervisor-log": SupervisorLog,
   "clinic-selfpay": ClinicSelfpay,
   "supervisor-pnl": SupervisorPnl,
+  "work-planner": WorkPlanner,
   roles: RoleManagement,
   "ga-center": GaCenter,
   "ga-parts": Parts,
@@ -303,4 +308,8 @@ export const WORKSPACE_PUBLIC_PAGES: readonly PublicPage[] = [
   { path: "/register", name: "register", title: "註冊", component: Register },
   { path: "/forgot-password", name: "forgot-password", title: "忘記密碼", component: ForgotPassword },
   { path: "/reset-password", name: "reset-password", title: "重設密碼", component: ResetPassword },
+  // LINE 登入：綁定連結、輸入員編、結果。由伺服器直接轉到 hash 網址，不需要 Next 原路徑。
+  { path: "/line-invite/:token", name: "line-invite", title: "綁定 LINE 帳號", component: LineInvite },
+  { path: "/line-bind", name: "line-bind", title: "確認員工編號", component: LineBind },
+  { path: "/line-result", name: "line-result", title: "LINE 登入結果", component: LineResult },
 ];

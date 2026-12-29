@@ -24,6 +24,8 @@ export const WORKSPACE_NAV_KINDS = [
   "task-archive",
   "my-tasks",
   "dashboard",
+  // 主管工作安排：工作月表、專案甘特圖、我的工作、工作量。
+  "work-planner",
   "inspection-settings",
   "improvements",
   "inspection-compare",

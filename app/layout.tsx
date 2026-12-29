@@ -6,6 +6,7 @@ import PWARegister from '@/components/PWARegister';
 import { Suspense } from 'react';
 import AuthCodeHandler from '@/components/AuthCodeHandler';
 import { loadMenuTargets } from '@/lib/workspace/legacy-menu-server';
+import { displayEmail } from '@/lib/workspace/line-login/rules';
 
 // 選單連結依閘門與備援集合每次請求計算（有 30 秒記憶體快取），不可被靜態化。
 export const dynamic = 'force-dynamic';
@@ -58,7 +59,7 @@ export default async function RootLayout({
         
         {user && <Navbar workspaceEnabled={menu.enabled} workspaceLinks={menu.links} user={{
           id: user.id,
-          email: user.email,
+          email: displayEmail(user.email),
           profile: user.profile,
         } as any} />}
         {children}
