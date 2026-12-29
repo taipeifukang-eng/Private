@@ -331,6 +331,8 @@
         "capabilities": {
           "employeePurchases": true,
           "pharmacists": true,
+          "pharmacistManagement": true,
+          "pharmacistGuarantee": false,
           "relationships": true,
           "roles": true,
           "users": true,
@@ -565,6 +567,8 @@
         "capabilities": {
           "employeePurchases": true,
           "pharmacists": true,
+          "pharmacistManagement": true,
+          "pharmacistGuarantee": false,
           "relationships": true,
           "roles": true,
           "users": true,
@@ -749,6 +753,8 @@
         "capabilities": {
           "employeePurchases": true,
           "pharmacists": true,
+          "pharmacistManagement": true,
+          "pharmacistGuarantee": false,
           "relationships": true,
           "roles": false,
           "users": false,
@@ -915,6 +921,8 @@
         "capabilities": {
           "employeePurchases": true,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": true,
           "roles": false,
           "users": false,
@@ -1089,6 +1097,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": true,
           "roles": false,
           "users": false,
@@ -1250,6 +1260,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": true,
           "roles": false,
           "users": false,
@@ -1409,6 +1421,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": true,
           "roles": false,
           "users": false,
@@ -1548,6 +1562,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": true,
+          "pharmacistManagement": true,
+          "pharmacistGuarantee": false,
           "relationships": true,
           "roles": false,
           "users": false,
@@ -1699,6 +1715,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -1883,6 +1901,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -2026,6 +2046,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -2157,6 +2179,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -2281,6 +2305,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -2408,6 +2434,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -2538,6 +2566,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -2667,6 +2697,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -2793,6 +2825,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -2923,6 +2957,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -3051,6 +3087,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -3178,6 +3216,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -3309,6 +3349,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -3437,6 +3479,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -3564,6 +3608,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -3694,6 +3740,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -3823,6 +3871,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -3952,6 +4002,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -4082,6 +4134,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -4211,6 +4265,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -4338,6 +4394,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": true,
           "roles": false,
           "users": false,
@@ -4466,6 +4524,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": true,
           "roles": false,
           "users": false,
@@ -4594,6 +4654,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": true,
           "roles": false,
           "users": false,
@@ -4723,6 +4785,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": true,
           "users": false,
@@ -4856,6 +4920,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": true,
           "users": true,
@@ -4988,6 +5054,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": true,
           "users": true,
@@ -5116,6 +5184,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": true,
@@ -5246,6 +5316,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": true,
@@ -5374,6 +5446,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": true,
@@ -5504,6 +5578,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -5639,6 +5715,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -5768,6 +5846,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": true,
+          "pharmacistManagement": true,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -5898,6 +5978,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": true,
+          "pharmacistManagement": true,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -6026,6 +6108,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -6157,6 +6241,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -6285,6 +6371,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -6415,6 +6503,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -6542,6 +6632,8 @@
         "capabilities": {
           "employeePurchases": true,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -6670,6 +6762,8 @@
         "capabilities": {
           "employeePurchases": true,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -6798,6 +6892,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -6928,6 +7024,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -7057,6 +7155,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -7184,6 +7284,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -7311,6 +7413,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -7438,6 +7542,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -7564,6 +7670,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -7691,6 +7799,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -7820,6 +7930,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -7947,6 +8059,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -8077,6 +8191,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -8202,6 +8318,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -8327,6 +8445,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -8453,6 +8573,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -8578,6 +8700,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -8759,6 +8883,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -8915,6 +9041,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": true,
           "roles": false,
           "users": false,
@@ -9049,6 +9177,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -9177,6 +9307,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -9304,6 +9436,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -9432,6 +9566,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -9560,6 +9696,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -9691,6 +9829,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -9817,6 +9957,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -9944,6 +10086,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -10069,6 +10213,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -10195,6 +10341,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -10333,6 +10481,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -10461,6 +10611,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -10586,6 +10738,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -10710,6 +10864,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,
@@ -10837,6 +10993,8 @@
         "capabilities": {
           "employeePurchases": false,
           "pharmacists": false,
+          "pharmacistManagement": false,
+          "pharmacistGuarantee": false,
           "relationships": false,
           "roles": false,
           "users": false,

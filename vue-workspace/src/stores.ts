@@ -22,7 +22,12 @@ export type Session = {
   pageFallbacks?: { kind: WorkspaceNavKind; reason: string | null; updatedAt: string | null }[];
   capabilities: {
     employeePurchases: boolean;
+    /** 看得到「藥師管理」頁（原藥師權限或服務保證金權限）。 */
     pharmacists: boolean;
+    /** 原藥師管理權限；false 時不可呼叫 pharmacists/* API。 */
+    pharmacistManagement: boolean;
+    /** 藥師服務保證金分頁（任一 pharmacist.guarantee 權限；細項見該 API 的 caps）。 */
+    pharmacistGuarantee: boolean;
     relationships: boolean;
     productsMaster: boolean;
     stockout: boolean;

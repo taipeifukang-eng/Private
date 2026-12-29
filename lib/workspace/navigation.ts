@@ -36,6 +36,8 @@ export function workspaceNavigation(
     clinicSelfpay?: boolean;
     /** 各督導損益表入口（2026-12-19）：資料庫語意，只認 organization.supervisor_pnl.view／manage，管理員沒勾也看不到（與 API 一致）。 */
     supervisorPnl?: boolean;
+    /** 藥師服務保證金（2026-12-28）：有任一 pharmacist.guarantee 權限也看得到「藥師管理」。 */
+    pharmacistGuarantee?: boolean;
     /** M9 N2：系統管理員切回舊版的頁面種類；這些項目拿掉 kind，選單改開舊版網址（label、href 不變）。 */
     fallbackKinds?: ReadonlySet<string>;
   } = {},
@@ -117,9 +119,15 @@ export function workspaceNavigation(
           ["performance.view", "performance.edit"],
           "performance",
         ),
-        item("藥師管理", "/admin/pharmacist-management", [
-          "pharmacist.management.view",
-        ], "pharmacists"),
+        {
+          label: "藥師管理",
+          href: "/admin/pharmacist-management",
+          kind: "pharmacists" as WorkspaceNavKind,
+          allowed:
+            has("pharmacist.management.view") ||
+            // 單頁切回舊版時舊版沒有服務保證金，只有保證金權限的人不顯示
+            (!!features.pharmacistGuarantee && !features.fallbackKinds?.has("pharmacists")),
+        },
         item("員工購物管理", "/admin/employee-purchases", [
           "employee_purchase.view",
           "employee_purchase.import",

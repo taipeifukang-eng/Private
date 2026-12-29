@@ -111,3 +111,6 @@ __pycache__/
 
 # 正式區／DEV 資料清理前的備份（含真實資料，不進版控）
 docs/vue-workspace/parity-plan/m9-sql/backups/*.json
+
+# 藥師服務保證金舊表（含員工個資，不得提交或部署）
+藥師服務年限保證金*.xlsx

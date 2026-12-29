@@ -870,6 +870,15 @@
 - 補丁與程式先後都可以；程式另把超時、同時匯入與錯誤代碼顯示在失敗訊息。
 - 檔案：`175_purchase_import_timeout.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`（3 欄全 true）；DEV 遷移 `supabase/workspace-dev/20261227100000_purchase_import_timeout(.rollback).sql`；`node scripts/apply-workspace-purchase-import-timeout-dev.cjs`（加 `--rollback` 還原）。
 
+## 178、179：藥師服務年限保證金（2026-12-28 寫好，DEV 已套用；**2026-12-29 經使用者同意已套用正式區**，178 verify holder_roles 全 0、179 verify 30 列全 true）
+規格：`docs/vue-workspace/parity-plan/pharmacist-guarantee-spec.md`。**套用順序 178 → 179**；只新增，不改既有資料表與函式，不授權任何角色（含管理員）。
+- **套用步驟（依序，每一步通過才做下一步）**：178 precheck → 178 → 178 verify → 179 precheck → 179 → 179 verify（30 列全 `ok=true`）→ 部署程式 → 最後才到權限勾選頁勾權限。
+- **還原步驟**：先取消權限授權或把程式還原，再跑 179 rollback、最後 178 rollback。
+- **178**（權限碼）：`pharmacist.guarantee.view`／`edit`／`confirm`／`admin`（後三者各含檢視、彼此不互含）。DEV 版另建測試角色 `vue_workspace_pg_view|edit|confirm|admin`。
+- **179**（資料表與函式）：8 張 `pharmacist_guarantee_` 表（RLS 開、無 policy、只授權 `service_role`）、13 支寫入函式與 6 支內部函式（只授權 `service_role`）、金額表種子（2025-05-01）、私有儲存桶 `pharmacist-guarantee-files`。函式參數與回傳格式寫在檔頭。
+- 檔案：`178_pharmacist_guarantee_permissions`、`179_pharmacist_guarantee_core` 各有 `.sql`／`.precheck.readonly.sql`／`.verify.sql`／`.rollback.sql`（rollback 會刪表內所有資料；儲存桶內有檔案時保留）；DEV 遷移 `supabase/workspace-dev/20261228130000_pharmacist_guarantee_permissions(.rollback).sql`、`20261228140000_pharmacist_guarantee_core(.rollback).sql`。179 verify 應 30 列全 `ok=true`。
+- 套用／還原 DEV：`node scripts/apply-workspace-pharmacist-guarantee-dev.cjs`（加 `--rollback`）。測試：`tests/unit/PG01`、`tests/integration/PG01.pharmacist-guarantee-db.spec.ts`（`tests/support/pg-fixtures.ts`，會整組清空本模組表）。
+
 ## 180：補登過去的人員異動不得改壞員工主檔（2026-12-28 寫好，DEV 未套用；**2026-12-28 使用者已在正式區執行**，verify 結果待使用者回貼）
 - 問題：`auto_handle_employee_movement()` 不看日期就改主檔，例如離職後補登較早的調店，新店會多一筆在職主檔列。
 - **觸發器**（以 168 版為底）：入職、調店、留停、復職、離職若已有日期更晚的同類異動，只寫歷史，主檔狀態、門市、最後異動不變（完全沒有主檔列的入職仍建列）；最新狀態是離職時停用該員所有在職列。過試用期不再寫回較舊的最後異動日。
