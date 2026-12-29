@@ -877,3 +877,7 @@
 - **舊版「人員異動管理」**（`app/api/employee-movements/batch/route.ts`）存檔後會自己再寫主檔，已改用同一規則（`lib/employee-movement-backfill.ts`）；補登入職已有較晚異動時只寫生日，不改到職日、姓名與藥師身分。
 - 不修正已經錯掉的主檔（預檢會列人數）。之後若重跑 143、167、168，要再跑一次 180。
 - 檔案：`180_movement_backfill_master_guard` 有 `.sql`／`.precheck.readonly.sql`／`.verify.sql`（8 列全 true）／`.rollback.sql`；DEV 遷移 `supabase/workspace-dev/20261228120000_movement_backfill_master_guard(.rollback).sql`。測試：`tests/unit/MV180`。
+
+## 182：FKPT 主檔存成正職改兼職（**2026-12-29 經使用者同意已套用正式區**，verify 4 項全 true）
+- 補丁 167 之前，入職異動觸發器一律建成「新人／正職」；本補丁把 23 筆 FKPT 主檔（在職 5、離職 18）的 `employment_type` 改為 `part_time`，並把 FKPT102 的職位由「新人」改為「兼職助理」。不動每月名單與異動紀錄。
+- 備份 `public._m9_backup_182_employee`；檔案：`182_fkpt_master_part_time` 有 `.sql`／`.verify.sql`／`.rollback.sql`。一次性資料修正，不可重複執行，DEV 不需套用。
