@@ -88,11 +88,11 @@ describe('179 資料表與函式', () => {
     for (const t of TABLES) expect(v).toContain(`('${t}')`);
     for (const fn of RPCS) expect(v).toContain(`('${fn}(`);
   });
-  it('README 登記 178、179：DEV 已套用、未套用正式區', () => {
+  it('README 登記 178、179：DEV 與正式區都已套用', () => {
     const readme = read(M9 + 'README.md');
     const section = readme.slice(readme.indexOf('## 178、179'));
     expect(section.split('\n')[0]).toContain('DEV 已套用');
-    expect(section.split('\n')[0]).toContain('未套用正式區');
+    expect(section.split('\n')[0]).toContain('已套用正式區');
   });
 });
 

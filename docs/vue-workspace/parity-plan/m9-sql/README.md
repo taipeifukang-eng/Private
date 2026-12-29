@@ -879,7 +879,7 @@
 - 檔案：`178_pharmacist_guarantee_permissions`、`179_pharmacist_guarantee_core` 各有 `.sql`／`.precheck.readonly.sql`／`.verify.sql`／`.rollback.sql`（rollback 會刪表內所有資料；儲存桶內有檔案時保留）；DEV 遷移 `supabase/workspace-dev/20261228130000_pharmacist_guarantee_permissions(.rollback).sql`、`20261228140000_pharmacist_guarantee_core(.rollback).sql`。179 verify 應 30 列全 `ok=true`。
 - 套用／還原 DEV：`node scripts/apply-workspace-pharmacist-guarantee-dev.cjs`（加 `--rollback`）。測試：`tests/unit/PG01`、`tests/integration/PG01.pharmacist-guarantee-db.spec.ts`（`tests/support/pg-fixtures.ts`，會整組清空本模組表）。
 
-## 180：補登過去的人員異動不得改壞員工主檔（2026-12-28 寫好，DEV 未套用；**2026-12-28 使用者已在正式區執行**，verify 結果待使用者回貼）
+## 180：補登過去的人員異動不得改壞員工主檔（2026-12-28 寫好，DEV 未套用；**2026-12-28 使用者已在正式區執行**，verify 8 項全 true）
 - 問題：`auto_handle_employee_movement()` 不看日期就改主檔，例如離職後補登較早的調店，新店會多一筆在職主檔列。
 - **觸發器**（以 168 版為底）：入職、調店、留停、復職、離職若已有日期更晚的同類異動，只寫歷史，主檔狀態、門市、最後異動不變（完全沒有主檔列的入職仍建列）；最新狀態是離職時停用該員所有在職列。過試用期不再寫回較舊的最後異動日。
 - **`workspace_movement_update()`**（以 143 版為底）：編輯最新一筆離職（只改備註也算）時，停用該員所有在職列。
