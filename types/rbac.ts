@@ -168,6 +168,11 @@ export const FEATURE_NAMES: Record<string, string> = {
   store_transfer: '人員調店', supervisor: '督導管理', support_assign: '支援派發', task_archived: '已封存任務',
   task_own: '個人任務', task_template: '任務範本', template: '範本管理', user: '使用者管理',
   user_role: '使用者角色',
+  // 權限頁補中文名稱（原本會直接顯示英文代碼）
+  support_request: '支援需求', health_check: '員工主檔健檢', roster_preview: '名單預覽',
+  purchase_payment: '採購請款', add_employee: '手動新增每月人員', allowance: '獎金與津貼',
+  supervisor_pnl: '各督導損益表', clinic_selfpay: '診所自費價差對照',
+  management_category: '督導管理日誌分類', management_log: '督導管理日誌',
 };
 
 // 操作類型對照
