@@ -26,6 +26,7 @@ import { canEnterCampaignView } from "@/lib/campaign-access";
 import { canOpenMonthlyExport } from "@/lib/workspace/monthly-export";
 import { supervisorPnlCaps } from "@/lib/workspace/supervisor-pnl/access";
 import { plannerCaps } from "@/lib/workspace/work-planner/rules";
+import { pharmacistGuaranteeCaps } from "@/lib/workspace/pharmacist-guarantee/access";
 import { dbCan, gaFlags, isStoreManagerRole } from "@/lib/workspace/general-affairs/access";
 import { gaNavigation } from "@/lib/workspace/general-affairs/nav";
 import { activeFallbacks } from "@/lib/workspace/page-fallbacks";
@@ -90,6 +91,8 @@ export async function GET() {
     const pnlCaps = supervisorPnlCaps(ctx.permissions);
     // 工作安排：資料庫語意（無管理員後備）；edit、manage 都含 view。
     const planner = plannerCaps(ctx.permissions);
+    // 藥師服務保證金：同樣只認角色權限集合。
+    const guarantee = pharmacistGuaranteeCaps(ctx.permissions);
     // M9 N2：切回舊版的頁面（每次請求都讀資料庫，不快取；讀不到視為沒有）。
     const pageFallbacks = await activeFallbacks(ctx.admin);
     return respond({
@@ -102,7 +105,10 @@ export async function GET() {
       pendingActivation: isPendingAccount(ctx),
       capabilities: {
         employeePurchases:ctx.has("employee_purchase.view") || ctx.has("employee_purchase.import"),
-        pharmacists:ctx.has("pharmacist.management.view"),
+        // 只有保證金權限的人也要能進「藥師管理」頁；原藥師 API 仍只認 pharmacist.management.view，不放寬。
+        pharmacists:ctx.has("pharmacist.management.view") || guarantee.view,
+        pharmacistManagement:ctx.has("pharmacist.management.view"),
+        pharmacistGuarantee: guarantee.view,
         productsMaster:ctx.has(...moduleCodes.productsMaster),stockout:ctx.has(...moduleCodes.stockout),supervisorLog:ctx.has(...moduleCodes.supervisorLog),clinicSelfpay,
         supervisorPnl: pnlCaps.view,
         supervisorPnlManage: pnlCaps.manage,
@@ -175,6 +181,7 @@ export async function GET() {
         clinicSelfpay,
         supervisorPnl: pnlCaps.view,
         workPlanner: planner.view,
+        pharmacistGuarantee: guarantee.view,
         fallbackKinds: new Set(pageFallbacks.map((f) => f.kind)),
       }),
       pageFallbacks,

@@ -9402,6 +9402,70 @@
     }
   },
   {
+    "id": "admin-pharmacist-guarantee-view-legacy-only",
+    "page": "navigation",
+    "description": "管理員（舊版 /api/permissions/user 回傳所有啟用權限碼）的有效權限含 pharmacist.guarantee.view；新版 session 只回角色實際指派的權限，這個碼依設計不自動授權給任何角色（含 admin 角色），所以新版清單沒有。",
+    "reason": "舊 API 對管理員回傳所有啟用碼，新版只回實際授權；此碼依設計不自動授權，由使用者在角色權限頁決定授權對象。",
+    "approvedBy": "user (2026-12-28 服務保證金問卷定案：管理員不自動通過，見 pharmacist-guarantee-spec.md 第 2 節)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-legacy",
+      "entry": "effective-permissions",
+      "key": "pharmacist.guarantee.view",
+      "roles": [
+        "admin"
+      ]
+    }
+  },
+  {
+    "id": "admin-pharmacist-guarantee-edit-legacy-only",
+    "page": "navigation",
+    "description": "管理員（舊版 /api/permissions/user 回傳所有啟用權限碼）的有效權限含 pharmacist.guarantee.edit；新版 session 只回角色實際指派的權限，這個碼依設計不自動授權給任何角色（含 admin 角色），所以新版清單沒有。",
+    "reason": "舊 API 對管理員回傳所有啟用碼，新版只回實際授權；此碼依設計不自動授權，由使用者在角色權限頁決定授權對象。",
+    "approvedBy": "user (2026-12-28 服務保證金問卷定案：管理員不自動通過，見 pharmacist-guarantee-spec.md 第 2 節)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-legacy",
+      "entry": "effective-permissions",
+      "key": "pharmacist.guarantee.edit",
+      "roles": [
+        "admin"
+      ]
+    }
+  },
+  {
+    "id": "admin-pharmacist-guarantee-confirm-legacy-only",
+    "page": "navigation",
+    "description": "管理員（舊版 /api/permissions/user 回傳所有啟用權限碼）的有效權限含 pharmacist.guarantee.confirm；新版 session 只回角色實際指派的權限，這個碼依設計不自動授權給任何角色（含 admin 角色），所以新版清單沒有。",
+    "reason": "舊 API 對管理員回傳所有啟用碼，新版只回實際授權；此碼依設計不自動授權，由使用者在角色權限頁決定授權對象。",
+    "approvedBy": "user (2026-12-28 服務保證金問卷定案：管理員不自動通過，見 pharmacist-guarantee-spec.md 第 2 節)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-legacy",
+      "entry": "effective-permissions",
+      "key": "pharmacist.guarantee.confirm",
+      "roles": [
+        "admin"
+      ]
+    }
+  },
+  {
+    "id": "admin-pharmacist-guarantee-admin-legacy-only",
+    "page": "navigation",
+    "description": "管理員（舊版 /api/permissions/user 回傳所有啟用權限碼）的有效權限含 pharmacist.guarantee.admin；新版 session 只回角色實際指派的權限，這個碼依設計不自動授權給任何角色（含 admin 角色），所以新版清單沒有。",
+    "reason": "舊 API 對管理員回傳所有啟用碼，新版只回實際授權；此碼依設計不自動授權，由使用者在角色權限頁決定授權對象。",
+    "approvedBy": "user (2026-12-28 服務保證金問卷定案：管理員不自動通過，見 pharmacist-guarantee-spec.md 第 2 節)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-legacy",
+      "entry": "effective-permissions",
+      "key": "pharmacist.guarantee.admin",
+      "roles": [
+        "admin"
+      ]
+    }
+  },
+  {
     "id": "m7m8-g46-ub-list-locked",
     "page": "ga-utility-bills",
     "description": "新版帳單列表每列多回「是否鎖定」：帳單已放進未作廢的水電請款單時鎖定（不能改金額、不能刪除）。（G46 水電話費請款新增）",

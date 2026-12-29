@@ -101,6 +101,7 @@ export const MODULE_NAMES: Record<string, string> = {
   work_planner: '工作安排',
   home: '首頁',
   organization: '組織管理',
+  pharmacist: '藥師',
   // 相容 navbar migration 遺留的中文 module 值
   '任務管理': '任務管理',
   '門市管理': '門市管理',
@@ -161,13 +162,18 @@ export const FEATURE_NAMES: Record<string, string> = {
   purchase_order: '採購單', purchase_review: '採購評估',
   utility_bill: '水電與網路費',
   performance: '業績管理', permission: '權限管理', pharmacist_management: '藥師管理',
-  pharmacist_master: '藥師主檔', products_master: '商品主檔', promotion: '升遷管理',
+  pharmacist_master: '藥師主檔', guarantee: '藥師服務保證金', products_master: '商品主檔', promotion: '升遷管理',
   relationship_member: '關係人員', result_analysis: '盤點結果分析', role: '角色管理',
   schedule: '排程管理', staff_overview: '人員概況', status: '狀態管理', stockout: '缺貨管理',
   store: '門市管理', store_detail: '門市詳細資料', store_employee: '門市員工', store_supervisor: '門市督導',
   store_transfer: '人員調店', supervisor: '督導管理', support_assign: '支援派發', task_archived: '已封存任務',
   task_own: '個人任務', task_template: '任務範本', template: '範本管理', user: '使用者管理',
   user_role: '使用者角色',
+  // 權限頁補中文名稱（原本會直接顯示英文代碼）
+  support_request: '支援需求', health_check: '員工主檔健檢', roster_preview: '名單預覽',
+  purchase_payment: '採購請款', add_employee: '手動新增每月人員', allowance: '獎金與津貼',
+  supervisor_pnl: '各督導損益表', clinic_selfpay: '診所自費價差對照',
+  management_category: '督導管理日誌分類', management_log: '督導管理日誌',
 };
 
 // 操作類型對照
@@ -187,6 +193,7 @@ export const ACTION_NAMES: Record<string, string> = {
   submit: '提交',
   restore: '還原',
   manage: '管理',
+  admin: '管理',
   sync: '同步',
   access: '存取',
   approve: '審核', category_edit: '編輯分類', clone: '複製', close: '結案',
