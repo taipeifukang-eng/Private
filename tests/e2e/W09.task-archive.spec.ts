@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test';
 import { apiAs, loginAs } from '../support/auth';
 import { applyProjectViewport, noPageOverflow } from '../support/w04-ui';
 import { completeAssignment, createTemplate, deleteRunTemplates, openFromMenu, runIdOrThrow, sectionOf, DEPT, setAssignment, userId } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // W09 e2e（桌機 1440 與手機 390 各跑一次）：封存任務詳情唯讀（M3 A.5）。
 //  管理員從「已封存任務」打開一筆封存紀錄：看得到項目與備註、跨部門支援標示；畫面上沒有任何可勾選的項目、沒有儲存按鈕；

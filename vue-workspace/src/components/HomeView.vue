@@ -165,7 +165,7 @@ onMounted(load);
 
       <!-- 5. 任務、壽星、年費、執照 -->
       <div class="home-cards">
-        <section class="home-card" data-home-card="tasks">
+        <section v-if="session.data?.taskModules !== false" class="home-card" data-home-card="tasks">
           <div class="home-card-head">
             <h2>我的任務</h2>
             <button v-if="caps.tasks" @click="work.open('my-tasks')">查看全部</button>

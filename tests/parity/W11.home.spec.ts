@@ -6,6 +6,7 @@ import { adminDb, addSectionAssignment, createTemplate, deleteRunTemplates, drop
 import { p02Code, purgeP02, registerP02, seedMaster } from '../support/p02-fixtures';
 import { seedBonusAs, seedTransfers, storeIds } from '../support/w11-fixtures';
 import { taipeiDate } from '../../lib/workspace/home-rules';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
 
 // W11 / W12 對等層（M3 C）：舊版 app/page.tsx 的畫面擷取（用同一個角色登入）對新版 GET /api/workspace/home。
 // 與舊版不同且使用者已核可的差異登記在 tests/parity/allowlist.json（approvedBy "user (2026-11-07 survey/m3 Q…)"）：
@@ -217,7 +218,7 @@ test.describe('首頁讀取對等（逐角色）', () => {
           'monthly-release',
           d.bonus.visible ? 'bonus' : null,
           d.onboarding.rows.length ? 'onboarding' : null,
-          'tasks',
+          TASK_MODULES_ON ? 'tasks' : null,
           d.birthdays.visible ? 'birthdays' : null,
           d.annualFee.visible && d.annualFee.rows.length ? 'annual-fee' : null,
           d.license.visible && d.license.rows.length ? 'license' : null,
@@ -264,6 +265,7 @@ test('每月獎金明細：欄位、金額、合計、零金額與同月兩間�
 });
 
 test('首頁我的任務：舊版依建立時間顯示最新三筆，新版未完成優先（Q14 已核可的差異）', async ({ browser }) => {
+  test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
   test.setTimeout(300_000);
   runIdOrThrow();
   const admin = await apiAs('admin');

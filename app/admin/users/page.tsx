@@ -1,6 +1,7 @@
 import { getAllUsers } from '@/app/auth/actions';
 import { Users, UserPlus, Shield, User as UserIcon, KeyRound } from 'lucide-react';
 import { redirect } from 'next/navigation';
+import { taskModulesEnabled } from '@/lib/workspace/task-modules';
 import UserManagementTable from '@/components/admin/UserManagementTable';
 import { createClient } from '@/lib/supabase/server';
 import { hasAnyPermission } from '@/lib/permissions/check';
@@ -35,7 +36,7 @@ export default async function UsersManagementPage() {
               href="/dashboard"
               className="inline-block px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
             >
-              返回儀表板
+              {taskModulesEnabled() ? '返回儀表板' : '返回首頁'}
             </a>
           </div>
         </div>

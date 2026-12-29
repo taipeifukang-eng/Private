@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test';
 import { apiAs, loginAs } from '../support/auth';
 import { applyProjectViewport, noPageOverflow } from '../support/w04-ui';
 import { addAssignment, auditRows, completeAssignment, countRows, createTemplate, deleteRunTemplates, logSteps, openFromMenu, runIdOrThrow, stepIds, templateExists, userId } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // W07 e2e（桌機 1440 與手機 390 各跑一次）：
 //  1. 刪除流程模板：底下有進行中任務時，輸入標題後按確認也會被擋並顯示原因；取消不刪；完成後輸入標題完全相符才能按確認，刪除後從列表消失、資料庫無殘留。

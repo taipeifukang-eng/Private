@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test';
 import { loginAs } from '../support/auth';
 import { applyProjectViewport, noPageOverflow } from '../support/w04-ui';
 import { adminDb, deleteRunTemplates, m3Title, openFromMenu, runIdOrThrow, userId } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // P03 e2e（桌機 1440 與手機 390 各跑一次）：從畫面建立任務。
 //  - A.6：選部門後只列出該部門的人；要加入其他部門的人，必須勾「加入跨部門支援人員」再逐一勾選；儲存後資料標示 support_users，

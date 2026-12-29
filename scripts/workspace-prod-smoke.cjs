@@ -50,7 +50,7 @@ function validateBase(o) {
   return "只接受 https 網址（本機測試請加 --allow-http-localhost）";
 }
 
-const API_PATHS = ["/api/workspace/home", "/api/workspace/dashboard", "/api/workspace/stores"];
+const API_PATHS = ["/api/workspace/home", "/api/workspace/stores"];
 
 function findAsset(html) {
   const m = /(?:src|href)="((?:\.\/|\/workspace\/)assets\/[^"]+)"/.exec(html);

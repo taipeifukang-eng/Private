@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test';
 import { apiAs, loginAs } from '../support/auth';
 import { applyProjectViewport, noPageOverflow } from '../support/w04-ui';
 import { createTemplate, deleteRunTemplates, openFromMenu, runIdOrThrow, setAssignment, userId } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // W07 冒煙層：任務管理列表可開啟；沒有 pageerror、console 錯誤與水平溢出。
 // 資料：本測試建立的兩個範本（一個有進行中任務、一個只有封存任務 → 「尚未指派」），結束時清除。

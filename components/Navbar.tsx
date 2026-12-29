@@ -48,6 +48,7 @@ import {
   hasAnyCrossDeptPermission,
   hasAnyGeneralAffairsPermission,
 } from '@/hooks/useNavbarPermissions';
+import { taskModulesEnabled } from '@/lib/workspace/task-modules';
 
 interface NavbarProps {
   /** 新版工作台是否對此使用者開放（伺服端計算：閘門、開放對象）。false 時不顯示按鈕，所有連結維持舊版。 */
@@ -152,12 +153,13 @@ export default function Navbar({ user, workspaceEnabled = false, workspaceLinks 
   };
 
   // 派發任務相關的子選單項目（使用 RBAC 權限）
+  // 任務四模組停用時整組不顯示（下面桌機與手機兩處區塊同樣受開關控制）。
   const taskSubItems = [
     { href: '/my-tasks', label: '我的任務', icon: ClipboardList, show: permissions.canViewOwnTasks },
     { href: '/dashboard', label: '儀表板', icon: LayoutDashboard, show: permissions.canViewDashboard },
     { href: '/admin/templates', label: '任務管理', icon: FileText, show: permissions.canManageTasks },
     { href: '/admin/archived', label: '已封存任務', icon: Archive, show: permissions.canViewArchivedTasks },
-  ].filter(item => item.show);
+  ].filter(item => taskModulesEnabled() && item.show);
 
   // 組織管理相關的子選單項目（使用 RBAC 權限）
   const organizationSubItems = [
@@ -287,45 +289,47 @@ export default function Navbar({ user, workspaceEnabled = false, workspaceLinks 
               </NavLink>
 
               {/* 派發任務下拉選單 */}
-              <div className="relative" ref={taskMenuRef}>
-                <button
-                  onClick={() => setIsTaskMenuOpen(!isTaskMenuOpen)}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                    isInTaskSection
-                      ? 'bg-blue-50 text-blue-700'
-                      : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-                  }`}
-                >
-                  <Send size={18} />
-                  派發任務
-                  <ChevronDown size={16} className={`transition-transform ${isTaskMenuOpen ? 'rotate-180' : ''}`} />
-                </button>
+              {taskModulesEnabled() && (
+                <div className="relative" ref={taskMenuRef}>
+                  <button
+                    onClick={() => setIsTaskMenuOpen(!isTaskMenuOpen)}
+                    className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                      isInTaskSection
+                        ? 'bg-blue-50 text-blue-700'
+                        : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+                    }`}
+                  >
+                    <Send size={18} />
+                    派發任務
+                    <ChevronDown size={16} className={`transition-transform ${isTaskMenuOpen ? 'rotate-180' : ''}`} />
+                  </button>
 
-                {/* 下拉選單內容 */}
-                {isTaskMenuOpen && (
-                  <div className="absolute top-full left-0 mt-1 w-48 bg-white rounded-lg shadow-lg border border-gray-200 py-1 z-50">
-                    {taskSubItems.map((item) => {
-                      const Icon = item.icon;
-                      const isActive = pathname === item.href || pathname.startsWith(item.href + '/');
-                      return (
-                        <NavLink
-                          key={item.href}
-                          href={item.href}
-                          onClick={() => setIsTaskMenuOpen(false)}
-                          className={`flex items-center gap-3 px-4 py-2 text-sm font-medium transition-colors ${
-                            isActive
-                              ? 'bg-blue-50 text-blue-700'
-                              : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-                          }`}
-                        >
-                          <Icon size={18} />
-                          {item.label}
-                        </NavLink>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+                  {/* 下拉選單內容 */}
+                  {isTaskMenuOpen && (
+                    <div className="absolute top-full left-0 mt-1 w-48 bg-white rounded-lg shadow-lg border border-gray-200 py-1 z-50">
+                      {taskSubItems.map((item) => {
+                        const Icon = item.icon;
+                        const isActive = pathname === item.href || pathname.startsWith(item.href + '/');
+                        return (
+                          <NavLink
+                            key={item.href}
+                            href={item.href}
+                            onClick={() => setIsTaskMenuOpen(false)}
+                            className={`flex items-center gap-3 px-4 py-2 text-sm font-medium transition-colors ${
+                              isActive
+                                ? 'bg-blue-50 text-blue-700'
+                                : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+                            }`}
+                          >
+                            <Icon size={18} />
+                            {item.label}
+                          </NavLink>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* 組織管理下拉選單 - 使用 RBAC 權限 */}
               {hasAnyOrganizationPermission(permissions) && (
@@ -662,33 +666,35 @@ export default function Navbar({ user, workspaceEnabled = false, workspaceLinks 
             </NavLink>
 
             {/* 派發任務區塊 */}
-            <div className="mt-1">
-              <div className="px-3 py-1.5 text-xs font-semibold text-gray-500 uppercase tracking-wider flex items-center gap-2">
-                <Send size={14} />
-                派發任務
+            {taskModulesEnabled() && (
+              <div className="mt-1">
+                <div className="px-3 py-1.5 text-xs font-semibold text-gray-500 uppercase tracking-wider flex items-center gap-2">
+                  <Send size={14} />
+                  派發任務
+                </div>
+                <div className="ml-4 space-y-0.5">
+                  {taskSubItems.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = pathname === item.href || pathname.startsWith(item.href + '/');
+                    return (
+                      <NavLink
+                        key={item.href}
+                        href={item.href}
+                        onClick={() => setIsMobileMenuOpen(false)}
+                        className={`flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium ${
+                          isActive
+                            ? 'bg-blue-50 text-blue-700'
+                            : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+                        }`}
+                      >
+                        <Icon size={18} />
+                        {item.label}
+                      </NavLink>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="ml-4 space-y-0.5">
-                {taskSubItems.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = pathname === item.href || pathname.startsWith(item.href + '/');
-                  return (
-                    <NavLink
-                      key={item.href}
-                      href={item.href}
-                      onClick={() => setIsMobileMenuOpen(false)}
-                      className={`flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium ${
-                        isActive
-                          ? 'bg-blue-50 text-blue-700'
-                          : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-                      }`}
-                    >
-                      <Icon size={18} />
-                      {item.label}
-                    </NavLink>
-                  );
-                })}
-              </div>
-            </div>
+            )}
 
             {/* 組織管理區塊 - 使用 RBAC 權限 */}
             {hasAnyOrganizationPermission(permissions) && (

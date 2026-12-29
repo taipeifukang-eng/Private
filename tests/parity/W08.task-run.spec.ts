@@ -17,6 +17,10 @@ import {
   twoSections,
   userId,
 } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // W08 / W10 對等層（M3 B.1–B.4）：同一種 fixture 準備兩份，舊版用畫面操作與畫面擷取，新版用 workspace API，逐項比對。
 // 與舊版不同且使用者已核可的差異登記在 tests/parity/allowlist.json（approvedBy "user (2026-11-07 survey/m3 …)"）：

@@ -1,6 +1,6 @@
 import { createHash } from "crypto";
 import {
-  context,
+  taskContext,
   checked,
   failed,
   respond,
@@ -17,7 +17,7 @@ import { normalizeTaskTemplate } from "@/lib/workspace/task-template";
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
-    const ctx = await context(),
+    const ctx = await taskContext(),
       scope = await taskManagementScope(ctx),
       id = new URL(request.url).searchParams.get("id");
     if (id && !uuid(id)) throw new WorkspaceError(400, "範本編號無效");
@@ -76,7 +76,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     checkOrigin(request);
-    const ctx = await context(),
+    const ctx = await taskContext(),
       scope = await taskManagementScope(ctx),
       b = await request.json();
     if (

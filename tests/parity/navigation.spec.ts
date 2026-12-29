@@ -25,6 +25,7 @@ import {
   extractNativeNavDom,
   nativeDomToItems,
 } from '../support/parity-nav-dom';
+import { TASK_HREFS, TASK_MODULES_ON } from '../support/task-modules';
 
 type Account = { key: string; kind: string; roleCode: string; systemRoles?: string[] };
 const fixture = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'fixtures', 'role-matrix.json'), 'utf8')) as {
@@ -39,6 +40,8 @@ const rulesEntry = map.entries.find((e) => e.id === 'nav-rules-vs-dom')!;
 const mobileEntry = map.entries.find((e) => e.id === 'nav-legacy-mobile-vs-desktop')!;
 const domSessionEntry = map.entries.find((e) => e.id === 'nav-native-dom-vs-session')!;
 const navData = navDataFromMap(map);
+// 任務模組停用（預設）時，規則表的四個任務入口新舊版都不應出現。
+if (!TASK_MODULES_ON) navData.navRules = navData.navRules.filter((r) => !TASK_HREFS.includes(r.href));
 
 for (const account of fixture.accounts) {
   test(`導覽對等 ${account.key}`, async ({ browser }) => {

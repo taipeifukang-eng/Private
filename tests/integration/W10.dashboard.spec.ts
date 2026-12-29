@@ -1,6 +1,10 @@
 import { expect, request as playwrightRequest, test } from '@playwright/test';
 import { apiAs, TEST_ORIGIN } from '../support/auth';
 import { addSectionAssignment, createTemplate, deleteRunTemplates, logSteps, runIdOrThrow, templateSections, twoSections, userId } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // W10 整合層（M3 B.4、B.5）：儀表板 API。
 //  - 頁面權限：dashboard.view；沒有的人 403，未登入 401。

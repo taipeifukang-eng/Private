@@ -48,6 +48,8 @@ beforeAll(async () => {
     if (url.startsWith("/api/workspace/")) {
       if (mode === "closed") return json(503, { error: "closed" });
       if (!authed) return json(401, { error: "no" });
+      // 儀表板模組預設停用，登入後回 410；冒煙腳本不可把它當成應回 200 的端點。
+      if (url === "/api/workspace/dashboard") return json(410, { error: "此功能已停用" });
       if (url === "/api/workspace/session") return json(200, { open: mode === "open", siteState: { enabled: true, audience: "admin_only" } });
       return mode === "open" ? json(200, {}) : json(403, {});
     }

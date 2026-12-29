@@ -1,5 +1,5 @@
 import {
-  context,
+  taskContext,
   failed,
   respond,
   checked,
@@ -15,7 +15,7 @@ import {
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
-    const ctx = await context(),
+    const ctx = await taskContext(),
       id = new URL(request.url).searchParams.get("id");
     if (id) {
       if (!uuid(id)) throw new WorkspaceError(400, "任務編號無效");
@@ -43,7 +43,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     checkOrigin(request);
-    const ctx = await context(),
+    const ctx = await taskContext(),
       b = await request.json();
     if (!uuid(b.id) || !uuid(b.writeId) || !Number.isSafeInteger(b.version))
       throw new WorkspaceError(400, "複製資料格式不符");

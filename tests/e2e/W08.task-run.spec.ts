@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test';
 import { apiAs, loginAs } from '../support/auth';
 import { applyProjectViewport, noPageOverflow } from '../support/w04-ui';
 import { addSectionAssignment, adminDb, createTemplate, dropAutoAssignments, deleteRunTemplates, logRows, openFromMenu, runIdOrThrow, templateSections, twoSections, userId } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // W08 e2e（桌機 1440 與手機 390 各跑一次）：
 //  1) 管理員從任務管理明細打開非自己參與的任務，代為勾選並儲存；步驟紀錄顯示「由 OOO 代為勾選」；資料庫紀錄標 proxy。

@@ -4,6 +4,10 @@ import { apiAs, loginAs } from '../support/auth';
 import { assertNoUnlistedDiffs, loadMap, ParityRecorder, valueDiffsToDiffs } from '../support/parity';
 import { diffNormalized } from '../support/normalize';
 import { adminDb, DEPT, deleteRunTemplates, m3Title, runIdOrThrow, saveTemplate, userId } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // P03 對等層（M3 A.7）：建立任務的寫入對等。
 // 同一份輸入（標題、說明、營業部區段、同一位執行人員、一個必填主項），舊版用 /admin/create 畫面（server action createTemplateV2），

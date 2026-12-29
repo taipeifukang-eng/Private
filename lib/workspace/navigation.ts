@@ -6,6 +6,7 @@ import {
 } from "@/lib/permissions/rbac-management";
 import type { WorkspaceNavKind } from "./page-kinds";
 import { type Context, CAMPAIGN_PAGE_CODES } from "./server";
+import { taskModulesEnabled } from "./task-modules";
 import { GA_ITEM_MASTER_CODES } from "./general-affairs/access";
 import {
   GA_MAINTENANCE_MODULE_CODES,
@@ -54,24 +55,30 @@ export function workspaceNavigation(
     codes: readonly string[] = [],
     kind?: WorkspaceNavKind,
   ) => ({ label, href, kind, allowed: !codes.length || has(...codes) });
+  // 任務四模組停用時（系統管理員也一樣）不列入選單，群組只剩工作安排。
+  const tasksOn = taskModulesEnabled();
   const groups = [
     {
-      label: "派發任務",
+      label: tasksOn ? "派發任務" : "工作安排",
       items: [
-        item("我的任務", "/my-tasks", ["task.view_own"], "my-tasks"),
-        item("儀表板", "/dashboard", ["dashboard.view"], "dashboard"),
+        ...(tasksOn
+          ? [
+              item("我的任務", "/my-tasks", ["task.view_own"], "my-tasks"),
+              item("儀表板", "/dashboard", ["dashboard.view"], "dashboard"),
+            ]
+          : []),
         {
           label: "工作安排",
           href: "/work-planner",
           kind: features.workPlanner ? ("work-planner" as WorkspaceNavKind) : undefined,
           allowed: !!features.workPlanner,
         },
-        ...(features.taskManagement
+        ...(tasksOn && features.taskManagement
           ? [item("任務管理", "/admin/templates", [], "task-management")]
           : []),
         // M3 A.4（approvals nav-archived-feature-gate 改回舊版）：入口只看 task.view_archived，與舊 Navbar 一致；
         // 頁面本身仍由 archiveScope（身分加 task.view_archived）把關。
-        item("已封存任務", "/admin/archived", ["task.view_archived"], "task-archive"),
+        ...(tasksOn ? [item("已封存任務", "/admin/archived", ["task.view_archived"], "task-archive")] : []),
       ],
     },
     {

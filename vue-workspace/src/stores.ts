@@ -18,6 +18,8 @@ export type Session = {
   permissions: string[];
   /** M5 Q15：沒有任何生效角色（且不是管理員）時為 true，畫面改顯示「帳號待管理員開通」。 */
   pendingActivation?: boolean;
+  /** false：任務四模組（我的任務、儀表板、任務管理、已封存任務）停用。 */
+  taskModules?: boolean;
   /** M9 N2：系統管理員暫時切回舊版的頁面（選單改開舊版網址、不再開新版頁籤）。 */
   pageFallbacks?: { kind: WorkspaceNavKind; reason: string | null; updatedAt: string | null }[];
   capabilities: {

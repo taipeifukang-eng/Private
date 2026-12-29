@@ -40,6 +40,7 @@ import {
   isPageAllowed,
   pageUsesDefaultStore,
 } from "./workspace-pages";
+import { TASK_MODULE_DISABLED_MESSAGE, TASK_MODULE_KINDS } from "../../lib/workspace/task-modules";
 const session = useSession(),
   work = useWorkspace(),
   router = useRouter(),
@@ -77,7 +78,8 @@ function capturePendingOpen() {
   if (!route.meta.open) return;
   const kind = String(route.params.kind || "") as WorkTab["kind"];
   const id = route.params.id ? String(route.params.id) : undefined;
-  if (!OPEN_LINK_KINDS.includes(kind)) return;
+  // 任務明細頁本來不接受深連結；先記下來，停用時才開出「此功能已停用」（見 applyPendingOpen）。
+  if (!OPEN_LINK_KINDS.includes(kind) && !TASK_MODULE_KINDS.includes(kind)) return;
   if ((kind === "activity-view-detail" || kind === "ga-asset-scan" || kind === "ga-handover-sign") && !id) return;
   const focus = String(route.query.focus || "");
   // M5 W24：Google 授權回調由舊站轉過來時帶著結果（只接受固定三種結果，說明文字截 300 字）。
@@ -99,12 +101,21 @@ function applyPendingOpen() {
   const p = pendingOpen.value;
   if (!p || !session.data) return;
   pendingOpen.value = null;
+  if (!OPEN_LINK_KINDS.includes(p.kind) && session.data.taskModules !== false) return;
   const tab = work.open(p.kind, "", p.id);
   if (p.focus) tab.payload = { focus: p.focus };
   if (p.prefill) tab.payload = { prefill: p.prefill };
   if (p.assetToken) tab.payload = { assetToken: p.assetToken };
   if (p.fulfillmentId) tab.payload = { fulfillmentId: p.fulfillmentId };
   if (p.google || p.date) tab.payload = { ...(p.google ? { google: p.google } : {}), ...(p.date ? { date: p.date } : {}) };
+}
+// 任務四模組停用（含明細頁）：不掛載頁面元件（不呼叫任務 API），只顯示停用說明。
+function retired(tab: WorkTab) {
+  return session.data?.taskModules === false && TASK_MODULE_KINDS.includes(tab.kind);
+}
+function goHome(tab: WorkTab) {
+  work.remove([tab.id]);
+  work.active = "";
 }
 function deniedMessage(tab: WorkTab) {
   if (session.expired) return "登入已過期，暫停顯示資料與儲存。";
@@ -153,7 +164,7 @@ function legacyHref(href: string) {
   return legacyUrl(session.data?.integrated, href);
 }
 // M9 C2：目前頁籤的「回舊版」連結（沒有舊版對應的頁面為 null，不顯示）。
-const currentLegacy = computed(() => (current.value ? legacyUrlForKind(current.value.kind, session.data?.integrated) : null));
+const currentLegacy = computed(() => (current.value && !retired(current.value) ? legacyUrlForKind(current.value.kind, session.data?.integrated) : null));
 // M9 N2：已開啟的頁籤若其頁面被切回舊版，顯示通知與舊版連結。
 function tabFallback(tab: WorkTab) {
   return fallbackFor(tab.kind, session.data?.pageFallbacks, session.data?.integrated);
@@ -552,14 +563,17 @@ onBeforeUnmount(() => {
         :aria-labelledby="'tab-' + tab.id"
         class="work-page"
       >
-        <div v-if="!allowed(tab)" class="notice error" role="alert">
+        <div v-if="retired(tab)" class="notice" role="status" data-testid="task-module-disabled">
+          {{ TASK_MODULE_DISABLED_MESSAGE }} <button @click="goHome(tab)">回首頁</button>
+        </div>
+        <div v-else-if="!allowed(tab)" class="notice error" role="alert">
           {{ deniedMessage(tab) }}
         </div>
         <div v-if="tabFallback(tab)" class="notice" role="status" data-testid="tab-fallback-notice">
           此頁已由系統管理員暫時切回舊版<template v-if="tabFallback(tab)?.reason">（{{ tabFallback(tab)?.reason }}）</template>，請改用舊版。<a v-if="tabFallback(tab)?.href" :href="tabFallback(tab)?.href || undefined" target="_blank" rel="noopener">開啟舊版 <ExternalLink :size="12" /></a>
           <span v-if="tab.dirty">　這個頁籤有尚未儲存的內容，已為你保留，儲存或關閉後請改用舊版。</span>
         </div>
-        <div v-show="allowed(tab) && (!tabFallback(tab) || tab.dirty)">
+        <div v-if="!retired(tab)" v-show="allowed(tab) && (!tabFallback(tab) || tab.dirty)">
           <component :is="WORKSPACE_PAGES[tab.kind].component" :tab="tab" />
         </div>
       </section>

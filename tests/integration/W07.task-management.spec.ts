@@ -16,6 +16,10 @@ import {
   templateExists,
   userId,
 } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // W07 整合層：任務流程模板管理（M3 A.1、A.2、A.3、A.7）。
 //  - A.1 刪除模板：有待處理／進行中的未封存任務就擋（409，資料完全沒動）；標題不符 400；可刪時連帶指派、勾選紀錄、協作者一併刪除。

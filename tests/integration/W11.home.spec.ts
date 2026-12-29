@@ -4,6 +4,7 @@ import { adminDb, addSectionAssignment, createTemplate, deleteRunTemplates, drop
 import { p02Code, purgeP02, registerP02, seedMaster } from '../support/p02-fixtures';
 import { homeFor, marker, pendingTransferRows, seedBonusAs, seedTransfers, storeIds } from '../support/w11-fixtures';
 import { taipeiDate } from '../../lib/workspace/home-rules';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
 
 // W11 整合層（M3 C.1–C.4、C.6）：GET /api/workspace/home。
 //  - 只要登入就能讀（沒有頁面權限碼）；各卡片可見對象依舊版規則（Q11）。
@@ -232,6 +233,7 @@ test.describe('壽星與新人入職（C.1、C.6）', () => {
 });
 
 test.describe('首頁我的任務（C.4、Q14）', () => {
+  test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
   test('未完成優先、依建立時間新到舊，已完成排後面；最多 3 筆', async () => {
     runIdOrThrow();
     const admin = await apiAs('admin');

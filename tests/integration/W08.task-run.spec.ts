@@ -15,6 +15,10 @@ import {
   twoSections,
   userId,
 } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // W08 整合層（M3 B.1、B.2、B.3、B.5）：任務執行與我的任務。
 //  - B.1 管理者代為勾選：有任務管理權限者（系統管理員）能打開不是自己參與的任務並代為勾選，每筆紀錄標 proxy 並記錄代做者；

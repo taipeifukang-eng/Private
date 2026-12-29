@@ -1,6 +1,6 @@
 import { createHash } from "crypto";
 import {
-  context,
+  taskContext,
   failed,
   respond,
   checkOrigin,
@@ -20,7 +20,7 @@ import { taskRows } from "@/lib/workspace/task-archive";
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
-    const ctx = await context(),
+    const ctx = await taskContext(),
       id = new URL(request.url).searchParams.get("id");
     if (id) {
       if (!uuid(id)) throw new WorkspaceError(400, "範本編號無效");
@@ -84,7 +84,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     checkOrigin(request);
-    const ctx = await context(),
+    const ctx = await taskContext(),
       b = await request.json();
     if (
       !uuid(b.id) ||
@@ -129,7 +129,7 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   try {
     checkOrigin(request);
-    const ctx = await context(),
+    const ctx = await taskContext(),
       b = await request.json();
     if (
       !b ||

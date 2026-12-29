@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { revalidatePath } from 'next/cache';
+import { TASK_MODULE_DISABLED_MESSAGE, taskModulesEnabled } from '@/lib/workspace/task-modules';
 import type { WorkflowStep } from '@/types/workflow';
 
 /**
@@ -13,6 +14,7 @@ export async function createTemplate(data: {
   steps_schema: WorkflowStep[];
   assigned_to?: string[];
 }) {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE };
   try {
     // Check environment variables
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -132,6 +134,7 @@ export async function updateTemplate(templateId: string, data: {
   description: string;
   steps_schema: WorkflowStep[];
 }) {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE };
   try {
     const supabase = createClient();
 
@@ -209,6 +212,7 @@ export async function updateTemplate(templateId: string, data: {
  * Get all templates
  */
 export async function getTemplates() {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE, data: [] as any[] };
   try {
     const supabase = createClient();
 
@@ -261,6 +265,7 @@ export async function createAssignment(data: {
   planned_start_date?: string | null;
   planned_end_date?: string | null;
 }) {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE };
   try {
     const supabase = createClient();
 
@@ -430,6 +435,7 @@ export async function createAssignment(data: {
  * Returns all users that have been assigned to assignments for this template
  */
 export async function getExistingCollaborators(templateId: string) {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE, data: { collaborators: [] as Array<{ user_id: string | null }>, planned_start_date: null as string | null, planned_end_date: null as string | null } };
   const emptyData = {
     collaborators: [] as Array<{ user_id: string | null }>,
     planned_start_date: null as string | null,
@@ -503,6 +509,7 @@ export async function logAction(
   action: 'checked' | 'unchecked',
   note?: string
 ) {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE };
   try {
     const supabase = createClient();
 
@@ -563,6 +570,7 @@ export async function logAction(
  */
 // Get ALL assignments for admin views (includes logs)
 export async function getAllAssignments() {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE, data: [] as any[] };
   try {
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -620,6 +628,7 @@ export async function getAllAssignments() {
 }
 
 export async function getAssignments() {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE, data: [] as any[] };
   try {
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -815,6 +824,7 @@ export async function getAssignments() {
  * Get a single assignment with template and logs
  */
 export async function getAssignment(assignmentId: string) {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE };
   try {
     const supabase = createClient();
 
@@ -925,6 +935,7 @@ export async function updateAssignmentStatus(
   assignmentId: string,
   status: 'pending' | 'in_progress' | 'completed'
 ) {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE };
   try {
     const supabase = createClient();
 
@@ -962,6 +973,7 @@ export async function updateAssignmentStatus(
  * Archive a completed assignment
  */
 export async function archiveAssignment(assignmentId: string) {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE };
   try {
     const supabase = createClient();
     
@@ -1067,6 +1079,7 @@ export async function archiveAssignment(assignmentId: string) {
  * Get archived assignments (for history view)
  */
 export async function getArchivedAssignments() {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE, data: [] as any[] };
   try {
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -1209,6 +1222,7 @@ export async function getArchivedAssignments() {
  * Delete a completed assignment (only admins and managers)
  */
 export async function deleteAssignment(assignmentId: string) {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE };
   try {
     const supabase = createClient();
     
@@ -1266,6 +1280,7 @@ export async function deleteAssignment(assignmentId: string) {
  * Delete a template and all related assignments
  */
 export async function deleteTemplate(templateId: string) {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE };
   try {
     const supabase = createClient();
     
@@ -1341,6 +1356,7 @@ export async function createTemplateV2(data: {
     }[];
   }[];
 }) {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE };
   try {
     const supabase = createClient();
 
@@ -1480,6 +1496,7 @@ export async function updateTemplateV2(templateId: string, data: {
     }[];
   }[];
 }) {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE };
   try {
     const supabase = createClient();
 
@@ -1628,6 +1645,7 @@ export async function updateTemplateV2(templateId: string, data: {
  * Get all unique departments from profiles
  */
 export async function getAllDepartments() {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE, data: [] as string[] };
   try {
     const supabase = createClient();
     
@@ -1657,6 +1675,7 @@ export async function getAllDepartments() {
  * Get users by department
  */
 export async function getUsersByDepartment(department: string) {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE, data: [] as any[] };
   try {
     const supabase = createClient();
     
@@ -1682,6 +1701,7 @@ export async function getUsersByDepartment(department: string) {
  * Duplicate/Copy a template
  */
 export async function duplicateTemplate(templateId: string, newTitle?: string) {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE };
   try {
     const supabase = createClient();
 
@@ -1805,6 +1825,7 @@ export async function duplicateArchivedAssignment(
   archivedAssignmentId: string,
   newTitle?: string
 ): Promise<{ success: boolean; data?: any; error?: string }> {
+  if (!taskModulesEnabled()) return { success: false, error: TASK_MODULE_DISABLED_MESSAGE };
   try {
     const supabase = createClient();
 
