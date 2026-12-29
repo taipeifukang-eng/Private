@@ -95,7 +95,7 @@ async function purge(storeIds: string[], months: string[]) {
 test.describe('RP02 門市人員列表', () => {
   test.skip(({ isMobile }) => isMobile, '桌機劇本');
   let st: ZtStores;
-  let hr: APIRequestContext, noperm: APIRequestContext, admin: APIRequestContext;
+  let hr: APIRequestContext, noperm: APIRequestContext, admin: APIRequestContext, manager: APIRequestContext;
   let L = '', M1 = '';
   let hqId = '';
   let guarded = false;
@@ -112,10 +112,11 @@ test.describe('RP02 門市人員列表', () => {
     expect(L, 'DEV 沒有基準月').toMatch(/^\d{4}-\d{2}$/);
     M1 = addMonth(L, 1);
     expect(await counts(ids(), [L, M1]), '測試門市與 FKF65 開始前應是空的（不覆蓋、不刪除）').toEqual([]);
-    guarded = true;
     const db = adminDb();
     hqId = must(await db.from('stores').select('id').eq('store_code', '0000').single(), '0000').id;
     shortBefore = must(await db.from('stores').select('short_name').eq('id', st.ZT01.id).single(), 'ZT01').short_name;
+    if (shortBefore === SHORT) shortBefore = null; // 上次中途被中止留下的測試簡稱，不當原值
+    guarded = true; // 原簡稱讀到了才允許收尾寫回
     must(await db.from('stores').update({ short_name: SHORT }).eq('id', st.ZT01.id), '簡稱');
     const z1 = st.ZT01.id, z2 = st.ZT02.id;
 
@@ -147,6 +148,7 @@ test.describe('RP02 門市人員列表', () => {
 
     hr = await apiForUser((await makeUser('hr', [...EMP, 'employees.roster_preview'])) as any);
     noperm = await apiForUser((await makeUser('noperm', EMP)) as any);
+    manager = await apiForUser((await makeUser('sm', ['monthly.status.view', 'monthly.status.view_own', 'monthly.status.edit'])) as any);
   });
 
   test.afterAll(async () => {
@@ -158,7 +160,7 @@ test.describe('RP02 門市人員列表', () => {
       errs.push(...(await counts(ids(), [L, M1])));
     }
     await cleanupUsers().catch((e) => errs.push(String(e)));
-    for (const a of [hr, noperm, admin]) await a?.dispose();
+    for (const a of [hr, noperm, admin, manager]) await a?.dispose();
     expect(errs, '清除測試資料').toEqual([]);
   });
 
@@ -249,13 +251,47 @@ test.describe('RP02 門市人員列表', () => {
       expect((await cells(P.boss))[3]).toBe('2019-03-02');
       await expect(list.getByTestId('srl-error')).toHaveCount(0);
 
+      // 失敗情境（攔截分批預覽，不打資料庫）
+      const fail = async (handler: Parameters<typeof page.route>[1]) => {
+        await page.unroute('**/api/workspace/roster-preview');
+        await page.route('**/api/workspace/roster-preview', handler);
+      };
+      // L+1：單店初始化錯誤要列為失敗，不可顯示成 0 人
+      await list.getByTestId('srl-store').selectOption('');
+      await fail(async (route) => {
+        const body = route.request().postDataJSON();
+        if (body?.action !== 'run_batch') return route.continue();
+        await route.fulfill({
+          json: {
+            success: true, month: body.month, prev_month: L, generated_at: new Date().toISOString(), rows: [], pre_existing: [], xs_prev: {}, stores: [], diffs: {},
+            init: { stores: body.stores.map((id: string) => ({ store_id: id, class: id === st.ZT01.id ? 'error' : 'create', error: id === st.ZT01.id ? '模擬初始化錯誤' : null })) },
+          },
+        });
+      });
+      await list.getByTestId('srl-run').click();
+      await expect(list.getByTestId('srl-failed')).toContainText('ZT01', { timeout: 120_000 });
+      await expect(list.getByTestId('srl-failed')).toContainText('模擬初始化錯誤');
+      await expect(zt01).toHaveCount(0);
+      // L+2：第一階段失敗，只顯示中文失敗訊息與重試，沒有段落、沒有例外
+      await month.selectOption(addMonth(L, 2));
+      await fail(async (route) => {
+        if (route.request().postDataJSON()?.action !== 'run_batch') return route.continue();
+        await route.fulfill({ status: 400, json: { success: false, error: '模擬第一階段失敗' } });
+      });
+      await list.getByTestId('srl-run').click();
+      await expect(list.getByTestId('srl-failed')).toContainText('第一階段', { timeout: 120_000 });
+      await expect(list.getByTestId('srl-failed').getByRole('button', { name: '重試失敗的門市' })).toBeVisible();
+      await expect(list.getByTestId('srl-section')).toHaveCount(0);
+      await expect(list.getByTestId('srl-error')).toHaveCount(0);
+      await page.unroute('**/api/workspace/roster-preview');
+
       // 總表檢視仍在
       await workPanel(page).getByTestId('rp-view-summary').click();
       await expect(workPanel(page).getByTestId('rp-run')).toBeVisible();
       await expect(list).toBeHidden();
 
       expect(forbidden, '非預期 403').toEqual([]);
-      expect(errors.filter((e) => !/status of 403|403 \(Forbidden\)/.test(e)), 'console 錯誤').toEqual([]);
+      expect(errors.filter((e) => !/status of 40[03]|403 \(Forbidden\)/.test(e)), 'console 錯誤').toEqual([]);
     } finally {
       await ctx.close();
     }
@@ -271,6 +307,7 @@ test.describe('RP02 門市人員列表', () => {
       for (const data of [{ action: 'store_list_months' }, { action: 'store_list', month: L }]) {
         const res = await noperm.post('/api/workspace/roster-preview', { data, headers: { origin: TEST_ORIGIN } });
         expect(res.status()).toBe(403);
+        expect((await manager.post('/api/workspace/roster-preview', { data, headers: { origin: TEST_ORIGIN } })).status(), '店長').toBe(403);
       }
     } finally {
       await ctx.close();

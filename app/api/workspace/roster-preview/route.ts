@@ -143,7 +143,11 @@ async function loadHqData(ctx: any, month: string, hq: any) {
   const intoHq = await all(() =>
     ctx.admin.from("employee_movement_history").select("employee_code").eq("store_id", hq.id).in("movement_type", HQ_TYPES).lte("movement_date", last).order("id"),
   );
-  const extra = Array.from(new Set(intoHq.map((r: any) => String(r.employee_code || "").trim().toUpperCase()).filter(Boolean))) as string[];
+  // 經組織單位入職的人 store_id 是空的，上面抓不到（之後調到門市、主檔不再是總部時，過去月份仍要看得到）
+  const orgIn = await all(() =>
+    ctx.admin.from("employee_movement_history").select("employee_code").is("store_id", null).eq("movement_type", "onboarding").like("notes", "%任職組織%").lte("movement_date", last).order("id"),
+  );
+  const extra = Array.from(new Set([...intoHq, ...orgIn].map((r: any) => String(r.employee_code || "").trim().toUpperCase()).filter(Boolean))) as string[];
   const masters = await loadHqMasters(ctx, hq.id, extra);
   const codes = Array.from(new Set([...masters.map((m) => m.employee_code), ...extra]));
   const movements: Movement[] = [];

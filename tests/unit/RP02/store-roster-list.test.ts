@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  LIST_HEADERS, buildSection, candidateMonths, exportRows, filterSections, hasLeft, listMonths, movementText, relatedMovements, sectionTitle, sortRows, sortSections, startDates,
+  LIST_HEADERS, buildSection, candidateMonths, exportRows, filterSections, hasLeft, listMonths, movementText, previewOutcome, relatedMovements, sectionTitle, sortRows, sortSections, startDates,
 } from '../../../lib/workspace/store-roster-list';
+import { advanceRun, hqRosterForMonth, newRun, type BatchPayload, type BatchRequest } from '../../../lib/workspace/roster-preview';
 
 const store = { id: 's1', store_code: '0001', store_name: '富康一店', short_name: '一店' };
 const mv = (code: string, type: string, date: string, o: Record<string, string> = {}) => ({ employee_code: code, movement_type: type, movement_date: date, store_id: 's1', ...o });
@@ -9,7 +10,8 @@ const mv = (code: string, type: string, date: string, o: Record<string, string> 
 describe('月份', () => {
   it('已初始化只取基準月往回有資料的 12 個，預覽月份排最前', () => {
     const data = candidateMonths('2026-11');
-    expect(data).toHaveLength(24);
+    expect(data).toHaveLength(12);
+    expect(data.at(-1)).toBe('2025-12');
     const out = listMonths([...data, '2027-01'], '2026-11', ['2026-12', '2027-01']);
     expect(out.slice(0, 2)).toEqual([{ month: '2027-01', initialized: false }, { month: '2026-12', initialized: false }]);
     expect(out.filter((m) => m.initialized)).toHaveLength(12);
@@ -98,5 +100,51 @@ describe('排序、段落、搜尋、匯出', () => {
     expect(out[2].slice(0, 6)).toEqual(['E2', '乙', '店長', '2019-03-02', '正職', '藥師']);
     expect(out[8]).toEqual([]);
     expect(out[9]).toEqual(['0000 總部（0 人）（推算）']);
+  });
+});
+
+describe('跨店登錄、門市改名、組織入職', () => {
+  it('跟著人走的異動不論登錄在哪家店（含空門市）都列出；別店入職不列', () => {
+    const moves = [mv('A', 'promotion', '2026-11-05', { new_value: '組長', store_id: '' }), mv('A', 'resignation', '2026-11-20', { store_id: 's2' }), mv('A', 'onboarding', '2026-11-01', { store_id: 's2' })];
+    expect(relatedMovements(moves, 'A', store, '2026-11').map((m) => m.movement_type)).toEqual(['promotion', 'resignation']);
+  });
+  it('名單寫調出、店名比不到（改名）仍寫調出', () => {
+    const moves = [mv('A', 'store_transfer', '2026-11-15', { store_id: 's2', old_value: '舊店名', new_value: '富康二店' })];
+    const build = (monthly_status: string) => buildSection(store, [{ employee_code: 'A', monthly_status }], { month: '2026-11', movements: moves, starts: new Map() }).rows[0];
+    expect(build('transferred_out')).toMatchObject({ movement_text: '調店 2026-11-15（調出至 富康二店）', left: true });
+    expect(build('full_month')).toMatchObject({ movement_text: '', left: false });
+  });
+  it('經組織單位入職（store_id 空）：總部推算列得到，當月與次月都在，異動欄寫入職', () => {
+    const masters = [{ employee_code: 'H1', staff_type: 'hq', store_id: null, start_date: '2026-11-10', is_active: true }];
+    const moves = [{ employee_code: 'H1', movement_type: 'onboarding', movement_date: '2026-11-10', store_id: null, notes: '任職組織:D1 資訊部' }];
+    const rows = hqRosterForMonth(masters, moves, '2026-11', 'h', '總部');
+    expect(rows.map((r) => [r.employee_code, r.monthly_status])).toEqual([['H1', 'new_hire']]);
+    expect(hqRosterForMonth(masters, moves, '2026-12', 'h', '總部')).toHaveLength(1);
+    const section = buildSection({ id: 'h', store_code: '0000', store_name: '總部' }, rows, { month: '2026-11', movements: moves, starts: new Map(), hq: true });
+    expect(section.rows[0].movement_text).toBe('入職 2026-11-10');
+  });
+});
+
+describe('預覽結果與失敗門市', () => {
+  const all = [{ id: 's1', store_code: '0001', store_name: '一' }, { id: 's2', store_code: '0002', store_name: '二' }];
+  const payload = (req: BatchRequest, bad: string[]): BatchPayload => ({
+    month: req.month, prev_month: '2026-12', generated_at: '2027-01-01T00:00:00Z', rows: [], pre_existing: [], xs_prev: {},
+    init: { stores: req.stores.map((id) => ({ store_id: id, class: bad.includes(id) ? 'error' : 'create', error: bad.includes(id) ? 'SQL 錯誤' : undefined })) },
+    diffs: Object.fromEntries(req.stores.map((id) => [id, bad.includes(id) ? [] : [{ employee_code: `E-${id}`, removed: false, changes: ['added'] } as any]])),
+  });
+  it('單店初始化錯誤算失敗、不出名單列；重試成功後消失', async () => {
+    const first = await advanceRun(newRun({ month: '2027-01', chain: false, all, selected: all }), { call: async (r) => payload(r, ['s2']) });
+    const out = previewOutcome(first);
+    expect(out.failed).toEqual([{ id: 's2', code: '0002', error: '初始化錯誤：SQL 錯誤' }]);
+    expect(out.rows!.map((r) => r.store_id)).toEqual(['s1']);
+    const again = previewOutcome(await advanceRun(first, { call: async (r) => payload(r, []) }));
+    expect(again.failed).toEqual([]);
+    expect(again.rows!.map((r) => r.store_id).sort()).toEqual(['s1', 's2']);
+  });
+  it('兩個月模式第一階段失敗：rows 為 null，列出失敗門市', async () => {
+    const st = await advanceRun(newRun({ month: '2027-02', chain: true, all, selected: all }), { call: async () => { throw new Error('服務錯誤'); } });
+    const out = previewOutcome(st);
+    expect(out.rows).toBeNull();
+    expect(out.failed.map((f) => f.code)).toEqual(['0001', '0002']);
   });
 });

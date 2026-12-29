@@ -297,11 +297,14 @@ export type HqRow = RosterRow & {
 
 type HqEvent = { dir: 'in' | 'out'; date: string; key: string; status: string; type: string };
 
+/** 經組織單位入職總部：異動的 store_id 是空的，備註帶「任職組織:」（與資料庫設定員工類別的觸發器同一判斷）。 */
+export const isOrgOnboarding = (m: Movement) => m.movement_type === 'onboarding' && !m.store_id && /任職組織[:：]/.test(String(m.notes || ''));
+
 function hqEventOf(m: Movement, hqStoreId: string, hqStoreName: string): HqEvent | null {
   const date = m.movement_date || '';
   if (!date) return null;
   const key = moveKey(m);
-  const toHq = m.store_id === hqStoreId;
+  const toHq = m.store_id === hqStoreId || isOrgOnboarding(m);
   switch (m.movement_type) {
     case 'onboarding': return toHq ? { dir: 'in', date, key, status: 'new_hire', type: 'onboarding' } : { dir: 'out', date, key, status: 'transferred_out', type: 'onboarding' };
     case 'return_to_work': return toHq ? { dir: 'in', date, key, status: 'leave_return', type: 'return_to_work' } : { dir: 'out', date, key, status: 'transferred_out', type: 'return_to_work' };

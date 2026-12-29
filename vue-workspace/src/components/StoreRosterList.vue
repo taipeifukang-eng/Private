@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { api } from "../api";
-import { advanceRun, assembleRun, failedStoreIds, newRun, type RunState } from "../../../lib/workspace/roster-preview";
-import { HQ_ESTIMATE_NOTE, LIST_HEADERS, exportRows, filterSections, listCells, sectionTitle, type ListMonth, type ListSection, type ListStore } from "../../../lib/workspace/store-roster-list";
+import { advanceRun, newRun, type RunState } from "../../../lib/workspace/roster-preview";
+import { HQ_ESTIMATE_NOTE, LIST_HEADERS, exportRows, filterSections, listCells, previewOutcome, sectionTitle, type ListMonth, type ListSection, type ListStore, type PreviewFailure } from "../../../lib/workspace/store-roster-list";
 
 // 名單預覽「門市人員列表」檢視（規格 store-roster-list-spec.md）。只讀；未初始化月份沿用分批預覽推算。
 const props = defineProps<{ meta: any | null }>();
@@ -13,6 +13,8 @@ const storeSel = ref("");
 const query = ref("");
 const sections = shallowRef<ListSection[] | null>(null);
 const runState = shallowRef<RunState | null>(null);
+// 沒算成功的門市；與 sections 一起更新，畫面不會出現「新的失敗清單配舊的名單」
+const failed = shallowRef<PreviewFailure[]>([]);
 const loading = ref(false);
 const progress = ref("");
 const error = ref("");
@@ -20,17 +22,21 @@ const exporting = ref(false);
 let token = 0;
 
 const current = computed(() => months.value.find((m) => m.month === month.value) || null);
-const failedCodes = computed(() => {
-  const st = runState.value;
-  if (!st) return [] as string[];
-  const names = new Map(st.all.map((s) => [s.id, s.store_code]));
-  return failedStoreIds(st).map((id) => names.get(id) || id);
+// 預覽月份要靠 meta 的門市清單與兩個月模式旗標，沒載入就不能算
+const previewMeta = computed(() => {
+  const m = props.meta?.months?.find((x: any) => x.month === month.value);
+  const list = (props.meta?.stores || []) as { id: string; store_code: string; store_name: string }[];
+  return m && list.length ? { chain: !!m.chain, stores: list } : null;
 });
+const failedCodes = computed(() => failed.value.map((f) => f.code));
+const failedMessages = computed(() => Array.from(new Set(failed.value.map((f) => f.error))));
+const stageOneStuck = computed(() => runState.value?.phase === "stage1" && failed.value.length > 0);
 // 計算失敗的門市不列段落，避免被看成「0 人」
 const shown = computed(() => {
-  const failed = new Set(runState.value ? failedStoreIds(runState.value) : []);
-  return filterSections((sections.value || []).filter((s) => !failed.has(s.store_id)), query.value);
+  const ids = new Set(failed.value.map((f) => f.id));
+  return filterSections((sections.value || []).filter((s) => !ids.has(s.store_id)), query.value);
 });
+const emptyText = (s: { hq: boolean }) => (current.value?.initialized && !s.hq ? "本月尚無名單（這家門市這個月還沒初始化或沒有資料）。" : "沒有人員。");
 
 const post = (body: unknown) => api("roster-preview", { method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(125000) });
 
@@ -59,35 +65,44 @@ async function load(retry = false) {
   if (!retry) {
     sections.value = null;
     runState.value = null;
+    failed.value = [];
   }
   try {
-    let rows: any[] | undefined;
+    let rows: unknown[] | undefined;
+    let nextFailed: PreviewFailure[] = [];
     if (!current.value.initialized) {
-      const all = (props.meta?.stores || []) as { id: string; store_code: string; store_name: string }[];
+      const meta = previewMeta.value;
+      if (!meta) throw new Error("可預覽的門市資料還沒載入，請稍候再按一次，或重新整理頁面。");
       // 只看總部時不必跑門市預覽
-      const selected = storeSel.value ? all.filter((s) => s.id === storeSel.value) : all;
+      const hqOnly = stores.value.find((s) => s.id === storeSel.value)?.store_code === "0000";
+      const selected = storeSel.value ? meta.stores.filter((s) => s.id === storeSel.value) : meta.stores;
+      if (!selected.length && !hqOnly) throw new Error("門市清單已變動，請重新整理頁面。");
       rows = [];
       if (selected.length) {
-        const chain = !!props.meta?.months?.find((m: any) => m.month === month.value)?.chain;
-        const state = await advanceRun((retry && runState.value) || newRun({ month: month.value, chain, all, selected }), {
+        const state = await advanceRun((retry && runState.value) || newRun({ month: month.value, chain: meta.chain, all: meta.stores, selected }), {
           call: (req) => api("roster-preview", { method: "POST", body: JSON.stringify({ action: "run_batch", ...req }), signal: AbortSignal.timeout(60000) }),
           onProgress: (p) => { if (t === token) progress.value = `模擬 ${p.month}，第 ${p.batch}／${p.total} 批（門市 ${p.codes.join("、")}）`; },
           shouldStop: () => t !== token,
         });
         if (t !== token) return;
         runState.value = state;
-        const result = assembleRun(state)!;
-        rows = Object.entries(result.diffs as Record<string, any[]>).flatMap(([sid, list]) =>
-          list.filter((r) => !r.removed).map((r) => ({
-            store_id: sid, employee_code: r.employee_code, employee_name: r.employee_name, position: r.position, employment_type: r.employment_type,
-            is_pharmacist: !!r.is_pharmacist, newbie_level: r.newbie_level, monthly_status: r.monthly_status,
-          })),
-        );
+        const outcome = previewOutcome(state);
+        nextFailed = outcome.failed;
+        // 兩個月模式第一階段沒跑完：沒有名單可列，只顯示失敗門市與重試
+        if (!outcome.rows) {
+          sections.value = null;
+          failed.value = nextFailed;
+          return;
+        }
+        rows = outcome.rows;
       }
       progress.value = "整理門市人員列表…";
     }
     const res = await post({ action: "store_list", month: month.value, store: storeSel.value || null, rows });
-    if (t === token) sections.value = res.sections;
+    if (t === token) {
+      sections.value = res.sections;
+      failed.value = nextFailed;
+    }
   } catch (e) {
     if (t === token) error.value = (e as Error).message;
   } finally {
@@ -101,6 +116,7 @@ watch([month, storeSel], () => {
   loading.value = false;
   sections.value = null;
   runState.value = null;
+  failed.value = [];
   error.value = "";
   if (current.value?.initialized) void load();
 });
@@ -146,16 +162,18 @@ async function download() {
       <label>搜尋
         <input v-model="query" aria-label="搜尋員編或姓名" data-testid="srl-search" placeholder="員編或姓名" />
       </label>
-      <button v-if="current && !current.initialized" type="button" class="primary" data-testid="srl-run" :disabled="loading" @click="load()">{{ loading ? "產生中…" : "產生預覽" }}</button>
+      <button v-if="current && !current.initialized" type="button" class="primary" data-testid="srl-run" :disabled="loading || !previewMeta" @click="load()">{{ loading ? "產生中…" : "產生預覽" }}</button>
       <button type="button" data-testid="srl-export" :disabled="exporting || loading || !shown.length" @click="download">{{ exporting ? "匯出中…" : "匯出 Excel" }}</button>
     </div>
     <p v-if="loading" role="status" data-testid="srl-progress">{{ progress || "載入中…" }}</p>
-    <p v-if="error" class="notice error" role="alert" data-testid="srl-error">{{ error }}　<button type="button" @click="months.length ? load() : loadMonths()">重試</button></p>
+    <p v-if="error" class="notice error" role="alert" data-testid="srl-error">{{ error }}　<button type="button" @click="months.length ? load(!!runState) : loadMonths()">重試</button></p>
     <div v-if="!loading && failedCodes.length" class="notice error" role="alert" data-testid="srl-failed">
-      有 {{ failedCodes.length }} 家門市計算失敗（{{ failedCodes.join("、") }}），下面沒有列出。
+      <p v-if="stageOneStuck">第一階段（模擬 {{ runState?.stage1_month }}）有 {{ failedCodes.length }} 家門市失敗（{{ failedCodes.join("、") }}），要先完整算完才能產生 {{ month }} 的列表。</p>
+      <p v-else>有 {{ failedCodes.length }} 家門市計算失敗（{{ failedCodes.join("、") }}），下面沒有列出。</p>
+      <p v-for="m in failedMessages" :key="m" class="muted">{{ m }}</p>
       <button type="button" class="primary" @click="load(true)">重試失敗的門市</button>
     </div>
-    <p v-if="current && !current.initialized && !sections && !loading" class="muted">{{ month }} 還沒初始化，按「產生預覽」開始推算。</p>
+    <p v-if="current && !current.initialized && !sections && !loading && !runState" class="muted">{{ month }} 還沒初始化，按「產生預覽」開始推算。<span v-if="!previewMeta">（可預覽的門市資料載入中；一直沒有出現請重新整理頁面。）</span></p>
     <template v-if="sections">
       <p v-if="!shown.length" role="status" data-testid="srl-empty">沒有符合條件的人員。</p>
       <section v-for="s in shown" :key="s.store_id" class="srl-section" data-testid="srl-section" :data-store="s.store_code">
@@ -168,7 +186,7 @@ async function download() {
               <tr v-for="r in s.rows" :key="r.employee_code" data-testid="srl-row" :class="{ left: r.left }">
                 <td v-for="(v, i) in listCells(r)" :key="i">{{ v }}</td>
               </tr>
-              <tr v-if="!s.rows.length"><td :colspan="LIST_HEADERS.length">沒有人員。</td></tr>
+              <tr v-if="!s.rows.length"><td :colspan="LIST_HEADERS.length">{{ emptyText(s) }}</td></tr>
             </tbody>
           </table>
         </div>

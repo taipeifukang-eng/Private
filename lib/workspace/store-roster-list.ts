@@ -1,7 +1,7 @@
 // 員工管理「名單預覽」→「門市人員列表」共用邏輯（純函式，沒有 I/O）。規格：docs/vue-workspace/parity-plan/store-roster-list-spec.md
 import { movementTypeLabel } from './monthly-status-rules';
 import { ACTING_MANAGER_POSITION, positionRank } from './position-rank';
-import { addMonths, monthFirst, monthLast, type Movement } from './roster-preview';
+import { addMonths, assembleRun, isOrgOnboarding, monthFirst, monthLast, type Movement, type RunState } from './roster-preview';
 
 export const HQ_STORE_CODE = '0000';
 /** 往回看的已初始化月份數。 */
@@ -44,8 +44,8 @@ export function listMonths(withData: string[], base: string, preview: string[]):
   const done = Array.from(new Set(withData.filter((m) => m <= base))).sort().reverse().slice(0, ROSTER_LIST_MONTHS);
   return [...[...preview].sort().reverse().map((month) => ({ month, initialized: false })), ...done.map((month) => ({ month, initialized: true }))];
 }
-/** 要檢查有沒有資料的候選月份（基準月往回兩年，容許中間有缺月）。 */
-export const candidateMonths = (base: string) => Array.from({ length: ROSTER_LIST_MONTHS * 2 }, (_, i) => addMonths(base, -i));
+/** 要檢查有沒有資料的候選月份（基準月往回 12 個曆月；中間缺月不往更早補）。 */
+export const candidateMonths = (base: string) => Array.from({ length: ROSTER_LIST_MONTHS }, (_, i) => addMonths(base, -i));
 
 /** 入職日期：同員編多列取在職列，否則最新一列（多列在職時取最新）。 */
 export function startDates(masters: ListMaster[]): Map<string, string> {
@@ -64,15 +64,27 @@ export function startDates(masters: ListMaster[]): Map<string, string> {
 
 const isTransferOut = (m: Movement, store: ListStore) => m.movement_type === 'store_transfer' && m.store_id !== store.id && m.old_value === store.store_name;
 
-/** 當月生效、與此人此店有關的異動（本店的異動，或從本店調出），依生效日排序。 */
-export function relatedMovements(movements: Movement[], code: string, store: ListStore, month: string): Movement[] {
+// 跟著人走的異動：不論登錄在哪家門市（跨店支援、舊版批次升遷掛到別店或空門市）都算此人的；入職與調店才看門市。
+const PERSON_TYPES = new Set(['promotion', 'acting_manager', 'pass_probation', 'leave_without_pay', 'return_to_work', 'resignation']);
+const isHere = (m: Movement, store: ListStore) => m.store_id === store.id || (store.store_code === HQ_STORE_CODE && isOrgOnboarding(m));
+
+/**
+ * 當月生效、與此人此店有關的異動，依生效日排序。
+ * status 是該店名單列的當月狀態：名單寫調出、但用店名比不到（門市改過名）時，取最早一筆調往別店的調店當作從本店調出。
+ */
+export function relatedMovements(movements: Movement[], code: string, store: ListStore, month: string, status?: string | null): Movement[] {
   const from = monthFirst(month);
   const to = monthLast(month);
   const want = normCode(code);
   const key = (m: Movement) => `${m.movement_date || ''}|${m.created_at || ''}|${m.id || ''}`;
-  return (movements || [])
-    .filter((m) => normCode(m.employee_code) === want && !!m.movement_date && m.movement_date >= from && m.movement_date <= to && (m.store_id === store.id || isTransferOut(m, store)))
+  let mine = (movements || [])
+    .filter((m) => normCode(m.employee_code) === want && !!m.movement_date && m.movement_date >= from && m.movement_date <= to)
     .sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+  if (status === 'transferred_out' && !mine.some((m) => isTransferOut(m, store))) {
+    const renamed = mine.find((m) => m.movement_type === 'store_transfer' && m.store_id !== store.id);
+    if (renamed) mine = mine.map((m) => (m === renamed ? { ...m, old_value: store.store_name } : m));
+  }
+  return mine.filter((m) => isHere(m, store) || PERSON_TYPES.has(String(m.movement_type)) || isTransferOut(m, store));
 }
 
 export function movementText(m: Movement, store: ListStore): string {
@@ -113,6 +125,32 @@ export function sortRows<T extends { position: string; level: string; employee_c
   return [...rows].sort((a, b) => sortWeight(b.position, b.level) - sortWeight(a.position, a.level) || a.position.localeCompare(b.position) || a.employee_code.localeCompare(b.employee_code));
 }
 
+// ---------------------------------------------------------------- 預覽結果
+
+export type PreviewFailure = { id: string; code: string; error: string };
+/**
+ * 分批預覽結果轉成列表要送的名單列，並列出沒算成功的門市（批次失敗，或單店初始化回 class='error'）。
+ * rows 為 null：兩個月模式第一階段沒跑完，沒有任何可顯示的名單。
+ */
+export function previewOutcome(state: RunState): { rows: ListSourceRow[] | null; failed: PreviewFailure[] } {
+  const result = assembleRun(state);
+  const failed = new Map<string, string>();
+  for (const f of [...state.stage1_failed, ...state.main_failed]) for (const id of f.store_ids) failed.set(id, f.error);
+  for (const s of result?.init.stores || []) if (s.class === 'error') failed.set(s.store_id, `初始化錯誤：${s.error || '初始化失敗'}`);
+  const codes = new Map(state.all.map((s) => [s.id, s.store_code]));
+  const rows = result
+    ? Object.entries(result.diffs)
+        .filter(([sid]) => !failed.has(sid))
+        .flatMap(([sid, list]) =>
+          list.filter((r) => !r.removed).map((r) => ({
+            store_id: sid, employee_code: r.employee_code, employee_name: r.employee_name, position: r.position, employment_type: r.employment_type,
+            is_pharmacist: !!r.is_pharmacist, newbie_level: r.newbie_level, monthly_status: r.monthly_status,
+          })),
+        )
+    : null;
+  return { rows, failed: Array.from(failed, ([id, error]) => ({ id, code: codes.get(id) || id, error })) };
+}
+
 // ---------------------------------------------------------------- 組段落、搜尋、匯出
 
 export function buildSection(
@@ -122,7 +160,7 @@ export function buildSection(
 ): ListSection {
   const rows: ListRow[] = source.map((r) => {
     const code = normCode(r.employee_code);
-    const related = relatedMovements(ctx.movements, code, store, ctx.month);
+    const related = relatedMovements(ctx.movements, code, store, ctx.month, r.monthly_status);
     return {
       employee_code: code,
       employee_name: r.employee_name || '',
