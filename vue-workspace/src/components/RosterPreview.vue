@@ -2,6 +2,7 @@
 import { ref, shallowRef, computed, watch, onBeforeUnmount } from "vue";
 import { api } from "../api";
 import { useWorkspace, useSession, type WorkTab } from "../stores";
+import StoreRosterList from "./StoreRosterList.vue";
 import { DIFF_LABELS, REMINDER_LABELS, advanceRun, assembleRun, failedStoreIds, newRun, statusLabel, type DiffRow, type RunProgress, type RunState } from "../../../lib/workspace/roster-preview";
 
 // 員工管理「名單預覽」分頁：權限 employees.roster_preview（沒有權限時 Employees.vue 不會掛載本元件）。
@@ -13,6 +14,13 @@ const session = useSession();
 // 與每月人員狀態頁入口同一個判斷（capabilities.monthly）；沒有權限就不顯示前往按鈕與初始化提示
 const canMonthly = computed(() => !!session.data?.capabilities.monthly);
 
+// 兩個檢視：總表（原有差異預覽）、門市人員列表。列表第一次切過去才掛載，之後保留狀態。
+const view = ref<"summary" | "list">("summary");
+const listMounted = ref(false);
+function showList() {
+  view.value = "list";
+  listMounted.value = true;
+}
 const month = ref("");
 const scope = ref<"store" | "hq">("store");
 const storeSel = ref("");
@@ -252,6 +260,12 @@ async function download() {
 </script>
 <template>
   <section class="rp" data-testid="roster-preview" aria-label="名單預覽">
+    <div class="view-tabs" role="group" aria-label="名單預覽檢視">
+      <button type="button" data-testid="rp-view-summary" :aria-pressed="view === 'summary'" :class="{ active: view === 'summary' }" @click="view = 'summary'">總表</button>
+      <button type="button" data-testid="rp-view-list" :aria-pressed="view === 'list'" :class="{ active: view === 'list' }" @click="showList">門市人員列表</button>
+    </div>
+    <StoreRosterList v-if="listMounted" v-show="view === 'list'" :meta="meta" />
+    <div v-show="view === 'summary'">
     <p class="muted">預覽不會存任何資料；待審核的調店不算進名單，只列在提醒。名單是依目前已登錄的人員異動模擬，初始化前還有新異動就會不同。</p>
     <p v-if="!meta" role="status">載入可預覽的月份…</p>
     <p v-else-if="!months.length" class="notice" role="status">目前找不到各門市的最新名單月份，無法預覽。</p>
@@ -391,6 +405,7 @@ async function download() {
         </template>
       </template>
     </template>
+    </div>
   </section>
 </template>
 <style scoped>

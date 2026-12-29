@@ -56,3 +56,13 @@ export function rosterPreviewWorkbook(summary:{headers:string[];rows:string[][];
  }
  return XLSX.write(book,{type:'array',bookType:'xlsx'});
 }
+
+// 員工管理「門市人員列表」：一張工作表，每家門市一段標題列。
+export function storeRosterWorkbook(rows:string[][],titleRows:number[],widths:number[]) {
+ const sheet=XLSX.utils.aoa_to_sheet(rows);
+ for (const address of Object.keys(sheet)) if (!address.startsWith('!')) {sheet[address].t='s';sheet[address].z='@';delete sheet[address].f;}
+ sheet['!cols']=widths.map(wch=>({wch}));
+ sheet['!merges']=titleRows.map(r=>({s:{r,c:0},e:{r,c:widths.length-1}}));
+ const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,'門市人員列表');
+ return XLSX.write(book,{type:'array',bookType:'xlsx'});
+}

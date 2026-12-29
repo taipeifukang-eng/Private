@@ -14,6 +14,16 @@ import {
   type HqMaster,
   type Movement,
 } from "@/lib/workspace/roster-preview";
+import {
+  buildSection,
+  candidateMonths,
+  listMonths,
+  sortSections,
+  startDates,
+  type ListSection,
+  type ListSourceRow,
+  type ListStore,
+} from "@/lib/workspace/store-roster-list";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 // 員工管理「名單預覽」：權限 employees.roster_preview（管理員亦可，店長不開放）；資料庫函式只開給 service role，權限在這裡檢查。
@@ -102,8 +112,8 @@ async function orgUnitNames(ctx: any, masters: any[]) {
   }
   return names;
 }
-const MASTER_COLS = "employee_code,employee_name,current_position,staff_type,store_id,start_date,is_active,org_unit_id";
-async function loadHqMasters(ctx: any, hqId: string | null, extraCodes: string[] = []): Promise<HqMaster[]> {
+const MASTER_COLS = "employee_code,employee_name,current_position,staff_type,store_id,start_date,is_active,org_unit_id,employment_type,is_pharmacist";
+async function loadHqMasters(ctx: any, hqId: string | null, extraCodes: string[] = []): Promise<(HqMaster & { employment_type?: string | null; is_pharmacist?: boolean | null })[]> {
   const byCode = new Map<string, any>();
   const add = (rows: any[]) => rows.forEach((r) => byCode.set(String(r.employee_code).trim().toUpperCase(), r));
   add(await all(() => ctx.admin.from("store_employees").select(MASTER_COLS).eq("staff_type", "hq").order("id")));
@@ -119,14 +129,15 @@ async function loadHqMasters(ctx: any, hqId: string | null, extraCodes: string[]
     store_id: m.store_id,
     start_date: m.start_date,
     is_active: m.is_active,
+    employment_type: m.employment_type,
+    is_pharmacist: m.is_pharmacist,
     department: m.org_unit_id ? names.get(m.org_unit_id) || "" : "",
   }));
 }
 
 const MOVE_COLS = "id,employee_code,employee_name,movement_type,movement_date,store_id,old_value,new_value,notes,created_at";
 const HQ_TYPES = ["onboarding", "resignation", "leave_without_pay", "return_to_work", "store_transfer"];
-async function runHq(ctx: any, month: string, hq: any) {
-  if (!hq) throw new WorkspaceError(404, "找不到總部（0000）門市");
+async function loadHqData(ctx: any, month: string, hq: any) {
   const last = monthLast(month);
   // 先找出進過總部的人，再抓這些人（加上主檔總部人員）的完整異動時間軸
   const intoHq = await all(() =>
@@ -142,6 +153,11 @@ async function runHq(ctx: any, month: string, hq: any) {
         ctx.admin.from("employee_movement_history").select(MOVE_COLS).in("employee_code", part).lte("movement_date", last).order("movement_date").order("created_at").order("id"),
       )) as Movement[]),
     );
+  return { masters, movements };
+}
+async function runHq(ctx: any, month: string, hq: any) {
+  if (!hq) throw new WorkspaceError(404, "找不到總部（0000）門市");
+  const { masters, movements } = await loadHqData(ctx, month, hq);
   const prevMonth = addMonths(month, -1);
   const rows = hqRosterForMonth(masters, movements, month, hq.id, hq.store_name);
   const prev = hqRosterForMonth(masters, movements, prevMonth, hq.id, hq.store_name);
@@ -157,6 +173,111 @@ async function runHq(ctx: any, month: string, hq: any) {
   };
 }
 
+// ---------------------------------------------------------------- 門市人員列表（規格 store-roster-list-spec.md，只讀）
+const ROSTER_COLS = "id,store_id,employee_code,employee_name,position,employment_type,is_pharmacist,newbie_level,monthly_status";
+const LIST_MAX_ROWS = 4000;
+
+async function loadListMonths(ctx: any, base: Awaited<ReturnType<typeof loadBase>>) {
+  const L = base.months.base;
+  if (!L) return [];
+  const withData = await Promise.all(
+    candidateMonths(L).map(async (m) => {
+      const res = await ctx.admin.from("monthly_staff_status").select("id", { count: "exact", head: true }).eq("year_month", m);
+      checked(res);
+      return res.count ? m : "";
+    }),
+  );
+  return listMonths(withData.filter(Boolean), L, base.months.months.map((m) => m.month));
+}
+// 預覽月份的名單由前端用既有分批預覽算好後帶回來，這裡只驗形狀並補主檔與異動。
+function previewRows(input: unknown): ListSourceRow[] {
+  if (!Array.isArray(input) || input.length > LIST_MAX_ROWS) throw new WorkspaceError(400, "名單列格式不正確");
+  return input.map((r: any) => {
+    if (!r || typeof r.store_id !== "string" || !uuid(r.store_id) || typeof r.employee_code !== "string" || !r.employee_code.trim()) throw new WorkspaceError(400, "名單列格式不正確");
+    const text = (v: unknown) => (typeof v === "string" ? v.slice(0, 100) : null);
+    return {
+      store_id: r.store_id,
+      employee_code: r.employee_code.trim().slice(0, 30),
+      employee_name: text(r.employee_name),
+      position: text(r.position),
+      employment_type: text(r.employment_type),
+      is_pharmacist: r.is_pharmacist === true,
+      newbie_level: text(r.newbie_level),
+      monthly_status: text(r.monthly_status),
+    };
+  });
+}
+async function storeList(ctx: any, body: any) {
+  const month = body.month;
+  if (!isMonth(month)) throw new WorkspaceError(400, "月份格式不正確");
+  const base = await loadBase(ctx);
+  const picked = (await loadListMonths(ctx, base)).find((m) => m.month === month);
+  if (!picked) throw new WorkspaceError(400, "這個月份不在可查詢範圍內，請重新整理頁面");
+  const only = body.store || null;
+  if (only !== null && (typeof only !== "string" || !uuid(only))) throw new WorkspaceError(400, "門市格式不正確");
+  const hq = base.hq as ListStore | null;
+  const wantHq = !!hq && (only === null || only === hq.id);
+
+  let source: ListSourceRow[];
+  if (picked.initialized) {
+    source = await all(() => {
+      const q = ctx.admin.from("monthly_staff_status").select(ROSTER_COLS).eq("year_month", month);
+      return (only ? q.eq("store_id", only) : q).order("id");
+    });
+  } else {
+    source = previewRows(body.rows);
+    if (only) source = source.filter((r) => r.store_id === only);
+    if (hq) source = source.filter((r) => r.store_id !== hq.id);
+  }
+  const byStore = new Map<string, ListSourceRow[]>();
+  for (const r of source) {
+    const arr = byStore.get(String(r.store_id));
+    if (arr) arr.push(r);
+    else byStore.set(String(r.store_id), [r]);
+  }
+  // 營業中的門市（沒有人也列出）；已初始化月份另加當月有名單但現在已停用的門市
+  let stores = base.stores as ListStore[];
+  const known = new Set([...stores.map((s) => s.id), hq?.id]);
+  const closed = Array.from(byStore.keys()).filter((id) => !known.has(id));
+  if (closed.length && picked.initialized) stores = stores.concat((checked(await ctx.admin.from("stores").select("id,store_code,store_name,short_name").in("id", closed)) || []) as ListStore[]);
+  if (only) stores = stores.filter((s) => s.id === only);
+
+  // 總部：已初始化且 0000 有正式名單就讀名單，否則推算
+  let hqRows = wantHq ? byStore.get(hq!.id) || [] : [];
+  let estimated = false;
+  let hqMovements: Movement[] = [];
+  if (wantHq && !hqRows.length) {
+    const data = await loadHqData(ctx, month, hq);
+    hqMovements = data.movements;
+    const masters = new Map(data.masters.map((m) => [m.employee_code, m]));
+    hqRows = hqRosterForMonth(data.masters, data.movements, month, hq!.id, hq!.store_name).map((r) => ({
+      ...r,
+      employment_type: masters.get(r.employee_code)?.employment_type ?? null,
+      is_pharmacist: !!masters.get(r.employee_code)?.is_pharmacist,
+    }));
+    estimated = true;
+  }
+
+  const people = [...stores.flatMap((s) => byStore.get(s.id) || []), ...hqRows];
+  const codes = Array.from(new Set(people.map((r) => String(r.employee_code || "").trim().toUpperCase()).filter(Boolean)));
+  const masters: any[] = [];
+  const movements: Movement[] = [];
+  for (const part of chunks(codes, 100)) {
+    masters.push(...(await all(() => ctx.admin.from("store_employees").select("id,employee_code,start_date,is_active,created_at").in("employee_code", part).order("id"))));
+    movements.push(
+      ...((await all(() =>
+        ctx.admin.from("employee_movement_history").select(MOVE_COLS).in("employee_code", part).gte("movement_date", `${month}-01`).lte("movement_date", monthLast(month)).order("id"),
+      )) as Movement[]),
+    );
+  }
+  // 推算總部時抓過的異動時間軸可能含本次沒抓到的員編寫法，合併後依 id 去重
+  const moves = Array.from(new Map([...hqMovements, ...movements].map((m) => [m.id, m])).values());
+  const starts = startDates(masters);
+  const sections: ListSection[] = stores.map((s) => buildSection(s, byStore.get(s.id) || [], { month, movements: moves, starts }));
+  if (wantHq) sections.push(buildSection(hq!, hqRows, { month, movements: moves, starts, hq: true, estimated }));
+  return { month, initialized: picked.initialized, sections: sortSections(sections) };
+}
+
 export async function POST(request: Request) {
   try {
     checkOrigin(request);
@@ -168,6 +289,12 @@ export async function POST(request: Request) {
     } catch {
       throw new WorkspaceError(400, "資料格式不正確");
     }
+    if (body?.action === "store_list_months") {
+      const base = await loadBase(ctx);
+      const stores = [...base.stores, ...(base.hq ? [base.hq] : [])].map((s: any) => ({ id: s.id, store_code: s.store_code, store_name: s.store_name, short_name: s.short_name }));
+      return respond({ success: true, base: base.months.base, months: await loadListMonths(ctx, base), stores });
+    }
+    if (body?.action === "store_list") return respond({ success: true, ...(await storeList(ctx, body)) });
     if (body?.action !== "run" && body?.action !== "run_batch") throw new WorkspaceError(400, "不支援的操作");
     const month = body.month;
     if (!isMonth(month)) throw new WorkspaceError(400, "月份格式不正確");
