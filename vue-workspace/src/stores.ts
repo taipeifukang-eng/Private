@@ -32,6 +32,12 @@ export type Session = {
     supervisorPnl: boolean;
     /** 各督導損益表：上傳、補改、範本、點選、鎖定、解鎖。 */
     supervisorPnlManage: boolean;
+    /** 工作安排：資料庫語意（不含管理員後備），view、edit 或 manage。 */
+    workPlanner: boolean;
+    /** 工作安排：新增、編輯、交辦。 */
+    workPlannerEdit: boolean;
+    /** 工作安排：管理工作圈與成員。 */
+    workPlannerManage: boolean;
     roles: boolean;
     /** M9 N2：頁面回舊版設定（只有系統管理員）。 */
     pageFallbackAdmin: boolean;

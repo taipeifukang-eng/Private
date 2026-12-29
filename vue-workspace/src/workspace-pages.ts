@@ -18,6 +18,7 @@ import Employees from "./pages/Employees.vue";
 import ImprovementDetail from "./pages/ImprovementDetail.vue";
 import Improvements from "./pages/Improvements.vue";
 import SupervisorPnl from "./pages/SupervisorPnl.vue";
+import WorkPlanner from "./pages/WorkPlanner.vue";
 import InspectionCompare from "./pages/InspectionCompare.vue";
 import InspectionDetail from "./pages/InspectionDetail.vue";
 import InspectionEditor from "./pages/InspectionEditor.vue";
@@ -216,6 +217,7 @@ const components: Record<WorkTabKind, Component> = {
   "supervisor-log": SupervisorLog,
   "clinic-selfpay": ClinicSelfpay,
   "supervisor-pnl": SupervisorPnl,
+  "work-planner": WorkPlanner,
   roles: RoleManagement,
   "ga-center": GaCenter,
   "ga-parts": Parts,

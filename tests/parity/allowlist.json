@@ -10118,5 +10118,17 @@
       "kind": "only-native",
       "key": "/admin/supervisor-pnl"
     }
+  },
+  {
+    "id": "nav-work-planner-native-only",
+    "page": "navigation",
+    "description": "新版 navigation 在持有 work_planner.board.view、edit 或 manage 時顯示「工作安排」(/work-planner)；舊 Navbar 沒有此入口（全新功能）。入口採資料庫語意，不給管理員自動通過。",
+    "reason": "主管工作安排是新版專屬的新功能，舊版沒有對應頁面。",
+    "approvedBy": "user (2026-12-29 工作安排規格定案：新功能、登錄 only-native)",
+    "match": {
+      "mechanism": "navigation",
+      "kind": "only-native",
+      "key": "/work-planner"
+    }
   }
 ]

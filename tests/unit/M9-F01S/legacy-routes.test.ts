@@ -71,6 +71,7 @@ describe('legacy-routes 完整性', () => {
       'ga-transfers',
       'page-fallbacks',
       'supervisor-pnl',
+      'work-planner',
     ]);
   });
 

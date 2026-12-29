@@ -98,6 +98,7 @@ export const MODULE_NAMES: Record<string, string> = {
   performance: '業績管理',
   monthly_status: '每月人員狀態',
   general_affairs: '總務服務中心',
+  work_planner: '工作安排',
   home: '首頁',
   organization: '組織管理',
   // 相容 navbar migration 遺留的中文 module 值
@@ -117,7 +118,7 @@ export const MODULE_NAMES: Record<string, string> = {
 // 功能名稱對照（權限代碼仍保留英文，管理介面顯示白話名稱）
 export const FEATURE_NAMES: Record<string, string> = {
   activity: '活動', archived: '已封存資料', assignment: '任務派發', base_data: '基礎資料',
-  bonus: '獎金', bonus_detail: '獎金明細', campaign: '活動專案', change_role: '變更使用者角色',
+  board: '工作月表', bonus: '獎金', bonus_detail: '獎金明細', campaign: '活動專案', change_role: '變更使用者角色',
   checklist: '檢核表', clinic_selfpay_margin: '診所自費品毛利', dashboard: '工作台',
   department_marketing: '行銷部', department_merchandise: '商品部', edit_meal: '膳食費編輯',
   edit_support_bonus: '單品獎金', edit_support_hours: '支援時數編輯', edit_talent: '人才培育編輯',

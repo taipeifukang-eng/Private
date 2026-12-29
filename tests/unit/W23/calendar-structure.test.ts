@@ -76,8 +76,11 @@ describe('W23 API 結構：委派舊 handler、舊權限檢查不動', () => {
   it('Q21：發布前的確認在伺服器端強制（不是只靠畫面）；Q18 搜尋用新規則', () => {
     expect(route).toContain('holidayPublishNeedsConfirm(true, body?.confirm_replace)');
     expect(route).toContain('requiresConfirm: true');
-    expect(route).toContain('isSearchableColleague');
-    expect(route).toContain('banned_until');
+    // 人員搜尋抽到共用函式（工作安排的成員管理也用），行事曆路由呼叫它。
+    expect(route).toContain('searchActivePeople(ctx, query, ctx.user.id)');
+    const people = read('lib/workspace/people-search.ts');
+    expect(people).toContain('isSearchableColleague');
+    expect(people).toContain('banned_until');
   });
 });
 

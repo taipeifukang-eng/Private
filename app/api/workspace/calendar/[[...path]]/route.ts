@@ -21,12 +21,11 @@ import {
   googleBanner,
   holidayDiffSummary,
   holidayPublishNeedsConfirm,
-  isSearchableColleague,
   normalizePeopleQuery,
   pendingSyncCount,
-  PEOPLE_RESULT_LIMIT,
   type HolidayRow,
 } from "@/lib/workspace/calendar-rules";
+import { searchActivePeople } from "@/lib/workspace/people-search";
 import { checkOrigin, checked, context, failed, respond, WorkspaceError, type Context } from "@/lib/workspace/server";
 
 export const dynamic = "force-dynamic";
@@ -76,42 +75,8 @@ async function searchPeople(ctx: Context, req: NextRequest) {
   const { query, tooShort, tooLong } = normalizePeopleQuery(req.nextUrl.searchParams.get("q"));
   if (tooShort) return respond({ people: [] });
   if (tooLong) throw new WorkspaceError(400, "搜尋文字過長");
-  const pattern = `%${query.replace(/[,%()]/g, " ").trim()}%`;
-  // 比舊版多抓一些候選（60），因為停用與離職的人會在後面被排除。
-  const [byName, byCode] = await Promise.all([
-    ctx.admin.from("profiles").select("id, full_name, employee_code").ilike("full_name", pattern).limit(60),
-    ctx.admin.from("profiles").select("id, full_name, employee_code").ilike("employee_code", pattern).limit(60),
-  ]);
-  const found: any[] = [...(checked(byName as any) as any[]), ...(checked(byCode as any) as any[])];
-  const candidates = new Map<string, { id: string; name: string; employee_code: string | null }>();
-  for (const p of found) {
-    if (!p.id || p.id === ctx.user.id) continue;
-    candidates.set(p.id, { id: p.id, name: p.full_name || "未設定姓名", employee_code: p.employee_code || null });
-  }
-  const list = Array.from(candidates.values()).slice(0, 100);
-  const codes = Array.from(new Set(list.map((p) => p.employee_code).filter(Boolean))) as string[];
-  const employeeRows = codes.length
-    ? (checked(
-        await ctx.admin.from("store_employees").select("employee_code, is_active, employment_status").in("employee_code", codes),
-      ) as any[])
-    : [];
-  const rowsByCode = new Map<string, any[]>();
-  for (const r of employeeRows) rowsByCode.set(r.employee_code, [...(rowsByCode.get(r.employee_code) || []), r]);
-  // 停用：登入帳號的封鎖時間尚未到期（與使用者管理的停用判定相同）。
-  const disabled = new Set<string>();
-  for (let i = 0; i < list.length; i += 20) {
-    await Promise.all(
-      list.slice(i, i + 20).map(async (p) => {
-        const { data } = await ctx.admin.auth.admin.getUserById(p.id);
-        const until = data?.user?.banned_until;
-        if (until && Date.parse(until) > Date.now()) disabled.add(p.id);
-      }),
-    );
-  }
-  const people = list
-    .filter((p) => isSearchableColleague({ disabled: disabled.has(p.id), employeeRows: p.employee_code ? rowsByCode.get(p.employee_code) || [] : [] }))
-    .slice(0, PEOPLE_RESULT_LIMIT);
-  return respond({ people });
+  const found = await searchActivePeople(ctx, query, ctx.user.id);
+  return respond({ people: found.map((p) => ({ id: p.id, name: p.name, employee_code: p.employeeCode })) });
 }
 
 async function googleStatus(ctx: Context) {

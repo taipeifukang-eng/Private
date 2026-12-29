@@ -131,6 +131,13 @@ MARKER_TARGETS.push(
   { table: 'roles', column: 'code', pattern: 'ehc_test_%', action: 'report' },
 );
 
+// WP 主管工作安排：測試工作圈名稱 WP測試<代碼>…（成員、專案、工作、紀錄 ON DELETE CASCADE）；帳號 wp-test-* 與角色 wp_test_* 由 fixture 自行清除，這裡只回報孤兒。內建「高階主管」不受影響。
+MARKER_TARGETS.push(
+  { table: 'work_planner_circles', column: 'name', pattern: 'WP測試%', action: 'delete' },
+  { table: 'profiles', column: 'email', pattern: 'wp-test-%', action: 'report' },
+  { table: 'roles', column: 'code', pattern: 'wp_test_%', action: 'report' },
+);
+
 /** 保留月份 2099-xx：測試門市的列屬單次 fixture，會被自動清除；非測試門市的列一律不動並中止（2026-11-02 裁定）。*/
 const RESERVED_MONTH_TABLES = [
   'monthly_store_summary',
