@@ -31,7 +31,7 @@
 
 全部表啟用 RLS、不建政策、撤掉 anon／authenticated；函式 `SECURITY DEFINER SET search_path = public, pg_temp`，只給 service_role。可重複執行。不改既有物件。
 
-- `work_planner_circles`(id, name 1～30 字且唯一, is_active, created_by, created_at)。補丁內建一個「高階主管」（沒有成員；固定用名稱 ON CONFLICT DO NOTHING）。
+- `work_planner_circles`(id, name 1～30 字且唯一, is_active, created_by, created_at)。補丁內建一個「高階主管」（沒有成員；只在完全沒有任何工作圈時新增，改名後重跑不會多出一個）。
 - `work_planner_members`(circle_id, user_id, PK 兩者, sort_order int, is_active, added_by, added_at, removed_at)。移出＝is_active false，不刪列。user_id 不做會擋住刪除帳號的外鍵。
 - `work_planner_projects`(id, circle_id, name 1～60, created_by, created_at, archived_at)。同圈未封存的名稱不可重複。
 - `work_planner_tasks`(id, circle_id, project_id null, title 1～60, description ≤2000, owner_id, requester_id, start_date, due_date, agreed_due, status, block_reason, return_reason, last_move_reason, done_at timestamptz, is_private, checks jsonb, version int default 1, created_at, updated_at, deleted_at, deleted_by)。CHECK：start_date<=due_date；有 start_date 就要有 due_date；status 合法；blocked 時 block_reason 必有值。`checks` 是 `[{t:string 1～100, done:boolean}]` 最多 30 項。

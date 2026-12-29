@@ -870,6 +870,15 @@
 - 補丁與程式先後都可以；程式另把超時、同時匯入與錯誤代碼顯示在失敗訊息。
 - 檔案：`175_purchase_import_timeout.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`（3 欄全 true）；DEV 遷移 `supabase/workspace-dev/20261227100000_purchase_import_timeout(.rollback).sql`；`node scripts/apply-workspace-purchase-import-timeout-dev.cjs`（加 `--rollback` 還原）。
 
+## 178、179：藥師服務年限保證金（2026-12-28 寫好，DEV 已套用；**2026-12-29 經使用者同意已套用正式區**，178 verify holder_roles 全 0、179 verify 30 列全 true）
+規格：`docs/vue-workspace/parity-plan/pharmacist-guarantee-spec.md`。**套用順序 178 → 179**；只新增，不改既有資料表與函式，不授權任何角色（含管理員）。
+- **套用步驟（依序，每一步通過才做下一步）**：178 precheck → 178 → 178 verify → 179 precheck → 179 → 179 verify（30 列全 `ok=true`）→ 部署程式 → 最後才到權限勾選頁勾權限。
+- **還原步驟**：先取消權限授權或把程式還原，再跑 179 rollback、最後 178 rollback。
+- **178**（權限碼）：`pharmacist.guarantee.view`／`edit`／`confirm`／`admin`（後三者各含檢視、彼此不互含）。DEV 版另建測試角色 `vue_workspace_pg_view|edit|confirm|admin`。
+- **179**（資料表與函式）：8 張 `pharmacist_guarantee_` 表（RLS 開、無 policy、只授權 `service_role`）、13 支寫入函式與 6 支內部函式（只授權 `service_role`）、金額表種子（2025-05-01）、私有儲存桶 `pharmacist-guarantee-files`。函式參數與回傳格式寫在檔頭。
+- 檔案：`178_pharmacist_guarantee_permissions`、`179_pharmacist_guarantee_core` 各有 `.sql`／`.precheck.readonly.sql`／`.verify.sql`／`.rollback.sql`（rollback 會刪表內所有資料；儲存桶內有檔案時保留）；DEV 遷移 `supabase/workspace-dev/20261228130000_pharmacist_guarantee_permissions(.rollback).sql`、`20261228140000_pharmacist_guarantee_core(.rollback).sql`。179 verify 應 30 列全 `ok=true`。
+- 套用／還原 DEV：`node scripts/apply-workspace-pharmacist-guarantee-dev.cjs`（加 `--rollback`）。測試：`tests/unit/PG01`、`tests/integration/PG01.pharmacist-guarantee-db.spec.ts`（`tests/support/pg-fixtures.ts`，會整組清空本模組表）。
+
 ## 180：補登過去的人員異動不得改壞員工主檔（2026-12-28 寫好，DEV 未套用；**2026-12-28 使用者已在正式區執行**，verify 8 項全 true）
 - 問題：`auto_handle_employee_movement()` 不看日期就改主檔，例如離職後補登較早的調店，新店會多一筆在職主檔列。
 - **觸發器**（以 168 版為底）：入職、調店、留停、復職、離職若已有日期更晚的同類異動，只寫歷史，主檔狀態、門市、最後異動不變（完全沒有主檔列的入職仍建列）；最新狀態是離職時停用該員所有在職列。過試用期不再寫回較舊的最後異動日。
@@ -890,3 +899,13 @@
 ## 182：FKPT 主檔存成正職改兼職（**2026-12-29 經使用者同意已套用正式區**，verify 4 項全 true）
 - 補丁 167 之前，入職異動觸發器一律建成「新人／正職」；本補丁把 23 筆 FKPT 主檔（在職 5、離職 18）的 `employment_type` 改為 `part_time`，並把 FKPT102 的職位由「新人」改為「兼職助理」。不動每月名單與異動紀錄。
 - 備份 `public._m9_backup_182_employee`；檔案：`182_fkpt_master_part_time` 有 `.sql`／`.verify.sql`／`.rollback.sql`。一次性資料修正，不可重複執行，DEV 不需套用。
+
+## 183：主管工作安排資料庫（2026-12-29 寫好；DEV 已有同一版本；**2026-12-29 經使用者同意已套用正式區**，verify 162 項全 true）
+- 只新增五張表（`work_planner_circles`、`_members`、`_projects`、`_tasks`、`_events`；RLS 開、無 policy、只有 `service_role`）、20 支 `work_planner_*` 函式、三個權限碼 `work_planner.board.view`／`.edit`／`.manage`，以及內建工作圈「高階主管」（只在完全沒有工作圈時新增）；不改任何既有物件。
+- 與 DEV 的差別：不建 DEV 測試角色、不授權給任何角色、不加任何成員。套用後沒有人看得到入口；要使用者自己在角色權限畫面勾權限，再到管理畫面加成員（規格見 `docs/vue-workspace/parity-plan/work-planner-spec.md`）。
+- 順序：precheck → 補丁 → verify → 部署程式 → 勾權限、加成員。**不先套補丁就部署程式**：權限碼不存在、沒有角色勾得到，一般看不到入口，API 一律拒絕；若有人先手動建了權限碼並勾選，因為沒有資料表，畫面會出現「資料讀取或寫入失敗」。
+- 前置守衛：實際讀寫的既有欄位（`profiles.id`；`roles` 的 `id`、`code`；`permissions` 的 `id`、`code`、`module`、`feature`、`action`、`description`、`is_active`；`role_permissions` 的 `role_id`、`permission_id`、`is_allowed`）缺少或型別不符、`permissions.code` 沒有唯一索引、三個權限碼已存在但用途不同、或已有同名但不是本補丁的資料表、索引、函式，整批中止。
+- precheck（唯讀，只回代碼與計數）要人工看：「網站程式依賴欄位（要確認）」（`profiles` 姓名／職稱／員編、`store_employees` 在職狀態、行事曆假日兩張表，`ok=false` 代表部署後畫面會出錯）、三個權限碼現況（已存在但停用會是 `ok=false`，補丁不會自動啟用）、已拿到授權的筆數（應為 0）、`permissions`／`role_permissions` 上的觸發器名稱（確認不會自動授權）。
+- verify 要在套用或重跑後立刻跑，`ok` 全部 true。重跑補丁不會修回被改掉的欄位預設值、外鍵、CHECK（日期範圍除外）或多出的 policy，只有 verify 抓得到。
+- 出問題先取消勾選三個權限（資料保留），**不要直接跑 rollback**。rollback 只要已有工作（含已刪除）或成員就中止，確認要刪時照檔頭說明打開 `work_planner.confirm_rollback`；會刪掉全部工作資料、三個權限碼與勾過的授權。
+- 檔案：`183_work_planner.sql`／`.precheck.readonly.sql`／`.verify.sql`／`.rollback.sql`；DEV 遷移 `supabase/workspace-dev/20261229110000_work_planner(.rollback).sql`。測試：`tests/unit/WP05-prod-patch/prod-patch.test.ts`（DEV 遷移若改動，本補丁要一起改，守衛與 verify 內的函式 md5 也要更新）。

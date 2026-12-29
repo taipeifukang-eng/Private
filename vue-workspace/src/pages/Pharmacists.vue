@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { api, taiwanMonth } from "../api";
-import type { WorkTab } from "../stores";
+import { useSession, type WorkTab } from "../stores";
+import GuaranteePanel from "../components/pharmacist-guarantee/GuaranteePanel.vue";
+import { pharmacistPageMode } from "../lib/pharmacist-guarantee-view";
 import Modal from "../components/Modal.vue";
 import {
   compressImageForMobile,
@@ -12,7 +14,9 @@ import {
   zoneTotals,
 } from "../pharmacist-proof";
 const props = defineProps<{ tab: WorkTab }>();
-const section = ref("overview"),
+// 只有保證金權限的人：只顯示保證金分頁，不呼叫任何 pharmacists/* API。
+const mode = pharmacistPageMode(useSession().data?.capabilities);
+const section = ref(mode.original ? "overview" : "guarantee"),
   month = ref(props.tab.month || taiwanMonth()),
   year = ref(Number(taiwanMonth().slice(0, 4))),
   zone = ref("all"),
@@ -186,8 +190,10 @@ async function loadMaster() {
     loading.value = false;
   }
 }
+const guaranteeOpened = ref(!mode.original);
 function switchSection(s: string) {
   section.value = s;
+  if (s === "guarantee") guaranteeOpened.value = true;
   if (s === "master" && !master.value) void loadMaster();
 }
 function showRows(kind: string, store?: any) {
@@ -422,7 +428,9 @@ async function deleteFee() {
 }
 props.tab.save = async () => (dirty.value ? save() : true);
 onBeforeUnmount(() => delete props.tab.save);
-onMounted(loadOverview);
+onMounted(() => {
+  if (mode.original) void loadOverview();
+});
 </script>
 <template>
   <section class="pharmacists-page">
@@ -432,6 +440,7 @@ onMounted(loadOverview);
         <h1>藥師管理</h1>
       </div>
       <button
+        v-if="section !== 'guarantee'"
         :disabled="loading || tab.busy"
         @click="section === 'overview' ? loadOverview() : loadMaster()"
       >
@@ -442,6 +451,7 @@ onMounted(loadOverview);
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <nav class="actions tabs">
       <button
+        v-if="mode.original"
         :disabled="loading"
         :aria-pressed="section === 'overview'"
         @click="switchSection('overview')"
@@ -455,9 +465,17 @@ onMounted(loadOverview);
       >
         藥師主檔
       </button>
+      <button
+        v-if="mode.guarantee"
+        data-guarantee-tab
+        :aria-pressed="section === 'guarantee'"
+        @click="switchSection('guarantee')"
+      >
+        服務保證金
+      </button>
     </nav>
     <p v-if="loading" role="status">載入與同步中…</p>
-    <section v-show="section === 'overview'">
+    <section v-if="mode.original" v-show="section === 'overview'">
       <form class="filters" @submit.prevent="loadOverview">
         <label>月份<input v-model="month" type="month" required /></label
         ><label
@@ -537,7 +555,7 @@ onMounted(loadOverview);
         點選門市可查看藥師明細。明細中的變化備註會顯示上月職級或上月門市，無變化則留白。
       </p>
     </section>
-    <section v-show="section === 'master'">
+    <section v-if="mode.original" v-show="section === 'master'">
       <form class="filters" @submit.prevent="loadMaster">
         <label
           >年度<input
@@ -678,6 +696,10 @@ onMounted(loadOverview);
         執照更新日顯示紅色代表已逾期。畢業學校、學歷、負責藥師、執照更新日可點「編輯」修改後儲存。
         點「查看／登記會費」可查看或新增該藥師的常年會費申請記錄。常年會費按鈕為實色代表目前規則判定為已具備有效紀錄。手動新增的人員會在姓名下方顯示「手動新增」。
       </p>
+    </section>
+    <!-- 用 v-show 保留分頁內容與填到一半的對話框 -->
+    <section v-if="guaranteeOpened" v-show="section === 'guarantee'">
+      <GuaranteePanel :tab="tab" />
     </section>
   </section>
   <Modal

@@ -106,7 +106,9 @@ BEGIN
   END LOOP;
 END $acl$;
 
-INSERT INTO public.work_planner_circles (name) VALUES ('高階主管') ON CONFLICT (name) DO NOTHING;
+-- 只有完全沒有工作圈時才新增內建圈：使用者改名後重跑不會多出一個
+INSERT INTO public.work_planner_circles (name)
+SELECT '高階主管' WHERE NOT EXISTS (SELECT 1 FROM public.work_planner_circles);
 
 -- ------------------------------------------------------------ 內部輔助
 CREATE OR REPLACE FUNCTION public.work_planner_fail(p_code text)

@@ -1,0 +1,75 @@
+/* 藥師服務保證金分頁共用樣式（一律用 .pg- 前綴） */
+.pg-panel { min-width: 0; }
+.pg-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 8px 0; }
+.pg-row > .pg-grow { flex: 1; }
+.pg-tabs { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-top: 0; }
+.pg-panel button, .pg-panel input, .pg-panel select { min-height: 40px; }
+.pg-panel .pg-check input { min-height: 18px; }
+/* 篩選列、月份切換、合計與按鈕併成同一列 */
+.pg-toolbar { align-items: center; column-gap: 18px; }
+.pg-toolbar h2 { margin: 0; font-size: 16px; }
+.pg-panel .pg-toolbar > label { flex-direction: row; align-items: center; white-space: nowrap; }
+.pg-toolbar .pg-summary { margin: 0; align-items: baseline; }
+.pg-toolbar .pg-hint { margin: 0; }
+.pg-monthnav, .pg-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.pg-actions { margin-left: auto; }
+.pg-panel .pg-monthnav input { width: 170px; }
+.pg-status { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; }
+.pg-status > * { margin: 0; }
+.pg-panel .notice { margin: 4px 0 8px; padding: 6px 12px; line-height: 1.5; }
+.pg-status .pg-blockers { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; }
+/* 名單列高收緊 */
+.pg-panel .module-table th, .pg-panel .module-table td { padding: 4px 12px; line-height: 1.4; }
+.pg-panel .module-table th { padding-block: 8px; }
+.pg-panel .module-table td small { margin-top: 0; }
+.pg-tabs button[aria-pressed="true"], .pg-tabs button[aria-pressed="true"]:hover:not(:disabled) { background: var(--primary); color: var(--surface); }
+.pg-panel table.pg-nowrap th, .pg-panel table.pg-nowrap td { white-space: nowrap; }
+.pg-badge { display: inline-block; min-width: 20px; margin-left: 6px; padding: 0 6px; border-radius: 10px; background: var(--danger); color: var(--surface); font-size: 12px; }
+.pg-tag { display: inline-block; margin: 2px 4px 2px 0; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); font-size: 12px; white-space: nowrap; }
+.pg-panel label, .pg-form label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pg-panel label.pg-check, .pg-form label.pg-check { flex-direction: row; align-items: center; gap: 8px; }
+.pg-check input { width: 18px; height: 18px; min-height: 18px; flex: 0 0 18px; margin: 0; padding: 0; }
+.pg-panel input, .pg-panel select, .pg-panel textarea, .pg-form input, .pg-form select, .pg-form textarea {
+  max-width: 100%; padding: 9px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink); font: inherit;
+}
+.pg-form { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.pg-form fieldset { border: 1px solid var(--line); border-radius: 6px; padding: 12px; display: grid; gap: 12px; margin: 0; min-width: 0; }
+.pg-num { text-align: right !important; white-space: nowrap; }
+.pg-panel td small, .pg-form td small { display: block; color: var(--muted); }
+.pg-hint { color: var(--muted); font-size: 12px; margin: 4px 0; overflow-wrap: anywhere; }
+.pg-notice { white-space: pre-line; }
+.pg-counties { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.pg-list { display: grid; gap: 6px; max-height: 240px; overflow: auto; }
+.pg-list button { text-align: left; white-space: normal; }
+.pg-list button[aria-pressed="true"] { border-color: var(--primary); background: var(--soft); }
+.pg-summary { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 8px 0; }
+.pg-summary strong { font-size: 18px; }
+.pg-summary dt { color: var(--muted); font-size: 12px; }
+.pg-summary dd { margin: 0; }
+@media (max-width: 700px) {
+  .pg-row > label { width: 100%; }
+  .pg-panel .pg-toolbar > label > input, .pg-panel .pg-toolbar > label > select { flex: 1; min-width: 0; }
+  .pg-monthnav { width: 100%; }
+  .pg-monthnav button { padding-inline: 12px; }
+  .pg-panel .pg-monthnav input { flex: 1 1 130px; width: auto; min-width: 0; }
+  .pg-actions { margin-left: 0; }
+  /* 每月名單首屏要看得到名單：分頁排成一行、合計併一行、說明收緊（點擊區仍是 40px） */
+  .pg-panel .pg-row { margin: 6px 0; }
+  .pg-panel .pg-tabs { gap: 4px; margin-top: 0; padding-bottom: 6px; }
+  .pg-panel .pg-tabs button { padding-inline: 9px; }
+  .pg-panel .pg-badge { margin-left: 4px; }
+  .pg-panel .pg-toolbar { row-gap: 6px; }
+  .pg-panel .pg-toolbar h2 { width: 100%; font-size: 15px; line-height: 1.4; }
+  .pg-panel .pg-toolbar .pg-summary { gap: 2px 10px; font-size: 13px; line-height: 1.4; }
+  .pg-panel .pg-toolbar .pg-summary strong { font-size: 14px; }
+  .pg-panel .pg-actions { gap: 6px; }
+  .pg-panel .pg-actions button { padding-inline: 10px; }
+  .pg-panel .pg-status { gap: 2px; }
+  .pg-panel .pg-status .pg-hint { line-height: 1.4; }
+  .pg-panel [data-pg-month] > .notice, .pg-panel .pg-status .notice { margin: 0 0 4px; padding: 4px 8px; font-size: 12px; line-height: 1.4; }
+  /* 自動續約名單人多時在框內捲動，不把名單擠下去 */
+  .pg-panel [data-renewed] { max-height: 44px; overflow-y: auto; }
+  /* 名單的門市名稱最多兩行，首屏看得到員編與姓名 */
+  .pg-panel [data-pg-month] .module-table th, .pg-panel [data-pg-month] .module-table td { padding-inline: 8px; }
+  .pg-panel .pg-store { display: -webkit-box; width: 9em; overflow: hidden; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+}
