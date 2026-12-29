@@ -896,7 +896,7 @@
 - 檔案：`181_line_login.sql`／`.precheck.readonly.sql`／`.verify.sql`（全部 true）／`.rollback.sql`；DEV 遷移 `supabase/workspace-dev/20261229100000_line_login(.rollback).sql`。測試：`tests/unit/LL01/prod-patch.test.ts`（DEV 遷移若改動，本補丁要一起改，守衛與 verify 內的函式 md5 也要更新）。
 - DEV 驗證（2026-12-28，全部在會還原的交易裡）：主檔跑兩次與「先 rollback 再全新安裝」後 verify 125 項全過；rollback 跑兩次後物件歸零；缺欄位、外來函式、函式本文不同、資料表結構不同四種情況守衛都有擋下；測前測後四張表筆數與內容雜湊相同。
 
-## 183：主管工作安排資料庫（2026-12-29 寫好；DEV 已有同一版本的結構；**正式區尚未套用，套用要使用者同意**）
+## 183：主管工作安排資料庫（2026-12-29 寫好；DEV 已有同一版本；**2026-12-29 經使用者同意已套用正式區**，verify 162 項全 true）
 - 只新增五張表（`work_planner_circles`、`_members`、`_projects`、`_tasks`、`_events`；RLS 開、無 policy、只有 `service_role`）、20 支 `work_planner_*` 函式、三個權限碼 `work_planner.board.view`／`.edit`／`.manage`，以及內建工作圈「高階主管」（只在完全沒有工作圈時新增）；不改任何既有物件。
 - 與 DEV 的差別：不建 DEV 測試角色、不授權給任何角色、不加任何成員。套用後沒有人看得到入口；要使用者自己在角色權限畫面勾權限，再到管理畫面加成員（規格見 `docs/vue-workspace/parity-plan/work-planner-spec.md`）。
 - 順序：precheck → 補丁 → verify → 部署程式 → 勾權限、加成員。**不先套補丁就部署程式**：權限碼不存在、沒有角色勾得到，一般看不到入口，API 一律拒絕；若有人先手動建了權限碼並勾選，因為沒有資料表，畫面會出現「資料讀取或寫入失敗」。
