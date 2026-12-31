@@ -12,6 +12,8 @@ import {
   buildCsv,
 } from "../lib/inventory-files";
 import Modal from "../components/Modal.vue";
+import RotationHome from "../components/inventory-rotation/RotationHome.vue";
+import { pageAccess } from "../components/inventory-rotation/view";
 const props = defineProps<{ tab: WorkTab }>(),
   session = useSession();
 const store = ref(
@@ -62,8 +64,24 @@ const canOffline = computed(() =>
 const section = ref("analysis"),
   offlineDirty = ref(false),
   analysisDirty = ref(false);
+// 輪盤分頁：只有輪盤權限的人預設開這一頁，且不讀取盤點分析（避免跳無權限）
+const access = computed(() =>
+    pageAccess(session.data?.permissions || [], !!session.data?.isAdmin),
+  ),
+  rotationDirty = ref(false),
+  rotationOpened = ref(false),
+  rotationHome = ref<InstanceType<typeof RotationHome>>();
+if (access.value.rotationOnly) section.value = "rotation";
+watch(
+  section,
+  (v) => {
+    if (v === "rotation") rotationOpened.value = true;
+  },
+  { immediate: true },
+);
 function syncDirty() {
-  props.tab.dirty = offlineDirty.value || analysisDirty.value;
+  props.tab.dirty =
+    offlineDirty.value || analysisDirty.value || rotationDirty.value;
 }
 const category = ref(""),
   exclude = ref(false),
@@ -472,6 +490,11 @@ function exportCsv() {
   URL.revokeObjectURL(url);
 }
 props.tab.save = async () => {
+  if (rotationDirty.value) {
+    section.value = "rotation";
+    rotationHome.value?.warnUnsaved();
+    return false;
+  }
   if (offlineDirty.value) {
     error.value = "離線資料請先下載結果；無法存入資料庫。";
     return false;
@@ -481,7 +504,9 @@ props.tab.save = async () => {
 onBeforeUnmount(() => {
   delete props.tab.save;
 });
-onMounted(load);
+onMounted(() => {
+  if (!access.value.rotationOnly) load();
+});
 </script>
 <template>
   <div class="module-actions">
@@ -492,12 +517,29 @@ onMounted(load);
     >
       離線盤點匯入匯出工具</button
     ><button
+      v-if="!access.rotationOnly"
       :class="{ primary: section === 'analysis' }"
       @click="section = 'analysis'"
     >
-      盤點結果分析報表
+      盤點結果分析報表</button
+    ><button
+      v-if="access.rotation"
+      :class="{ primary: section === 'rotation' }"
+      @click="section = 'rotation'"
+    >
+      輪盤管理與分析
     </button>
   </div>
+  <RotationHome
+    v-if="access.rotation && rotationOpened"
+    v-show="section === 'rotation'"
+    ref="rotationHome"
+    :tab="tab"
+    @dirty="
+      rotationDirty = $event;
+      syncDirty();
+    "
+  />
   <InventoryOffline
     v-if="canOffline"
     v-show="section === 'offline'"

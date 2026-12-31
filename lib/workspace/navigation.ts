@@ -36,6 +36,8 @@ export function workspaceNavigation(
     clinicSelfpay?: boolean;
     /** 各督導損益表入口（2026-12-19）：資料庫語意，只認 organization.supervisor_pnl.view／manage，管理員沒勾也看不到（與 API 一致）。 */
     supervisorPnl?: boolean;
+    /** 盤點輪盤（2026-12-28）：有任一 inventory.rotation 權限（角色權限集合，管理員不自動通過）也看得到「盤點管理」。 */
+    inventoryRotation?: boolean;
     /** 工作安排入口：資料庫語意，只認 work_planner.board.*，管理員沒勾也看不到（與 API 一致）。 */
     workPlanner?: boolean;
     /** 藥師服務保證金（2026-12-28）：有任一 pharmacist.guarantee 權限也看得到「藥師管理」。 */
@@ -110,17 +112,15 @@ export function workspaceNavigation(
         ),
         // 舊 Navbar 的「活動檢視」（/activity-management）：條件由 lib/campaign-access.ts 的 canEnterCampaignView 決定。
         { label: "活動檢視", href: "/activity-management", kind: features.campaignView ? ("activity-view" as WorkspaceNavKind) : undefined, allowed: !!features.campaignView },
-        item(
-          "盤點管理",
-          "/inventory",
-          [
-            "inventory.manage",
-            "inventory.inventory.access",
-            "inventory.inventory.view",
-            "inventory.result_analysis.view_own",
-          ],
-          "inventory",
-        ),
+        {
+          label: "盤點管理",
+          href: "/inventory",
+          kind: "inventory" as WorkspaceNavKind,
+          allowed:
+            has("inventory.manage", "inventory.inventory.access", "inventory.inventory.view", "inventory.result_analysis.view_own") ||
+            // 單頁切回舊版時舊版沒有輪盤功能，只有輪盤權限的人不顯示
+            (!!features.inventoryRotation && !features.fallbackKinds?.has("inventory")),
+        },
         item(
           "業績管理",
           "/admin/performance",

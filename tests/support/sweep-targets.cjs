@@ -131,6 +131,25 @@ MARKER_TARGETS.push(
   { table: 'roles', column: 'code', pattern: 'ehc_test_%', action: 'report' },
 );
 
+// IR01 盤點輪盤：測試場次備註、支援日備註、未達原因帶 ZTT-IR 標記，命中即刪（場次 moved_to 自我參照為 SET NULL）。
+// 盤點人員與責任門市沒有文字欄位，由測試依自己用的帳號清除（見 tests/integration/IR01.inventory-rotation-db.spec.ts 的 purge）。
+MARKER_TARGETS.push(
+  { table: 'inventory_rotation_sessions', column: 'note', pattern: 'ZTT-IR%', action: 'delete' },
+  { table: 'inventory_rotation_support_days', column: 'note', pattern: 'ZTT-IR%', action: 'delete' },
+  { table: 'inventory_rotation_day_notes', column: 'reason', pattern: 'ZTT-IR%', action: 'delete' },
+  { table: 'profiles', column: 'email', pattern: 'irdb-test-%', action: 'report' },
+  { table: 'profiles', column: 'email', pattern: 'irapi-test-%', action: 'report' },
+  { table: 'profiles', column: 'email', pattern: 'irj-test-%', action: 'report' },
+);
+// IR04 盤點輪盤匯入：匯入檔名、測試庫存品名、儲位圖標題、輪次與列入設定備註帶 ZTT-IR（匯入明細隨匯入紀錄 CASCADE）。
+MARKER_TARGETS.push(
+  { table: 'inventory_rotation_imports', column: 'file_name', pattern: 'ZTT-IR%', action: 'delete' },
+  { table: 'inventory_rotation_stock', column: 'product_name', pattern: 'ZTT-IR%', action: 'delete' },
+  { table: 'inventory_rotation_maps', column: 'title', pattern: 'ZTT-IR%', action: 'delete' },
+  { table: 'inventory_rotation_cycles', column: 'note', pattern: 'ZTT-IR%', action: 'delete' },
+  { table: 'inventory_rotation_store_settings', column: 'note', pattern: 'ZTT-IR%', action: 'delete' },
+  { table: 'profiles', column: 'email', pattern: 'irimp-test-%', action: 'report' },
+);
 // WP 主管工作安排：測試工作圈名稱 WP測試<代碼>…（成員、專案、工作、紀錄 ON DELETE CASCADE）；帳號 wp-test-* 與角色 wp_test_* 由 fixture 自行清除，這裡只回報孤兒。內建「高階主管」不受影響。
 MARKER_TARGETS.push(
   { table: 'work_planner_circles', column: 'name', pattern: 'WP測試%', action: 'delete' },

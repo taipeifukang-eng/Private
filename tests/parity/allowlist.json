@@ -10194,5 +10194,76 @@
       "kind": "only-native",
       "key": "/work-planner"
     }
+  },
+  {
+    "id": "admin-inventory-rotation-plan-legacy-only",
+    "page": "navigation",
+    "description": "管理員（舊版 /api/permissions/user 回傳所有啟用權限碼）的有效權限含 inventory.rotation.plan；新版 session 只回角色實際指派的權限，這個碼依設計不自動授權給任何角色（含 admin 角色），所以新版清單沒有。",
+    "reason": "舊 API 對管理員回傳所有啟用碼，新版只回實際授權；此碼依設計不自動授權，由使用者在角色權限頁決定授權對象。",
+    "approvedBy": "user (2026-12-28 確認管理員不自動取得)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-legacy",
+      "entry": "effective-permissions",
+      "key": "inventory.rotation.plan",
+      "roles": [
+        "admin"
+      ]
+    }
+  },
+  {
+    "id": "admin-inventory-rotation-kpi-own-legacy-only",
+    "page": "navigation",
+    "description": "管理員（舊版 /api/permissions/user 回傳所有啟用權限碼）的有效權限含 inventory.rotation.kpi_own；新版 session 只回角色實際指派的權限，這個碼依設計不自動授權給任何角色（含 admin 角色），所以新版清單沒有。",
+    "reason": "舊 API 對管理員回傳所有啟用碼，新版只回實際授權；此碼依設計不自動授權，由使用者在角色權限頁決定授權對象。",
+    "approvedBy": "user (2026-12-28 確認管理員不自動取得)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-legacy",
+      "entry": "effective-permissions",
+      "key": "inventory.rotation.kpi_own",
+      "roles": [
+        "admin"
+      ]
+    }
+  },
+  {
+    "id": "admin-inventory-rotation-kpi-manage-legacy-only",
+    "page": "navigation",
+    "description": "管理員（舊版 /api/permissions/user 回傳所有啟用權限碼）的有效權限含 inventory.rotation.kpi_manage；新版 session 只回角色實際指派的權限，這個碼依設計不自動授權給任何角色（含 admin 角色），所以新版清單沒有。",
+    "reason": "舊 API 對管理員回傳所有啟用碼，新版只回實際授權；此碼依設計不自動授權，由使用者在角色權限頁決定授權對象。",
+    "approvedBy": "user (2026-12-28 確認管理員不自動取得)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-legacy",
+      "entry": "effective-permissions",
+      "key": "inventory.rotation.kpi_manage",
+      "roles": [
+        "admin"
+      ]
+    }
+  },
+  {
+    "id": "inventory-rotation-native-only",
+    "page": "/inventory",
+    "description": "新版「盤點管理」另有輪盤分頁與 /api/workspace/inventory-rotation；只持有 inventory.rotation.plan／kpi_own／kpi_manage 的人在新版選單看得到「盤點管理」（原盤點分析與 /api/workspace/inventory 的權限不變），舊版頁面與舊 Navbar 不提供。session capabilities 新增 inventoryRotation／inventoryRotationKpi／inventoryRotationManage。",
+    "reason": "輪盤是新版專屬的新功能（inventory-rotation-spec.md 第 9 節：舊版頁面不提供輪盤功能）；權限採資料庫語意，不給管理員自動通過。",
+    "approvedBy": "user (2026-12-27 盤點輪盤規格確認)"
+  },
+  {
+    "id": "admin-inventory-rotation-import-legacy-only",
+    "page": "navigation",
+    "description": "管理員（舊版 /api/permissions/user 回傳所有啟用權限碼）的有效權限含 inventory.rotation.import；新版 session 只回角色實際指派的權限，這個碼依設計不自動授權給任何角色（含 admin 角色），所以新版清單沒有。",
+    "reason": "與另外三個輪盤權限碼相同處理（inventory-rotation-batch1-plan.md 第 1 節）。使用者 2027-01-01 確認。",
+    "approvedBy": "user (2027-01-01 確認管理員不自動取得)",
+    "match": {
+      "mechanism": "api-read",
+      "kind": "only-legacy",
+      "entry": "effective-permissions",
+      "key": "inventory.rotation.import",
+      "roles": [
+        "admin"
+      ]
+    }
   }
 ]

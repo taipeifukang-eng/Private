@@ -25,6 +25,7 @@ import { loadExportAccess } from "@/lib/workspace/monthly-export-server";
 import { canEnterCampaignView } from "@/lib/campaign-access";
 import { canOpenMonthlyExport } from "@/lib/workspace/monthly-export";
 import { supervisorPnlCaps } from "@/lib/workspace/supervisor-pnl/access";
+import { hasRotationAccess, rotationCaps } from "@/lib/workspace/inventory-rotation/access";
 import { plannerCaps } from "@/lib/workspace/work-planner/rules";
 import { pharmacistGuaranteeCaps } from "@/lib/workspace/pharmacist-guarantee/access";
 import { dbCan, gaFlags, isStoreManagerRole } from "@/lib/workspace/general-affairs/access";
@@ -89,6 +90,8 @@ export async function GET() {
     const clinicSelfpay = await clinicMenuVisible(ctx);
     // 各督導損益表：資料庫語意（permissions 集合，無管理員後備）；manage 含 view。
     const pnlCaps = supervisorPnlCaps(ctx.permissions);
+    // 盤點輪盤：同樣只認角色權限集合（管理員沒勾碼就沒有）。
+    const invRotation = rotationCaps(ctx.permissions);
     // 工作安排：資料庫語意（無管理員後備）；edit、manage 都含 view。
     const planner = plannerCaps(ctx.permissions);
     // 藥師服務保證金：同樣只認角色權限集合。
@@ -143,7 +146,12 @@ export async function GET() {
         monthlyExport: monthlyExport,
         monthlyRelease: true, // W04：版更說明頁登入即可看
         performance: ctx.has(...moduleCodes.performance),
-        inventory: ctx.has(...moduleCodes.inventory),
+        // 只有輪盤權限的人也要能進「盤點管理」頁；原盤點資料 API 仍只認 moduleCodes.inventory，不放寬。
+        inventory: ctx.has(...moduleCodes.inventory) || hasRotationAccess(invRotation),
+        inventoryRotation: invRotation.plan,
+        inventoryRotationKpi: invRotation.kpiOwn,
+        inventoryRotationManage: invRotation.manage,
+        inventoryRotationImport: invRotation.import,
         // 2026-11-22 盤點權限問卷：匯入／刪除只認專屬權限（ctx.has 含管理員後備）
         importInventory: ctx.has("inventory.result_analysis.import"),
         deleteInventory: ctx.has("inventory.result_analysis.delete"),
@@ -180,6 +188,7 @@ export async function GET() {
         gaRosterMember,
         clinicSelfpay,
         supervisorPnl: pnlCaps.view,
+        inventoryRotation: hasRotationAccess(invRotation),
         workPlanner: planner.view,
         pharmacistGuarantee: guarantee.view,
         fallbackKinds: new Set(pageFallbacks.map((f) => f.kind)),

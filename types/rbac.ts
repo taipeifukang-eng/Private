@@ -164,6 +164,7 @@ export const FEATURE_NAMES: Record<string, string> = {
   performance: '業績管理', permission: '權限管理', pharmacist_management: '藥師管理',
   pharmacist_master: '藥師主檔', guarantee: '藥師服務保證金', products_master: '商品主檔', promotion: '升遷管理',
   relationship_member: '關係人員', result_analysis: '盤點結果分析', role: '角色管理',
+  rotation: '盤點輪盤', // inventory.rotation.*
   schedule: '排程管理', staff_overview: '人員概況', status: '狀態管理', stockout: '缺貨管理',
   store: '門市管理', store_detail: '門市詳細資料', store_employee: '門市員工', store_supervisor: '門市督導',
   store_transfer: '人員調店', supervisor: '督導管理', support_assign: '支援派發', task_archived: '已封存任務',
@@ -204,5 +205,6 @@ export const ACTION_NAMES: Record<string, string> = {
   upload_external: '上傳外部資料', upload_external_m2: '上傳第二階段外部資料',
   upload_fks0701: '上傳 FKS0701', upload_fks0701_m2: '上傳第二階段 FKS0701',
   upload_pre: '上傳盤點前資料', upload_recount: '上傳複盤資料', upload_uninventoried: '上傳未盤點資料',
+  plan: '排程', kpi_own: '看自己的 KPI', kpi_manage: '管理全部 KPI',
   count: '初盤', sign: '簽收', upload_photo: '上傳照片', use: '使用', view_own_store: '查看自己門市',
 };

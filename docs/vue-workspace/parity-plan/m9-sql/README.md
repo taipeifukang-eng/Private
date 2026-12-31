@@ -870,6 +870,12 @@
 - 補丁與程式先後都可以；程式另把超時、同時匯入與錯誤代碼顯示在失敗訊息。
 - 檔案：`175_purchase_import_timeout.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`（3 欄全 true）；DEV 遷移 `supabase/workspace-dev/20261227100000_purchase_import_timeout(.rollback).sql`；`node scripts/apply-workspace-purchase-import-timeout-dev.cjs`（加 `--rollback` 還原）。
 
+## 176、177：盤點輪盤 1A（2026-12-28 寫好，DEV 已套用；**未套用正式區**，套用要使用者逐次同意）
+- **176**（權限碼，先套）：新增 `inventory.rotation.plan`（排程、登錄）、`inventory.rotation.kpi_own`（自己的 KPI、支援日）、`inventory.rotation.kpi_manage`（主管）。**正式區不授權任何角色**，管理員不自動通過。DEV 版另建測試角色 `vue_workspace_invrot_member`、`vue_workspace_invrot_manager`。
+- **177**（資料表與函式）：新增 7 張 `inventory_rotation_` 表（RLS 開、無 policy、只授權 `service_role`）、8 支寫入函式與 7 支內部函式（只授權 `service_role`），塞一筆 2027-01 目標值。不改既有資料表與函式。
+- 檔案：`176_inventory_rotation_permissions`、`177_inventory_rotation_core` 各有 `.sql`／`.precheck.readonly.sql`／`.verify.sql`／`.rollback.sql`；DEV 遷移 `supabase/workspace-dev/20261228100000_inventory_rotation_permissions(.rollback).sql`、`20261228110000_inventory_rotation_core(.rollback).sql`。
+- 套用／還原 DEV：`node scripts/apply-workspace-inventory-rotation-dev.cjs`（加 `--rollback`；套用後自動跑兩支 verify）。測試：`tests/unit/IR01`、`tests/integration/IR01.inventory-rotation-db.spec.ts`。
+
 ## 178、179：藥師服務年限保證金（2026-12-28 寫好，DEV 已套用；**2026-12-29 經使用者同意已套用正式區**，178 verify holder_roles 全 0、179 verify 30 列全 true）
 規格：`docs/vue-workspace/parity-plan/pharmacist-guarantee-spec.md`。**套用順序 178 → 179**；只新增，不改既有資料表與函式，不授權任何角色（含管理員）。
 - **套用步驟（依序，每一步通過才做下一步）**：178 precheck → 178 → 178 verify → 179 precheck → 179 → 179 verify（30 列全 `ok=true`）→ 部署程式 → 最後才到權限勾選頁勾權限。
@@ -909,3 +915,12 @@
 - verify 要在套用或重跑後立刻跑，`ok` 全部 true。重跑補丁不會修回被改掉的欄位預設值、外鍵、CHECK（日期範圍除外）或多出的 policy，只有 verify 抓得到。
 - 出問題先取消勾選三個權限（資料保留），**不要直接跑 rollback**。rollback 只要已有工作（含已刪除）或成員就中止，確認要刪時照檔頭說明打開 `work_planner.confirm_rollback`；會刪掉全部工作資料、三個權限碼與勾過的授權。
 - 檔案：`183_work_planner.sql`／`.precheck.readonly.sql`／`.verify.sql`／`.rollback.sql`；DEV 遷移 `supabase/workspace-dev/20261229110000_work_planner(.rollback).sql`。測試：`tests/unit/WP05-prod-patch/prod-patch.test.ts`（DEV 遷移若改動，本補丁要一起改，守衛與 verify 內的函式 md5 也要更新）。
+
+
+## 185：盤點輪盤第一批（2026-12-30 寫好，DEV 已套用；**未套用正式區**，套用要使用者逐次同意）
+- 規格 `docs/vue-workspace/parity-plan/inventory-rotation-batch1-plan.md`。**要先套 176、177**。
+- 新增 10 張 `inventory_rotation_` 表（列入輪盤設定、同步庫存與同步紀錄、輪次、匯入與明細、場次儲位、儲位圖與代碼對照、里程碑；RLS 開、無 policy、只授權 `service_role`）、同步／進度／匯入／重新開始一輪等函式、權限碼 `inventory.rotation.import`（**不授權任何角色**）、2027-01～06 里程碑、列入輪盤 46 店與不列入 3 店（依門市代碼）。
+- **改既有物件**：場次加 `cycle_id`、來源多 `import`（匯入場次可沒有單號）；KPI 目標改每週制（刪 `outing_days`、`avg_items`）；`target_save` 換簽名；`session_change` 的人工登錄限主管；`can` 多認匯入權限。套用後舊版 1A 程式的 KPI 畫面會壞，要和第一批程式一起上。
+- 順序：precheck → 補丁 → verify（每列 `ok=true`）→ 部署程式 → 勾權限。套過 185 之後不要單獨重跑 177（會蓋回舊版 `session_change`）；真的重跑了要接著再跑 185。
+- 出問題先取消權限勾選，**不要直接跑 rollback**（會刪掉全部同步與匯入資料）。
+- 檔案：`185_inventory_rotation_batch1` 有 `.sql`／`.precheck.readonly.sql`／`.verify.sql`／`.rollback.sql`；DEV 遷移 `supabase/workspace-dev/20261230100000_inventory_rotation_batch1(.rollback).sql`。套用／還原 DEV：`node scripts/apply-workspace-inventory-rotation-dev.cjs`（含 1A；`--rollback` 會一併還原 1A）。測試：`tests/integration/IR01.inventory-rotation-db.spec.ts`、`IR04.inventory-rotation-import-db.spec.ts`。
