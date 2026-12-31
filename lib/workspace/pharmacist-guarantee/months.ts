@@ -24,6 +24,10 @@ export function lastDay(month: string): string {
 export function taiwanToday(now: Date = new Date()): string {
   return new Date(now.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
 }
+/** 員編 FKF 開頭（不分大小寫、去頭尾空白）是加盟店藥師：不列入匯出，畫面另開分頁（前後端共用）。 */
+export function isFranchisePharmacist(code: string | null | undefined): boolean {
+  return String(code ?? '').trim().toUpperCase().startsWith('FKF');
+}
 /** M 月服務，M+1 月 15 日發放。 */
 export function payDate(month: string): string {
   return `${addMonths(month, 1)}-15`;

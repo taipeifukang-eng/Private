@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildContext, computeTerms, contractSchedule, contractSummary, countyOf, defaultImportThrough, endPreview, exportRows,
   monthDraft, newContractError, noticeDeadline, onLeave, payDate, pendingItems, quoteContract, rateAt, regionOfStore,
-  startMonthFor, stopOf, taiwanToday, validateRegions, addMonths, netPaid, stopDateErrors,
+  startMonthFor, stopOf, taiwanToday, validateRegions, addMonths, netPaid, stopDateErrors, isFranchisePharmacist,
 } from '@/lib/workspace/pharmacist-guarantee/calc';
 import type {
   AdjustmentRow, CalcInput, ContractRow, LineRow, MovementRow, RateRow, StoreRow,
@@ -401,6 +401,19 @@ describe('改約、確認順序、匯入合約', () => {
     expect(contractSummary(i, i.contracts[0])).toMatchObject({ due_month: '2027-01', paid_total: 10000, term_month_no: 3 });
     expect(exportRows(i.lines, '2026-03')).toEqual([]);
     expect(exportRows(i.lines, '2026-02')).toEqual([{ store_code: '0001', month: '2026-02', employee_code: 'ZZ001', employee_name: '測試甲', amount: 5000, note: '' }]);
+  });
+});
+
+describe('加盟店藥師（員編 FKF 開頭）', () => {
+  it('不分大小寫、去頭尾空白；FK0123 不誤判', () => {
+    for (const c of ['FKF001', 'fkf001', ' Fkf9 ']) expect(isFranchisePharmacist(c)).toBe(true);
+    for (const c of ['FK0123', 'ZZFKF1', 'F KF1', '', null, undefined]) expect(isFranchisePharmacist(c)).toBe(false);
+  });
+  it('匯出不含加盟店藥師，名單草稿的全月人數與總額仍包含', () => {
+    const lines = [line('2026-02'), line('2026-02', { contract_id: 'c2', employee_code: ' fkf001 ' }), line('2026-02', { contract_id: 'c3', employee_code: 'FK0123' })];
+    expect(exportRows(lines, '2026-02').map((r) => r.employee_code)).toEqual(['FK0123', 'ZZ001']);
+    const i = input({ contracts: [contract(), contract({ id: 'c2', employee_code: 'FKF001' })], today: '2026-02-05' });
+    expect(monthDraft(i, '2026-01')).toMatchObject({ people: 2, total: 10000 });
   });
 });
 

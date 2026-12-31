@@ -1,11 +1,11 @@
 // 藥師服務年限保證金：畫面純邏輯（文字、篩選、表單組成、匯出格式）。金額規則不在這裡，一律用伺服器回傳值。
-import { addMonths, lastDay, noticeDeadline, payDate } from "../../../lib/workspace/pharmacist-guarantee/months";
+import { addMonths, isFranchisePharmacist, lastDay, noticeDeadline, payDate } from "../../../lib/workspace/pharmacist-guarantee/months";
 import type {
   AdjustmentKind, Approval, ExportRow, PgAdjustmentBody, PgCaps, PgContractItem, PgEndRequest, PgMonth, PgRate,
   PgImportOptions, PgImportPreview, PgPending, RefundStatus,
 } from "../../../lib/workspace/pharmacist-guarantee/wire";
 
-export { addMonths, lastDay, noticeDeadline };
+export { addMonths, isFranchisePharmacist, lastDay, noticeDeadline };
 
 export const money = (n: number | null | undefined) => (n ?? 0).toLocaleString("en-US");
 export const dash = (v: unknown) => (v === null || v === undefined || v === "" ? "—" : String(v));
@@ -19,11 +19,12 @@ export function pharmacistPageMode(capabilities: unknown): { original: boolean; 
   return { original: c.pharmacistManagement !== false, guarantee: c.pharmacistGuarantee === true };
 }
 
-export type PgSubTab = "month" | "contracts" | "pending" | "refunds" | "rates" | "import";
+export type PgSubTab = "month" | "contracts" | "franchise" | "pending" | "refunds" | "rates" | "import";
 export function subTabs(caps: PgCaps, isEmpty: boolean, pending: number): { key: PgSubTab; label: string; badge: number }[] {
   const tabs: { key: PgSubTab; label: string; badge: number }[] = [
     { key: "month", label: "每月名單", badge: 0 },
     { key: "contracts", label: "合約", badge: 0 },
+    { key: "franchise", label: "加盟店藥師", badge: 0 },
     { key: "pending", label: "待處理", badge: pending },
     { key: "refunds", label: "退款", badge: 0 },
     { key: "rates", label: "金額表", badge: 0 },
@@ -40,6 +41,20 @@ export function monthHeading(month: string): string {
   return `${monthNo(month)} 月份（${Number(pay.slice(5, 7))}/${Number(pay.slice(8, 10))} 發放）`;
 }
 export const MONTH_STATE: Record<PgMonth["state"], string> = { draft: "草稿（尚未確認）", confirmed: "已確認鎖定", future: "尚未到確認時間" };
+
+/** 只留直營（franchise=false）或加盟店藥師（franchise=true）。 */
+export const byFranchise = <T extends { employee_code: string }>(list: T[], franchise: boolean): T[] =>
+  list.filter((x) => isFranchisePharmacist(x.employee_code) === franchise);
+/** 「不能確認」的原因是不是加盟店藥師造成的：原因文字固定帶「（員編）」。 */
+export const isFranchiseBlocker = (reason: string): boolean =>
+  Array.from(reason.matchAll(/（([^（）]+)）/g)).some((x) => isFranchisePharmacist(x[1]));
+/** 人數與總額，算法同 calc.ts 的 monthDraft：人數＝金額大於 0 的不重複員編。 */
+export function lineSummary(lines: { employee_code: string; amount: number }[]): { people: number; total: number } {
+  return {
+    people: new Set(lines.filter((l) => l.amount > 0).map((l) => l.employee_code.trim().toUpperCase())).size,
+    total: lines.reduce((s, l) => s + l.amount, 0),
+  };
+}
 
 /** 匯出按鈕不可按的原因；空字串＝可以匯出。 */
 export function exportBlockReason(m: Pick<PgMonth, "state" | "month">): string {

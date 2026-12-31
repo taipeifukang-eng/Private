@@ -6,7 +6,7 @@ import ApprovalFields from "./ApprovalFields.vue";
 import { useSubmit } from "./submit";
 import { pgApi } from "../../lib/pharmacist-guarantee-api";
 import {
-  END_TYPE, REFUND_STATUS, approvalProblem, dash, emptyApproval, money, refundActions, type RefundAction,
+  END_TYPE, REFUND_STATUS, approvalProblem, dash, emptyApproval, isFranchisePharmacist, money, refundActions, type RefundAction,
 } from "../../lib/pharmacist-guarantee-view";
 import type { PgOverview, PgRefund } from "../../../../lib/workspace/pharmacist-guarantee/wire";
 
@@ -59,7 +59,7 @@ async function submit() {
         <thead><tr><th>藥師</th><th>門市</th><th>終止原因／日期</th><th class="pg-num">退款金額</th><th>逐月明細</th><th>狀態</th><th>操作</th></tr></thead>
         <tbody>
           <tr v-for="r in list" :key="r.id">
-            <td><button type="button" @click="emit('view', r.contract_id)">{{ r.employee_name }}</button><small>{{ r.employee_code }}</small></td>
+            <td><button type="button" @click="emit('view', r.contract_id)">{{ r.employee_name }}</button><span v-if="isFranchisePharmacist(r.employee_code)" class="pg-tag" data-franchise-tag>加盟店</span><small>{{ r.employee_code }}</small></td>
             <td>{{ r.store_code }} {{ r.store_name }}</td>
             <td>{{ r.end_type ? END_TYPE[r.end_type] : "—" }}<small>{{ dash(r.end_date) }}</small></td>
             <td class="pg-num">{{ money(r.amount) }}<small>第 {{ r.term_no }} 期</small></td>
