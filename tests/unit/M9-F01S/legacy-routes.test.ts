@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, afterAll, beforeAll, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WORKSPACE_DETAIL_KINDS, WORKSPACE_NAV_KINDS, WORKSPACE_TAB_KINDS } from '@/lib/workspace/page-kinds';
@@ -115,6 +115,9 @@ describe('legacy-routes 完整性', () => {
 });
 
 describe('N2 備援開關：導覽', () => {
+  // 任務四模組預設停用；這一組檢查的是啟用（NEXT_PUBLIC_TASK_MODULES_ENABLED=true）時的行為。
+  beforeAll(() => { vi.stubEnv('NEXT_PUBLIC_TASK_MODULES_ENABLED', 'true'); });
+  afterAll(() => { vi.unstubAllEnvs(); });
   const find = (groups: ReturnType<typeof allowAll>, label: string) => groups.flatMap((g) => g.items).find((i) => i.label === label) as any;
   it('切回舊版的項目拿掉 kind、標記 fallback，label 與 href（舊版路由）不變；其他項目不受影響', () => {
     const base = allowAll();

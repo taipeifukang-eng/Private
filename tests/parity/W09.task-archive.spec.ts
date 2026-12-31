@@ -3,6 +3,10 @@ import { apiAs, loginAs } from '../support/auth';
 import { assertNoUnlistedDiffs, loadMap, ParityRecorder, valueDiffsToDiffs } from '../support/parity';
 import { diffNormalized } from '../support/normalize';
 import { completeAssignment, createTemplate, deleteRunTemplates, runIdOrThrow, setAssignment, userId } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // W09 對等層（M3 A.4、A.5）：
 //  - 進入已封存任務頁：各角色在舊版（/admin/archived，profiles.role 為 admin 或 manager 才進得去，否則導回 /dashboard）與新版

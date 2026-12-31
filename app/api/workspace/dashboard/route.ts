@@ -1,4 +1,4 @@
-import { context, checked, failed, respond, requireCapability } from "@/lib/workspace/server";
+import { taskContext, checked, failed, respond, requireCapability } from "@/lib/workspace/server";
 import { myTaskRows } from "@/lib/workspace/task-list";
 import { statusCounts } from "@/lib/workspace/task-progress";
 import { GA_REQUEST_CREATE_ANY_STORE_PERMISSIONS } from "@/lib/general-affairs/service-requests/access";
@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
  */
 export async function GET() {
   try {
-    const ctx = await context();
+    const ctx = await taskContext();
     requireCapability(ctx, ["dashboard.view"]);
     const records = await myTaskRows(ctx);
     let managesStores = ctx.has(...GA_REQUEST_CREATE_ANY_STORE_PERMISSIONS);

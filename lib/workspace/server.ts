@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { resolveAccess } from "./permission-semantics";
 import { listScopeFor } from "./inspection-list";
+import { TASK_MODULE_DISABLED_MESSAGE, taskModulesEnabled } from "./task-modules";
 
 import { allowedOrigin, evaluateGate } from "./site-gate";
 
@@ -141,6 +142,12 @@ export async function context<T = undefined>(options: ContextOptions<T> = {}) {
   return { auth, admin, user, profile, permissions, roleCodes, isAdmin, has, activeRoleCount, prefetched };
 }
 export type Context = Awaited<ReturnType<typeof context<any>>>;
+/** 任務類 API 的入口：先照常驗證登入（未登入仍是 401），停用時登入者一律 410。 */
+export async function taskContext() {
+  const ctx = await context();
+  if (!taskModulesEnabled()) throw new WorkspaceError(410, TASK_MODULE_DISABLED_MESSAGE);
+  return ctx;
+}
 export function requireCapability(ctx: Context, codes: string[]) {
   if (!ctx.has(...codes)) throw new WorkspaceError(403, "沒有此功能的操作權限");
 }

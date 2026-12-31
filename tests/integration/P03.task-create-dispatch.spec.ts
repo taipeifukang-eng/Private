@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { apiAs } from '../support/auth';
 import { adminDb, createTemplate, DEPT, deleteRunTemplates, formOf, runIdOrThrow, saveTemplate, sectionOf, stepOf, userId } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // P03 整合層：任務建立、編輯、派發（M3 A.6、A.7）。
 //  - A.6 部門限制：預設被指派人必須屬於所選部門（400）；明確標記「跨部門支援人員」才能加入其他部門的人，資料上標示在區段 support_users。

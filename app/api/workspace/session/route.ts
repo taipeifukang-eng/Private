@@ -5,6 +5,7 @@ import { canReadStorePersonnel } from "@/lib/workspace/store-personnel";
 import { ORGANIZATION_NAV_PERMISSION_CODES } from "@/lib/admin/organization-management";
 import { DEPARTMENT_PAGE_PERMISSION_CODES } from "@/lib/workspace/organization-rules";
 import { taskManagementScope } from "@/lib/workspace/task-management";
+import { taskModulesEnabled } from "@/lib/workspace/task-modules";
 import { archiveScope } from "@/lib/workspace/task-archive";
 import { improvementAccess } from "@/lib/workspace/improvements";
 import { moduleCodes, moduleStores } from "@/lib/workspace/modules";
@@ -55,15 +56,16 @@ export async function GET() {
     const employees=ctx.has("employee.manage")&&await canReadStorePersonnel(ctx);
     const employeeCreate=ctx.has("employee.manage")&&ctx.has("employee.employee.create")&&await canReadStorePersonnel(ctx);
     const employeeBirthdays=ctx.has("employee.manage")&&ctx.has("employee.employee.edit")&&await canReadStorePersonnel(ctx);
+    const tasksOn = taskModulesEnabled();
     let taskManagement = false;
-    try {
+    if (tasksOn) try {
       await taskManagementScope(ctx);
       taskManagement = true;
     } catch (e) {
       if (!(e instanceof WorkspaceError && e.status === 403)) throw e;
     }
     let taskArchive = false;
-    try {
+    if (tasksOn) try {
       await archiveScope(ctx);
       taskArchive = true;
     } catch (e) {
@@ -104,6 +106,8 @@ export async function GET() {
       isAdmin: ctx.isAdmin,
       user: { id: ctx.user.id, name: ctx.profile?.full_name || "使用者" },
       permissions: Array.from(ctx.permissions),
+      // false：任務四模組停用（工作台據此顯示「此功能已停用」並拿掉首頁任務卡片）
+      taskModules: tasksOn,
       // M5 Q15：沒有任何生效角色、也不是管理員 = 帳號待管理員開通（畫面顯示說明頁而不是空白）
       pendingActivation: isPendingAccount(ctx),
       capabilities: {
@@ -136,8 +140,8 @@ export async function GET() {
         storeManagement: ctx.has("store.store.view", "store.store.view_inactive", "store.store.create", "store.store.edit", "store.store.clone", "store.manage"),
         supervisors: ctx.has("store.supervisor.assign", "store.manager.assign", "store.manage"),
         storeManagers: ctx.has("store.manager.assign", "store.manage"),
-        tasks: ctx.has("task.view_own"),
-        dashboard: ctx.has("dashboard.view"),
+        tasks: tasksOn && ctx.has("task.view_own"),
+        dashboard: tasksOn && ctx.has("dashboard.view"),
         taskArchive,
         taskManagement,
         inspectionSettings: ctx.has("inspection.template.manage"),

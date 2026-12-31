@@ -1,6 +1,6 @@
 import { createHash } from "crypto";
 import {
-  context,
+  taskContext,
   failed,
   respond,
   WorkspaceError,
@@ -12,9 +12,10 @@ import { applyTaskChanges, flattenTaskSteps, markProxyActions } from "@/lib/work
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
+    const ctx = await taskContext();
     const id = new URL(request.url).searchParams.get("id");
     if (!uuid(id)) throw new WorkspaceError(400, "任務編號無效");
-    return respond(await taskDetail(await context(), id));
+    return respond(await taskDetail(ctx, id));
   } catch (e) {
     return failed(e);
   }
@@ -22,7 +23,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     checkOrigin(request);
-    const ctx = await context(),
+    const ctx = await taskContext(),
       body = await request.json();
     if (
       !uuid(body.id) ||

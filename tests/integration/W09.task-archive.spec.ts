@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { expect, request as playwrightRequest, test } from '@playwright/test';
 import { apiAs, TEST_ORIGIN } from '../support/auth';
 import { adminDb, completeAssignment, createTemplate, deleteRunTemplates, runIdOrThrow, setAssignment, stepIds, userId } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // W09 整合層：已封存任務（M3 A.4、A.5）。
 //  - A.4 權限：維持新版「身分（管理員或主管）加 task.view_archived」；導覽入口只看 task.view_archived（approvals nav-archived-feature-gate 改回舊版）。

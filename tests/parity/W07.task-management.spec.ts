@@ -3,6 +3,10 @@ import { apiAs, loginAs } from '../support/auth';
 import { assertNoUnlistedDiffs, loadMap, ParityRecorder, valueDiffsToDiffs } from '../support/parity';
 import { diffNormalized } from '../support/normalize';
 import { addAssignment, adminDb, auditRows, completeAssignment, countRows, createTemplate, deleteRunTemplates, m3Prefix, runIdOrThrow, setAssignment, templateExists, userId } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // W07 對等層（M3 A.1、A.2、A.3、A.7）：同一種 fixture 準備兩份，舊版用畫面操作（server action deleteAssignment／deleteTemplate），
 // 新版用 workspace API，之後用 service role 回讀殘留資料逐項比對。

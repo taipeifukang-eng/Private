@@ -5,6 +5,7 @@ import { storageStateFor, TEST_ORIGIN } from '../support/auth';
 import { adminDb, apiForUser, runIdOrThrow, setupM6Users, type M6User } from '../support/m6-fixtures';
 import { deleteOwnFallbackEvents } from '../support/m9-events-cleanup';
 import { legacyRouteFor } from '../../lib/workspace/legacy-routes';
+import { TASK_MODULES_ON } from '../support/task-modules';
 
 /**
  * M9 F01S 多角色劇本（桌機 1440、手機 390 各跑一次）：C2「回舊版」連結、N2 逐頁備援開關。
@@ -105,7 +106,7 @@ test('回舊版連結、備援開關：管理員與店長多角色劇本', async
     // ---- 1. 管理員：每個有舊版對應的頁面頁籤列都有「回舊版」，沒有舊版對應的不顯示
     await boot(ap);
     await expect(link(ap), '首頁沒有頁籤，不顯示').toHaveCount(0);
-    const pages: [string, string][] = [['商品部', 'merchandise'], ['盤點管理', 'inventory'], ['角色權限管理', 'roles'], ['使用者管理', 'users'], ['年度行事曆', 'calendar'], ['我的任務', 'my-tasks']];
+    const pages: [string, string][] = [['商品部', 'merchandise'], ['盤點管理', 'inventory'], ['角色權限管理', 'roles'], ['使用者管理', 'users'], ['年度行事曆', 'calendar'], ...(TASK_MODULES_ON ? [['我的任務', 'my-tasks'] as [string, string]] : [])];
     for (const [label, kind] of pages) {
       await openPage(ap, label);
       const a = link(ap);

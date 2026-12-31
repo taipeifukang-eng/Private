@@ -4,6 +4,7 @@
 // 備援表不存在或讀取失敗時一律視為「沒有任何頁面切回舊版」，不讓 session 失敗（備援是保險，不能反過來讓工作台壞掉）。
 import { FALLBACK_SWITCHABLE_KINDS, isFallbackSwitchable, legacyRouteFor } from "./legacy-routes";
 import { adminClient, checkOrigin, respond, WorkspaceError, type Context } from "./server";
+import { TASK_MODULE_KINDS, taskModulesEnabled } from "./task-modules";
 
 export const FALLBACK_TABLE = "workspace_page_fallbacks";
 export const FALLBACK_EVENTS = "workspace_page_fallback_events";
@@ -11,13 +12,16 @@ export const REASON_MAX = 200;
 
 export type FallbackEntry = { kind: string; reason: string | null; updatedAt: string | null };
 
+/** 停用中的任務頁面不列在清單，也不套用既有的回舊版設定（舊版同樣停用）。 */
+const retired = (kind: string) => !taskModulesEnabled() && TASK_MODULE_KINDS.includes(kind);
+
 /** session 用：目前切回舊版的頁面。任何錯誤都回空陣列。 */
 export async function activeFallbacks(admin: ReturnType<typeof adminClient>): Promise<FallbackEntry[]> {
   try {
     const { data, error } = await admin.from(FALLBACK_TABLE).select("kind,reason,updated_at").eq("use_legacy", true);
     if (error || !data) return [];
     return data
-      .filter((r: any) => isFallbackSwitchable(r.kind))
+      .filter((r: any) => isFallbackSwitchable(r.kind) && !retired(r.kind))
       .map((r: any) => ({ kind: r.kind as string, reason: (r.reason as string) ?? null, updatedAt: (r.updated_at as string) ?? null }));
   } catch {
     return [];
@@ -41,7 +45,7 @@ export async function listFallbacks(ctx: Context) {
     for (const p of profiles || []) names.set(p.id as string, (p.full_name as string) || "");
   }
   return respond({
-    items: FALLBACK_SWITCHABLE_KINDS.map((kind) => {
+    items: FALLBACK_SWITCHABLE_KINDS.filter((k) => !retired(k)).map((kind) => {
       const r: any = rows.get(kind);
       return {
         kind,

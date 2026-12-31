@@ -10,6 +10,7 @@ import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loginAs } from '../support/auth';
+import { TASK_LABELS, TASK_MODULES_ON } from '../support/task-modules';
 
 const BASELINE = path.resolve(__dirname, '..', 'fixtures', 't03-nav-baseline.json');
 const WRITE = process.env.T03_BASELINE === 'write';
@@ -95,6 +96,11 @@ test('T03 全站回歸：admin 導覽 kind 逐頁基準', async ({ browser }, te
     return;
   }
   const baseline = JSON.parse(fs.readFileSync(BASELINE, 'utf8')) as typeof snapshot;
+  if (!TASK_MODULES_ON) {
+    // 任務模組停用（預設）：基準中的四個任務頁不在選單
+    baseline.pages = baseline.pages.filter((p) => !TASK_LABELS.includes(p.navLabel));
+    baseline.count = baseline.pages.length;
+  }
   expect(snapshot.count).toBe(baseline.count);
   // 標題清單含 DEV 資料動態產生的項目（例如藥師姓名、督導區），因此以「基準標題都必須出現」比對，不要求完全相等；
   // 其餘欄位（標籤、頁籤標題、表格／表單／錯誤提示）維持完全比對。

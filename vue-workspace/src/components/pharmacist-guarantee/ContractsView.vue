@@ -1,22 +1,23 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import NewContractDialog from "./NewContractDialog.vue";
-import { CONTRACT_STATUS, TERM_LABEL, contractStatusText, emptyFilter, filterContracts, money } from "../../lib/pharmacist-guarantee-view";
+import { CONTRACT_STATUS, TERM_LABEL, byFranchise, contractStatusText, emptyFilter, filterContracts, isFranchisePharmacist, money } from "../../lib/pharmacist-guarantee-view";
 import type { PgOverview } from "../../../../lib/workspace/pharmacist-guarantee/wire";
 
-const props = defineProps<{ overview: PgOverview }>();
+const props = defineProps<{ overview: PgOverview; franchise?: boolean }>();
 const emit = defineEmits<{ changed: [string]; stale: []; view: [string] }>();
 const filter = ref(emptyFilter());
-const list = computed(() => filterContracts(props.overview.contracts, filter.value));
+const contracts = computed(() => byFranchise(props.overview.contracts, !!props.franchise));
+const list = computed(() => filterContracts(contracts.value, filter.value));
 const regions = computed(() => {
   const map = new Map<string, string>();
-  for (const c of props.overview.contracts) map.set(c.region_key, c.region_name);
+  for (const c of contracts.value) map.set(c.region_key, c.region_name);
   return Array.from(map, ([key, name]) => ({ key, name }));
 });
 const creating = ref(false);
-function created() {
+function created(employeeCode: string) {
   creating.value = false;
-  emit("changed", "已新增合約");
+  emit("changed", isFranchisePharmacist(employeeCode) ? "已新增合約。這位是加盟店藥師，請到「加盟店藥師」分頁查看。" : "已新增合約");
 }
 </script>
 <template>
@@ -30,7 +31,7 @@ function created() {
       <label>區<select v-model="filter.region"><option value="">全部</option><option v-for="r in regions" :key="r.key" :value="r.key">{{ r.name }}</option></select></label>
       <label>到期月<input v-model="filter.due" type="month" /></label>
       <button type="button" @click="filter = emptyFilter()">清除條件</button>
-      <button v-if="overview.caps.edit" type="button" class="primary" data-new-contract @click="creating = true">新增合約</button>
+      <button v-if="!franchise && overview.caps.edit" type="button" class="primary" data-new-contract @click="creating = true">新增合約</button>
       <span class="pg-hint">符合 {{ list.length }} 份</span>
     </div>
     <div class="module-table">

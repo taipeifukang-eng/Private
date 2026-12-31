@@ -1,5 +1,6 @@
 <script setup lang="ts">
 // 每月名單：草稿即時計算，確認後鎖定快照；補發扣回在同頁新增。
+// franchise＝「加盟店藥師」分頁：只列 FKF 人員；確認、匯出、解除鎖定只在「每月名單」做（全月一起）。
 import { computed, ref, watch } from "vue";
 import PgDialog from "./PgDialog.vue";
 import ReasonDialog from "./ReasonDialog.vue";
@@ -8,17 +9,27 @@ import { useSubmit } from "./submit";
 import { pgApi, pgErrorText } from "../../lib/pharmacist-guarantee-api";
 import { downloadSheetsXlsx } from "../../lib/xlsx";
 import {
-  ADJUST_KIND, MONTH_STATE, TERM_LABEL, addMonths, exportAoa, exportBlockReason, exportName, fmtTime, lineTags, money, monthHeading,
+  ADJUST_KIND, MONTH_STATE, TERM_LABEL, addMonths, byFranchise, exportAoa, exportBlockReason, exportName, fmtTime, isFranchiseBlocker, lineSummary, lineTags,
+  money, monthHeading,
 } from "../../lib/pharmacist-guarantee-view";
 import type { PgAdjustment, PgOverview } from "../../../../lib/workspace/pharmacist-guarantee/wire";
 
-const props = defineProps<{ overview: PgOverview; loading?: boolean }>();
+const props = defineProps<{ overview: PgOverview; loading?: boolean; franchise?: boolean }>();
 const emit = defineEmits<{ month: [string]; changed: [string]; stale: []; view: [string] }>();
 const m = computed(() => props.overview.month);
 const caps = computed(() => props.overview.caps);
 const confirmed = computed(() => m.value.state === "confirmed");
-const adjustments = computed(() => props.overview.adjustments.filter((a) => a.pay_month === m.value.month));
+const lines = computed(() => byFranchise(m.value.lines, !!props.franchise));
+const summary = computed(() => lineSummary(lines.value));
+const renewed = computed(() => byFranchise(m.value.renewed, !!props.franchise));
+// 確認鎖定是全月一起：m.people／m.total 含加盟，這裡只是分列給人核對
+const franchiseLines = computed(() => byFranchise(m.value.lines, true));
+const franchiseSum = computed(() => lineSummary(franchiseLines.value));
+const directSum = computed(() => lineSummary(byFranchise(m.value.lines, false)));
+const adjustments = computed(() => byFranchise(props.overview.adjustments, !!props.franchise).filter((a) => a.pay_month === m.value.month));
 const exportReason = computed(() => exportBlockReason(m.value));
+// 加盟分頁只列自己人造成的原因；每月名單列全部（確認是全月一起）
+const blockers = computed(() => (props.franchise ? m.value.blockers.filter(isFranchiseBlocker) : m.value.blockers));
 
 const dialog = ref<"" | "confirm" | "unlock" | "adjust" | "delete">("");
 const editing = ref<PgAdjustment | null>(null);
@@ -90,33 +101,39 @@ function pickMonth(value: string) {
       </div>
       <h2 data-heading>{{ monthHeading(m.month) }}</h2>
       <div class="pg-summary">
-        <span>人數 <strong data-people>{{ m.people }}</strong> 人</span>
-        <span>總額 <strong data-total>{{ money(m.total) }}</strong> 元</span>
+        <span>人數 <strong data-people>{{ summary.people }}</strong> 人</span>
+        <span>總額 <strong data-total>{{ money(summary.total) }}</strong> 元</span>
         <span>狀態 <strong data-state>{{ MONTH_STATE[m.state] }}</strong></span>
       </div>
       <div class="pg-actions">
-        <button v-if="caps.confirm && !confirmed" type="button" class="primary" data-confirm :disabled="loading || !m.canConfirm" @click="open('confirm')">確認本月名單</button>
-        <button type="button" data-export :disabled="loading || exporting || !!exportReason" @click="doExport">{{ exporting ? "匯出中…" : "匯出 Excel" }}</button>
+        <button v-if="!franchise && caps.confirm && !confirmed" type="button" class="primary" data-confirm :disabled="loading || !m.canConfirm" @click="open('confirm')">確認本月名單</button>
+        <button v-if="!franchise" type="button" data-export :disabled="loading || exporting || !!exportReason" @click="doExport">{{ exporting ? "匯出中…" : "匯出 Excel" }}</button>
         <button v-if="caps.edit" type="button" data-add-adjust @click="open('adjust')">新增補發扣回</button>
-        <button v-if="caps.admin && confirmed && m.canUnlock" type="button" class="danger" data-unlock @click="open('unlock')">解除鎖定</button>
+        <button v-if="!franchise && caps.admin && confirmed && m.canUnlock" type="button" class="danger" data-unlock @click="open('unlock')">解除鎖定</button>
       </div>
     </div>
     <div class="pg-status">
       <p v-if="confirmed && m.run" class="pg-hint" data-run-info>
         {{ m.run.source === "import" ? "匯入的歷史月份（不可解除鎖定）。" : "" }}由 {{ m.run.confirmed_by_name || "系統" }} 於 {{ fmtTime(m.run.confirmed_at) }} 確認。
       </p>
-      <div v-if="!confirmed && m.blockers.length" class="notice pg-blockers" data-blockers>
+      <div v-if="!confirmed && blockers.length" class="notice pg-blockers" data-blockers>
         <strong>目前不能確認：</strong>
-        <span v-for="b in m.blockers" :key="b">{{ b }}</span>
+        <span v-for="b in blockers" :key="b">{{ b }}{{ !franchise && isFranchiseBlocker(b) ? "（加盟店藥師，列在「加盟店藥師」分頁）" : "" }}</span>
       </div>
-      <p v-if="exportReason" class="pg-hint" data-export-reason>{{ exportReason }}</p>
+      <p v-if="franchise" class="pg-hint" data-franchise-note>確認本月名單請到「每月名單」分頁一起做；這裡的人不列入匯出。</p>
+      <template v-else>
+        <p v-if="exportReason" class="pg-hint" data-export-reason>{{ exportReason }}</p>
+        <p v-if="franchiseLines.length" class="pg-hint" data-franchise-hint>
+          另有加盟店藥師 {{ franchiseSum.people }} 人、{{ money(franchiseSum.total) }} 元，列在「加盟店藥師」分頁，不列入匯出。
+        </p>
+      </template>
     </div>
     <p v-if="exportError" class="notice error" role="alert">{{ exportError }}</p>
     <p v-if="closedNotice" class="notice error pg-notice" role="alert" data-dialog-closed>{{ closedNotice }}</p>
 
-    <div v-if="m.renewed.length" class="notice" data-renewed>
-      <strong>本月自動續約（{{ m.renewed.length }} 人）：</strong>
-      {{ m.renewed.map((l) => `${l.employee_name}（${l.employee_code}）`).join("、") }}
+    <div v-if="renewed.length" class="notice" data-renewed>
+      <strong>本月自動續約（{{ renewed.length }} 人）：</strong>
+      {{ renewed.map((l) => `${l.employee_name}（${l.employee_code}）`).join("、") }}
     </div>
 
     <div class="module-table">
@@ -128,7 +145,7 @@ function pickMonth(value: string) {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="l in m.lines" :key="l.contract_id">
+          <tr v-for="l in lines" :key="l.contract_id">
             <td><span class="pg-store" :title="`${l.store_code} ${l.store_name}`">{{ l.store_code }} {{ l.store_name }}</span></td>
             <td>{{ l.employee_code }}</td>
             <td><button type="button" @click="emit('view', l.contract_id)">{{ l.employee_name }}</button></td>
@@ -139,7 +156,7 @@ function pickMonth(value: string) {
             <td class="pg-num"><strong>{{ money(l.amount) }}</strong></td>
             <td><span v-for="t in lineTags(l)" :key="t" class="pg-tag">{{ t }}</span>{{ l.note }}</td>
           </tr>
-          <tr v-if="!m.lines.length"><td colspan="9">這個月份沒有人要發放</td></tr>
+          <tr v-if="!lines.length"><td colspan="9">{{ franchise ? "這個月份沒有加盟店藥師要發放" : "這個月份沒有人要發放" }}</td></tr>
         </tbody>
       </table>
     </div>
@@ -170,7 +187,13 @@ function pickMonth(value: string) {
     </template>
 
     <PgDialog v-if="dialog === 'confirm'" title="確認本月名單" :busy="busy" :error="error" @close="dialog = ''">
-      <p data-confirm-text>{{ monthHeading(m.month) }}：共 <strong>{{ m.people }}</strong> 人，總額 <strong>{{ money(m.total) }}</strong> 元。</p>
+      <div v-if="franchiseLines.length" data-confirm-text>
+        <p>{{ monthHeading(m.month) }}：</p>
+        <p>直營 <strong>{{ directSum.people }}</strong> 人，金額 <strong>{{ money(directSum.total) }}</strong> 元</p>
+        <p>加盟店藥師 <strong>{{ franchiseSum.people }}</strong> 人，金額 <strong>{{ money(franchiseSum.total) }}</strong> 元（不列入匯出）</p>
+        <p>合計共 <strong>{{ m.people }}</strong> 人，總額 <strong>{{ money(m.total) }}</strong> 元。</p>
+      </div>
+      <p v-else data-confirm-text>{{ monthHeading(m.month) }}：共 <strong>{{ m.people }}</strong> 人，總額 <strong>{{ money(m.total) }}</strong> 元。</p>
       <p>確認後名單會鎖定並保存快照，請先核對人數與金額。</p>
       <template #actions>
         <button type="button" class="primary" data-submit :disabled="busy || !m.canConfirm" @click="confirmMonth">{{ busy ? "處理中…" : "確認鎖定" }}</button>
@@ -190,6 +213,7 @@ function pickMonth(value: string) {
       v-if="dialog === 'adjust'"
       :overview="overview"
       :adjustment="editing"
+      :only="franchise ? 'franchise' : 'direct'"
       @close="dialog = ''"
       @done="done('已儲存補發扣回')"
       @stale="emit('stale')"

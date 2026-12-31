@@ -3,6 +3,7 @@ import { apiAs, loginAs } from '../support/auth';
 import { applyProjectViewport, noPageOverflow } from '../support/w04-ui';
 import { addSectionAssignment, createTemplate, deleteRunTemplates, dropAutoAssignments, DEPT, logSteps, runIdOrThrow, sectionOf, templateSections, userId } from '../support/m3-fixtures';
 import { pendingTransferRows, seedBonusAs, seedTransfers, storeIds } from '../support/w11-fixtures';
+import { TASK_MODULES_ON } from '../support/task-modules';
 
 // W11 / W12 e2e（桌機 1440 與手機 390）：
 //  - 獎金卡：前 3 個月在外面，較早月份收在「較早月份」；未確認的月份標「尚未確認，金額可能調整」，已確認的不標；展開看欄位與合計。
@@ -24,24 +25,29 @@ test('獎金卡與我的任務：標註未確認、較早月份收合、未完�
     months.map((yearMonth, i) => ({ yearMonth, store: st.ZT05, amounts: { group_bonus: 1000 + i, other_bonus: i === 0 ? 5 : 0 }, note: '加班' })),
     [{ yearMonth: '2038-03', store: st.ZT05 }],
   );
-  const admin = await apiAs('admin');
-  const ops = userId('ops_assistant');
-  const make = async (name: string, complete: boolean) => {
-    const t = await createTemplate(admin, `${name}-${tag}`, [sectionOf({ department: DEPT, users: [ops] })]);
-    await dropAutoAssignments(t);
-    const [sec] = await templateSections(t.id);
-    const a = await addSectionAssignment(t.id, sec.id, [ops]);
-    if (complete) await logSteps(a, sec.steps.map((s) => s.id), ops);
-    await new Promise((r) => setTimeout(r, 30));
-    return { id: a, title: t.form.title };
-  };
-  const done = await make('home-e2e-done', true);
-  const open = await make('home-e2e-open', false);
-  await admin.dispose();
-
-  const ctx = await loginAs(browser, 'ops_assistant');
+  // 建完獎金列之後的每一步都放在同一個 try/finally：任何一步失敗都要還原獎金列與測試帳號員編。
+  let ctx: Awaited<ReturnType<typeof loginAs>> | undefined;
   const errors: string[] = [];
   try {
+    // 任務模組停用時建任務資料的 API 一律 410，所以只有啟用時才建。
+    let tasksSeed: Record<'done' | 'open', { id: string; title: string }> | undefined;
+    if (TASK_MODULES_ON) {
+      const admin = await apiAs('admin');
+      const ops = userId('ops_assistant');
+      const make = async (name: string, complete: boolean) => {
+        const t = await createTemplate(admin, `${name}-${tag}`, [sectionOf({ department: DEPT, users: [ops] })]);
+        await dropAutoAssignments(t);
+        const [sec] = await templateSections(t.id);
+        const a = await addSectionAssignment(t.id, sec.id, [ops]);
+        if (complete) await logSteps(a, sec.steps.map((s) => s.id), ops);
+        await new Promise((r) => setTimeout(r, 30));
+        return { id: a, title: t.form.title };
+      };
+      tasksSeed = { done: await make('home-e2e-done', true), open: await make('home-e2e-open', false) };
+      await admin.dispose();
+    }
+
+    ctx = await loginAs(browser, 'ops_assistant');
     const page = await ctx.newPage();
     await applyProjectViewport(page, testInfo);
     page.on('pageerror', (e) => errors.push(String(e)));
@@ -64,19 +70,24 @@ test('獎金卡與我的任務：標註未確認、較早月份收合、未完�
     await bonus.locator('details.bonus-older > summary').click();
     await expect(bonus.locator('details.bonus-month[data-month="2038-01"]')).toBeVisible();
 
-    // 我的任務：未完成排前面
-    const tasks = page.locator('[data-home-card="tasks"] .task-list li');
-    const titles = await tasks.locator('strong').allTextContents();
-    expect(titles.indexOf(open.title), '未完成任務在列').toBeGreaterThanOrEqual(0);
-    if (titles.includes(done.title)) expect(titles.indexOf(open.title)).toBeLessThan(titles.indexOf(done.title));
-    await tasks.filter({ hasText: open.title }).getByRole('button').click();
-    await expect(page.locator('.tab', { hasText: open.title }).first()).toBeVisible({ timeout: 15_000 }).catch(async () => {
-      await expect(page.locator('[role="tabpanel"]:visible')).toContainText(open.title);
-    });
+    // 任務模組停用時沒有任務卡片（任務斷言略過：NEXT_PUBLIC_TASK_MODULES_ENABLED 不是 true）
+    if (!tasksSeed) await expect(page.locator('[data-home-card="tasks"]')).toHaveCount(0);
+    else {
+      const { done, open } = tasksSeed;
+      // 我的任務：未完成排前面
+      const tasks = page.locator('[data-home-card="tasks"] .task-list li');
+      const titles = await tasks.locator('strong').allTextContents();
+      expect(titles.indexOf(open.title), '未完成任務在列').toBeGreaterThanOrEqual(0);
+      if (titles.includes(done.title)) expect(titles.indexOf(open.title)).toBeLessThan(titles.indexOf(done.title));
+      await tasks.filter({ hasText: open.title }).getByRole('button').click();
+      await expect(page.locator('.tab', { hasText: open.title }).first()).toBeVisible({ timeout: 15_000 }).catch(async () => {
+        await expect(page.locator('[role="tabpanel"]:visible')).toContainText(open.title);
+      });
+    }
     expect(await noPageOverflow(page)).toBe(true);
     expect(errors, errors.join('\n')).toEqual([]);
   } finally {
-    await ctx.close();
+    await ctx?.close();
     await cleanup();
   }
 });

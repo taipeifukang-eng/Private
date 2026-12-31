@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test';
 import { apiAs, loginAs } from '../support/auth';
 import { applyProjectViewport, noPageOverflow } from '../support/w04-ui';
 import { addSectionAssignment, createTemplate, dropAutoAssignments, deleteRunTemplates, logSteps, openFromMenu, runIdOrThrow, templateSections, twoSections, userId } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // W08 冒煙層：我的任務可開啟，顯示「我的進度」、整體狀態、重複卡片只留有進度者、區段已變更標示；沒有 pageerror、console 錯誤與水平溢出。
 

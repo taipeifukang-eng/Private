@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test';
 import { loginAs } from '../support/auth';
 import { applyProjectViewport, noPageOverflow } from '../support/w04-ui';
 import { openFromMenu } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // P03 冒煙層：建立新任務編輯器可開啟，跨部門支援人員入口需先選部門。
 

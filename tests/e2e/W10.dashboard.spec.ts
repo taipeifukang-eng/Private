@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test';
 import { apiAs, loginAs } from '../support/auth';
 import { applyProjectViewport, noPageOverflow } from '../support/w04-ui';
 import { addSectionAssignment, createTemplate, dropAutoAssignments, deleteRunTemplates, logSteps, openFromMenu, runIdOrThrow, templateSections, twoSections, userId } from '../support/m3-fixtures';
+import { TASK_MODULES_ON, TASK_SKIP_REASON } from '../support/task-modules';
+
+// 既有任務功能測試：模組停用（預設）時整檔略過；開關設 true 時照跑。
+test.skip(!TASK_MODULES_ON, TASK_SKIP_REASON);
 
 // W10 e2e（桌機 1440 與手機 390 各跑一次）：儀表板手動重新整理與 60 秒背景更新；進度條與徽章以勾選紀錄為準。
 // 資料：範本標題「[自動測試]M3 <runId> …（含 project 名稱）」，由本測試清除。

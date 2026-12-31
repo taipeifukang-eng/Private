@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, afterAll, beforeAll, vi } from 'vitest';
 import { archiveScope } from '../../../lib/workspace/task-archive';
 import { workspaceNavigation } from '../../../lib/workspace/navigation';
 
@@ -34,6 +34,9 @@ describe('archiveScope（頁面權限）', () => {
 });
 
 describe('導覽入口（nav-archived-feature-gate 改回舊版）', () => {
+  // 任務四模組預設停用；這一組檢查的是啟用（NEXT_PUBLIC_TASK_MODULES_ENABLED=true）時的行為。
+  beforeAll(() => { vi.stubEnv('NEXT_PUBLIC_TASK_MODULES_ENABLED', 'true'); });
+  afterAll(() => { vi.unstubAllEnvs(); });
   const entry = (ctx: any, features: any = {}) =>
     workspaceNavigation(ctx, features)
       .flatMap((g: any) => g.items)

@@ -3,6 +3,7 @@
 import { checked, type Context } from "./server";
 import { deriveMonthState } from "./monthly-status-rules";
 import { myTaskRows } from "./task-list";
+import { taskModulesEnabled } from "./task-modules";
 import { homeAiUsage } from "./supervisor-voice";
 import {
   annualFeeReminder, applyBonusConfirmation, BONUS_SELECT, countConfirmable, homeFlags, isStillActive, licenseReminder,
@@ -70,6 +71,7 @@ export async function loadHome(ctx: Context, now: Date = new Date()) {
 }
 
 async function loadTasks(ctx: Context) {
+  if (!taskModulesEnabled()) return { rows: [] };
   const rows = await myTaskRows(ctx);
   const mine = pickHomeTasks(rows as any[], ctx.user.id);
   return {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, afterAll, beforeAll, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
@@ -14,6 +14,9 @@ const item = (codes: string[]) =>
   workspaceNavigation(ctxOf(codes), {}).flatMap((g: any) => g.items).find((i: any) => i.href === '/dashboard');
 
 describe('導覽與頁面註冊', () => {
+  // 任務四模組預設停用；這一組檢查的是啟用（NEXT_PUBLIC_TASK_MODULES_ENABLED=true）時的行為。
+  beforeAll(() => { vi.stubEnv('NEXT_PUBLIC_TASK_MODULES_ENABLED', 'true'); });
+  afterAll(() => { vi.unstubAllEnvs(); });
   it('dashboard 是導覽 kind，導覽項目帶 kind（工作台內開啟，不是外連舊站）', () => {
     expect(WORKSPACE_NAV_KINDS).toContain('dashboard');
     expect(item(['dashboard.view'])).toMatchObject({ label: '儀表板', kind: 'dashboard' });

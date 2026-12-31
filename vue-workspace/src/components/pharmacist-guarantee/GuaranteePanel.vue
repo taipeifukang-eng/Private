@@ -84,6 +84,11 @@ defineExpose({ reload: load });
       </nav>
       <MonthView v-if="sub === 'month'" :overview="data" :loading="loading" @month="setMonth" @changed="changed" @stale="load" @view="viewing = $event" />
       <ContractsView v-else-if="sub === 'contracts'" :overview="data" @changed="changed" @stale="load" @view="viewing = $event" />
+      <template v-else-if="sub === 'franchise'">
+        <MonthView franchise :overview="data" :loading="loading" @month="setMonth" @changed="changed" @stale="load" @view="viewing = $event" />
+        <h3>加盟店藥師合約</h3>
+        <ContractsView franchise :overview="data" @changed="changed" @stale="load" @view="viewing = $event" />
+      </template>
       <PendingView v-else-if="sub === 'pending'" :overview="data" @changed="changed" @stale="load" @view="viewing = $event" />
       <RefundsView v-else-if="sub === 'refunds'" :overview="data" @changed="changed" @stale="load" @view="viewing = $event" />
       <RatesView v-else-if="sub === 'rates'" :overview="data" @changed="changed" @stale="load" />
