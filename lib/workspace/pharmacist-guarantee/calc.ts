@@ -2,7 +2,7 @@
  * 藥師服務年限保證金：金額規則（只寫在這裡；前後端與測試共用，純函式）。
  * 月份比較一律用 YYYY-MM 字串（字典序即時間序）。
  */
-import { addMonths, firstDay, lastDay, monthOf, payDate } from './months';
+import { addMonths, firstDay, isFranchisePharmacist, lastDay, monthOf, payDate } from './months';
 import { HQ_STORE_CODE, rateAt, regionOfStore, renewalAmount } from './rates';
 import type {
   AdjustmentRow, CalcInput, ContractRow, ContractSummary, DraftLine, EndPreview, EndType, LineRow, MonthDraft,
@@ -609,7 +609,8 @@ export interface ExportRow {
 
 /** 匯出列（已確認月份的快照）；金額 0 不列，不加總計列。 */
 export function exportRows(lines: LineRow[], month: string): ExportRow[] {
-  return lines.filter((l) => l.month === month && l.amount !== 0).sort(byStore).map((l) => ({
+  // 加盟店藥師（FKF）不列入匯出
+  return lines.filter((l) => l.month === month && l.amount !== 0 && !isFranchisePharmacist(l.employee_code)).sort(byStore).map((l) => ({
     store_code: l.store_code, month: l.month, employee_code: l.employee_code, employee_name: l.employee_name, amount: l.amount, note: l.note ?? '',
   }));
 }

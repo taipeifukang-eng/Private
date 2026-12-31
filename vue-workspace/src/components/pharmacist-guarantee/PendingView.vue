@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 import EndDialog from "./EndDialog.vue";
 import AdjustDialog from "./AdjustDialog.vue";
-import { PENDING_LABEL, dateInMessage, money, pendingActions, type EndKind, type PendingAction } from "../../lib/pharmacist-guarantee-view";
+import { PENDING_LABEL, dateInMessage, isFranchisePharmacist, money, pendingActions, type EndKind, type PendingAction } from "../../lib/pharmacist-guarantee-view";
 import type { PgOverview, PgPending } from "../../../../lib/workspace/pharmacist-guarantee/wire";
 
 const props = defineProps<{ overview: PgOverview }>();
@@ -30,7 +30,7 @@ function done(text: string) {
         <tbody>
           <tr v-for="(p, i) in overview.pending" :key="i">
             <td><span class="pg-tag">{{ p.blocking ? "要先處理" : "提示" }}</span>{{ PENDING_LABEL[p.type] }}</td>
-            <td>{{ p.employee_name }}<small>{{ p.employee_code }}</small></td>
+            <td>{{ p.employee_name }}<span v-if="isFranchisePharmacist(p.employee_code)" class="pg-tag" data-franchise-tag>加盟店</span><small>{{ p.employee_code }}</small></td>
             <td>{{ p.month }}</td>
             <td>{{ p.message }}<small v-if="p.refund_amount">試算退款 {{ money(p.refund_amount) }} 元</small></td>
             <td>

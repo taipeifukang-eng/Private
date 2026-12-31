@@ -3,7 +3,7 @@ import { computed, ref } from "vue";
 import PgDialog from "./PgDialog.vue";
 import { useSubmit } from "./submit";
 import { pgApi } from "../../lib/pharmacist-guarantee-api";
-import { ADJUST_KIND, TERM_LABEL, buildAdjustment, type AdjustForm } from "../../lib/pharmacist-guarantee-view";
+import { ADJUST_KIND, TERM_LABEL, buildAdjustment, isFranchisePharmacist, type AdjustForm } from "../../lib/pharmacist-guarantee-view";
 import type { PgAdjustment, PgOverview } from "../../../../lib/workspace/pharmacist-guarantee/wire";
 
 const props = defineProps<{
@@ -11,6 +11,8 @@ const props = defineProps<{
   adjustment?: PgAdjustment | null;
   /** 從待處理帶入 */
   preset?: { contract_id: string; target_month: string } | null;
+  /** 只列直營或加盟店藥師的合約（依開啟的分頁）；不給就全部 */
+  only?: "direct" | "franchise";
 }>();
 const emit = defineEmits<{ close: []; done: []; stale: [] }>();
 
@@ -32,7 +34,7 @@ const search = ref("");
 const contracts = computed(() => {
   const q = search.value.trim().toLowerCase();
   return props.overview.contracts.filter(
-    (c) => c.end_type !== "void" && (!q || c.id === form.value.contract_id || `${c.employee_code} ${c.employee_name}`.toLowerCase().includes(q)),
+    (c) => c.end_type !== "void" && (!props.only || isFranchisePharmacist(c.employee_code) === (props.only === "franchise")) && (!q || c.id === form.value.contract_id || `${c.employee_code} ${c.employee_name}`.toLowerCase().includes(q)),
   );
 });
 const built = computed(() => buildAdjustment(form.value, props.overview.version));

@@ -11,7 +11,7 @@ import type { PgContractInput, PgEmployee, PgQuote } from "../../../../lib/works
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const props = defineProps<{ version: number }>();
-const emit = defineEmits<{ close: []; done: []; stale: [] }>();
+const emit = defineEmits<{ close: []; done: [string]; stale: [] }>();
 
 const q = ref("");
 const results = ref<PgEmployee[]>([]);
@@ -94,7 +94,7 @@ async function submit() {
     if (file.value && !uploaded.value) uploaded.value = (await pgApi.upload(file.value)).path;
     await pgApi.createContract({ ...body, file_path: uploaded.value || null, note: note.value.trim() || null, version: props.version });
   });
-  if (ok) emit("done");
+  if (ok) emit("done", body.employee_code);
 }
 </script>
 <template>

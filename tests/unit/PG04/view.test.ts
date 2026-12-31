@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   EXPORT_HEADER, buildAdjustment, buildEndRequest, buildImportOptions, decisionForms, missingRefundStatus, emptyApproval, emptyEndForm,
   emptyFilter, exportAoa, exportBlockReason, filterContracts, monthHeading, pendingActions, pharmacistPageMode,
-  refundActions, subTabs, type AdjustForm,
+  refundActions, subTabs, byFranchise, lineSummary, type AdjustForm,
 } from '@/vue-workspace/src/lib/pharmacist-guarantee-view';
 
 const caps = (over = {}) => ({ view: true, edit: false, confirm: false, admin: false, ...over });
@@ -36,6 +36,19 @@ describe('頁面模式與分頁', () => {
     expect(subTabs(caps({ admin: true }), false, 0).map((t) => t.key)).not.toContain('import');
     expect(subTabs(caps({ admin: true }), true, 3).map((t) => t.key)).toContain('import');
     expect(subTabs(caps(), false, 3).find((t) => t.key === 'pending')?.badge).toBe(3);
+  });
+  it('加盟店藥師分頁排在合約後面，只有檢視權限也看得到', () => {
+    const keys = subTabs(caps(), false, 0).map((t) => t.key);
+    expect(keys.slice(0, 3)).toEqual(['month', 'contracts', 'franchise']);
+  });
+  it('直營與加盟分開計算，相加＝全部；金額 0 或負數不算人數', () => {
+    const list = [
+      { employee_code: 'ZZ1', amount: 7000 }, { employee_code: 'zz1', amount: 1000 }, { employee_code: 'FK0123', amount: 0 },
+      { employee_code: 'fkf1 ', amount: 5000 }, { employee_code: 'FKF2', amount: -100 },
+    ];
+    expect(lineSummary(byFranchise(list, false))).toEqual({ people: 1, total: 8000 });
+    expect(lineSummary(byFranchise(list, true))).toEqual({ people: 1, total: 4900 });
+    expect(lineSummary(list)).toEqual({ people: 2, total: 12900 });
   });
   it('標題含發放日，12 月在 1/15 發', () => {
     expect(monthHeading('2026-12')).toBe('12 月份（1/15 發放）');

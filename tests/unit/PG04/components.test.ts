@@ -88,6 +88,95 @@ describe('確認前對話框', () => {
   });
 });
 
+describe('加盟店藥師分列', () => {
+  const fkf = { ...line, contract_id: 'c2', employee_code: 'FKF001', employee_name: '假加盟', amount: 5000, base: 5000, auto_renewed: true };
+  const fkfContract = { ...contract, id: 'c2', employee_code: 'FKF001', employee_name: '假加盟' };
+  const adjustment = (id: string, contract_id: string, employee_code: string, employee_name: string) => ({
+    id, contract_id, employee_code, employee_name, pay_month: '2026-12', target_month: '2026-11', amount: 100, kind: 'makeup', reason: '測試', locked: false,
+  });
+  const mixed = (month: Record<string, unknown> = {}) => ({
+    ...overview({ edit: true, confirm: true, admin: true }, { people: 2, total: 12000, lines: [line, fkf], renewed: [fkf], ...month }),
+    contracts: [contract, fkfContract],
+    adjustments: [adjustment('a1', 'c1', '00123', '測試甲'), adjustment('a2', 'c2', 'FKF001', '假加盟')],
+  });
+  const text = () => document.body.textContent ?? '';
+  const num = (s: string) => Number($(s)!.textContent!.replace(/,/g, ''));
+  const options = () => [...document.body.querySelectorAll<HTMLOptionElement>('[data-contract] option')].map((o) => o.value).filter(Boolean);
+
+  it('每月名單不列 FKF（明細、續約、補發扣回、人數、總額），並提示另有幾人', async () => {
+    await mountView('MonthView', { overview: mixed() });
+    expect([num('[data-people]'), num('[data-total]')]).toEqual([1, 7000]);
+    expect(text()).not.toContain('假加盟');
+    expect($('[data-renewed]')).toBeNull();
+    expect($('[data-franchise-hint]')?.textContent).toContain('另有加盟店藥師 1 人、5,000 元');
+    await click('[data-add-adjust]');
+    expect(options()).toEqual(['c1']);
+  });
+  it('加盟分頁只列 FKF，沒有確認、匯出、解除鎖定；可新增補發扣回；兩邊相加＝全月', async () => {
+    await mountView('MonthView', { overview: mixed(), franchise: true });
+    expect([num('[data-people]'), num('[data-total]')]).toEqual([2 - 1, 12000 - 7000]);
+    expect(text()).toContain('假加盟');
+    expect(text()).not.toContain('測試甲');
+    expect($('[data-confirm]')).toBeNull();
+    expect($('[data-export]')).toBeNull();
+    expect($('[data-franchise-note]')?.textContent).toContain('不列入匯出');
+    await click('[data-add-adjust]');
+    expect(options()).toEqual(['c2']);
+  });
+  it('已確認月份的加盟分頁也沒有匯出與解除鎖定', async () => {
+    await mountView('MonthView', { overview: mixed({ state: 'confirmed', canUnlock: true }), franchise: true });
+    expect($('[data-export]')).toBeNull();
+    expect($('[data-unlock]')).toBeNull();
+  });
+  it('加盟店藥師造成的不能確認原因：兩個分頁都看得到，每月名單註明在哪個分頁', async () => {
+    const mine = '假加盟（FKF001）本月實發為負數，請把扣回拆到其他月份';
+    const other = '測試甲（00123）：跨區';
+    const data = () => mixed({ canConfirm: false, blockers: [other, mine] });
+    const month = await mountView('MonthView', { overview: data() });
+    expect($('[data-blockers]')?.textContent).toContain(`${mine}（加盟店藥師，列在「加盟店藥師」分頁）`);
+    expect($('[data-blockers]')?.textContent).not.toContain('跨區（加盟店藥師');
+    month.unmount();
+    await mountView('MonthView', { overview: data(), franchise: true });
+    expect($('[data-blockers]')?.textContent).toContain(mine);
+    expect($('[data-blockers]')?.textContent).not.toContain('測試甲');
+  });
+  it('與加盟無關的不能確認原因不出現在加盟分頁', async () => {
+    await mountView('MonthView', { overview: mixed({ canConfirm: false, blockers: ['要依順序確認，請先確認 2026-11'] }), franchise: true });
+    expect($('[data-blockers]')).toBeNull();
+  });
+  it('確認對話框分列直營、加盟、合計；送出仍是全月數字', async () => {
+    await mountView('MonthView', { overview: mixed() });
+    await click('[data-confirm]');
+    const dialog = $('[data-confirm-text]')!.textContent!.replace(/\s+/g, ' ');
+    expect(dialog).toContain('直營 1 人，金額 7,000 元');
+    expect(dialog).toContain('加盟店藥師 1 人，金額 5,000 元');
+    expect(dialog).toContain('合計共 2 人，總額 12,000 元');
+    await click('[data-submit]');
+    expect(calls.at(-1)?.body).toEqual({ version: 5, expectedTotal: 12000, expectedPeople: 2 });
+  });
+  it('合約清單依分頁分開；加盟分頁沒有新增合約', async () => {
+    await mountView('ContractsView', { overview: mixed() });
+    expect(text()).toContain('00123');
+    expect(text()).not.toContain('FKF001');
+    document.body.innerHTML = '';
+    await mountView('ContractsView', { overview: mixed(), franchise: true });
+    expect(text()).toContain('FKF001');
+    expect(text()).not.toContain('00123');
+    expect($('[data-new-contract]')).toBeNull();
+  });
+  it('待處理與退款全部一起列，FKF 加「加盟店」標籤', async () => {
+    const who = [{ employee_code: '00123', employee_name: '測試甲' }, { employee_code: 'FKF001', employee_name: '假加盟' }];
+    const pending = who.map((w) => ({ ...w, type: 'mismatch', blocking: false, contract_id: 'c1', month: '2026-12', message: '' }));
+    const refunds = who.map((w, i) => ({ ...w, id: `r${i}`, contract_id: 'c1', term_no: 1, amount: 1, detail: [], status: 'pending' }));
+    for (const view of ['PendingView', 'RefundsView']) {
+      document.body.innerHTML = '';
+      await mountView(view, { overview: { ...overview({}), pending, refunds } });
+      expect(document.body.querySelectorAll('tbody tr')).toHaveLength(2);
+      expect(document.body.querySelectorAll('[data-franchise-tag]')).toHaveLength(1);
+    }
+  });
+});
+
 describe('破例欄位', () => {
   it('勾破例才出現經理欄位；沒填完不試算', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
