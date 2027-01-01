@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted, computed, watch } from "vue";
-import { api, type Store } from "../api";
+import { api, ApiError, type Store } from "../api";
 import { useWorkspace, type WorkTab } from "../stores";
 import Modal from "../components/Modal.vue";
 import MonthlyTools from "../components/MonthlyTools.vue";
@@ -384,15 +384,25 @@ async function openRun(run: any) {
     initRunsError.value = (e as Error).message;
   }
 }
+// 瀏覽器端沒收到回應（等太久或網路中斷）時，伺服器可能仍在執行，只有預覽能確定沒有寫入。
+function initNoResponseText(action: InitAction, timedOut: boolean, status = 0) {
+  const name = { init_all_preview: "預覽初始化", init_all_run: "執行初始化", recompute_all_preview: "預覽全門市依異動重算", recompute_all_run: "全門市依異動重算" }[action];
+  const reason = status ? `伺服器中斷，沒有回傳原因（HTTP ${status}）` : timedOut ? "等了 2 分鐘仍沒有收到伺服器回應" : "網路連線中斷，沒有收到伺服器回應";
+  const advice = action.endsWith("_preview")
+    ? "預覽不會寫入資料。請確認網路後再試一次"
+    : "無法確定資料是否已寫入。請稍候幾分鐘再重新整理頁面、查看歷史紀錄，確認後再決定要不要重做";
+  return `${name}失敗：${reason}。${advice}`;
+}
 async function runInitAll(action: InitAction) {
   initConfirm.value = "";
   initBusy.value = action;
   initError.value = "";
+  const signal = AbortSignal.timeout(120000);
   try {
     const r = await api("monthly", {
       method: "POST",
       body: JSON.stringify({ action, month: initMonth.value }),
-      signal: AbortSignal.timeout(120000),
+      signal,
     });
     initResult.value = r.result;
     initMasterSync.value = Number(r.master_position_sync) || 0;
@@ -401,7 +411,7 @@ async function runInitAll(action: InitAction) {
       if (!loading.value && props.tab.store) await load();
     }
   } catch (e) {
-    initError.value = (e as Error).message;
+    initError.value = e instanceof ApiError && (e.status === 0 || (e.status >= 500 && !(e.data as any)?.error)) ? initNoResponseText(action, signal.aborted, e.status) : (e as Error).message;
   } finally {
     initBusy.value = "";
   }

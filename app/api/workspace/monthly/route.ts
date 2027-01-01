@@ -12,6 +12,7 @@ import {
   monthValue,
   requireStore,
 } from "@/lib/workspace/modules";
+import { monthlyInitFailure, type MonthlyInitAction } from "@/lib/workspace/monthly-init-error";
 import { buildMonthlyMeta, fetchMonthlyRx } from "@/lib/workspace/monthly-meta";
 import {
   getMonthlyStaffStatus,
@@ -56,15 +57,17 @@ export const maxDuration = 120;
 // 全門市初始化（總部）：只有 monthly.status.init_all（管理員亦可）能用；資料庫函式只開給 service role，權限在這裡檢查。
 const INIT_ALL_ACTIONS = ["init_all_preview", "init_all_run", "recompute_all_preview", "recompute_all_run", "init_runs"];
 const canInitAll = (ctx: any) => !!(ctx.isAdmin || ctx.has("monthly.status.init_all"));
-function initAllError(message: string | undefined) {
-  const text = String(message || "");
-  if (text.includes("WORKSPACE_TOO_EARLY"))
-    return new WorkspaceError(409, "這個月份的名單要到次月 1 號（台北時間）之後才能建立");
-  if (text.includes("WORKSPACE_BUSY")) return new WorkspaceError(409, "這個月份已有人正在執行全門市初始化或重算，請稍後再試");
-  if (text.includes("WORKSPACE_INVALID")) return new WorkspaceError(400, "月份格式不正確");
-  if (text.includes("WORKSPACE_NOT_FOUND")) return new WorkspaceError(404, "找不到指定的門市");
-  console.error("[workspace/monthly] init rpc failed:", text);
-  return new WorkspaceError(503, "全門市初始化失敗，請稍後重試");
+const INIT_ACTION_NAMES: Record<string, MonthlyInitAction> = {
+  init_all_preview: "預覽初始化",
+  init_all_run: "執行初始化",
+  recompute_all_preview: "預覽全門市依異動重算",
+  recompute_all_run: "全門市依異動重算",
+};
+function initAllError(error: { code?: string | null; message?: string | null }, action: MonthlyInitAction) {
+  const failure = monthlyInitFailure(error, action);
+  if (!String(error.message || "").includes("WORKSPACE_"))
+    console.error("[workspace/monthly] init rpc failed:", action, error.code || "(no code)", error.message);
+  return new WorkspaceError(failure.status, failure.message);
 }
 // 補丁 168：初始化成功後把主檔職位對齊基準日 D（最後初始化月份月底；所有營業門市都建了名單才會前進）。
 // 冪等；SQL 的 workspace_roster_init_month 內已做過一次（summary.master_position_sync），這次是補充。失敗只記錄，不使初始化失敗（名冊已寫入、不回滾）。
@@ -351,7 +354,7 @@ export async function POST(request: Request) {
       const initMonth = monthValue(body.month);
       const rpc = body.action.startsWith("init_all") ? "workspace_roster_init_month" : "workspace_roster_recompute_month_all";
       const res = await ctx.admin.rpc(rpc, { p_actor: ctx.user.id, p_month: initMonth, p_dry_run: body.action.endsWith("_preview") });
-      if (res.error) throw initAllError(res.error.message);
+      if (res.error) throw initAllError(res.error, INIT_ACTION_NAMES[body.action]);
       // 補丁 168：全門市初始化成功後再同步一次主檔職位（冪等；SQL 內已做過一次，這次是補充）。重算與預覽不做。
       const masterSync = body.action === "init_all_run" ? await syncMasterPositions(ctx) : null;
       return respond({ success: true, result: res.data, ...(masterSync === null ? {} : { master_position_sync: masterSync }) });
@@ -367,7 +370,7 @@ export async function POST(request: Request) {
         p_store: body.store,
         p_dry_run: false,
       });
-      if (res.error) throw initAllError(res.error.message);
+      if (res.error) throw initAllError(res.error, "單店初始化");
       const masterSync = await syncMasterPositions(ctx);
       return respond({ success: true, result: res.data, ...(masterSync === null ? {} : { master_position_sync: masterSync }) });
     }

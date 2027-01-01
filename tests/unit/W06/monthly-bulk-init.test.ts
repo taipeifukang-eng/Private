@@ -118,10 +118,13 @@ describe('API（app/api/workspace/monthly/route.ts）', () => {
     expect(route).toContain('p_dry_run: body.action.endsWith("_preview")');
   });
   it('錯誤對照：太早 409、同時執行 409、月份格式 400、找不到門市 404', () => {
-    expect(route).toMatch(/WORKSPACE_TOO_EARLY[\s\S]{0,120}409/);
-    expect(route).toMatch(/WORKSPACE_BUSY[\s\S]{0,120}409/);
-    expect(route).toMatch(/WORKSPACE_INVALID[\s\S]{0,80}400/);
-    expect(route).toMatch(/WORKSPACE_NOT_FOUND[\s\S]{0,80}404/);
+    // 對照表在 lib/workspace/monthly-init-error.ts（行為測試見 monthly-init-error.test.ts）
+    const rules = read('lib/workspace/monthly-init-error.ts');
+    expect(route).toContain('monthlyInitFailure(error, action)');
+    expect(rules).toMatch(/WORKSPACE_TOO_EARLY[\s\S]{0,120}409/);
+    expect(rules).toMatch(/WORKSPACE_BUSY[\s\S]{0,120}409/);
+    expect(rules).toMatch(/WORKSPACE_INVALID[\s\S]{0,80}400/);
+    expect(rules).toMatch(/WORKSPACE_NOT_FOUND[\s\S]{0,80}404/);
     expect(route).toContain('export const maxDuration = 120;');
   });
   it('單店初始化只留給管理員且走新函式；店長 403 並提示由總部統一初始化', () => {

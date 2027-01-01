@@ -287,7 +287,7 @@ describe('168：API 與畫面文字', () => {
     expect(r).toContain('async function syncMasterPositions');
     expect(r).toContain('master_position_sync: masterSync');
     expect(r).toContain('body.action === "init_all_run" ? await syncMasterPositions(ctx) : null');
-    expect(r.indexOf('if (res.error) throw initAllError(res.error.message);\n      // 補丁 168')).toBeGreaterThan(0);
+    expect(r.indexOf('if (res.error) throw initAllError(res.error, INIT_ACTION_NAMES[body.action]);\n      // 補丁 168')).toBeGreaterThan(0);
   });
   it('Monthly.vue 顯示「主檔職位同步：N 人」（SQL 內那次加 API 補做那次）', () => {
     const v = app('vue-workspace/src/pages/Monthly.vue');

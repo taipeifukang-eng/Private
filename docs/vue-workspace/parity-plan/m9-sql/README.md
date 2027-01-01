@@ -909,3 +909,9 @@
 - verify 要在套用或重跑後立刻跑，`ok` 全部 true。重跑補丁不會修回被改掉的欄位預設值、外鍵、CHECK（日期範圍除外）或多出的 policy，只有 verify 抓得到。
 - 出問題先取消勾選三個權限（資料保留），**不要直接跑 rollback**。rollback 只要已有工作（含已刪除）或成員就中止，確認要刪時照檔頭說明打開 `work_planner.confirm_rollback`；會刪掉全部工作資料、三個權限碼與勾過的授權。
 - 檔案：`183_work_planner.sql`／`.precheck.readonly.sql`／`.verify.sql`／`.rollback.sql`；DEV 遷移 `supabase/workspace-dev/20261229110000_work_planner(.rollback).sql`。測試：`tests/unit/WP05-prod-patch/prod-patch.test.ts`（DEV 遷移若改動，本補丁要一起改，守衛與 verify 內的函式 md5 也要更新）。
+
+## 186：每月人員名單初始化／重算放寬時間上限（2027-01-01 寫好；DEV 已套用；**2027-01-01 經使用者同意已套用正式區**，verify 兩列各欄全 true）
+- 起因：網站呼叫資料庫單次最多 8 秒（`authenticator` 的 `statement_timeout`），全門市初始化實測約 10.1 秒被中斷，整筆取消、沒有寫入。
+- 只用 `ALTER FUNCTION` 把 `workspace_roster_init_month`、`workspace_roster_recompute_month_all` 設 `statement_timeout = '110s'`（小於路由 `maxDuration` 120），不改資料、函式內容、`search_path` 與權限。**之後若重建這兩支函式（重跑 133、144、168 等），要再跑一次 186**（重建函式會清掉設定）。
+- 順序：precheck → 補丁 → verify（兩列、各欄全 true）。還原用 `.rollback.sql`。
+- 檔案：`186_monthly_init_timeout.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`；DEV 遷移 `supabase/workspace-dev/20270101100000_monthly_init_timeout(.rollback).sql`；`node scripts/apply-workspace-monthly-init-timeout-dev.cjs`（加 `--rollback` 還原）。
