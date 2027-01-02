@@ -1,3 +1,4 @@
+import { markInitialized } from './init-mark';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -128,6 +129,7 @@ export async function storeIds(admin: APIRequestContext, month: string): Promise
 }
 
 export async function addMonthlyManual(admin: APIRequestContext, store: string, month: string, employee: Record<string, unknown>) {
+  await markInitialized(adminDb(), store, month);
   const res = await admin.post('/api/workspace/monthly/tools', {
     data: {
       op: 'manual',
@@ -141,6 +143,7 @@ export async function addMonthlyManual(admin: APIRequestContext, store: string, 
 }
 
 export async function ensureStats(admin: APIRequestContext, store: string, month: string) {
+  await markInitialized(adminDb(), store, month);
   const res = await admin.post('/api/workspace/monthly/tools', {
     data: { op: 'stats', store, month, version: null, updates: { total_staff_count: 3, admin_staff_count: 0, newbie_count: 0, business_days: 20, total_gross_profit: 0, total_customer_count: 0, prescription_addon_only_count: 0, regular_prescription_count: 0, chronic_prescription_count: 0 } },
   });

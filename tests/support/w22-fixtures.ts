@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { adminDb, adminUserId, runIdOrThrow } from './w05-fixtures';
 import { assertDevCli, queryRows, runSqlFile, runSqlText, sqlFile, SQL_DIR, ROOT } from './w21-fixtures';
+import { markInitialized, unmarkInitialized } from './init-mark';
 
 // W22（補丁 168：升職更新主檔的時點改為「最後初始化月份月底」，使用者決定 U2：所有營業門市都建了才算）測試共用工具。
 // 其他補丁（166 健檢、167 調店）的測試需要「已初始化月份」時，直接 import 這裡的 seedInitializedMonth。
@@ -133,11 +134,22 @@ export async function storesMissingMonth(month: string): Promise<{ id: string; s
   return expected.filter((s) => !has.has(s.id));
 }
 
+// 補丁 188：佔位名單寫入前要有初始化標記；只記下本程序新增的標記，清佔位名單時一併刪掉（不動原本就有的）。
+const seedMarks: { storeId: string; month: string }[] = [];
+async function markSeedMonth(storeId: string, month: string): Promise<void> {
+  const found = await adminDb().from('monthly_store_initializations').select('store_id').eq('store_id', storeId).eq('year_month', month);
+  if (found.error) throw new Error(`讀取初始化標記失敗：${found.error.message}`);
+  if (found.data?.length) return;
+  await markInitialized(adminDb(), storeId, month);
+  seedMarks.push({ storeId, month });
+}
+
 export async function insertSeedRow(storeId: string, month: string): Promise<string> {
   const [y, m] = month.split('-').map(Number);
   const dim = new Date(y, m, 0).getDate();
   const code = seedCode();
   assertTestCode(code);
+  await markSeedMonth(storeId, month);
   const { data, error } = await adminDb()
     .from('monthly_staff_status')
     .insert({
@@ -216,6 +228,7 @@ export async function seedInitializedMonth(opts: { month?: string; exceptStoreCo
       if (!ids.length) return;
       const { error } = await adminDb().from('monthly_staff_status').delete().in('id', ids);
       if (error) throw new Error(`清除佔位名單失敗：${error.message}`);
+      await unmarkSeedMonths();
     },
   };
   return handle;
@@ -230,6 +243,11 @@ export async function purgeSeedRows() {
     const { error } = await db.from('monthly_staff_status').delete().in('id', ids);
     if (error) throw new Error(`清除佔位名單失敗：${error.message}`);
   }
+  await unmarkSeedMonths();
+}
+
+async function unmarkSeedMonths(): Promise<void> {
+  for (const m of seedMarks.splice(0)) await unmarkInitialized(adminDb(), m.storeId, m.month);
 }
 
 // ---------- 員工主檔／異動／升職 ----------

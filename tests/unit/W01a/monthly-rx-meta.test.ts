@@ -112,7 +112,7 @@ describe('路由與畫面接線', () => {
   const roster = read('app/api/workspace/monthly/route.ts');
   const tools = read('app/api/workspace/monthly/tools/route.ts');
   it('名冊 GET：rx 讀取放在既有 Promise.all，不在 buildMonthlyMeta 內序列執行', () => {
-    expect(roster).toMatch(/const \[page, summaries, assigned, rx\] = await Promise\.all\(\[/);
+    expect(roster).toMatch(/const \[page, summaries, assigned, rx, initFlags\] = await Promise\.all\(\[/);
     expect(roster).toMatch(/fetchMonthlyRx\(ctx, \{/);
     expect(read('lib/workspace/monthly-meta.ts')).not.toMatch(/buildMonthlyMeta[^]*await fetchMonthlyRx/);
   });

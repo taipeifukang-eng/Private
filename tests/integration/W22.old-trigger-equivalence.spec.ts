@@ -37,7 +37,9 @@ function movement(code: string, m: Mv): string {
  VALUES('${code}','W22 等價',${m.store === 2 ? ZT2 : ZT1},'${m.type}','${m.date}',${lit(m.old)},${lit(m.new)},${m.pharm === undefined ? 'NULL' : m.pharm},(SELECT id FROM profiles LIMIT 1));`;
 }
 function roster(code: string, month: string, position: string): string {
-  return `INSERT INTO monthly_staff_status(year_month,store_id,employee_code,employee_name,position,employment_type,is_pharmacist,monthly_status,work_days,total_days_in_month,status)
+  // 補丁 188：先寫初始化標記（同一交易，結束即回滾）。
+  return `INSERT INTO monthly_store_initializations(store_id,year_month) VALUES(${ZT1},'${month}') ON CONFLICT DO NOTHING;
+INSERT INTO monthly_staff_status(year_month,store_id,employee_code,employee_name,position,employment_type,is_pharmacist,monthly_status,work_days,total_days_in_month,status)
  VALUES('${month}',${ZT1},'${code}','W22 等價','${position}','full_time',false,'full_month',31,31,'draft');`;
 }
 const snapshot = (code: string) => `SELECT jsonb_build_object(

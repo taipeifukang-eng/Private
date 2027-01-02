@@ -2,6 +2,7 @@ import {movementErrors as messages} from '@/lib/workspace/movement-errors';
 import {checkOrigin,context,failed,requireCapability,respond,uuid,WorkspaceError} from '@/lib/workspace/server';
 import {validateMovementFields} from '@/lib/workspace/movement-fields';
 import {dualBlockedBatch} from '@/lib/workspace/dual-store-server';
+import {movementInitNotice} from '@/lib/monthly-staff/init-gate';
 export const dynamic='force-dynamic';
 export async function POST(request:Request){try{
  checkOrigin(request);const ctx=await context();requireCapability(ctx,['employee.promotion.batch']);
@@ -21,5 +22,7 @@ export async function POST(request:Request){try{
   if(key)throw new WorkspaceError(409,`${row?`第 ${row} 列：`:''}${messages[key]}整批未儲存，草稿已保留。`);
   throw new WorkspaceError(503,'尚無法確認儲存結果，請保留目前內容並重試；同批重試不會重複登記。');
  }
- return respond(r.data);
+ // 補丁 188：未初始化月份不寫名單，提示會在初始化時帶入（調店要確認後才生效，於確認時提示）。
+ const initNotice=await movementInitNotice(ctx.admin,fields.rows.filter(x=>x.movement_type!=='store_transfer').map(x=>({storeIds:[x.store_id],date:x.effective_date})));
+ return respond(initNotice?{...r.data,initNotice}:r.data);
 }catch(e){return failed(e);}}

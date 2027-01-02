@@ -1,3 +1,5 @@
+import { markInitialized } from './init-mark';
+import { adminDb } from './w06-fixtures';
 import { randomUUID } from 'node:crypto';
 import type { APIRequestContext } from '@playwright/test';
 import { readRowsAsServiceRole } from './parity';
@@ -49,6 +51,7 @@ export interface ManualStaff {
 }
 
 export async function addManual(admin: APIRequestContext, store: string, month: string, s: ManualStaff) {
+  await markInitialized(adminDb(), store, month);
   const res = await admin.post('/api/workspace/monthly/tools', {
     data: {
       op: 'manual',
@@ -73,6 +76,7 @@ export async function addManual(admin: APIRequestContext, store: string, month: 
 
 /** 門市統計（會建立 monthly_store_summary 列，總覽與統計卡片需要）。 */
 export async function ensureSummary(admin: APIRequestContext, store: string, month: string) {
+  await markInitialized(adminDb(), store, month);
   const res = await admin.post('/api/workspace/monthly/tools', {
     data: {
       op: 'stats',

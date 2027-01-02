@@ -121,7 +121,7 @@ onBeforeUnmount(()=>{props.tab.dirty=false;});
     <p v-if="latest" class="hint">登記錯誤時可作廢最新一筆；作廢後會重算草稿月份，已送審或已確認的月份不會被改動，只會列入「需重新確認」。</p>
    </div>
    <p v-if="voidReceipt" class="notice" role="status" data-testid="dual-void-receipt">已作廢「{{voidReceipt.action==='assign'?'擔任雙店長':'取消雙店長'}}」（生效 {{dateTail(voidReceipt.effective_date)}}），受影響月份已重算。</p>
-   <div v-if="receipt" class="notice receipt" role="status" data-testid="dual-receipt"><strong>已登記完成</strong><p v-for="(l,i) in receipt.summary" :key="i">{{l}}（生效 {{receipt.date}}）</p><p>提交編號：{{receipt.requestId}}</p><button data-testid="dual-another" @click="another">繼續登記</button></div>
+   <div v-if="receipt" class="notice receipt" role="status" data-testid="dual-receipt"><strong>已登記完成</strong><p v-for="(l,i) in receipt.summary" :key="i">{{l}}（生效 {{receipt.date}}）</p><p v-if="receipt.initNotice" data-testid="dual-init-notice">{{receipt.initNotice}}</p><p>提交編號：{{receipt.requestId}}</p><button data-testid="dual-another" @click="another">繼續登記</button></div>
    <fieldset v-if="status&&!receipt" :disabled="tab.busy||statusLoading">
     <nav v-if="modes.length>1" class="modes" aria-label="雙店長動作"><button v-for="m in modes" :key="m.key" :aria-pressed="mode===m.key" :data-testid="'dual-mode-'+m.key" @click="mode=m.key">{{m.label}}</button></nav>
     <h3 v-else>{{modes[0].label}}</h3>

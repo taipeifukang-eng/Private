@@ -2,6 +2,7 @@ import {checkOrigin,context,failed,respond,uuid,WorkspaceError,requireCapability
 import {MOVEMENT_DELETE_CODES,MOVEMENT_EDIT_CODES} from '@/lib/workspace/employee-movements';
 import {isDualType,dualErrors} from '@/lib/workspace/dual-store';
 import {getMovementDateError} from '@/lib/employee-movement-date';
+import {movementInitNotice} from '@/lib/monthly-staff/init-gate';
 export const dynamic='force-dynamic';
 type C={params:{id:string}};
 // M2 規格 C：修改（C.1 範圍照舊版）與刪除（只能刪該員工最新一筆，刪除後恢復主檔與名冊）。權限在伺服器端檢查（C.2）。
@@ -16,7 +17,7 @@ const dualGuard=(type:string)=>{if(isDualType(type))throw new WorkspaceError(409
 async function visible(ctx:Awaited<ReturnType<typeof context>>,id:string){
  if(!uuid(id))throw new WorkspaceError(404,'找不到該異動記錄');
  // C.2 legacy_perms：與舊版相同，先檢查權限（呼叫端已做），再用管理端讀取，不受門市範圍（RLS）影響。
- const r=await ctx.admin.from('employee_movement_history').select('id,employee_code,employee_name,movement_type,movement_date').eq('id',id).maybeSingle();
+ const r=await ctx.admin.from('employee_movement_history').select('id,employee_code,employee_name,store_id,movement_type,movement_date').eq('id',id).maybeSingle();
  if(r.error)throw new WorkspaceError(503,'異動紀錄讀取失敗，請重試');
  if(!r.data)throw new WorkspaceError(404,'找不到該異動記錄');
  return r.data;
@@ -40,7 +41,10 @@ export async function PATCH(request:Request,{params}:C){try{
   if(key)throw new WorkspaceError(key==='WORKSPACE_NOT_FOUND'?404:key==='WORKSPACE_DUPLICATE'||key==='WORKSPACE_DUAL_MOVEMENT'?409:400,messages[key]);
   throw new WorkspaceError(503,'尚無法確認修改結果，請重新整理後再確認。');
  }
- return respond({success:true,...r.data,message:movement.movement_type==='promotion'?'已更新升職異動，並同步重算生效月份後的月度職位':'已更新人員異動記錄，並同步受影響月份的每月人員狀態'});
+ // 補丁 188：改了生效日期時，未初始化月份不寫名單，提示會在初始化時帶入。
+ const initNotice=fields.movement_date!==undefined&&fields.movement_date!==movement.movement_date?await movementInitNotice(ctx.admin,[{storeIds:[movement.store_id],date:String(fields.movement_date)}]):null;
+ const message=movement.movement_type==='promotion'?'已更新升職異動，並同步重算生效月份後的月度職位':'已更新人員異動記錄，並同步受影響月份的每月人員狀態';
+ return respond({success:true,...r.data,message:initNotice?`${message}。${initNotice}`:message});
 }catch(e){return failed(e);}}
 export async function DELETE(request:Request,{params}:C){try{
  checkOrigin(request);const ctx=await context();requireCapability(ctx,[...MOVEMENT_DELETE_CODES]);

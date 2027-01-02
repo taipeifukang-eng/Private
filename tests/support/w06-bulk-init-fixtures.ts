@@ -1,3 +1,4 @@
+import { markInitialized } from './init-mark';
 import { adminDb, adminUserId, historyOf, insertHistory, masterOf, purgeW06, registerW06, seedMaster, w06Code } from './w06-fixtures';
 
 // 全門市一鍵初始化（monthly-bulk-init-spec.md 第 6 節）測試共用工具。
@@ -63,11 +64,13 @@ export async function seedRows(storeId: string, month: string, rows: ({ code: st
       work_days: type === 'full_time' ? dim : null, total_days_in_month: dim, work_hours: 0, status: 'draft', ...o,
     };
   });
+  await markInitialized(adminDb(), storeId, month);
   const { error } = await adminDb().from('monthly_staff_status').insert(payload);
   if (error) throw new Error(`建立名冊列失敗：${error.message}`);
 }
 
 export async function seedSummary(storeId: string, month: string, status: 'pending' | 'submitted' | 'confirmed', total = 0, confirmedCount = 0) {
+  await markInitialized(adminDb(), storeId, month);
   const { error } = await adminDb().from('monthly_store_summary').insert({ year_month: month, store_id: storeId, total_employees: total, confirmed_count: confirmedCount, store_status: status });
   if (error) throw new Error(`建立門市月摘要失敗：${error.message}`);
 }

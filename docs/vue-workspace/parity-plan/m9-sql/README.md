@@ -915,3 +915,33 @@
 - 只用 `ALTER FUNCTION` 把 `workspace_roster_init_month`、`workspace_roster_recompute_month_all` 設 `statement_timeout = '110s'`（小於路由 `maxDuration` 120），不改資料、函式內容、`search_path` 與權限。**之後若重建這兩支函式（重跑 133、144、168 等），要再跑一次 186**（重建函式會清掉設定）。
 - 順序：precheck → 補丁 → verify（兩列、各欄全 true）。還原用 `.rollback.sql`。
 - 檔案：`186_monthly_init_timeout.sql`／`.precheck.readonly.sql`／`.rollback.sql`／`.verify.sql`；DEV 遷移 `supabase/workspace-dev/20270101100000_monthly_init_timeout(.rollback).sql`；`node scripts/apply-workspace-monthly-init-timeout-dev.cjs`（加 `--rollback` 還原）。
+
+## 187：清除 2026-12 提早建立的月名單（2027-01-01 寫好；**2027-01-01 經使用者同意已套用正式區**，verify 8 項全 true；之後總部已執行 12 月初始化，rollback 與重跑都會中止，屬正常）
+- 規格：`docs/vue-workspace/parity-plan/roster-init-gate-spec.md` 決定 6。刪 `monthly_staff_status` 2026-12 指定的 17 列，0019、0064 的月摘要退回未送審（統計數字與支援時數不動）；相依的員購配對、覆核、調整記錄、交通費暫存照檔頭說明處理，備份在 `_m9_backup_187_*`。一次性資料修正，DEV 不需套用。
+- 任一前置條件不符就整批中止。建議與 188 同一時段套用：未套防護前，異動登錄仍可能再建列。
+- 2026-12 已於 2027-01-01 11:56、12:02 由總部初始化（第一次 0063C 因 `out of shared memory` 失敗，第二次補上；共 60 店 371 列）。
+- 順序：precheck（`ok` 全部 true）→ 主檔 → verify。還原用 `.rollback.sql`（之後已初始化或已重新送審就會中止）。套用要使用者逐次同意。
+- 檔案：`187_dec_2026_early_roster_cleanup.sql`／`.precheck.readonly.sql`／`.verify.sql`／`.rollback.sql`。
+
+## 188：初始化前不寫入每月名單（2027-01-01 寫好；DEV 已套用；**2027-01-02 經使用者同意已套用正式區**，verify 15 項全 true；precheck 只剩 0015B 2027-01 的 6 筆手動名單為 false，使用者決定保留並照樣套用）
+- 新表 `monthly_store_initializations`（RLS 開、只給 `service_role`）、函式 `workspace_month_initialized`、兩張表（`monthly_staff_status`、`monthly_store_summary`）的 BEFORE INSERT 防護觸發器；改寫 `workspace_roster_init_month`、`workspace_roster_recompute`、`workspace_add_monthly_employee`、`workspace_save_monthly_summary`、分批預覽函式。2026-11（含）以前一律視為已初始化。不刪改名單資料。
+- 併入暫存表修正：`workspace_roster_init_month`（`wi_cand`）與 `workspace_roster_recompute`（`wr_seg`、`wr_mark`、`wr_tin`、`wr_off`）改成 `CREATE TEMP TABLE IF NOT EXISTS` 後 `TRUNCATE` 重用，結果不變。原本每店、每人 DROP＋CREATE，鎖累積到交易結束（2027-01-01 正式區 12 月初始化第 59 家起 `out of shared memory`）；全門市依異動重算與分批預覽同樣受惠。
+- DEV 量測（交易全部回滾，61 間模擬門市、468 列上月名單）：舊版初始化後持有 7868 個鎖，接著逐人重算到第 145 次 `out of shared memory`；新版初始化後 147 個、重算 600 次後 154 個。12 間門市的新舊版比對，名單、調整紀錄、需重新確認、月摘要與預覽結果相同（隨機編號與時間除外）。
+- 依 `monthly_init_runs` 已成功的初始化紀錄回填標記（含單店初始化；預覽與失敗的門市不算）。
+- 保留補丁 186 的 `statement_timeout = '110s'`（verify 有檢查）。**之後若重建上述函式（重跑 133、144、165、168 等），防護會消失、逾時設定會被清掉**；且 `workspace_roster_init_month` 的本文 md5 已改變，引用舊 md5 的前置檢查（如 165）會中止。
+- precheck 的「沒有成功初始化紀錄卻已有名單」若為 false，先查清楚那些門市月份再決定，不要直接套用。
+- 順序：precheck → 主檔 → verify → **才能部署程式**（程式會讀新表，沒有表時讀取失敗，相關寫入一律擋下）。套用要使用者逐次同意。
+- 還原：`.rollback.sql` 會刪掉標記表與觸發器、函式還原；重新套用時再從 `monthly_init_runs` 回填。還原前要先退回程式。
+- 檔案：`188_roster_init_gate.sql`／`.precheck.readonly.sql`／`.verify.sql`／`.rollback.sql`；DEV 遷移 `supabase/workspace-dev/20270101110000_roster_init_gate(.rollback).sql`；`node scripts/apply-workspace-roster-init-gate-dev.cjs`（加 `--rollback` 還原）。
+
+## 189：門市統計匯入紀錄（2027-01-01 寫好；DEV 已套用；**2027-01-02 經使用者同意已套用正式區**，verify 5 項全 true）
+- 規格：`docs/vue-workspace/parity-plan/store-stats-import-guard-spec.md`。只新增 `store_stats_import_logs` 表與一個索引（RLS 開、無 policy、`anon`／`authenticated` 無權限、只給 `service_role`），不改任何既有物件與資料。
+- 順序：precheck（`ok` 全部 true）→ 主檔 → verify（全部 true）→ **才能部署程式**。**必須先套用再部署**：程式寫入統計前要先建一筆紀錄，建不起來就整批不匯入。套用要使用者逐次同意。
+- 還原：`.rollback.sql` 會刪掉紀錄表（紀錄一併刪除），不影響門市統計資料；要先退回程式。
+- 檔案：`189_store_stats_import_logs.sql`／`.precheck.readonly.sql`／`.verify.sql`／`.rollback.sql`；DEV 遷移 `supabase/workspace-dev/20270101120000_store_stats_import_logs(.rollback).sql`；`node scripts/apply-workspace-store-stats-import-logs-dev.cjs`（加 `--rollback` 還原）。
+
+## 190：刪除 0062B 2027-01 提早手動新增的 1 列（FK1164；**2027-01-02 經使用者同意已套用正式區**，在 188 之前執行）
+
+- 備份表 `_m9_backup_190_mss`（1 列）。沒有其他資料參照這一列。
+- 0015B 2027-01 同樣有 6 列手動名單，使用者決定保留：初始化前不會依異動重算，2 月 1 號初始化時只補缺少的人。
+

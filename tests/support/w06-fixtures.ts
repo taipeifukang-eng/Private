@@ -1,3 +1,4 @@
+import { markInitialized } from './init-mark';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -74,6 +75,7 @@ export type SeedRow = { code: string; name: string; position?: string; status?: 
 export async function seedRoster(storeId: string, month: string, rows: SeedRow[]) {
   const [y, m] = month.split('-').map(Number);
   const dim = new Date(y, m, 0).getDate();
+  await markInitialized(adminDb(), storeId, month);
   const { error } = await adminDb().from('monthly_staff_status').insert(
     rows.map((r) => ({
       year_month: month,
@@ -171,6 +173,7 @@ export async function submitMovements(admin: APIRequestContext, rows: MovementIn
  */
 export async function initializeMonth(_admin: APIRequestContext, store: string, month: string) {
   const db = adminDb();
+  await markInitialized(db, store, month);
   const exist = await db.from('monthly_staff_status').select('id').eq('store_id', store).eq('year_month', month).limit(1);
   if (exist.error) return { status: 500, body: { error: exist.error.message } };
   if (!exist.data?.length) {

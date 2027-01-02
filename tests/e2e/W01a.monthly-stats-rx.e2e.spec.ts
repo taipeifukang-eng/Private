@@ -3,6 +3,8 @@ import { apiAs, loginAs } from '../support/auth';
 import { runIdOrThrow, testStoreIds } from '../support/w01a-fixtures';
 import { RxFixture, RX_LEAK_COUNT, RX_LEAK_TEXT, rxLeaks } from '../support/rx-link-fixtures';
 import { openNativePerformance, panel } from '../support/w03-ui';
+import { markInitialized } from '../support/init-mark';
+import { adminDb } from '../support/m5-fixtures';
 
 // 每月人員狀態接業績管理處方箋（新版）e2e：桌機 1440 與手機 390 各跑一次，月份分開（2099-09／2099-10），資料只用 ZT 測試門市。
 //  統計卡第三列三格唯讀、讀取中／讀取失敗、舊匯入標籤、編輯統計已無兩欄與提示；
@@ -75,6 +77,7 @@ test('統計卡三格：唯讀、千分位、舊匯入標籤、讀取中與讀�
     const ids = await testStoreIds(admin, month);
     await fx.report(admin, ids.ZT01, month, { regular: 1200, regularPoint: 1500000.25, chronic: 0, chronicPoint: 642411.5 });
     await fx.legacy(ids.ZT02, month, 5, 0); // ZT02：沒有處方箋、舊匯入一般箋 5、慢箋 0
+    await markInitialized(adminDb(), ids.ZT01, month); // 補丁 188：未初始化時「編輯統計」是停用的
     const ctx = await loginAs(browser, 'admin');
     try {
       const page = await ctx.newPage();

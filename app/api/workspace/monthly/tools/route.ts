@@ -1,7 +1,8 @@
 import { NextRequest } from 'next/server';
 import { checked, checkOrigin, failed, respond, uuid, WorkspaceError } from '@/lib/workspace/server';
 import { moduleContext, requireStore, monthValue } from '@/lib/workspace/modules';
-import { buildMonthlyMeta, fetchMonthlyRx } from '@/lib/workspace/monthly-meta';
+import { buildMonthlyMeta, fetchMonthlyRx, monthInitFlags } from '@/lib/workspace/monthly-meta';
+import { isMonthInitialized, NOT_INITIALIZED_MESSAGE } from '@/lib/monthly-staff/init-gate';
 import { monthlyTools, toolFor, permit, editableMonth, validateAllowance, validateTransportPending, normalizePendingExpected, allowanceRoster } from '@/lib/workspace/monthly-tools';
 import { getStoreMonthlySummary, exportMonthlyStatusForBonus } from '@/app/store/actions';
 import { POST as pdfData } from '@/app/api/export-single-item-bonus-pdf/route';
@@ -13,7 +14,7 @@ import { MONTHLY_THRESHOLDS, QUARTERLY_THRESHOLDS } from '@/lib/performance/bonu
 import { GET as performanceData } from '@/app/api/performance-data/route';
 import { activityDetailResponse, activityListResponse } from '@/lib/workspace/activity-view';
 import { POST as importPerformance } from '@/app/api/import-performance/route';
-import { POST as importStats } from '@/app/api/import-store-stats/route';
+import { GET as importStatsLogs, POST as importStats } from '@/app/api/import-store-stats/route';
 import { canDoMonthlyAction, monthlyActionBlockedMessage, summaryStatusToMonthly } from '@/lib/workspace/monthly-status-rules';
 import { checkEventDate, checkReasonStatus, expectedStatusForReason, reasonRequiresEventDate } from '@/lib/monthly-staff/reason-status';
 import { MONTHLY_STATUS_OPTIONS, POSITION_OPTIONS, SPECIAL_ROLE_OPTIONS, NEWBIE_LEVEL_OPTIONS, ADMIN_LEVEL_OPTIONS } from '@/types/workflow';
@@ -25,15 +26,22 @@ export async function GET(request: Request) {
     const ctx = await moduleContext('monthly', { profile: false, prefetchStores: true });
     const p = new URL(request.url).searchParams;
     const month = monthValue(p.get('month')), store = p.get('store') || '', op = p.get('op') || 'meta';
+    // 匯入紀錄是跨門市的整月資料，權限與匯入門市統計相同。
+    if (op === 'importLogs') {
+      permit(ctx, 'monthly.import.store_stats'); permit(ctx, 'monthly.status.view_all');
+      const url = new URL(request.url); url.searchParams.set('yearMonth', month);
+      return importStatsLogs(new NextRequest(url));
+    }
     const storeRow = await requireStore(ctx, 'monthly', store);
     if (op === 'meta') {
       // 統計與處方箋連動並行讀取；處方箋讀取失敗只標 meta.rx.failed。
-      const [summary, rx] = await Promise.all([
+      const [summary, rx, initFlags] = await Promise.all([
         getStoreMonthlySummary(month, store, { user: ctx.user, supabase: ctx.auth }),
         fetchMonthlyRx(ctx, { storeId: store, storeCode: storeRow.store_code, month }),
+        monthInitFlags(ctx, store, month),
       ]);
       if (!summary.success) throw new WorkspaceError(503, '門市統計讀取失敗');
-      return respond(await buildMonthlyMeta(ctx, summary.data, rx));
+      return respond(await buildMonthlyMeta(ctx, summary.data, rx, initFlags));
     }
     if (op === 'employees') {
       if (!ctx.has('monthly.status.add_employee', 'monthly.status.edit', ...Object.values(monthlyTools).map(t=>t.permission))) throw new WorkspaceError(403, '沒有選擇人員權限');
@@ -112,6 +120,10 @@ async function guardManualAdd(ctx: any, store: string, month: string) {
   const blocked = states.find((st) => !canDoMonthlyAction(st, 'add'));
   if (blocked !== undefined) throw new WorkspaceError(409, monthlyActionBlockedMessage(blocked, 'add'));
 }
+// 補丁 188：名單未初始化不可手動新增、填門市月摘要（統計、支援時數）；獎金津貼與交通費暫存照常。欄位檢查之後、寫入之前呼叫。
+async function requireInitialized(ctx: any, store: string, month: string) {
+  if (!(await isMonthInitialized(ctx.admin, store, month))) throw new WorkspaceError(409, NOT_INITIALIZED_MESSAGE);
+}
 export async function POST(request: Request) {
   try {
     checkOrigin(request);
@@ -179,6 +191,7 @@ export async function POST(request: Request) {
         if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > (key === 'business_days' ? new Date(Number(month.slice(0,4)), Number(month.slice(5)),0).getDate() : 100000000)) throw new WorkspaceError(400,'統計數字不正確');
         updates[key] = n;
       }
+      await requireInitialized(ctx, store, month);
       const result = await ctx.admin.rpc('workspace_save_monthly_summary', {p_store:store,p_month:month,p_updates:updates,p_version:b.version || null});
       if (result.error) throw new WorkspaceError(409,'統計已變更或月份已送審。草稿保留，請重新載入核對。');
       return respond({success:true});
@@ -204,6 +217,7 @@ export async function POST(request: Request) {
         if (typeof d.partial_month_notes === 'string' && d.partial_month_notes.length > 1000) throw new WorkspaceError(400,'說明最多 1000 字');
       }
       const reasonFields = reason ? { partial_month_reason: reason, partial_month_event_date: reasonRequiresEventDate(reason) ? d.partial_month_event_date : '', partial_month_notes: typeof d.partial_month_notes === 'string' ? d.partial_month_notes.trim() : '' } : {};
+      await requireInitialized(ctx, store, month);
       const result = await ctx.admin.rpc('workspace_add_monthly_employee',{p_store:store,p_month:month,p_id:b.requestId,p_employee:{employee_name:d.employee_name.trim(),employee_code:employeeId.code,position:d.position,employment_type:employmentType,monthly_status:d.monthly_status,is_pharmacist:!!d.is_pharmacist,work_days:d.work_days,work_hours:d.work_hours,newbie_level:d.newbie_level || undefined,notes:String(d.notes||'').slice(0,2000),...reasonFields}});
       if (result.error) throw new WorkspaceError(/invalid reason|event date|invalid event date/.test(result.error.message)?400:409,result.error.message.includes('duplicated')?'此員工已在本月名冊，請編輯原有人員資料':/invalid reason|event date|invalid event date/.test(result.error.message)?'非整月原因或異動日期不正確':'新增未完成，請重新查詢月份狀態後再試');
       return respond({success:true,data:result.data});

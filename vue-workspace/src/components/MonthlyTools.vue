@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, onBeforeUnmount } from 'vue';
-import { api } from '../api';
+import { api, ApiError } from '../api';
+import { SAME_AS_PREVIOUS_CODE, checkImportMonth, monthLabel } from '../../../lib/monthly-stats/import-guard';
 import { useWorkspace, type WorkTab } from '../stores';
 import Modal from './Modal.vue';
 import MonthlyQuarter from './MonthlyQuarter.vue';
@@ -25,6 +26,19 @@ const rxFailed = computed(()=>!!rx.value?.failed);
 const rxText = (key:string)=>rx.value?.[key]?.text ?? '暫無資料';
 const rxLegacy = (key:string)=>!!rx.value?.[key]?.legacy;
 const file1 = ref<File>(), file2 = ref<File>(), importResult = ref<any>(null);
+// 門市統計匯入防呆：選檔後先核對檔名月份；與上月大量相同時需確認；視窗下方列最近 5 次匯入紀錄。
+const importCheck = computed(()=>mode.value==='importStats'&&file1.value?checkImportMonth(file1.value.name,context.month,new Date()):null);
+const sameConfirm = ref<any>(null), importLogs = ref<any[]>([]), logsLoading = ref(false), logsError = ref('');
+const LOG_STATUS:Record<string,string> = {in_progress:'進行中或未完成',completed:'已匯入',failed:'失敗'};
+const logTime = (v:string)=>new Date(v).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+let logSequence = 0;
+async function loadImportLogs() {
+ const sequence=++logSequence; logsLoading.value=true; logsError.value='';
+ try { const r=await read('importLogs'); if(sequence===logSequence) importLogs.value=r.logs || []; }
+ catch(e){ if(sequence===logSequence) logsError.value=(e as Error).message; }
+ finally { if(sequence===logSequence) logsLoading.value=false; }
+}
+function pickImportFile(event:Event) { file1.value=(event.target as HTMLInputElement).files?.[0]; sameConfirm.value=null; importResult.value=null; dialogError.value=''; }
 let requestId = '', baseline = '', context = {store:'',month:''}, searchSequence = 0, openSequence = 0;
 const titles:Record<string,string> = { support:'上個月單品獎金',transport:'交通費用',talent:'育才獎金',spring:'春節出勤獎金',meal:'誤餐費登記',preview:'本月獎金／津貼填寫預覽',stats:'門市每月統計資料',supportHours:'本月門市支援時數',manual:'手動新增員工',activity:'活動檢視',bonuses:'每月人員各式獎金明細',performance:'該月業績狀況',importPerformance:'匯入業績資料',importStats:'匯入門市統計' };
 const fields:Record<string,[string,string,string][]> = {
@@ -37,6 +51,9 @@ const supportFields:[string,string][] = [['support_to_other_stores_hours','支�
 const bonusFields:[string,string][] = [['employee_code','員編'],['employee_name','姓名'],['group_bonus','團體獎金'],['single_item_bonus','單品獎金'],['hr_subsidy_bonus','人資補貼'],['brand_bonus','品牌獎金'],['talent_bonus','育才獎金'],['transport_fee','交通費'],['meal_allowance','誤餐費'],['spring_festival_bonus','春節出勤獎金'],['inventory_bonus','盤點獎金'],['rx_incentive_bonus','處方獎金'],['inventory_diff_penalty','盤差承擔'],['quarterly_makeup_bonus','季回補'],['pharmacist_guarantee','藥師保證金'],['owner_rx_makeup','負責人處方回補'],['sales_competition_bonus','銷售競賽'],['owner_signing_bonus','負責人簽約金'],['long_term_care_bonus','長照獎金'],['manager_supervisor_quarterly_bonus','經理／督導季獎金'],['opening_abnormal_responsibility_amount','開店異常責任金額'],['bonus_difference_adjustment','獎金差額調整'],['other_bonus','其他獎金'],['source_store_name','來源門市'],['total','合計']];
 const performanceFields:[string,string][] = [['business_days','營業天數'],['monthly_gross_profit_target','毛利目標'],['monthly_gross_profit_actual','實際毛利'],['activity_day_gross_profit','活動當日毛利'],['monthly_revenue_target','營收目標'],['monthly_revenue_actual','實際營收'],['monthly_customer_count_target','來客目標'],['monthly_customer_count_actual','實際來客'],['last_month_rx_target','慢箋目標'],['last_month_rx_actual','慢箋實際']];
 const caps = computed(()=>meta.value.capabilities || {});
+// 補丁 188：未初始化時停用手動新增、月摘要與匯入（匯入是整個月跨門市，整月都沒初始化才停用）。
+const uninitialized = computed(()=>meta.value.initialized===false), monthUninitialized = computed(()=>meta.value.monthInitialized===false);
+const uninitializedTitle = (off:boolean)=>off?'本月名單尚未初始化，請等總部於次月 1 號建立':undefined;
 // 2026-12-01 照舊版：已送審到確認前仍可補登與編輯統計、支援時數；只有已確認才鎖。
 const locked = computed(()=>props.monthState==='confirmed');
 const submittedHint = computed(()=>props.monthState==='submitted');
@@ -73,7 +90,8 @@ async function read(op:string, extra:Record<string,string>={}) { return api(`mon
 async function open(kind:string) {
  const sequence=++openSequence; requestId=crypto.randomUUID();
  context={store:props.tab.store,month:props.tab.month};
- mode.value=kind; activityDetail.value=null; activityYear.value=context.month.slice(0,4); ready.value=false; dialogError.value=''; dialogLoading.value=true; query.value=''; candidates.value=[]; selectedIndex.value=-1; importResult.value=null; file1.value=undefined; file2.value=undefined;
+ mode.value=kind; activityDetail.value=null; activityYear.value=context.month.slice(0,4); ready.value=false; dialogError.value=''; dialogLoading.value=true; query.value=''; candidates.value=[]; selectedIndex.value=-1; importResult.value=null; file1.value=undefined; file2.value=undefined; sameConfirm.value=null; importLogs.value=[]; logsError.value='';
+  if(kind==='importStats') void loadImportLogs();
  entries.value=[]; form.value={}; readRows.value=[];
  try {
   if(kind==='preview') {
@@ -204,17 +222,20 @@ async function save() {
 }
 props.tab.save=save;
 onBeforeUnmount(()=>{delete props.tab.save;});
-async function importFile() {
- props.tab.busy=true;dialogError.value='';importResult.value=null;
+async function importFile(confirmSame=false) {
+ props.tab.busy=true;dialogError.value='';importResult.value=null;sameConfirm.value=null;
  try {
   if(!file1.value)throw Error('請先選擇 Excel 檔案');
   const data=new FormData();const performance=mode.value==='importPerformance';
+  // 選檔後檔案又被存檔時，瀏覽器會拒絕上傳且只回「連線中斷」，先讀一次給明確提示。
+  if(!performance)await file1.value.arrayBuffer().catch(()=>{throw Error('檔案在選取後有變動或無法讀取，請重新選擇檔案');});
   data.set('kind',performance?'performance':'stats');data.set('month',context.month);data.set(performance?'file1':'file',file1.value);
   if(performance&&file2.value)data.set('file2',file2.value);
+  if(!performance&&confirmSame)data.set('confirmSame','1');
   importResult.value=await api('monthly/tools',{method:'POST',body:data,signal:AbortSignal.timeout(150000)});
   emit('refresh');
- }catch(e){dialogError.value=(e as Error).message;}
- finally {props.tab.busy=false;}
+ }catch(e){ if(e instanceof ApiError && e.data?.code===SAME_AS_PREVIOUS_CODE) sameConfirm.value=e.data; else dialogError.value=(e as Error).message; }
+ finally {props.tab.busy=false; if(mode.value==='importStats') void loadImportLogs();}
 }
 async function excel() {
  props.tab.busy=true;error.value='';
@@ -255,11 +276,11 @@ async function activity(r:any){const sequence=++openSequence;dialogLoading.value
  <Teleport v-if="globalTarget" :to="globalTarget"> <div class="module-actions monthly-tools" aria-label="跨門市作業">
   <button v-if="caps.activity" :disabled="disabled||loading" @click="open('activity')">活動檢視</button>
   <button v-if="caps.importPerformance" :disabled="disabled||loading" @click="open('importPerformance')">匯入業績資料</button>
-  <button v-if="caps.importStats" :disabled="disabled||loading" @click="open('importStats')">匯入門市統計</button>
+  <button v-if="caps.importStats" :disabled="disabled||loading||monthUninitialized" :title="uninitializedTitle(monthUninitialized)" @click="open('importStats')">匯入門市統計</button>
 </div></Teleport>
 <Teleport v-if="storeTarget" :to="storeTarget"><div class="module-actions monthly-tools" aria-label="每月人員作業">
-<button v-if="caps.editStats && !locked" :disabled="disabled||locked||loading" @click="open('stats')">編輯統計</button><button v-if="caps.editSupport && !locked" :disabled="disabled||locked||loading" @click="open('supportHours')">編輯支援時數</button>
-  <button v-if="caps.manual && !locked" :disabled="disabled||locked||loading" @click="open('manual')">手動新增員工</button>
+<button v-if="caps.editStats && !locked" :disabled="disabled||locked||loading||uninitialized" :title="uninitializedTitle(uninitialized)" @click="open('stats')">編輯統計</button><button v-if="caps.editSupport && !locked" :disabled="disabled||locked||loading||uninitialized" :title="uninitializedTitle(uninitialized)" @click="open('supportHours')">編輯支援時數</button>
+  <button v-if="caps.manual && !locked" :disabled="disabled||locked||loading||uninitialized" :title="uninitializedTitle(uninitialized)" @click="open('manual')">手動新增員工</button>
   <template v-for="kind in Object.keys(fields)" :key="kind"><button v-if="caps[kind] && !locked" :disabled="disabled||loading" @click="open(kind)">{{titles[kind]}}</button></template>
   <button v-if="previewAvailable" :disabled="disabled||loading" data-testid="open-allowance-preview" @click="open('preview')">預覽填寫結果</button>
   <button v-if="caps.bonusDetails" :disabled="disabled||loading" @click="open('bonuses')">每月人員各式獎金明細</button>
@@ -351,10 +372,22 @@ async function activity(r:any){const sequence=++openSequence;dialogLoading.value
    <template v-if="mode.startsWith('import')">
     <p class="notice">匯入月份：{{context.month}}。依檔案中的門市與員編更新該月份資料，範圍包含檔案內所有門市。</p>
     <p v-if="mode==='importStats'" class="muted" data-testid="import-rx-hint">一般箋、慢箋張數與健保總點值改由業績管理處方箋提供，不需在此匯入。</p>
-    <label>{{mode==='importPerformance'?'業績毛利檔（必填）':'門市統計 Excel'}}<input type="file" accept=".xls,.xlsx" :disabled="tab.busy" @change="file1=($event.target as HTMLInputElement).files?.[0]" /></label>
+    <label>{{mode==='importPerformance'?'業績毛利檔（必填）':'門市統計 Excel'}}<input type="file" accept=".xls,.xlsx" :disabled="tab.busy" @change="pickImportFile" /></label>
+    <template v-if="mode==='importStats'">
+     <p class="muted">檔名開頭須為「民國年.月」，例如 115.11月匯入業務營業資訊.xlsx；該月結束後（次月 1 號起）才可匯入。</p>
+     <dl v-if="importCheck" class="import-check" data-testid="import-check"><div><dt>檔案月份</dt><dd>{{importCheck.fileMonth?monthLabel(importCheck.fileMonth):'檔名看不出月份'}}</dd></div><div><dt>匯入到</dt><dd>{{monthLabel(context.month)}}</dd></div></dl>
+     <p v-if="importCheck?.message" class="notice error" role="alert" data-testid="import-blocked">{{importCheck.message}}</p>
+     <section v-if="sameConfirm" class="notice import-same" role="alert" data-testid="import-same"><p><strong>{{sameConfirm.error}}</strong></p><ul><li v-for="s in sameConfirm.stores" :key="s.storeCode">{{s.storeCode}} {{s.storeName}}：毛利 {{fmt(s.gross)}}、總來客數 {{fmt(s.customers)}}</li></ul><button type="button" data-testid="import-confirm-same" :disabled="tab.busy||!!importCheck?.message" @click="importFile(true)">確認無誤，仍要匯入</button></section>
+    </template>
     <label v-if="mode==='importPerformance'">銷售毛利檔（選填）<input type="file" accept=".xls,.xlsx" :disabled="tab.busy" @change="file2=($event.target as HTMLInputElement).files?.[0]" /></label>
     <div v-if="importResult" role="status"><p>{{importResult.message || '匯入處理完成'}}</p><p v-if="importResult.updated!==undefined">更新 {{importResult.updated}} 筆；略過 {{importResult.skipped}} 筆。</p><p v-if="importResult.details">成功 {{importResult.details.success}} 筆；失敗 {{importResult.details.failed}} 筆。</p><ul><li v-for="e in importResult.errors || importResult.details?.errors || []">{{e}}</li><li v-for="s in importResult.skippedDetails || []">{{s.employeeCode}} {{s.employeeName}}：{{s.reason}}</li></ul></div>
-    <div class="dialog-actions"><button @click="close()" :disabled="tab.busy">關閉</button><button class="primary" @click="importFile" :disabled="tab.busy||!file1">{{tab.busy?'匯入中…':'確認匯入'}}</button></div>
+    <section v-if="mode==='importStats'" class="import-logs" data-testid="import-logs"><h3>{{context.month}} 最近 5 次匯入紀錄</h3>
+     <p v-if="logsLoading&&!importLogs.length" role="status">載入中…</p>
+     <p v-else-if="logsError" class="notice error" role="alert">匯入紀錄讀取失敗：{{logsError}} <button type="button" @click="loadImportLogs">重試</button></p>
+     <p v-else-if="!importLogs.length" class="muted">這個月還沒有匯入紀錄。</p>
+     <ul v-else><li v-for="l in importLogs" :key="l.id"><span class="import-file">{{l.file_name}}</span><span class="muted import-meta"><span>{{logTime(l.started_at)}}</span><span>{{l.actor_name}}</span><span>{{LOG_STATUS[l.status]||l.status}}</span><span v-if="l.status!=='in_progress'">成功 {{l.success_count}} 家／失敗 {{l.failed_count}} 家</span><span v-if="l.same_as_previous_confirmed">已確認與上月相同</span></span></li></ul>
+    </section>
+    <div class="dialog-actions"><button @click="close()" :disabled="tab.busy">關閉</button><button v-if="!sameConfirm" class="primary" @click="importFile()" :disabled="tab.busy||!file1||!!importCheck?.message">{{tab.busy?'匯入中…':'確認匯入'}}</button></div>
    </template>
    <template v-if="['activity','bonuses','performance'].includes(mode)">
     <div class="module-actions" v-if="mode==='bonuses'||mode==='performance'">
@@ -376,5 +409,5 @@ async function activity(r:any){const sequence=++openSequence;dialogLoading.value
  <Modal v-if="discard" title="放棄尚未儲存的內容？" @cancel="discard=false"><p>目前填寫的內容尚未儲存。</p><div class="dialog-actions"><button @click="discard=false">繼續編輯</button><button @click="close(true)">放棄並關閉</button></div></Modal>
 </template>
 <style scoped>
-.monthly-check{display:flex!important;align-items:center;gap:8px}.monthly-check input{width:18px!important;height:18px;min-height:18px;padding:0;flex:0 0 18px}.monthly-dialog .dialog-actions{position:sticky;bottom:-28px;background:var(--surface,#fff);padding:12px 0;margin-top:16px;border-top:1px solid var(--line,#d8dfd1)}.monthly-overview{border-block:1px solid var(--border,#d8dfd1);padding:20px 0;margin-bottom:16px;display:grid;grid-template-columns:minmax(0,3fr) minmax(250px,1fr);gap:28px}.monthly-section-title{display:flex;align-items:center;justify-content:space-between;gap:12px}.monthly-section-title h2{font-size:15px;margin:0}.monthly-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:18px 0 0}.monthly-stats dt{font-size:12px;color:var(--muted,#616d5a)}.monthly-stats dd{margin:5px 0 0;font-variant-numeric:tabular-nums;font-weight:600}.monthly-support .monthly-stats{grid-template-columns:1fr 1fr}.monthly-tools{flex-wrap:wrap}.monthly-dialog{width:min(1100px,calc(100vw - 100px));max-width:100%}.monthly-fieldset{border:0;padding:0;min-width:0}.monthly-form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.monthly-form-grid label{display:grid;gap:6px}.monthly-picker{border-block:1px solid #d8dfd1;padding:16px 0;margin-top:16px}.monthly-candidates{display:flex;flex-wrap:wrap;gap:8px;max-height:200px;overflow:auto;margin-block:12px}.monthly-dialog td input{min-width:100px;width:100%;max-width:250px}.monthly-dialog td{vertical-align:top}.monthly-dialog td button{display:block;margin-top:6px}.monthly-dialog label>input[type=file]{display:block;margin-block:12px}.monthly-dialog .module-table{margin-block:16px;max-height:55vh}.monthly-dialog input[type=checkbox]{width:auto}.meal-list{display:grid;gap:8px;margin-block:12px}.meal-card{display:grid;grid-template-columns:330px minmax(0,1fr);gap:8px 16px;border:1px solid var(--line);border-radius:6px;padding:10px 12px}.meal-head{display:flex;flex-wrap:wrap;align-content:flex-start;align-items:center;gap:8px}.meal-head strong{flex:1 1 140px}.meal-type{display:flex;align-items:center;gap:6px;white-space:nowrap}.meal-type select{margin:0;width:112px}.meal-rows{display:grid;gap:6px;align-content:start;min-width:0}.meal-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr) auto;gap:8px}.meal-row input,.meal-row select{min-width:0}.meal-row small{grid-column:1/-1}.meal-add{justify-self:start}.meal-picker{grid-column:1/-1;margin:0}.meal-count{margin-right:auto;align-self:center}@media(max-width:900px){.monthly-overview{grid-template-columns:1fr}.monthly-stats{grid-template-columns:repeat(3,minmax(0,1fr))}.monthly-form-grid{grid-template-columns:1fr 1fr}.meal-card{grid-template-columns:minmax(0,1fr);padding:10px}.meal-list button{min-height:40px}}@media(max-width:600px){.monthly-stats,.monthly-form-grid{grid-template-columns:1fr 1fr}.monthly-dialog{width:100%}.monthly-section-title{align-items:flex-start}.monthly-dialog .dialog-actions{flex-wrap:wrap}.meal-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.monthly-check{display:flex!important;align-items:center;gap:8px}.monthly-check input{width:18px!important;height:18px;min-height:18px;padding:0;flex:0 0 18px}.monthly-dialog .dialog-actions{position:sticky;bottom:-28px;background:var(--surface,#fff);padding:12px 0;margin-top:16px;border-top:1px solid var(--line,#d8dfd1)}.monthly-overview{border-block:1px solid var(--border,#d8dfd1);padding:20px 0;margin-bottom:16px;display:grid;grid-template-columns:minmax(0,3fr) minmax(250px,1fr);gap:28px}.monthly-section-title{display:flex;align-items:center;justify-content:space-between;gap:12px}.monthly-section-title h2{font-size:15px;margin:0}.monthly-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:18px 0 0}.monthly-stats dt{font-size:12px;color:var(--muted,#616d5a)}.monthly-stats dd{margin:5px 0 0;font-variant-numeric:tabular-nums;font-weight:600}.monthly-support .monthly-stats{grid-template-columns:1fr 1fr}.monthly-tools{flex-wrap:wrap}.monthly-dialog{width:min(1100px,calc(100vw - 100px));max-width:100%}.monthly-fieldset{border:0;padding:0;min-width:0}.monthly-form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.monthly-form-grid label{display:grid;gap:6px}.monthly-picker{border-block:1px solid #d8dfd1;padding:16px 0;margin-top:16px}.monthly-candidates{display:flex;flex-wrap:wrap;gap:8px;max-height:200px;overflow:auto;margin-block:12px}.monthly-dialog td input{min-width:100px;width:100%;max-width:250px}.monthly-dialog td{vertical-align:top}.monthly-dialog td button{display:block;margin-top:6px}.monthly-dialog label>input[type=file]{display:block;margin-block:12px}.monthly-dialog .module-table{margin-block:16px;max-height:55vh}.monthly-dialog input[type=checkbox]{width:auto}.meal-list{display:grid;gap:8px;margin-block:12px}.meal-card{display:grid;grid-template-columns:330px minmax(0,1fr);gap:8px 16px;border:1px solid var(--line);border-radius:6px;padding:10px 12px}.meal-head{display:flex;flex-wrap:wrap;align-content:flex-start;align-items:center;gap:8px}.meal-head strong{flex:1 1 140px}.meal-type{display:flex;align-items:center;gap:6px;white-space:nowrap}.meal-type select{margin:0;width:112px}.meal-rows{display:grid;gap:6px;align-content:start;min-width:0}.meal-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr) auto;gap:8px}.meal-row input,.meal-row select{min-width:0}.meal-row small{grid-column:1/-1}.meal-add{justify-self:start}.meal-picker{grid-column:1/-1;margin:0}.meal-count{margin-right:auto;align-self:center}.import-check{display:flex;flex-wrap:wrap;gap:12px 40px;margin:12px 0}.import-check dt{font-size:12px;color:var(--muted,#616d5a)}.import-check dd{margin:4px 0 0;font-weight:600;font-variant-numeric:tabular-nums}.import-same ul{max-height:200px;overflow:auto}.import-logs{margin-top:28px}.import-logs h3{font-size:15px;margin:0}.import-logs ul{list-style:none;padding:0;margin:10px 0 0}.import-logs li{padding:8px 0;border-top:1px solid var(--line,#d8dfd1)}.import-file{display:block;overflow-wrap:anywhere}.import-meta{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;font-variant-numeric:tabular-nums}@media(max-width:900px){.monthly-overview{grid-template-columns:1fr}.monthly-stats{grid-template-columns:repeat(3,minmax(0,1fr))}.monthly-form-grid{grid-template-columns:1fr 1fr}.meal-card{grid-template-columns:minmax(0,1fr);padding:10px}.meal-list button{min-height:40px}}@media(max-width:600px){.monthly-stats,.monthly-form-grid{grid-template-columns:1fr 1fr}.monthly-dialog{width:100%}.monthly-section-title{align-items:flex-start}.monthly-dialog .dialog-actions{flex-wrap:wrap}.meal-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 </style>

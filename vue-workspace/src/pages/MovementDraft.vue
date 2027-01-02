@@ -23,7 +23,7 @@ async function submit(){
  if(props.tab.busy||!version.value||!requestId||receipt.value)return;
  props.tab.busy=true;submitError.value='';
  try{const result=await api('movement-submit',{method:'POST',body:JSON.stringify({rows:rows.value,version:version.value,requestId})});
-  receipt.value=result;baseline=JSON.stringify(rows.value);props.tab.dirty=false;review.value=false;message.value=`已儲存 ${result.created} 筆${result.transferRequests?`（其中 ${result.transferRequests} 筆調店為待確認申請，需原店與新店督導都確認才生效，請至「調店登記確認」）`:''}，可至「查看歷史紀錄」核對。${result.skipped?.length?`另有 ${result.skipped.length} 筆已存在且內容完全相同，已自動略過。`:''}`;version.value='';
+  receipt.value=result;baseline=JSON.stringify(rows.value);props.tab.dirty=false;review.value=false;message.value=`已儲存 ${result.created} 筆${result.transferRequests?`（其中 ${result.transferRequests} 筆調店為待確認申請，需原店與新店督導都確認才生效，請至「調店登記確認」）`:''}，可至「查看歷史紀錄」核對。${result.skipped?.length?`另有 ${result.skipped.length} 筆已存在且內容完全相同，已自動略過。`:''}${result.initNotice?` ${result.initNotice}。`:''}`;version.value='';
  }catch(e){submitError.value=(e as Error).message;}finally{props.tab.busy=false;}
 }
 function nextBatch(){rows.value=[empty()];baseline=JSON.stringify(rows.value);props.tab.dirty=false;selected.value=0;origins.value=[];receipt.value=null;submitError.value='';void load();}

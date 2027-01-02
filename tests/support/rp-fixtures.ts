@@ -1,3 +1,4 @@
+import { markInitialized } from './init-mark';
 import { randomBytes } from 'node:crypto';
 import { adminDb, adminUserId } from './w05-fixtures';
 
@@ -43,6 +44,7 @@ export async function rpMaster(code: string, name: string, storeId: string, o: {
 export async function rpRoster(storeId: string, month: string, code: string, name: string, o: { position?: string; pharmacist?: boolean } = {}) {
   rpAssert(code);
   const dim = dimOf(month);
+  await markInitialized(adminDb(), storeId, month);
   const { error } = await adminDb().from('monthly_staff_status').insert({
     year_month: month, store_id: storeId, employee_code: code, employee_name: name, position: o.position ?? '專員', employment_type: 'full_time',
     is_pharmacist: o.pharmacist ?? false, monthly_status: 'full_month', work_days: dim, total_days_in_month: dim, work_hours: 0, status: 'confirmed', start_date: '2020-01-01',
@@ -51,6 +53,7 @@ export async function rpRoster(storeId: string, month: string, code: string, nam
 }
 
 export async function rpSummary(storeId: string, month: string, total: number) {
+  await markInitialized(adminDb(), storeId, month);
   const { error } = await adminDb().from('monthly_store_summary').insert({ year_month: month, store_id: storeId, total_employees: total, confirmed_count: total, store_status: 'confirmed' });
   if (error) throw new Error(`建立門市月摘要失敗：${error.message}`);
 }

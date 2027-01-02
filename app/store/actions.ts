@@ -1,6 +1,7 @@
 'use server';
 
 import { authorizeMonthlyRegistration } from '@/lib/permissions/monthly-registration';
+import { isMonthInitialized, NOT_INITIALIZED_MESSAGE } from '@/lib/monthly-staff/init-gate';
 
 import { createAdminClient, createClient } from '@/lib/supabase/server';
 import { stripRxDerivedKeys } from '@/lib/monthly-stats/rx-link';
@@ -1482,6 +1483,10 @@ export async function initializeMonthlyStatus(yearMonth: string, storeId: string
       .limit(1);
 
     if (existing && existing.length > 0) {
+      // 補丁 188：未初始化月份不寫名單。
+      if (!(await isMonthInitialized(createAdminClient(), storeId, yearMonth))) {
+        return { success: true, message: '資料已存在', initialized: false };
+      }
       await syncTransferMovementsForMonthlyStatus(supabase, yearMonth, storeId, daysInMonth);
       await syncPreMonthResignationsForMonthlyStatus(supabase, yearMonth, storeId);
       return { success: true, message: '資料已存在', initialized: false };
@@ -1701,6 +1706,11 @@ export async function submitStoreStatus(yearMonth: string, storeId: string, skip
 
     if (!isAdmin && !storeManager) {
       return { success: false, error: '您沒有權限提交此門市的狀態' };
+    }
+
+    // 補丁 188：名單未初始化不可送審。
+    if (!(await isMonthInitialized(createAdminClient(), storeId, yearMonth))) {
+      return { success: false, error: NOT_INITIALIZED_MESSAGE };
     }
 
     // 規格第 1 節：非整月原因與本月狀態不符不可送審（不受「略過檢查」影響）。
@@ -2153,6 +2163,10 @@ export async function addManualEmployee(
     }
 
     const registrationDb = await authorizeMonthlyRegistration(user.id, storeId, yearMonth, 'monthly.status.add_employee');
+    // 補丁 188：名單未初始化不可手動新增（含系統管理員）。
+    if (!(await isMonthInitialized(registrationDb, storeId, yearMonth))) {
+      return { success: false, error: NOT_INITIALIZED_MESSAGE };
+    }
     const hasBonusValues = [employeeData.last_month_single_item_bonus, employeeData.talent_cultivation_bonus, employeeData.monthly_transport_expense].some(value => Number(value || 0) !== 0);
     if (hasBonusValues && !(await hasPermission(user.id, 'monthly.allowance.edit_support_bonus'))) {
       return { success: false, error: '沒有登記每月獎金與費用權限' };
@@ -2522,6 +2536,11 @@ export async function updateStoreMonthlySummary(
         error: '您沒有權限修改此門市的資料',
         debug: debugInfo // 包含診斷資訊
       };
+    }
+
+    // 補丁 188：名單未初始化不可填寫門市月摘要。
+    if (!(await isMonthInitialized(createAdminClient(), storeId, yearMonth))) {
+      return { success: false, error: NOT_INITIALIZED_MESSAGE };
     }
 
     // 檢查是否已存在

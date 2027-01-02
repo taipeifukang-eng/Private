@@ -1,3 +1,4 @@
+import { markInitialized } from './init-mark';
 import { randomBytes } from 'node:crypto';
 import { adminDb, adminUserId } from './w05-fixtures';
 
@@ -60,6 +61,7 @@ export async function ehRoster(storeId: string, month: string, code: string, nam
   const [y, m] = month.split('-').map(Number);
   const dim = new Date(y, m, 0).getDate();
   const type = o.type ?? 'full_time';
+  await markInitialized(adminDb(), storeId, month);
   const { data, error } = await adminDb().from('monthly_staff_status').insert({
     year_month: month, store_id: storeId, employee_code: code, employee_name: name, position: o.position ?? '專員', employment_type: type,
     is_pharmacist: o.pharmacist ?? false, monthly_status: o.monthly_status ?? 'full_month', work_days: type === 'full_time' ? dim : null, total_days_in_month: dim,

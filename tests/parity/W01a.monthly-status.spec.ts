@@ -15,6 +15,8 @@ import {
 import * as XLSX from 'xlsx';
 import { addManual, ensureSummary, readMonth, registerFixtureRows, saveRow, staffCode, testStoreIds } from '../support/w01a-fixtures';
 import { RxFixture, RX_LEAK_COUNT, rxLeaks } from '../support/rx-link-fixtures';
+import { markInitialized, unmarkInitialized } from '../support/init-mark';
+import { adminDb } from '../support/w06-fixtures';
 
 // W01a 對等層：同角色、同月份，舊 /monthly-status 與新「每月人員狀態」的總覽（統計卡片、門市頁籤）、名冊、業績明細，
 // 以及兩項已知的行為差異（已送審可否刪除、送審前檢查的呈現）。結果寫入 tests/reports/<runId>/parity-report.json。
@@ -44,6 +46,8 @@ test.beforeAll(async () => {
   const stores = await testStoreIds(admin, M_DRAFT);
   zt01 = stores.ZT01;
   zt02 = stores.ZT02;
+  // 補丁 188：建測試名單前要先有「已初始化」標記（global-teardown 會清掉）。
+  await markInitialized(adminDb(), [zt01, zt02], [M_DRAFT, M_SUBMITTED]);
   codes.n = staffCode('N');
   codes.p = staffCode('P', true);
   codes.b = staffCode('B');
@@ -635,20 +639,22 @@ test('處方箋連動權限與門市範圍：被指派門市數字一致、非�
 test('統計匯入不寫兩個張數欄位：舊匯入路由與新版 tools 轉送回讀一致', async () => {
   test.setTimeout(150_000);
   const stores = await testStoreIds(admin, M_RX);
-  await rxFx.legacy(stores.ZT02, M_RX, 5, 6);
-  await rxFx.legacy(stores.ZT03, M_RX, 5, 6);
+  // 匯入只收已結束的月份、檔名要帶「民國年.月」：用久遠的過去月份（民國 90 年 11 月）。
+  const M_IMPORT = '2001-11';
+  await rxFx.legacy(stores.ZT02, M_IMPORT, 5, 6);
+  await rxFx.legacy(stores.ZT03, M_IMPORT, 5, 6);
   const buffer = (code: string) => {
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet([{ 門市代號: code, 門市人數: 6, 行政人數: 1, 新人人數: 0, 營業天數: 20, 毛利: 5000, 總來客數: 300, 單純處方加購來客數: 2, 一般箋張數: 999, 慢箋張數: 888 }]), '統計');
     return XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
   };
   const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-  const legacyRes = await admin.post('/api/import-store-stats', { multipart: { yearMonth: M_RX, file: { name: 'stats.xlsx', mimeType: mime, buffer: buffer('ZT02') } } });
-  const nativeRes = await admin.post('/api/workspace/monthly/tools', { multipart: { kind: 'stats', month: M_RX, file: { name: 'stats.xlsx', mimeType: mime, buffer: buffer('ZT03') } } });
+  const legacyRes = await admin.post('/api/import-store-stats', { multipart: { yearMonth: M_IMPORT, file: { name: '90.11月stats.xlsx', mimeType: mime, buffer: buffer('ZT02') } } });
+  const nativeRes = await admin.post('/api/workspace/monthly/tools', { multipart: { kind: 'stats', month: M_IMPORT, file: { name: '90.11月stats.xlsx', mimeType: mime, buffer: buffer('ZT03') } } });
   expect(legacyRes.status(), await legacyRes.text()).toBe(200);
   expect(nativeRes.status(), await nativeRes.text()).toBe(200);
   const cols = 'total_staff_count,admin_staff_count,newbie_count,business_days,total_gross_profit,total_customer_count,prescription_addon_only_count,regular_prescription_count,chronic_prescription_count';
-  const read = async (store: string) => (await readRowsAsServiceRole('monthly_store_summary', { eq: { store_id: store, year_month: M_RX }, select: cols }))[0] || {};
+  const read = async (store: string) => (await readRowsAsServiceRole('monthly_store_summary', { eq: { store_id: store, year_month: M_IMPORT }, select: cols }))[0] || {};
   const result = compareSideEffects({
     recorder,
     entry: 'rx-link-write-readback',
@@ -660,5 +666,7 @@ test('統計匯入不寫兩個張數欄位：舊匯入路由與新版 tools 轉�
   });
   assertNoUnlistedDiffs(result);
   expect(['pass', 'allowed', 'pending-approval']).toContain(result.status);
-  expect(await rxFx.legacyOf(stores.ZT03, M_RX)).toEqual({ regular_prescription_count: 5, chronic_prescription_count: 6 });
+  expect(await rxFx.legacyOf(stores.ZT03, M_IMPORT)).toEqual({ regular_prescription_count: 5, chronic_prescription_count: 6 });
+  await unmarkInitialized(adminDb(), [stores.ZT02, stores.ZT03], M_IMPORT);
+  await adminDb().from('store_stats_import_logs').delete().eq('year_month', M_IMPORT).overlaps('store_codes', ['ZT02', 'ZT03']);
 });

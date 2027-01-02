@@ -13,7 +13,8 @@ import {
   requireStore,
 } from "@/lib/workspace/modules";
 import { monthlyInitFailure, type MonthlyInitAction } from "@/lib/workspace/monthly-init-error";
-import { buildMonthlyMeta, fetchMonthlyRx } from "@/lib/workspace/monthly-meta";
+import { buildMonthlyMeta, fetchMonthlyRx, monthInitFlags } from "@/lib/workspace/monthly-meta";
+import { isMonthInitialized, NOT_INITIALIZED_MESSAGE } from "@/lib/monthly-staff/init-gate";
 import {
   getMonthlyStaffStatus,
   getStoreMonthlySummary,
@@ -268,7 +269,7 @@ export async function GET(request: Request) {
     // 速度規格 B／C：名冊頁資料（一支 RPC，或退回的並行查詢）、各門市總覽、刪除權限互不相依，一起並行；
     // 使用者已在 context 驗證，helper 不再各自 getUser。
     // 處方箋連動讀取（只有 view_stats 才讀、0000 不讀、失敗只標 failed）同樣放進這組並行，不序列拖慢名冊。
-    const [page, summaries, assigned, rx] = await Promise.all([
+    const [page, summaries, assigned, rx, initFlags] = await Promise.all([
       rosterPage(ctx, month, store, since),
       fetchSummaries(),
       storeActive && !ctx.isAdmin ? isAssigned(ctx, store) : Promise.resolve(false),
@@ -279,13 +280,14 @@ export async function GET(request: Request) {
             month,
           })
         : Promise.resolve(undefined),
+      storeActive ? monthInitFlags(ctx, store, month) : Promise.resolve(undefined),
     ]);
     const stats = statsOf(summaries);
     const { recheck, adjustments } = page;
     // 速度規格 A：附上工具列需要的 meta（統計、capabilities、version），開頁不必再打 op=meta。
     // 與 tools?op=meta 同一支 buildMonthlyMeta；欄位權限（viewStats／viewSupport）在裡面過濾。
     // 已停止門市工具列停用（disabled），不附 meta，維持原行為。
-    const meta = storeActive ? await buildMonthlyMeta(ctx, page.summary, rx) : undefined;
+    const meta = storeActive ? await buildMonthlyMeta(ctx, page.summary, rx, initFlags) : undefined;
     // 業績與獎金欄位只給有 view_performance 的角色；其他角色在伺服器端移除，不只在畫面隱藏。
     const canViewPerformance = ctx.has("monthly.status.view_performance");
     const records = canViewPerformance
@@ -671,6 +673,9 @@ export async function POST(request: Request) {
       );
       return respond({ success: true, recomputed: applied });
     }
+    // 補丁 188：名單未初始化不可送審。
+    if (body.action === "submit" && !(await isMonthInitialized(ctx.admin, body.store, month)))
+      throw new WorkspaceError(409, NOT_INITIALIZED_MESSAGE);
     const actions: Record<string, (m: string, s: string, skip?: boolean) => Promise<any>> = {
       submit: submitStoreStatus,
       confirm: confirmStoreStatus,

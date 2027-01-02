@@ -1,3 +1,5 @@
+import { markInitialized, unmarkInitialized } from '../support/init-mark';
+import { adminDb } from '../support/w06-fixtures';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import * as XLSX from 'xlsx';
 import { apiAs } from '../support/auth';
@@ -11,6 +13,8 @@ import { RxFixture, RX_LEAK_COUNT, rxLeaks, rxTexts } from '../support/rx-link-f
 
 const M1 = '2099-03';
 const M2 = '2099-04';
+// 匯入統計只收已結束的月份、檔名要帶「民國年.月」，匯入那一題另用久遠的過去月份（民國 90 年 4 月）。
+const M_IMPORT = '2001-04';
 const fx = new RxFixture();
 let admin: APIRequestContext;
 let ids: Record<string, string>;
@@ -35,9 +39,14 @@ test.beforeAll(async () => {
   runIdOrThrow();
   admin = await apiAs('admin');
   ids = await testStoreIds(admin, M1);
+  await markInitialized(adminDb(), [ids.ZT01, ids.ZT02, ids.ZT03], [M1, M2]);
 });
 test.afterAll(async () => {
   await fx.restore();
+  if (ids?.ZT03) {
+    await unmarkInitialized(adminDb(), ids.ZT03, M_IMPORT);
+    await adminDb().from('store_stats_import_logs').delete().eq('year_month', M_IMPORT).contains('store_codes', ['ZT03']);
+  }
   for (const a of [admin, ...apis]) await a?.dispose();
 });
 
@@ -174,18 +183,18 @@ test.describe('寫入端：兩個張數欄位不再被寫入', () => {
   });
 
   test('匯入門市統計（kind=stats）：Excel 即使帶兩欄也不寫入，既有舊值保留', async () => {
-    await fx.legacy(ids.ZT03, M2, 5, 6);
+    await fx.legacy(ids.ZT03, M_IMPORT, 5, 6);
     const sheet = XLSX.utils.json_to_sheet([{ 門市代號: 'ZT03', 門市人數: 6, 行政人數: 1, 新人人數: 0, 營業天數: 20, 毛利: 5000, 總來客數: 300, 單純處方加購來客數: 2, 一般箋張數: 999, 慢箋張數: 888 }]);
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, sheet, '統計');
     const buffer = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
     const res = await admin.post('/api/workspace/monthly/tools', {
-      multipart: { kind: 'stats', month: M2, file: { name: 'stats.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer } },
+      multipart: { kind: 'stats', month: M_IMPORT, file: { name: '90.4月stats.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer } },
     });
     expect(res.status(), await res.text()).toBe(200);
-    const m = (await metaOf(admin, ids.ZT03, M2)).json;
+    const m = (await metaOf(admin, ids.ZT03, M_IMPORT)).json;
     expect(m.stats.total_staff_count).toBe(6);
-    expect(await fx.legacyOf(ids.ZT03, M2)).toEqual({ regular_prescription_count: 5, chronic_prescription_count: 6 });
+    expect(await fx.legacyOf(ids.ZT03, M_IMPORT)).toEqual({ regular_prescription_count: 5, chronic_prescription_count: 6 });
     expect(m.rx.regular).toMatchObject({ text: '5', legacy: true });
   });
 });

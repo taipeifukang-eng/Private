@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { monthlyInitFailure, type MonthlyInitAction } from '@/lib/workspace/monthly-init-error';
+import { monthlyInitFailure, monthlyInitWarningText, monthlyStoreErrorText, type MonthlyInitAction } from '@/lib/workspace/monthly-init-error';
 
 const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '../../..', file), 'utf8');
 const run = (code: string, message: string, action: MonthlyInitAction = '執行初始化') => monthlyInitFailure({ code, message }, action);
@@ -96,5 +96,78 @@ describe('資料庫連線類代碼', () => {
       expect(message).toContain('無法確定資料是否已寫入');
       expect(message).not.toContain('這次沒有寫入任何資料');
     }
+  });
+});
+
+describe('逐店錯誤訊息轉白話', () => {
+  const init = { mode: 'init' as const };
+
+  it('資源不足：說明其他門市已建好、再執行一次只補失敗的，原始訊息附在括號', () => {
+    const text = monthlyStoreErrorText('out of shared memory', init);
+    expect(text).toContain('資料庫資源不足');
+    expect(text).toContain('成功的門市已建好，再執行一次初始化只會補失敗的門市');
+    expect(text.endsWith('（原始訊息：out of shared memory）')).toBe(true);
+  });
+
+  it('預覽不叫使用者補建；重算另有說法', () => {
+    expect(monthlyStoreErrorText('out of shared memory', { mode: 'init', dryRun: true })).toContain('預覽沒有寫入任何資料');
+    expect(monthlyStoreErrorText('deadlock detected', { mode: 'recompute' })).toContain('再執行一次重算');
+  });
+
+  it('常見訊息都有中文原因與下一步，沒有訊息就留空', () => {
+    const cases: Array<[string, string]> = [
+      ['canceling statement due to lock timeout', '同時在修改'],
+      ['canceling statement due to statement timeout', '時間上限'],
+      ['WORKSPACE_NOT_INITIALIZED', '尚未初始化'],
+      ['WORKSPACE_INVALID', '不符合規則'],
+      ['duplicate key value violates unique constraint "uk"', '重複的資料'],
+      ['new row violates check constraint "c"', '限制'],
+      ['permission denied for table x', '權限不足'],
+      ['relation "x" does not exist', '資料庫尚未更新'],
+      ['something else', '未預期的錯誤'],
+    ];
+    for (const [raw, expected] of cases) {
+      const text = monthlyStoreErrorText(raw, init);
+      expect(text).toContain(expected);
+      expect(text).toContain(`（原始訊息：${raw}）`);
+    }
+    for (const empty of ['', null, undefined]) expect(monthlyStoreErrorText(empty, init)).toBe('');
+    expect(monthlyStoreErrorText('a'.repeat(500), init)).not.toContain('a'.repeat(201));
+  });
+
+  it('警告保留中文前段，後段轉白話', () => {
+    const text = monthlyInitWarningText('主檔職位同步失敗：out of shared memory');
+    expect(text.startsWith('主檔職位同步失敗：資料庫資源不足。')).toBe(true);
+    expect(text).toContain('（原始訊息：out of shared memory）');
+    expect(monthlyInitWarningText('其他提醒')).toBe('其他提醒');
+  });
+
+  it('升遷前置失敗：不能說名單不受影響，要改用重算', () => {
+    const text = monthlyInitWarningText('升遷生效前置處理失敗：lock timeout');
+    expect(text).toContain('職位可能是舊的');
+    expect(text).toContain('全門市依異動重算');
+    expect(text).not.toContain('名單本身不受影響');
+  });
+
+  it('初始化結果區塊與歷史紀錄都經過轉換，不直接顯示原始訊息', () => {
+    const vue = read('vue-workspace/src/pages/Monthly.vue');
+    expect(vue).toContain('monthlyStoreErrorText(st.error, { mode: "init", dryRun })');
+    expect(vue).toContain('monthlyStoreErrorText(st.error, { mode: "recompute", dryRun: initResult.dry_run })');
+    expect(vue).toContain('monthlyStoreErrorText(st.error, { mode: "recompute" })');
+    expect(vue).toContain('monthlyInitWarningText(w)');
+    expect(vue).not.toContain('{{ st.error }}');
+  });
+});
+
+describe('補丁 188 的暫存表重用', () => {
+  const sql = read('docs/vue-workspace/parity-plan/m9-sql/188_roster_init_gate.sql');
+
+  it('五張暫存表都是 IF NOT EXISTS 後清空，不再每次 DROP', () => {
+    for (const name of ['wi_cand', 'wr_seg', 'wr_mark', 'wr_tin', 'wr_off']) {
+      expect(sql).toContain(`CREATE TEMP TABLE IF NOT EXISTS ${name}`);
+      expect(sql).not.toContain(`DROP TABLE IF EXISTS pg_temp.${name}`);
+    }
+    expect(sql).toContain('TRUNCATE pg_temp.wi_cand;');
+    expect(sql).toContain('TRUNCATE pg_temp.wr_seg,pg_temp.wr_mark,pg_temp.wr_tin,pg_temp.wr_off;');
   });
 });

@@ -1,3 +1,5 @@
+import { markInitialized } from '../support/init-mark';
+import { adminDb } from '../support/w06-fixtures';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -203,6 +205,7 @@ test.describe('W01a 流程（ZT 測試門市 + 2099-01）', () => {
     }
     const stores = await testStoreIds(admin, MONTH);
     const empty = stores.ZT03;
+    await markInitialized(adminDb(), empty, '2099-02');
     const res = await admin.post('/api/workspace/monthly', { data: { action: 'submit', store: empty, month: '2099-02' } });
     expect(res.status()).toBe(409);
     expect((await res.json()).error).toContain('尚無人員資料');

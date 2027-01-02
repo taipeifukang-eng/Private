@@ -5,6 +5,7 @@ import { useWorkspace, type WorkTab } from "../stores";
 import Modal from "../components/Modal.vue";
 import MonthlyTools from "../components/MonthlyTools.vue";
 import TopScrollTable from "../components/TopScrollTable.vue";
+import { monthlyInitWarningText, monthlyStoreErrorText } from "../../../lib/workspace/monthly-init-error";
 import {
   canExpandPerformance,
   canRebuildMonth,
@@ -66,6 +67,8 @@ const queryChanged = computed(
 const monthState = computed(
   () => resolveMonthState(rows.value, permissions.value.storeStatus) || "not_started",
 );
+// 補丁 188：本店本月名單未初始化時，手動新增、送審、月摘要與匯入停用（伺服器與資料庫同樣擋下）。
+const uninitialized = computed(() => permissions.value.meta?.initialized === false);
 // 初始化、依異動重算會整批覆寫名冊：只限草稿（2026-12-01 已送審可手動編輯與補登，但不整批重建）。
 const monthLocked = computed(
   () =>
@@ -352,8 +355,8 @@ function reminderText(key: string, x: any) {
   if (key === "pending_transfers") return `${who}（${x.direction === "out" ? "調出" : "調入"}，${x.effective_date || "日期未定"}）`;
   return x.note ? `${who}：${x.note}` : who;
 }
-function skipText(st: any) {
-  if (st.class === "error") return st.error || "";
+function skipText(st: any, dryRun = false) {
+  if (st.class === "error") return monthlyStoreErrorText(st.error, { mode: "init", dryRun });
   if (st.class === "skip_locked") return `本月名單已送審或已確認${st.missing?.length ? `，有 ${st.missing.length} 人沒補上` : "，沒有漏掉的人"}`;
   if (st.class === "manual") return `上月沒有名單，請人工確認 ${st.manual?.length || 0} 人`;
   return st.skip_reason || "";
@@ -463,7 +466,7 @@ watch(
       </p>
       <p v-if="initResultIsInit && !initResult.dry_run" class="init-summary" data-testid="init-master-sync">主檔職位同步：{{ masterSyncCount }} 人（升職生效後，要等「所有營業門市」的該月名單都建好，才會更新員工主檔職位）。</p>
       <p v-if="initResult.dry_run && initResultIsInit" class="muted"><button type="button" data-testid="init-all-open-preview" @click="openRosterPreview(initResult.month)">看名單明細</button>（開員工管理的名單預覽，逐店看每個人的名單與差異；需要名單預覽權限）</p>
-      <ul v-if="initResult.summary.warnings?.length" class="init-warnings"><li v-for="(w, i) in initResult.summary.warnings" :key="i">{{ w }}</li></ul>
+      <ul v-if="initResult.summary.warnings?.length" class="init-warnings"><li v-for="(w, i) in initResult.summary.warnings" :key="i">{{ monthlyInitWarningText(w) }}</li></ul>
       <TopScrollTable>
         <table class="init-table">
           <thead v-if="initResultIsInit"><tr><th>門市</th><th>結果</th><th>名單來源</th><th>原有</th><th>複製</th><th>新建</th><th>補人</th><th>合計</th><th>說明</th><th>提醒</th></tr></thead>
@@ -476,7 +479,7 @@ watch(
                 <td>{{ sourceLabels[st.source] || "—" }}</td>
                 <td>{{ st.existing_rows ?? "—" }}</td><td>{{ st.copied ?? "—" }}</td><td>{{ st.created ?? "—" }}</td><td>{{ st.filled ?? "—" }}</td><td>{{ st.final_rows ?? "—" }}</td>
                 <td>
-                  {{ skipText(st) || "—" }}
+                  {{ skipText(st, initResult.dry_run) || "—" }}
                   <details v-if="st.missing?.length || st.manual?.length"><summary>名單</summary>
                     <ul><li v-for="x in st.missing || []" :key="'m' + x.code">沒補上：{{ x.code }} {{ x.name }}</li><li v-for="x in st.manual || []" :key="'n' + x.code">{{ x.code }} {{ x.name }}<small v-if="x.note">{{ x.note }}</small></li></ul>
                   </details>
@@ -493,7 +496,7 @@ watch(
                 <td>{{ st.store_code }} {{ st.store_name }}</td>
                 <td><span class="tag" :data-class="st.class">{{ classLabels[st.class] || st.class }}</span></td>
                 <td>{{ st.result?.updated ?? "—" }}</td><td>{{ st.result?.created ?? "—" }}</td><td>{{ st.result?.removed ?? "—" }}</td><td>{{ st.result?.recheck ?? "—" }}</td>
-                <td>{{ st.class === "error" ? st.error : "" }}</td>
+                <td>{{ st.class === "error" ? monthlyStoreErrorText(st.error, { mode: "recompute", dryRun: initResult.dry_run }) : "" }}</td>
               </tr>
             </template>
             <tr v-if="!initResult.stores?.length"><td :colspan="initResultIsInit ? 10 : 7">沒有需要處理的門市。</td></tr>
@@ -572,10 +575,10 @@ watch(
       >
         依異動重算</button></template
       ><button
-        v-if="permissions.canSubmit && rowsAllow(rows, 'submit')"
+        v-if="permissions.canSubmit && (rowsAllow(rows, 'submit') || uninitialized)"
         class="primary"
         @click="startSubmit"
-        :disabled="loading || queryChanged || tab.busy"
+        :disabled="loading || queryChanged || tab.busy || uninitialized" :title="uninitialized ? '本月名單尚未初始化，請等總部於次月 1 號建立' : undefined"
       >
         送出審核
       </button
@@ -607,6 +610,7 @@ watch(
   <p v-if="queryChanged && !loading" class="notice">
     條件已變更，請按「查詢人員」更新資料後再操作。
   </p>
+  <p v-if="uninitialized && !loading && !error" class="notice" role="note" data-testid="monthly-not-initialized">本月名單尚未初始化，請等總部於次月 1 號建立。建立前不能手動新增人員、送出審核、填寫門市統計與支援時數、匯入門市統計。</p>
   <p v-if="permissions.storeActive === false && !loading && !error" class="notice">此為已停止門市的歷史資料，僅供查看。</p>
   <section v-if="recheck.length && !loading" class="roster-panel recheck" data-testid="monthly-recheck" aria-label="需重新確認">
     <h2>需重新確認（{{ recheck.length }}）</h2>
@@ -733,7 +737,7 @@ watch(
     <ul class="movement-list">
       <li v-for="st in initRunDetail.result?.stores || []" :key="st.store_id"><strong>{{ st.store_code }} {{ st.store_name }}</strong> <span class="tag">{{ classLabels[st.class] || st.class }}</span>
         <template v-if="initRunDetail.mode === 'init'"> 新建 {{ st.created ?? 0 }}、補人 {{ st.filled ?? 0 }}<small v-if="skipText(st)">{{ skipText(st) }}</small></template>
-        <template v-else> 更新 {{ st.result?.updated ?? 0 }}、新增 {{ st.result?.created ?? 0 }}、移除 {{ st.result?.removed ?? 0 }}<small v-if="st.error">{{ st.error }}</small></template>
+        <template v-else> 更新 {{ st.result?.updated ?? 0 }}、新增 {{ st.result?.created ?? 0 }}、移除 {{ st.result?.removed ?? 0 }}<small v-if="st.error">{{ monthlyStoreErrorText(st.error, { mode: "recompute" }) }}</small></template>
       </li>
     </ul>
     <div class="dialog-actions"><button @click="initRunDetail = null">關閉</button></div>

@@ -1,7 +1,11 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { X, Upload, FileSpreadsheet, AlertCircle } from 'lucide-react';
+import { SAME_AS_PREVIOUS_CODE, checkImportMonth, monthLabel } from '@/lib/monthly-stats/import-guard';
+
+const LOG_STATUS: Record<string, string> = { in_progress: '進行中或未完成', completed: '已匯入', failed: '失敗' };
+const logTime = (value: string) => new Date(value).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 interface ImportStoreStatsModalProps {
   yearMonth: string;
@@ -17,7 +21,25 @@ export default function ImportStoreStatsModal({
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string>('');
   const [result, setResult] = useState<any>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [sameConfirm, setSameConfirm] = useState<any>(null);
+  const [logs, setLogs] = useState<any[] | null>(null);
+  const [logsError, setLogsError] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const check = file ? checkImportMonth(file.name, yearMonth, new Date()) : null;
+
+  const loadLogs = useCallback(async () => {
+    setLogsError(false);
+    try {
+      const response = await fetch(`/api/import-store-stats?yearMonth=${encodeURIComponent(yearMonth)}`);
+      if (!response.ok) throw new Error(String(response.status));
+      setLogs((await response.json()).logs || []);
+    } catch {
+      setLogsError(true);
+    }
+  }, [yearMonth]);
+
+  useEffect(() => { loadLogs(); }, [loadLogs]);
 
   const parseErrorResponse = async (response: Response): Promise<{ error: string; details?: any }> => {
     const rawText = await response.text();
@@ -42,24 +64,41 @@ export default function ImportStoreStatsModal({
     }
   };
 
-  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  // 選檔只做核對，按「匯入」才送出。
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = e.target.files?.[0];
+    e.target.value = '';
+    if (!selected) return;
+
+    setResult(null);
+    setSameConfirm(null);
 
     // 檢查檔案類型
-    if (!file.name.match(/\.(xlsx|xls)$/i)) {
+    if (!selected.name.match(/\.(xlsx|xls)$/i)) {
+      setFile(null);
       setError('請選擇 Excel 檔案 (.xlsx 或 .xls)');
       return;
     }
 
     setError('');
+    setFile(selected);
+  };
+
+  const handleImport = async (confirmSame = false) => {
+    if (!file || check?.message) return;
+
+    setError('');
     setResult(null);
+    setSameConfirm(null);
     setUploading(true);
 
     try {
+      // 選檔後檔案又被存檔時，瀏覽器會拒絕上傳且只回英文錯誤，先讀一次給明確提示。
+      await file.arrayBuffer().catch(() => { throw new Error('檔案在選取後有變動或無法讀取，請重新選擇檔案'); });
       const formData = new FormData();
       formData.append('file', file);
       formData.append('yearMonth', yearMonth);
+      if (confirmSame) formData.append('confirmSame', '1');
 
       const response = await fetch('/api/import-store-stats', {
         method: 'POST',
@@ -67,7 +106,12 @@ export default function ImportStoreStatsModal({
       });
 
       if (!response.ok) {
-        const data = await parseErrorResponse(response);
+        const data: any = await parseErrorResponse(response);
+
+        if (response.status === 409 && data.code === SAME_AS_PREVIOUS_CODE) {
+          setSameConfirm(data);
+          return;
+        }
         
         // 特別處理權限錯誤
         if (response.status === 403) {
@@ -100,6 +144,7 @@ export default function ImportStoreStatsModal({
       setError(err.message || '匯入失敗，請稍後再試');
     } finally {
       setUploading(false);
+      loadLogs();
     }
   };
 
@@ -145,6 +190,9 @@ export default function ImportStoreStatsModal({
               <p className="mt-2 text-xs">
                 一般箋、慢箋張數與健保總點值改由「業績管理 → 處方箋」提供，不需在此匯入。
               </p>
+              <p className="mt-2 text-xs">
+                檔名開頭須為「民國年.月」，例如 115.11月匯入業務營業資訊.xlsx；該月結束後（次月 1 號起）才可匯入。
+              </p>
               <p className="mt-3 text-xs">
                 💡 系統會根據門市代號自動匹配對應門市，若門市已有統計資料則更新，否則新增。
               </p>
@@ -166,9 +214,57 @@ export default function ImportStoreStatsModal({
               className="w-full px-6 py-4 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors flex items-center justify-center gap-3 font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Upload size={24} />
-              {uploading ? '匯入中...' : '選擇 Excel 檔案'}
+              {uploading ? '匯入中...' : file ? '重新選擇檔案' : '選擇 Excel 檔案'}
             </button>
           </div>
+
+          {/* 匯入前核對 */}
+          {file && check && (
+            <div className="mb-4 p-4 border border-gray-200 rounded-lg" data-testid="import-check">
+              <p className="text-sm text-gray-600 break-all">{file.name}</p>
+              <div className="mt-2 flex flex-wrap gap-x-10 gap-y-2">
+                <div>
+                  <p className="text-xs text-gray-500">檔案月份</p>
+                  <p className="font-semibold text-gray-900">{check.fileMonth ? monthLabel(check.fileMonth) : '檔名看不出月份'}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-gray-500">匯入到</p>
+                  <p className="font-semibold text-gray-900">{monthLabel(yearMonth)}</p>
+                </div>
+              </div>
+              {check.message && (
+                <p className="mt-3 text-sm text-red-700" role="alert" data-testid="import-blocked">{check.message}</p>
+              )}
+              {!sameConfirm && !result && (
+                <button
+                  onClick={() => handleImport()}
+                  disabled={uploading || !!check.message}
+                  className="mt-3 w-full px-6 py-3 bg-green-700 text-white rounded-lg hover:bg-green-800 font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {uploading ? '匯入中...' : '匯入'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* 與上個月相同：確認後才匯入 */}
+          {sameConfirm && (
+            <div className="mb-4 p-4 bg-yellow-50 border border-yellow-300 rounded-lg" role="alert" data-testid="import-same">
+              <p className="text-sm font-semibold text-yellow-900">{sameConfirm.error}</p>
+              <ul className="mt-2 text-sm text-yellow-900 max-h-40 overflow-y-auto">
+                {sameConfirm.stores.map((store: any) => (
+                  <li key={store.storeCode}>• {store.storeCode} {store.storeName}：毛利 {Number(store.gross).toLocaleString('zh-TW')}、總來客數 {Number(store.customers).toLocaleString('zh-TW')}</li>
+                ))}
+              </ul>
+              <button
+                onClick={() => handleImport(true)}
+                disabled={uploading || !!check?.message}
+                className="mt-3 px-4 py-2 bg-yellow-700 text-white rounded-lg hover:bg-yellow-800 font-medium disabled:opacity-50"
+              >
+                確認無誤，仍要匯入
+              </button>
+            </div>
+          )}
 
           {/* 錯誤訊息 */}
           {error && (
@@ -216,6 +312,31 @@ export default function ImportStoreStatsModal({
               )}
             </div>
           )}
+
+          {/* 最近匯入紀錄 */}
+          <div className="mt-6" data-testid="import-logs">
+            <h3 className="font-semibold text-gray-900 mb-2">{yearMonth} 最近 5 次匯入紀錄</h3>
+            {logsError ? (
+              <p className="text-sm text-red-700">匯入紀錄讀取失敗 <button onClick={loadLogs} className="underline">重試</button></p>
+            ) : !logs ? (
+              <p className="text-sm text-gray-500">載入中…</p>
+            ) : !logs.length ? (
+              <p className="text-sm text-gray-500">這個月還沒有匯入紀錄。</p>
+            ) : (
+              <ul className="divide-y divide-gray-200 border-y border-gray-200 text-sm">
+                {logs.map((log) => (
+                  <li key={log.id} className="py-2">
+                    <p className="text-gray-900 break-all">{log.file_name}</p>
+                    <p className="text-gray-600">
+                      {logTime(log.started_at)}　{log.actor_name}　{LOG_STATUS[log.status] || log.status}
+                      {log.status !== 'in_progress' && `　成功 ${log.success_count} 家／失敗 ${log.failed_count} 家`}
+                      {log.same_as_previous_confirmed && '　已確認與上月相同'}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
 
         {/* Footer */}
@@ -231,6 +352,7 @@ export default function ImportStoreStatsModal({
               onClick={() => {
                 setResult(null);
                 setError('');
+                setFile(null);
               }}
               className="px-6 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors font-medium"
             >

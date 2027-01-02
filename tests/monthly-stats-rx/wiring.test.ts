@@ -47,6 +47,16 @@ const fakeSupabase = {
 };
 const fakeAdmin = {
   from: (t: string) => {
+    // 匯入路由用 service role：匯入者姓名、上月比對、匯入紀錄。
+    if (t === 'profiles' || t === 'store_stats_import_logs' || t === 'monthly_store_summary') {
+      const chain: any = {
+        select: () => chain, eq: () => chain, in: () => chain, insert: () => chain, update: () => chain,
+        single: async () => ({ data: { id: 'log1' }, error: null }),
+        maybeSingle: async () => ({ data: null, error: null }),
+        then: (res: any) => Promise.resolve({ data: [], error: null }).then(res),
+      };
+      return chain;
+    }
     if (t === 'monthly_prescription_reports') state.rxRead++;
     const q: any = {
       select: () => q, eq: () => q,
@@ -84,8 +94,8 @@ function importRequest() {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 's');
   const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
-  const file = new File([buf], 'x.xlsx');
-  return { formData: async () => ({ get: (k: string) => (k === 'file' ? file : k === 'yearMonth' ? '2038-01' : null) }) } as any;
+  const file = new File([buf], '115.1月匯入業務營業資訊.xlsx');
+  return { formData: async () => ({ get: (k: string) => (k === 'file' ? file : k === 'yearMonth' ? '2026-01' : null) }) } as any;
 }
 
 describe('匯入門市統計路由', () => {

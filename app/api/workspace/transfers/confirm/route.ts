@@ -2,6 +2,7 @@ import {checkOrigin,failed,respond,uuid,checked,WorkspaceError} from '@/lib/work
 import {transferAccess} from '@/lib/workspace/transfers';
 import {getMovementDateError} from '@/lib/employee-movement-date';
 import {dualBlockMessage} from '@/lib/workspace/dual-store';
+import {movementInitNotice} from '@/lib/monthly-staff/init-gate';
 export const dynamic='force-dynamic';
 /**
  * M2 H.1／H.7：調店由原店或新店任一位督導（主責或代理）確認即成立；系統管理員可代確認（留下紀錄）；店長不能確認。
@@ -24,5 +25,6 @@ export async function POST(request:Request){try{
   for(const [key,message] of Object.entries(messages))if(result.error.message.includes(key))throw new WorkspaceError(409,message);
   throw new WorkspaceError(503,'調店確認未完成，請稍後重試');
  }
- return respond(result.data);
+ const initNotice=await movementInitNotice(ctx.admin,[{storeIds:[row.from_store_id,row.to_store_id],date:body.effective_date}]);
+ return respond(initNotice?{...result.data,initNotice}:result.data);
 }catch(e){return failed(e);}}

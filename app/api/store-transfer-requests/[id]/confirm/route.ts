@@ -1,6 +1,7 @@
 import { getMovementDateError } from '@/lib/employee-movement-date';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
+import { isMonthInitialized, movementInitNotice } from '@/lib/monthly-staff/init-gate';
 import { dualBlockMessage } from '@/lib/workspace/dual-store';
 import { hasPermission } from '@/lib/permissions/check';
 
@@ -170,6 +171,12 @@ export async function POST(
         new Set((initializedMonths || []).map((m: any) => String(m.year_month || '')))
       ).filter(Boolean);
 
+      // 補丁 188：未初始化月份不寫名單。
+      const gateDb = createAdminClient();
+      for (let i = monthList.length - 1; i >= 0; i--) {
+        if (!(await isMonthInitialized(gateDb, req.to_store_id, monthList[i]))) monthList.splice(i, 1);
+      }
+
       if (monthList.length > 0) {
         const { data: targetEmployee } = await supabase
           .from('store_employees')
@@ -268,7 +275,8 @@ export async function POST(
       console.error('Transfer monthly status sync warning:', syncError);
     }
 
-    return NextResponse.json({ success: true, message: `✅ 調店確認完成，已寫入異動歷程（生效日期：${effective_date}）` });
+    const initNotice = await movementInitNotice(createAdminClient(), [{ storeIds: [req.from_store_id, req.to_store_id], date: effective_date }]);
+    return NextResponse.json({ success: true, message: `✅ 調店確認完成，已寫入異動歷程（生效日期：${effective_date}）${initNotice ? `。${initNotice}` : ''}` });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }

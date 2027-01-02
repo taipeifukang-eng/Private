@@ -858,7 +858,7 @@ export default function EmployeeMovementManagementPage() {
       const result = await response.json();
 
       if (result.success) {
-        alert(`✅ 成功建立 ${result.created} 筆異動記錄！`);
+        alert(`✅ ${result.message || `成功建立 ${result.created} 筆異動記錄！`}`);
         // 重置表單
         setMovements([{ employee_code: '', employee_name: '', store_id: '', movement_type: '', onboarding_is_pharmacist: false, birthday: '', position: '', newbie_level: '', effective_date: '', notes: '', from_store_id: '', to_store_id: '' }]);
         // 重新載入歷史記錄

@@ -103,7 +103,7 @@ describe('B 舊版共用 helper 向下相容、context 並行', () => {
   it('名冊 API 不查 profiles、直接附 meta，工具列有 meta 就不再另打 op=meta', () => {
     const roster = read('app/api/workspace/monthly/route.ts');
     expect(roster).toMatch(/moduleContext\("monthly", \{ profile: false, prefetchStores: true \}\)/);
-    expect(roster).toMatch(/buildMonthlyMeta\(ctx, page\.summary, rx\)/);
+    expect(roster).toMatch(/buildMonthlyMeta\(ctx, page\.summary, rx, initFlags\)/);
     const vue = read('vue-workspace/src/components/MonthlyTools.vue');
     expect(vue).toMatch(/props\.meta && !props\.disabled/);
   });

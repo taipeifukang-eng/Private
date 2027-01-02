@@ -1,4 +1,5 @@
 import type { Context } from './server';
+import { isMonthInitialized, isMonthInitializedAnywhere } from '@/lib/monthly-staff/init-gate';
 import { monthlyTools } from './monthly-tools';
 import { CAMPAIGN_PERM, canEnterCampaignViewWith } from '@/lib/campaign-access';
 import { isHeadOfficeStoreCode, resolveRxLinkDisplay, type RxReportRow } from '@/lib/monthly-stats/rx-link';
@@ -47,6 +48,17 @@ export function buildRxMeta(rx: RxFetch, summary: Record<string, any> | null | u
   return { failed: false as const, isHeadOffice: rx.isHeadOffice, regular: d.regular, chronic: d.chronic, totalPoint: d.totalPoint };
 }
 
+/** 補丁 188：本店本月是否已初始化（手動新增、送審、月摘要），以及本月是否有任何門市初始化過（匯入門市統計）。 */
+export async function monthInitFlags(ctx: Context, storeId: string, month: string) {
+  // 只供畫面停用按鈕：讀不到時不附旗標，名冊頁照常開啟；寫入端另行檢查（讀不到一律擋下）。
+  try {
+    const initialized = await isMonthInitialized(ctx.admin, storeId, month);
+    return { initialized, monthInitialized: initialized || (await isMonthInitializedAnywhere(ctx.admin, month)) };
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * 「每月人員狀態」工具列需要的 meta：統計、capabilities、版本。
  * 名冊 API（GET /api/workspace/monthly）直接附上，tools?op=meta 也走同一支，兩邊不會分歧。
@@ -58,7 +70,7 @@ export function buildRxMeta(rx: RxFetch, summary: Record<string, any> | null | u
  * ctx.permissions 的解析（lib/workspace/permission-semantics.ts）與 Production has_permission 一致：看 user_roles 有效且未過期、is_allowed、權限啟用，
  * 不檢查 roles.is_active（原先 ctx 會略過停用角色造成的殘餘差異已消除）；profiles.role==='admin' 的應用層保底只影響 ctx.has／isAdmin，不會進 ctx.permissions。
  */
-export async function buildMonthlyMeta(ctx: Context, summary: Record<string, any> | null | undefined, rx?: RxFetch) {
+export async function buildMonthlyMeta(ctx: Context, summary: Record<string, any> | null | undefined, rx?: RxFetch, initFlags?: { initialized: boolean; monthInitialized: boolean }) {
   const capabilities: Record<string, boolean> = {};
   for (const [kind, tool] of Object.entries(monthlyTools)) capabilities[kind] = ctx.has(tool.permission);
   const viewStats = ctx.has('monthly.status.view_stats');
@@ -75,6 +87,7 @@ export async function buildMonthlyMeta(ctx: Context, summary: Record<string, any
     // 處方箋連動（一般箋、慢箋、健保總點值）：只給有 view_stats 的角色；沒有權限時完全不出現。
     ...(viewStats && rx ? { rx: buildRxMeta(rx, summary) } : {}),
     version: summary?.updated_at || null,
+    ...(initFlags || {}),
     storeStatus: summary?.store_status || 'not_started',
     capabilities: {
       ...capabilities,

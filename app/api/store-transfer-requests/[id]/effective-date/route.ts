@@ -1,6 +1,7 @@
 import { getMovementDateError } from '@/lib/employee-movement-date';
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
+import { isMonthInitialized, movementInitNotice } from '@/lib/monthly-staff/init-gate';
 import { hasPermission } from '@/lib/permissions/check';
 
 function isValidDate(value: string) {
@@ -173,7 +174,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
           .limit(1)
           .maybeSingle(),
       ]);
-      if (initializedMonth) {
+      if (initializedMonth && (await isMonthInitialized(admin, transfer.to_store_id, newYearMonth))) {
         const { error: insertError } = await admin.from('monthly_staff_status').insert({
           year_month: newYearMonth,
           store_id: transfer.to_store_id,
@@ -203,7 +204,8 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
       }
     }
 
-    return NextResponse.json({ success: true, message: `生效日期已更正為 ${effectiveDate}` });
+    const initNotice = await movementInitNotice(admin, [{ storeIds: [transfer.from_store_id, transfer.to_store_id], date: effectiveDate }]);
+    return NextResponse.json({ success: true, message: `生效日期已更正為 ${effectiveDate}${initNotice ? `。${initNotice}` : ''}` });
   } catch (error: any) {
     console.error('Correct store transfer effective date error:', error);
     return NextResponse.json({ success: false, error: error.message || '更正失敗' }, { status: 500 });

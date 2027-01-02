@@ -1,6 +1,7 @@
 import { getMovementDateError } from '@/lib/employee-movement-date';
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
+import { movementInitNotice } from '@/lib/monthly-staff/init-gate';
 import { hasPermission, requirePermission } from '@/lib/permissions/check';
 import { syncOnboardingPharmacistToEmployeeMaster } from '@/lib/pharmacist/onboarding-master-sync';
 import {
@@ -268,16 +269,21 @@ export async function PATCH(
       }]);
     }
 
+    // 補丁 188：改了生效日期時，未初始化月份不寫名單，提示會在初始化時帶入。
+    const initNotice = movementDate !== movement.movement_date
+      ? await movementInitNotice(adminSupabase, [{ storeIds: [movement.store_id], date: movementDate }])
+      : null;
+    const message = movement.movement_type === 'acting_manager'
+      ? '已更新代理異動，並同步生效月份後的代理店長標記'
+      : movement.movement_type === 'promotion'
+      ? '已更新升職異動，並同步重算生效月份後的月度職位'
+      : movement.movement_type === 'onboarding'
+        ? '已更新入職異動，並同步生效月份後的藥師身分'
+        : '已更新人員異動記錄';
     return NextResponse.json({
       success: true,
       data: updated,
-      message: movement.movement_type === 'acting_manager'
-        ? '已更新代理異動，並同步生效月份後的代理店長標記'
-        : movement.movement_type === 'promotion'
-        ? '已更新升職異動，並同步重算生效月份後的月度職位'
-        : movement.movement_type === 'onboarding'
-          ? '已更新入職異動，並同步生效月份後的藥師身分'
-        : '已更新人員異動記錄'
+      message: initNotice ? `${message}。${initNotice}` : message
     });
   } catch (error: any) {
     console.error('Unexpected error:', error);

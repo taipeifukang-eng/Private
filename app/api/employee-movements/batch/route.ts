@@ -2,6 +2,7 @@ import { getMovementDateError } from '@/lib/employee-movement-date';
 import { STATUS_MOVEMENT_TYPES, isSupersededMovement } from '@/lib/employee-movement-backfill';
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
+import { isMonthInitialized, movementInitNotice } from '@/lib/monthly-staff/init-gate';
 import { requirePermission } from '@/lib/permissions/check';
 import {
   syncOnboardingPharmacistToMonthlyStaffStatus,
@@ -80,6 +81,9 @@ async function syncStoreTransferMonthlyStatus(
     adminSupabase.from('stores').select('store_name').eq('id', movement.to_store_id).maybeSingle(),
   ]);
 
+  // 補丁 188：未初始化的（門市, 月份）不寫名單（異動本身照常）；初始化時自動帶入。
+  const fromInitialized = await isMonthInitialized(adminSupabase, movement.from_store_id, transferYearMonth);
+
   const { data: fromMonthRecord } = await adminSupabase
     .from('monthly_staff_status')
     .select('id, status')
@@ -88,7 +92,7 @@ async function syncStoreTransferMonthlyStatus(
     .eq('employee_code', employeeCode)
     .maybeSingle();
 
-  if (fromMonthRecord?.id && fromMonthRecord.status !== 'confirmed') {
+  if (fromInitialized && fromMonthRecord?.id && fromMonthRecord.status !== 'confirmed') {
     const daysInMonth = getDaysInMonth(transferYearMonth);
     await adminSupabase
       .from('monthly_staff_status')
@@ -114,6 +118,10 @@ async function syncStoreTransferMonthlyStatus(
   const monthList = Array.from(
     new Set((initializedMonths || []).map((m: any) => String(m.year_month || '')))
   ).filter(Boolean);
+
+  for (let i = monthList.length - 1; i >= 0; i--) {
+    if (!(await isMonthInitialized(adminSupabase, movement.to_store_id, monthList[i]))) monthList.splice(i, 1);
+  }
 
   if (monthList.length === 0) {
     return;
@@ -388,7 +396,7 @@ export async function POST(request: NextRequest) {
     }
 
     // 為每筆記錄準備資料
-    const movementRecords = [];
+    const movementRecords: any[] = [];
     const promotionPositionSyncInputs = [];
     const seenMovementKeys = new Set<string>();
     
@@ -865,11 +873,19 @@ export async function POST(request: NextRequest) {
       ? `成功建立 ${data.length} 筆異動記錄（跳過 ${skippedCount} 筆重複記錄），已自動更新員工狀態`
       : `成功建立 ${data.length} 筆異動記錄，已自動更新員工狀態`;
 
+    // 補丁 188：未初始化月份不寫名單（異動照常），提示初始化時會自動帶入。
+    const initNotice = await movementInitNotice(adminSupabase, movements.map((m) => ({
+      storeIds: m.movement_type === 'store_transfer'
+        ? [m.from_store_id, m.to_store_id]
+        : [movementRecords.find((r) => r.employee_code === String(m.employee_code).toUpperCase() && r.movement_date === m.effective_date)?.store_id],
+      date: m.effective_date,
+    })));
+
     return NextResponse.json({
       success: true,
       created: data.length,
       skipped: skippedCount,
-      message
+      message: initNotice ? `${message}。${initNotice}` : message
     });
 
   } catch (error: any) {

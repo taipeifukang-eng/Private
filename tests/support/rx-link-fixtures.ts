@@ -1,3 +1,4 @@
+import { markInitialized } from './init-mark';
 import type { APIRequestContext } from '@playwright/test';
 import { adminDb } from './m5-fixtures';
 import { readRowsAsServiceRole } from './parity';
@@ -64,6 +65,7 @@ export class RxFixture {
       const res = await db.from('monthly_store_summary').update({ regular_prescription_count: regular, chronic_prescription_count: chronic, ...(status ? { store_status: status } : {}) }).eq('id', (rows[0] as any).id);
       if (res.error) throw new Error(`設定舊匯入值失敗：${res.error.message}`);
     } else {
+      await markInitialized(db, storeId, month);
       const res = await db.from('monthly_store_summary').insert({ year_month: month, store_id: storeId, total_employees: 0, confirmed_count: 0, store_status: status || 'pending', regular_prescription_count: regular, chronic_prescription_count: chronic }).select('id').single();
       if (res.error) throw new Error(`新增月度統計列失敗：${res.error.message}`);
       entry.id = null; // 這一列是我們建的，結束時刪除

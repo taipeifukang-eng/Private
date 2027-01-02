@@ -1,5 +1,6 @@
 import {checkOrigin,checked,context,failed,requireCapability,respond,uuid,WorkspaceError} from '@/lib/workspace/server';
 import {dualErrorOf,dualErrors,dualOpNumber,dualOpStoreIds,validateDualOps} from '@/lib/workspace/dual-store';
+import {movementInitNotice} from '@/lib/monthly-staff/init-gate';
 export const dynamic='force-dynamic';
 type Ctx=Awaited<ReturnType<typeof context>>;
 const CODE=/^[A-Za-z0-9_-]{1,20}$/;
@@ -59,5 +60,6 @@ export async function POST(request:Request){try{
  await requireVisibleEmployee(ctx,v.ops[0].employee_code);
  const r=await ctx.admin.rpc('workspace_dual_store_save',{p_actor:ctx.user.id,p_request:b.requestId,p_ops:v.ops});
  if(r.error)rpcFailure(r.error);
- return respond({success:true,...r.data});
+ const initNotice=await movementInitNotice(ctx.admin,v.ops.map(o=>({storeIds:dualOpStoreIds([o]),date:o.effective_date})));
+ return respond({success:true,...r.data,...(initNotice?{initNotice}:{})});
 }catch(e){return failed(e);}}

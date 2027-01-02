@@ -1,3 +1,4 @@
+import { markInitialized } from './init-mark';
 import { createRequire } from 'node:module';
 import { adminDb, runIdOrThrow, userId } from './m3-fixtures';
 import { loadHome } from '../../lib/workspace/home';
@@ -71,6 +72,7 @@ export async function seedBonus(rows: BonusSeed[], confirmed: { yearMonth: strin
   }
   if (ids.length) reg.record({ table: 'monthly_bonus_records', values: ids, note: 'W11 bonus 2038' });
   for (const c of confirmed) {
+    await markInitialized(db, c.store, c.yearMonth);
     const ins = await db.from('monthly_store_summary').insert({ year_month: c.yearMonth, store_id: c.store, store_status: 'confirmed' }).select('id').single();
     if (ins.error) throw new Error(`建立月結摘要失敗：${ins.error.message}`);
     summaryIds.push(ins.data.id);
